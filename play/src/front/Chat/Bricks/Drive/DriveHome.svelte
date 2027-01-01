@@ -67,10 +67,8 @@
         const words = typed.trim();
         const mine = ++turn;
         searchFailed = false;
-        if (words === "") {
-            found = undefined;
-            return;
-        }
+        found = undefined;
+        if (words === "") return;
         waiting = setTimeout(() => {
             searchDrive(words)
                 .then((items) => {

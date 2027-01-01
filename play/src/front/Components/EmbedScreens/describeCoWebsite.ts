@@ -80,13 +80,15 @@ export function describeCoWebsite(coWebsite: CoWebsite, texts: TranslationFuncti
         const { source } = coWebsite;
         return {
             // A song is named as the chat player names it: a random file name says nothing.
-            name: source.audio ? audioFileTitle(source.name) ?? texts.chat.audioFile.untitled() : source.name,
+            name: source.audio
+                ? audioFileTitle(source.name) ?? texts.chat.audioFile.untitled()
+                : source.card?.title ?? source.name,
             line: source.sentByMe
                 ? texts.chat.fileViewer.fromYou()
                 : source.senderName
                 ? texts.chat.fileViewer.from({ name: source.senderName })
                 : "",
-            badge: fileBadgeFor(source.name),
+            badge: source.card?.badge ?? fileBadgeFor(source.name),
         };
     }
     if (coWebsite instanceof BBBCoWebsite) {

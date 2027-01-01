@@ -19,7 +19,8 @@ import { availableParallelism } from 'node:os';
 import { AIProviderRegistry } from '../ai/AIProviderRegistry';
 import { readBotLimits, type AIProviderConfig, type BotLimits } from '../ai/types';
 import { setZipSizeLimits, zipSizeAsk } from '../services/filereading/limits';
-import { priceMetadata } from '../ai/pricing/ledger';
+import { isPagePicture, PAGES_UNSEEN } from '../services/filereading/pageStore';
+import { priceMetadata, UsageLedger } from '../ai/pricing/ledger';
 import type { AdminApiService, GuestBrickAllowance, GuestBrickSetup } from './AdminApiService';
 import type { CarriedMedia, CarriedPart, GuestChatNote } from '../matrix/MatrixDmBridge';
 import type { GuestNotes } from '../voice/NoteTurns';
@@ -425,24 +426,39 @@ export class GuestBrickService {
             const provider = this.providers.getOrCreateProvider(config);
             if (!provider.isReady()) throw new Error(AI_FAILED);
             const system = `${setup.brick.chatInstructions}\n\n${markRule(ask.saidNeedsAccount)}`;
-            const response = images.length
-                ? await provider.generate(system, guestTurn(history, message), config, undefined, undefined, images)
-                : await provider.generate(system, guestTurn(history, message), config);
+            // Every call is priced into one total: a refused one that says what it used is counted all the same
+            const spent = new UsageLedger();
+            let tokensUsed = 0;
+            const askModel = async (words: string, pictures: string[]) => {
+                const answered = pictures.length
+                    ? await provider.generate(system, guestTurn(history, words), config, undefined, undefined, pictures)
+                    : await provider.generate(system, guestTurn(history, words), config);
+                tokensUsed += answered.tokensUsed || 0;
+                const usage = answered.usage;
+                spent.add(
+                    priceMetadata(
+                        config,
+                        {
+                            tokensUsed: answered.tokensUsed,
+                            promptTokens: usage?.promptTokens,
+                            completionTokens: usage?.completionTokens,
+                            cachedPromptTokens: usage?.cachedPromptTokens,
+                            cacheWriteTokens: usage?.cacheWriteTokens,
+                            reasoningTokens: usage?.reasoningTokens,
+                            costUsd: usage?.costUsd,
+                            error: answered.error,
+                        },
+                        sentAt
+                    )
+                );
+                return answered;
+            };
+            // A PDF's pages are extra: a model that takes no pictures, or refuses them, answers from the words (and any photos)
+            const photos = images.filter((image) => !isPagePicture(image));
+            const pages = images.length - photos.length;
+            let response = pages > 0 && !provider.supportsVision(config) ? await askModel(`${message}${PAGES_UNSEEN}`, photos) : await askModel(message, images);
+            if (response.error && pages > 0 && provider.supportsVision(config)) response = await askModel(`${message}${PAGES_UNSEEN}`, photos);
             if (response.error || !response.content?.trim()) throw new Error(AI_FAILED);
-            const priced = priceMetadata(
-                config,
-                {
-                    tokensUsed: response.tokensUsed,
-                    promptTokens: response.usage?.promptTokens,
-                    completionTokens: response.usage?.completionTokens,
-                    cachedPromptTokens: response.usage?.cachedPromptTokens,
-                    cacheWriteTokens: response.usage?.cacheWriteTokens,
-                    reasoningTokens: response.usage?.reasoningTokens,
-                    costUsd: response.usage?.costUsd,
-                    error: response.error,
-                },
-                sentAt
-            );
             // What a guest's Brick says is cleaned before it is read, kept at Orbit or sent: no part of a key, token or login code
             const said = hideSecrets(response.content);
             const answer = readMark(said);
@@ -460,7 +476,7 @@ export class GuestBrickService {
                 }
             }
             // What was said is never kept here: only what it took. Totals go once, for the try Orbit counted
-            if (allowance.counted !== false) await this.admin.finishGuestBrickReply(ask.turnId, { tokensUsed: response.tokensUsed, costMicros: priced.cost.micros });
+            if (allowance.counted !== false) await this.admin.finishGuestBrickReply(ask.turnId, { tokensUsed, costMicros: spent.summary()!.micros });
             return {
                 kind: 'reply',
                 text: answer.text,

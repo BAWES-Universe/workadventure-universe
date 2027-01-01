@@ -1,7 +1,6 @@
 import { derived, get } from "svelte/store";
 import { fileKindOf } from "../../../../FileViewer/fileKinds";
 import { openChatFileInViewer, type ChatFileToOpen } from "../../../../FileViewer/openFileViewer";
-import { openedFromChat } from "../../../../Stores/CoWebsiteStore";
 import { selectedRoomStore } from "../../../Stores/SelectRoomStore";
 import { sharedItemsStore } from "../Details/SharedItemsStore";
 
@@ -18,7 +17,7 @@ export function openSongInPlayer(
               $shared.files.filter((file) => fileKindOf(file.name) === "audio")
           )
         : undefined;
-    const viewer = openChatFileInViewer({
+    openChatFileInViewer({
         url: song.url,
         name: song.name,
         senderName: song.senderName,
@@ -27,5 +26,4 @@ export function openSongInPlayer(
         startPlaying: true,
         startAt: song.at > 0 ? song.at : undefined,
     });
-    openedFromChat(viewer);
 }

@@ -56,11 +56,13 @@ import type {
 import { byteLimit } from "../../../FileViewer/preview/preview";
 import { canRenderAttachmentInline } from "../../../Utils/InlineMimeType";
 import { fromMatrixWaveform, secondsFromMatrixDuration } from "../../VoiceNote/VoiceNote";
+import { isPageFile, PAGE_AUTO_BYTES } from "../../../FileViewer/htmlPage";
+import { forgetLaterAddress, laterAddress } from "../../../FileViewer/laterFiles";
 import { chatUserFactory } from "./MatrixChatUser";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
 import type { MatrixMediaHold } from "./MatrixMedia";
-import { holdMatrixMedia, matrixPreview } from "./MatrixMedia";
+import { holdMatrixMedia, matrixPreview, resolveMatrixMediaUrl } from "./MatrixMedia";
 import { readMediaGroup, type MediaGroupTag } from "./MatrixMediaGroup";
 import { currentDeleteState, deleteStateOf, setDeleteState } from "./MatrixDeleteState";
 
@@ -301,6 +303,13 @@ export class MatrixChatMessage implements ChatMessage {
     private isShown = false;
     private previewLoad: AbortController | undefined;
     private mediaHold: MatrixMediaHold | undefined;
+    /** The person tapped "Load" on a file that was held back: from then on it is fetched like any other. */
+    private mediaAsked = false;
+    /** Fetches a held-back file's address when Save, Send to or Forward needs it. */
+    private readonly fetchLater = (): Promise<string | undefined> => {
+        const original = this.event.getOriginalContent();
+        return resolveMatrixMediaUrl(this.room.client, original.url ?? original.file);
+    };
     private myReactions = new Map<string, MyReaction>();
     /** The pictures events of a Brick's card reply that were told to this message as they came (the room timeline's own are read when the cards are). */
     private pictureEvents = new Map<string, MatrixEvent>();
@@ -551,6 +560,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.event.off(MatrixEventEvent.Decrypted, this.onDecrypted);
         if (this.groupMembers) get(this.groupMembers).forEach((member) => member !== this && member.destroy());
         this.releaseMedia();
+        forgetLaterAddress(this.id, this.fetchLater);
         this.relations?.destroy();
     }
 
@@ -742,6 +752,7 @@ export class MatrixChatMessage implements ChatMessage {
     private loadMediaUrl(requested = false) {
         this.releaseMedia();
         if (!this.isShown || this.type === "text" || this.event.isDecryptionFailure()) return;
+        if (!this.mediaAsked && this.heldBackSize() !== undefined) return;
         const content = this.event.getOriginalContent();
         // In an encrypted chat, files sent by other apps (Element) are encrypted too: they come as `file`, not `url`.
         const info: unknown = content.info;
@@ -789,7 +800,15 @@ export class MatrixChatMessage implements ChatMessage {
             typeof mimetype === "string" ? mimetype : undefined
         );
         this.mediaHold = hold;
-        const failed = () => this.content.update((content) => ({ ...content, mediaFailed: true }));
+        const failed = () => {
+            // A held-back file that did not come goes back to asking: its Load button is there again.
+            if (this.mediaAsked && this.heldBackSize() !== undefined) {
+                this.mediaAsked = false;
+                this.content.update((content) => ({ ...content, asked: undefined }));
+                return;
+            }
+            this.content.update((content) => ({ ...content, mediaFailed: true }));
+        };
         hold.url
             .then((url) => {
                 if (this.mediaHold !== hold) return;
@@ -809,7 +828,43 @@ export class MatrixChatMessage implements ChatMessage {
         this.mediaHold = undefined;
     }
 
+    /**
+     * The size of a web page file too big to download before the person asks (`PAGE_AUTO_BYTES`), else undefined. A
+     * file sent with others is in their gallery, which fetches all of them. The size is the sender's word: the card
+     * checks the real one before it runs the page.
+     */
+    private heldBackSize(): number | undefined {
+        if (this.type !== "file" || this.event.isRedacted()) return undefined;
+        const content = this.event.getOriginalContent();
+        // Read from the content: an encrypted message's `groupTag` is set only after its content is first read.
+        if (readMediaGroup(content) !== undefined || !isPageFile(this.getMediaFileName(content))) return undefined;
+        const info: unknown = content.info;
+        const size = typeof info === "object" && info !== null ? (info as Record<string, unknown>).size : undefined;
+        return typeof size === "number" && size > PAGE_AUTO_BYTES ? size : undefined;
+    }
+
+    private loadHeldBack(): void {
+        if (this.mediaAsked) return;
+        this.mediaAsked = true;
+        this.content.update((content) => ({ ...content, asked: true }));
+        this.loadMediaUrl();
+    }
+
     private getMessageContent(): ChatMessageContent {
+        const content = this.getArrivedContent();
+        const size = this.heldBackSize();
+        if (size === undefined) return content;
+        const address = laterAddress(this.id, this.fetchLater);
+        // It stays on the content once loaded too: released and shown again, the file is still one that is asked for.
+        return {
+            ...content,
+            deferred: { size, address, load: () => this.loadHeldBack() },
+            asked: this.mediaAsked || undefined,
+        };
+    }
+
+    /** What the message says, without its file's address. */
+    private getArrivedContent(): ChatMessageContent {
         const content = this.readMessageContent();
         const info: unknown = this.event.getOriginalContent().info;
         if (this.type !== "text" && info && typeof info === "object" && "size" in info && typeof info.size === "number")

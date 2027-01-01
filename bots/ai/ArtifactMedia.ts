@@ -77,7 +77,8 @@ export function startTurnMedia(message: string, images: string[] = []): TurnMedi
     const list: TurnMedia[] = [];
     const found: Array<{ url: string; kind?: string }> = [];
     for (const match of message.replace(CONTENT_BLOCK, '').matchAll(ATTACHMENT_LINE)) found.push({ url: match[2], kind: kindOfLine(match[1]) });
-    for (const url of images) found.push({ url, kind: 'image' });
+    // A picture put inside the request (a PDF's page, a guest's upload) has no address an artifact could take
+    for (const url of images) if (!url.startsWith('data:')) found.push({ url, kind: 'image' });
     addTurnMedia(list, found, 'person');
     return list;
 }

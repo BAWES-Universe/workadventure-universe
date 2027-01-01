@@ -15,6 +15,7 @@
     {#if compact}
         <slot />
     {:else}
+        <h2>{w.yourCollections}</h2>
         <small>{w.privateNote}</small>
         {#if create}
             <CollectionForm saved={show} close={() => (create = false)} />

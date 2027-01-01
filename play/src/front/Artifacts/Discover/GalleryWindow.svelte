@@ -12,7 +12,6 @@
     import type { DiscoverCard } from "./api";
     import { openCard } from "./target";
     import SavedTabs from "./Saved/SavedTabs.svelte";
-    import { yoursRequest } from "./Saved/navigation";
     import Discover from "./Discover.svelte";
 
     export let visible: boolean;
@@ -50,8 +49,6 @@
         tab = "library";
         libraryDestination.set(undefined);
     }
-    // "Your page": Yours takes the window; SavedTabs then starts it from the top
-    $: if (visible && $yoursRequest) tab = "yours";
     $: if (tab !== "discover") focus = undefined;
     $: if (tab !== "yours" || !visible) failure = undefined;
     $: inDiscover.set(tab === "discover");

@@ -1454,9 +1454,8 @@
     async function goOut(): Promise<boolean> {
         // What is on screen says this opens the link and nothing more (the Discover row reads as not added). A choice left on
         // from before would list it as it is published, so it is turned off first; if that fails, nothing is published.
-        if (publishState.kind !== "published" && ownerStatus?.on && !ownerStatus.held) {
-            await discovery.save({ on: false });
-            if (get(discovery).status?.on) {
+        if (publishState.kind !== "published" && ownerStatus?.on !== false && !ownerStatus?.held) {
+            if (!(await discovery.turnOff())) {
                 publishFailed = true;
                 return false;
             }
@@ -1482,8 +1481,12 @@
     async function stopSharing(then: "me" | "chat"): Promise<boolean> {
         unpublishFailed = false;
         discovery.forget();
-        // Turned off too, so that publishing again later does not list it without being asked
-        if (ownerStatus?.on) await discovery.save({ on: false });
+        // Turned off too, so that publishing again later does not list it without being asked. Not confirmed off: nothing
+        // else is taken back, and it is said that it did not stop
+        if (ownerStatus?.on !== false && !(await discovery.turnOff())) {
+            unpublishFailed = true;
+            return false;
+        }
         let done = true;
         if (publishState.kind === "published" || publishState.kind === "live") done = await unpublish();
         if (done) {

@@ -6,7 +6,6 @@
     import { classifyChatLink } from "../../../LinkPreview/ChatLinkKind";
     import { isPlainClick, opensHere } from "../../../LinkPreview/EmbeddableLinks";
     import { openChatLinkHere } from "../../../LinkPreview/openChatLinkHere";
-    import { openedFromChat } from "../../../../Stores/CoWebsiteStore";
     import { sentLabel } from "./SharedItems";
     import { sharedSender } from "./sharedSender";
     import { IconLink } from "@wa-icons";
@@ -70,7 +69,7 @@
     function open(event: MouseEvent) {
         if (!isPlainClick(event) || classifyChatLink(url).kind !== "web" || !opensHere(url)) return;
         event.preventDefault();
-        openedFromChat(openChatLinkHere(url));
+        openChatLinkHere(url);
     }
 
     $: site = siteOf(url);

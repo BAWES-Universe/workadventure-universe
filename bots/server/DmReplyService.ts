@@ -307,7 +307,7 @@ export class DmReplyService extends BaseBehavior {
         return FileParser.withLoadedFiles(loaded, async () => {
             const galleryUrls = gallery.map((file) => file.url);
             const read = await this.formatParsedAttachment(text, primary.url, primary.type, mediaOf(primary.type), galleryUrls, undefined, undefined, readChars);
-            const pictures = await this.collectImageUrls(primary.url, mediaOf(primary.type), primary.type, galleryUrls);
+            const pictures = await this.collectImageUrls(primary.url, mediaOf(primary.type), primary.type, galleryUrls, read);
             // The model gets each picture from its checked bytes, never its stored link: a signed link runs out long before its receipt
             const { sniffedType } = await import('../ai/providers/inlineImages');
             const images = pictures.map((url) => {
@@ -758,7 +758,7 @@ export class DmReplyService extends BaseBehavior {
         if (primary) {
             const galleryUrls = gallery.map((a) => a.url);
             augmented = await this.formatParsedAttachment(text, primary.url, primary.mimeType, primary.mediaType, galleryUrls, botId, read);
-            images = await this.collectImageUrls(primary.url, primary.mediaType, primary.mimeType, galleryUrls);
+            images = await this.collectImageUrls(primary.url, primary.mediaType, primary.mimeType, galleryUrls, augmented);
         }
         // The files go on the bot's list (#1508), and the history keeps a note for each in place of "[sent a file]"
         const uploads: ChatUpload[] = attachments.map((a) => ({

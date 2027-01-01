@@ -7,8 +7,6 @@
     import { brickCalled } from "../artifactCredit";
     import Cover from "../Discover/Cover.svelte";
     import { artifactKindOf } from "../artifactCard";
-    import PageBar from "../Discover/PageBar.svelte";
-    import { focusWayBack, keepPlace } from "../Discover/top";
     import {
         clearReports,
         codeOf,
@@ -30,7 +28,7 @@
         type LibraryVersion,
     } from "./api";
     import { openTeamCopy } from "./open";
-    import { defaultTeam, isNew, libraryChanges, rememberTeam, seenChanges } from "./state";
+    import { defaultTeam, isNew, libraryChanges, libraryHeader, rememberTeam, seenChanges } from "./state";
     import { whenWords } from "./when";
     import { overWindow } from "./portal";
     import LibraryMosaic from "./LibraryMosaic.svelte";
@@ -94,6 +92,7 @@
     $: shown = recent.filter((item) => !item.withdrawn);
     $: removed = recent.filter((item) => item.withdrawn);
     $: empty = !loading && !failed && !query && !!rights && shown.length === 0 && next === null;
+    $: libraryHeader.set(visible ? { team: team?.name } : undefined);
     $: asked = teamId;
     // Shown again, asked for another team, or a copy changed here: read it all again
     $: if (visible) refresh(teamId, $libraryChanges);
@@ -112,6 +111,7 @@
     onDestroy(() => {
         turn++;
         clearTimeout(toastTimer);
+        libraryHeader.set(undefined);
     });
 
     function say(line: string) {
@@ -249,28 +249,9 @@
         void load(team?.id);
     }
 
-    // A shelf, the collections and what was removed are pages: back returns to where each was opened from
-    let pages: { from: View; place: () => void }[] = [];
-    function openPage(next: View) {
-        if (view.kind === "home") pages = [];
-        pages = [...pages, { from: view, place: keepPlace(root) }];
-        view = next;
-        void tick().then(() => {
-            const list = root?.closest(".list");
-            if (list) list.scrollTop = 0;
-        });
-        focusWayBack(root);
-    }
-    function closePage() {
-        const last = pages[pages.length - 1];
-        pages = pages.slice(0, -1);
-        view = last?.from ?? { kind: "home" };
-        last?.place();
-    }
-
     async function openShelfView(id: string) {
         if (!team) return;
-        openPage({ kind: "shelf", id });
+        view = { kind: "shelf", id };
         shelfItems = [];
         const request = turn;
         const opening = ++shelfTurn;
@@ -399,7 +380,7 @@
 <svelte:document on:visibilitychange={recheck} />
 
 <section class="library ph-no-capture" bind:this={root} dir={rtl ? "rtl" : "ltr"} aria-label={words.title}>
-    {#if team && view.kind === "home"}
+    {#if team}
         <div class="bar">
             <button
                 type="button"
@@ -465,16 +446,18 @@
         <div class="loading" role="status" aria-busy="true" />
     {:else if team && rights}
         {#if view.kind !== "home"}
-            <PageBar
-                back={closePage}
-                name={view.kind === "collections"
-                    ? words.collections
-                    : view.kind === "removed"
-                    ? words.removed
-                    : shelf?.kind === "start_here"
-                    ? words.startHere
-                    : shelf?.name ?? ""}
-            />
+            <div class="title">
+                <button type="button" class="link" on:click={() => (view = { kind: "home" })}>{words.back}</button>
+                <h3>
+                    {view.kind === "collections"
+                        ? words.collections
+                        : view.kind === "removed"
+                        ? words.removed
+                        : shelf?.kind === "start_here"
+                        ? words.startHere
+                        : shelf?.name ?? ""}
+                </h3>
+            </div>
         {/if}
 
         {#if view.kind === "home" && query}
@@ -539,7 +522,7 @@
                     {#if collections.length > HOME_COLLECTIONS}<button
                             type="button"
                             class="link"
-                            on:click={() => openPage({ kind: "collections" })}>{words.seeAll}</button
+                            on:click={() => (view = { kind: "collections" })}>{words.seeAll}</button
                         >{/if}
                 </div>
                 <div class="tiles">
@@ -560,12 +543,7 @@
         {#if view.kind === "collections"}
             <div class="tiles">
                 {#each collections as one (one.id)}
-                    <button
-                        type="button"
-                        class="tile"
-                        data-testid="libraryCollection"
-                        on:click={() => openShelfView(one.id)}
-                    >
+                    <button type="button" class="tile" on:click={() => openShelfView(one.id)}>
                         {#key team.id + one.id}<LibraryMosaic teamId={team.id} shelf={one} recent={shown} />{/key}
                         <span
                             ><b dir="auto">{one.name}</b><small>{count(one.itemCount, words.item, words.items)}</small
@@ -656,7 +634,7 @@
             {/if}
         {/if}
         {#if view.kind === "home" && !query && removed.length}
-            <button type="button" class="link start" on:click={() => openPage({ kind: "removed" })}
+            <button type="button" class="link start" on:click={() => (view = { kind: "removed" })}
                 >{words.removed} ({numbers.format(removed.length)})</button
             >
         {/if}
