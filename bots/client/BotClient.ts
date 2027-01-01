@@ -4626,6 +4626,7 @@ export class BotClient {
             'xml': 'application/xml',
             'csv': 'text/csv',
             'md': 'text/markdown',
+            'eml': 'message/rfc822',
             'ts': 'text/plain',
             'js': 'text/javascript',
             'py': 'text/plain',

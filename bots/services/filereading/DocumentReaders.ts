@@ -3,6 +3,7 @@
  * reach. This is the only thing the parser process runs (and what tests run in place of it).
  */
 import { readArchive } from './ArchiveReader';
+import { readEmail } from './EmailReader';
 import { readPdf } from './PdfReader';
 import { readPresentation } from './PresentationReader';
 import { runSheetCheck } from './SpreadsheetChecks';
@@ -24,6 +25,8 @@ export async function readDocument(job: ReadJob, bytes: Uint8Array): Promise<Rea
             return readArchive(bytes, job);
         case 'pdf':
             return readPdf(bytes, job);
+        case 'email':
+            return readEmail(bytes, job);
         default:
             throw new ReadRefusal('unsupported', 'this kind of file is not read here');
     }

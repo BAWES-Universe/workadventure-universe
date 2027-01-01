@@ -10,11 +10,11 @@ import type { SheetCheckOp, SheetCheckResult, SheetOp, SheetOpResult } from './s
 export const MAX_JOB_BYTES = 64 * 1024;
 
 /** Which reader a file goes to. */
-export type ReaderKind = 'word' | 'spreadsheet' | 'presentation' | 'archive' | 'pdf';
+export type ReaderKind = 'word' | 'spreadsheet' | 'presentation' | 'archive' | 'pdf' | 'email';
 
 export interface ReadJob {
     kind: ReaderKind;
-    /** One preview policy per job, including all workbook members of an archive. */
+    /** One preview policy per job, including workbooks in archives and saved emails. */
     sheet?: SheetPreview;
     /** The type the file was sent with; only used to word a refusal (a reader decides by the file's own bytes). */
     mimeType: string;
@@ -101,4 +101,5 @@ export const READER_LABEL: Record<ReaderKind, string> = {
     presentation: 'PowerPoint file',
     archive: 'ZIP file',
     pdf: 'PDF',
+    email: 'email',
 };
