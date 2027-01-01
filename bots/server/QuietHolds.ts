@@ -5,7 +5,8 @@ import type { EvidenceRedis } from './ComputerEvidenceStore';
 
 type Chat = { brickId: string; matrixUserId: string | null };
 // `at` is when the pause began (what the message tells); `touched` is when this marker was last visited (what 31 idle days counts from).
-type Seen = { wait: string; quiet: boolean; at: number; touched?: number };
+// `none`: what was told is that the account has no usage at all, which is other news than a share that is used up
+type Seen = { wait: string; quiet: boolean; at: number; touched?: number; none?: true };
 // `several`: it covers pauses of more than one night, so no single time is true for it. `last`: the newest pause it covers, when that is not `at`.
 type Fold = { grouped?: boolean; several?: boolean; zone: string; at: number; last?: number; lease?: string; until?: number };
 // `next` holds what was admitted while a sender held `fold` leased: the sender may already have prepared its words, so `fold` is all it can retire.
@@ -152,6 +153,8 @@ export class QuietHolds {
                 if ((prior.touched ?? prior.at) < now - IDLE_MS - TOUCH_EVERY_MS) delete state.seen[id];
             }
             let seen: Seen | undefined = state.seen[item];
+            // "Used up" and "none at all" are each said when one turns into the other, with or without a run between
+            if (!group && seen && !!seen.none !== !!n.noUsage) seen = undefined;
             // Another wait of an item is the same pause only while its check has not run since. Orbit's own last run time says that, so a check that
             // failed, one an older server ran and one whose reset never reached the store all count
             if (!group && seen && seen.wait !== n.waitId) {
@@ -162,6 +165,13 @@ export class QuietHolds {
             if (group && seen?.quiet) return 'quiet';
             if (!group && seen && (seen.quiet || seen.wait !== n.waitId)) return 'quiet';
             const start = group ? now : Date.parse(n.waitId);
+            // With no usage at all nothing runs and no later message is sure to come, and the person has to act: it is not folded away.
+            // It is left with Orbit over the night and said as it is in the daytime
+            if (!group && n.noUsage) {
+                if (quietAt(now, zone)) return 'retry';
+                state.seen[item] = { wait: n.waitId, quiet: false, at: start, touched: now, none: true };
+                return 'say';
+            }
             const quiet = quietAt(start, zone) || quietAt(now, zone);
             state.seen[item] = { wait: n.waitId, quiet, at: start, touched: now };
             if (!quiet) return 'say';

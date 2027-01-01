@@ -68,6 +68,31 @@ describe('one pause, no overnight send', () => {
         expect(say).toHaveBeenCalledTimes(2);
         expect(keepHeldTold).toHaveBeenCalledTimes(6);
     });
+    it('says "no usage at all" after "used up" with no run between, and the other way round', async () => {
+        const { quietHolds } = setup('13:00');
+        expect(await quietHolds.before(notice('12:00'))).toBe('say');
+        expect(await quietHolds.before({ ...notice('12:30'), noUsage: true })).toBe('say');
+        expect(await quietHolds.before({ ...notice('12:40'), noUsage: true })).toBe('quiet');
+        expect(await quietHolds.before(notice('12:50'))).toBe('say');
+    });
+    it('never confirms a "no usage at all" notice at night: Orbit keeps it and it is said in the daytime', async () => {
+        const { worker, time } = setup('02:10');
+        const none: HeldNotice = { ...notice('02:10'), noUsage: true };
+        const keepHeldTold = vi.fn();
+        const say = vi.fn().mockResolvedValue({ eventId: 'event' });
+        const tick = async () => {
+            const api = { quietHolds: worker(), keepHeldTold, claimDue: async () => ({ held: [none], runs: [] }) };
+            await new BrickRunner(api as unknown as BrickRunnerApi, { say }).tick();
+        };
+        await tick();
+        expect(say).not.toHaveBeenCalled();
+        expect(keepHeldTold).not.toHaveBeenCalled();
+        time('09:02');
+        await tick();
+        expect(say).toHaveBeenCalledTimes(1);
+        expect(say.mock.calls[0][2]).toContain('no Universe AI usage');
+        expect(keepHeldTold).toHaveBeenCalledTimes(1);
+    });
     it('coalesces overnight waits across workers, never sends on a morning timer and folds only into this chat', async () => {
         const { worker, time, db } = setup('02:10');
         const q = worker();
