@@ -159,7 +159,7 @@ export const cleanBricks = (value: unknown): { name: string; look: string | null
  */
 export function frame(message: Record<string, unknown>): string {
     let text = JSON.stringify(message);
-    const key = ["seats", "bricks", "apps"].find((name) => Array.isArray(message[name]));
+    const key = ["seats", "bricks"].find((name) => Array.isArray(message[name]));
     if (!key) return text;
     const entries = [...(message[key] as unknown[])];
     let more = 0;

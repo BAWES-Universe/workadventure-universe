@@ -8,7 +8,7 @@
 // A device forgets its link on `refused` and `unlinked`, so those are sent only for Orbit's own refusal. The token
 // Orbit gives stays here, in memory, and ends with the connection.
 import type { RawData, WebSocket } from "ws";
-import { appText, cleanApps } from "./apps.ts";
+import { appLists, appText, cleanApps } from "./apps.ts";
 import type { Counts } from "./log.ts";
 import { cleanBricks, cleanName, cleanSeats, type DeviceMessage, frame, readDeviceMessage } from "./messages.ts";
 import { type Orbit, type OrbitAnswer, RETRY_SECONDS, type Route } from "./orbit.ts";
@@ -77,6 +77,12 @@ interface Linked {
     engine?: number;
     /** The number of the app list the board was last sent. */
     appsRev?: number;
+    /**
+     * Listed apps the board has not asked for yet, and those it has (`id:revision`). Asking once for a listed app is not
+     * one of the messages a minute holds: a board newly linked asks for all of them at once.
+     */
+    unasked: Set<string>;
+    asked: Set<string>;
 }
 
 export class Connection {
@@ -200,7 +206,9 @@ export class Connection {
         const now = Date.now();
         if (now - this.windowStart >= 60_000) [this.windowStart, this.inWindow] = [now, 0];
         const message = readDeviceMessage(data.toString());
-        if (!message || ++this.inWindow > MAX_PER_MINUTE || this.waiting >= MAX_WAITING) return this.reject();
+        if (!message) return this.reject();
+        const listed = message.t === "app_get" && this.askingForListed(`${message.id}:${message.revision}`);
+        if (!listed && (++this.inWindow > MAX_PER_MINUTE || this.waiting >= MAX_WAITING)) return this.reject();
         if (!this.publicKey) {
             if (message.t !== "hello") return this.reject();
             this.publicKey = message.publicKey;
@@ -208,11 +216,18 @@ export class Connection {
         }
         // Heard at once, so nothing of a stopped turn goes out while this waits its turn
         if (message.t === "turn_stop" && this.linked) this.host.turns.halt(this.port, message.turn);
-        this.waiting++;
+        if (!listed) this.waiting++;
         this.run(async () => {
-            this.waiting--;
+            if (!listed) this.waiting--;
             await this.handle(message);
         });
+    }
+
+    /** True once for each app the board was listed. */
+    private askingForListed(app: string): boolean {
+        if (!this.linked?.unasked.delete(app)) return false;
+        this.linked.asked.add(app);
+        return true;
     }
 
     /** One thing at a time, so a poll never overtakes what the device asked. */
@@ -307,7 +322,10 @@ export class Connection {
         if (answer.kind === "refused") return this.askToSignIn(linked);
         if (answer.kind !== "ok" || typeof answer.data.rev !== "number") return;
         linked.appsRev = answer.data.rev;
-        this.send({ t: "apps", rev: answer.data.rev, apps: cleanApps(answer.data.apps) });
+        const apps = cleanApps(answer.data.apps);
+        const keys = apps.map((app) => `${String(app.id)}:${String(app.revision)}`);
+        linked.unasked = new Set(keys.filter((key) => !linked.asked.has(key)));
+        for (const part of appLists(answer.data.rev, apps)) this.send(part);
     }
 
     private async sendApp(linked: Linked, id: string, revision: number): Promise<void> {
@@ -324,8 +342,8 @@ export class Connection {
     }
 
     /**
-     * Passed to Orbit with the board's own signature. Taken, the board gets a fresh challenge, as it used its one: that is
-     * also how it knows the wipe was recorded.
+     * Passed to Orbit with the board's own signature. `wiped` says Orbit recorded it, and nothing else does. Every answer
+     * but `busy` brings a fresh challenge, as the board used its one: without `wiped` it tries again with that.
      */
     private async wiped(challenge: string, signature: string): Promise<void> {
         const answer = await this.ask("apps-wiped", {
@@ -335,6 +353,7 @@ export class Connection {
             address: this.address,
         });
         if (answer.kind === "busy") return this.busy(answer.retryIn);
+        if (answer.kind === "ok") this.send({ t: "wiped" });
         await this.challenge();
     }
 
@@ -584,7 +603,13 @@ export class Connection {
         const shown = { name: cleanName(data.name), seats: cleanSeats(data.seats) };
         this.stale = 0;
         this.pairing = undefined;
+        // A renewed sign-in on the same connection: what the board said of its apps still holds
+        const before = this.linked;
         this.linked = {
+            engine: before?.engine,
+            appsRev: before?.appsRev,
+            unasked: before?.unasked ?? new Set(),
+            asked: before?.asked ?? new Set(),
             token,
             tokenEnds: Date.parse(String(expiresAt)) || Date.now() + 60 * 60_000,
             shown: JSON.stringify(shown),

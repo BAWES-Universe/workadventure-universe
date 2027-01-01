@@ -59,6 +59,22 @@ export const cleanApps = (value: unknown): Record<string, unknown>[] =>
         ];
     });
 
+/**
+ * The list as the device is sent it: in as many messages as it takes and never cut, as a board could take an app that is
+ * missing for one that was taken off. All parts of one list carry its `rev`.
+ */
+export function appLists(rev: number, apps: readonly Record<string, unknown>[]): Record<string, unknown>[] {
+    const parts: Record<string, unknown>[][] = [[]];
+    for (const app of apps) {
+        const last = parts[parts.length - 1]!;
+        // Measured with the longest numbers a part could carry
+        const longer = JSON.stringify({ t: "apps", rev, part: 9999, of: 9999, apps: [...last, app] });
+        if (last.length && Buffer.byteLength(longer) > MAX_FRAME_BYTES) parts.push([app]);
+        else last.push(app);
+    }
+    return parts.map((list, at) => ({ t: "apps", rev, part: at + 1, of: parts.length, apps: list }));
+}
+
 export interface AppText {
     readonly sha256: string;
     /** In frames a device takes. */

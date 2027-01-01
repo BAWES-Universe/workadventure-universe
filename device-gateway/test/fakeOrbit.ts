@@ -191,6 +191,7 @@ export class FakeOrbit {
             case "app-back":
                 return [200, {}];
             case "apps-wiped":
+                if (body.signature === "stale") return [409, { error: "Conflict" }];
                 return body.signature === "signature" ? [200, {}] : refused;
             default:
                 return [404, { error: "no route" }];

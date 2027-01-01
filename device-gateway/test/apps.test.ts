@@ -14,6 +14,16 @@ const devices: TestDevice[] = [];
 
 beforeEach(async () => {
     orbit = new FakeOrbit();
+    await start();
+});
+
+afterEach(async () => {
+    for (const device of devices.splice(0)) device.drop();
+    await gateway.close();
+    await orbit.close();
+});
+
+const start = async (timings: Record<string, number> = {}) => {
     const orbitUrl = await orbit.listen();
     gateway = new DeviceGateway({
         port: 0,
@@ -23,16 +33,10 @@ beforeEach(async () => {
         trustedProxies: 0,
         orbitTimeoutMs: 500,
         write: () => undefined,
-        timings: { secondMs: 40, linkedPollMs: 40 },
+        timings: { secondMs: 40, linkedPollMs: 40, ...timings },
     });
     url = `ws://127.0.0.1:${await gateway.listen()}/v1`;
-});
-
-afterEach(async () => {
-    for (const device of devices.splice(0)) device.drop();
-    await gateway.close();
-    await orbit.close();
-});
+};
 
 async function linked(): Promise<TestDevice> {
     const who = new TestDevice(url);
@@ -78,12 +82,29 @@ describe("apps on a device", () => {
         orbit.appsRev = 1;
         const who = await linked();
         who.send({ t: "apps_have", engine: 2 });
-        expect(await who.next("apps")).toEqual({ t: "apps", rev: 1, apps: [listed(dice)] });
+        expect(await who.next("apps")).toEqual({ t: "apps", rev: 1, part: 1, of: 1, apps: [listed(dice)] });
         expect(orbit.of("apps")[0]!.body).toMatchObject({ engine: 2 });
         await who.quiet();
         orbit.apps = [];
         orbit.appsRev = 2;
-        expect(await who.next("apps")).toEqual({ t: "apps", rev: 2, apps: [] });
+        expect(await who.next("apps")).toEqual({ t: "apps", rev: 2, part: 1, of: 1, apps: [] });
+    });
+
+    it("goes on sending the list after the board's sign-in is renewed", async () => {
+        await gateway.close();
+        await orbit.close();
+        orbit = new FakeOrbit();
+        await start({ renewBeforeMs: 60 * 60_000, askAgainMs: 60_000 });
+        const who = await linked();
+        const challenge = (await who.next("challenge")).challenge as string;
+        who.send({ t: "apps_have", engine: 2 });
+        await who.next("apps");
+        who.signIn(challenge);
+        await who.next("linked");
+        // This gateway asks again at once, as every token here is due for renewal
+        orbit.appsRev = 2;
+        await who.next("challenge");
+        expect(await who.next("apps")).toMatchObject({ rev: 2 });
     });
 
     it("sends an app's text in small frames between its first and last message", async () => {
@@ -124,17 +145,71 @@ describe("apps on a device", () => {
         expect(orbit.of("app-back")[0]!.body).toMatchObject({ id: "app-1", revision: 1 });
     });
 
-    it("passes on a signed-out board's word that it erased, and gives it a new challenge", async () => {
+    const signedOut = async (signature: string) => {
         const who = new TestDevice(url);
         devices.push(who);
         const challenge = await who.hello();
-        who.send({ t: "apps_wiped", challenge, signature: "signature" });
+        who.send({ t: "apps_wiped", challenge, signature });
+        return { who, challenge };
+    };
+
+    it("says wiped to a signed-out board only when Orbit recorded it, then gives a new challenge", async () => {
+        const { who, challenge } = await signedOut("signature");
+        await who.next("wiped");
         expect((await who.next("challenge")).challenge).not.toBe(challenge);
         expect(orbit.of("apps-wiped")[0]!.body).toMatchObject({
             publicKey: "public-key-of-the-test-device",
             challenge,
             signature: "signature",
         });
+    });
+
+    for (const [what, signature] of [
+        ["refused", "nonsense"],
+        ["too late for its challenge", "stale"],
+    ] as const) {
+        it(`gives a board whose wipe was ${what} only a new challenge`, async () => {
+            const { who, challenge } = await signedOut(signature);
+            expect((await who.next("challenge")).challenge).not.toBe(challenge);
+            await who.quiet();
+            expect(heard(who, "wiped")).toEqual([]);
+        });
+    }
+
+    const many = (count: number) =>
+        Array.from({ length: count }, (_, at) =>
+            app(`-- ${at}`, { id: `app-${at}`.padEnd(40, "x"), seat: "s".repeat(40), name: "\u0645".repeat(24) })
+        );
+
+    it("never cuts a long list: it comes in parts of one number", async () => {
+        orbit.apps = many(24);
+        orbit.appsRev = 3;
+        const who = await linked();
+        who.send({ t: "apps_have", engine: 2 });
+        const parts = [await who.next("apps")];
+        while (parts.length < (parts[0]!.of as number)) parts.push(await who.next("apps"));
+        expect(parts.length).toBeGreaterThan(1);
+        expect(parts.map((part) => [part.rev, part.part, part.of])).toEqual(
+            parts.map((_, at) => [3, at + 1, parts.length])
+        );
+        for (const part of parts) expect(Buffer.byteLength(JSON.stringify(part))).toBeLessThanOrEqual(4096);
+        expect(parts.flatMap((part) => part.apps as unknown[])).toEqual(orbit.apps.map(listed as never));
+        await who.quiet();
+    });
+
+    it("takes one asking for each listed app at once, and counts any asking after that", async () => {
+        orbit.apps = many(24);
+        const who = await linked();
+        who.send({ t: "apps_have", engine: 2 });
+        const first = await who.next("apps");
+        for (let part = 1; part < (first.of as number); part++) await who.next("apps");
+        for (const one of orbit.apps) who.send({ t: "app_get", id: one.id, revision: 1 });
+        for (let at = 0; at < 24; at++) {
+            await who.next("app");
+            await who.next("app_end");
+        }
+        for (let at = 0; at < 31; at++) who.send({ t: "app_get", id: orbit.apps[0]!.id, revision: 1 });
+        expect(await who.closed()).toBe(1008);
     });
 
     it("takes only whole messages about apps", () => {
