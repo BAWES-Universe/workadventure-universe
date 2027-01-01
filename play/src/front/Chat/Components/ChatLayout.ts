@@ -17,3 +17,16 @@ export function resolveChatLayout(sideBarWidth: number, twoColumnLimit: number, 
     const twoColumns = sideBarWidth >= twoColumnLimit;
     return { twoColumns, showList: twoColumns || !hasOpenThread };
 }
+
+/**
+ * Whether the empty right side says "Open a conversation": only on a wide panel, with no conversation open, and with the
+ * list of chats on the left. Beside the Bricks, Goals, Apps or Usage pages (or Find a group) it says nothing.
+ */
+export function showNoRoomOpenPlaceholder(
+    sideBarWidth: number,
+    twoColumnLimit: number,
+    hasOpenThread: boolean,
+    listIsChats: boolean
+): boolean {
+    return !hasOpenThread && sideBarWidth >= twoColumnLimit && listIsChats;
+}

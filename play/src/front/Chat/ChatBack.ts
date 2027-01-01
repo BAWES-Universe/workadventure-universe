@@ -1,10 +1,11 @@
 import { derived, get, writable } from "svelte/store";
 import type { Readable } from "svelte/store";
-import { chatVisibilityStore } from "../Stores/ChatStore";
+import { chatVisibilityStore, INITIAL_SIDEBAR_WIDTH } from "../Stores/ChatStore";
 import { shouldRestoreChatStateStore } from "./Stores/ChatStore";
 import { selectedRoomStore } from "./Stores/SelectRoomStore";
 import { openProfileRoomIdStore } from "./Stores/PartnerProfileStore";
 import { openArtifactsListStore, openRoomDetailsIdStore, openSharedItemsStore } from "./Stores/ChatDetailsStore";
+import { CHAT_LAYOUT_LIMIT } from "./Components/ChatLayout";
 
 /**
  * Going back one level in the chat (#1553): from "Media, links and files" (or "Artifacts") to the details or profile, from there to the
@@ -54,6 +55,27 @@ export function leaveChat(): void {
     openArtifactsListStore.set(undefined);
     selectedRoomStore.set(undefined);
     shouldRestoreChatStateStore.set(false);
+}
+
+/** How wide the chat panel is right now. The chat sets it, so a page that opens from the chat knows if it has room beside it. */
+export const chatPanelWidthStore = writable(INITIAL_SIDEBAR_WIDTH);
+
+/**
+ * Opening a page of the Bricks (a Brick's settings, Apps, Goals, Usage) from a chat. On a wide panel the list and the
+ * conversation sit side by side, so the conversation stays the open one (the page covers it, and Back shows it again,
+ * draft and scroll kept): only what was open over it (profile, details, shared items) closes. On a narrow panel, where
+ * the page takes the whole panel, the conversation is left as before. Says whether the conversation stayed open.
+ */
+export function leaveChatForBricksPage(): boolean {
+    if (get(selectedRoomStore) !== undefined && get(chatPanelWidthStore) >= CHAT_LAYOUT_LIMIT) {
+        openProfileRoomIdStore.set(undefined);
+        openRoomDetailsIdStore.set(undefined);
+        openSharedItemsStore.set(undefined);
+        openArtifactsListStore.set(undefined);
+        return true;
+    }
+    leaveChat();
+    return false;
 }
 
 /** Closes the top level of the chat; nothing happens on all chats. */

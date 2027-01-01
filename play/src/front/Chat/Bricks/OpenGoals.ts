@@ -1,6 +1,6 @@
 import { writable } from "svelte/store";
 import type { Readable } from "svelte/store";
-import { leaveChat } from "../ChatBack";
+import { leaveChatForBricksPage } from "../ChatBack";
 import { bricksPageOpenStore, navChat } from "../Stores/ChatStore";
 
 /**
@@ -22,7 +22,7 @@ export function takeGoalsPageRequest(): void {
 }
 
 export function openGoalsPage(): void {
-    leaveChat();
+    leaveChatForBricksPage();
     navChat.switchToChat();
     bricksPageOpenStore.set(true);
     requested.set(true);

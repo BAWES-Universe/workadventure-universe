@@ -28,7 +28,7 @@
     /** Opened from the Brick's chat: the header then says "Chat with {name}" and Back returns there. */
     export let backTitle: string | undefined = undefined;
     /** Called once the Brick is deleted: the Bricks page shows it under Deleted. */
-    export let onDeleted: () => void;
+    export let onDeleted: (brickId: string) => void;
 
     const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -82,9 +82,10 @@
     function onDelete() {
         if (deleting) return;
         deleting = true;
-        deleteMyBrick(brick.id)
+        const brickId = brick.id;
+        deleteMyBrick(brickId)
             .then((gone) => {
-                if (gone) onDeleted();
+                if (gone) onDeleted(brickId);
                 else warningMessageStore.addWarningMessage($LL.chat.brick.deleteFailed());
             })
             .catch((error) => console.error(error))

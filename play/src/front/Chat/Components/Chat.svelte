@@ -3,7 +3,7 @@
     import { bricksPageOpenStore, findGroupOpenStore, navChat } from "../Stores/ChatStore";
     import { INITIAL_SIDEBAR_WIDTH } from "../../Stores/ChatStore";
     import { selectedRoomStore } from "../Stores/SelectRoomStore";
-    import { chatBackPeekStore, chatDepthStore, closeChatLevel } from "../ChatBack";
+    import { chatBackPeekStore, chatDepthStore, chatPanelWidthStore, closeChatLevel } from "../ChatBack";
     import { installChatHistory } from "../ChatHistory";
     import { isIOS } from "../../WebRtc/DeviceUtils";
     import { orbitHoldsHistoryStore } from "../../Stores/OrbitHistoryStore";
@@ -15,6 +15,9 @@
     import { CHAT_LAYOUT_LIMIT, resolveChatLayout } from "./ChatLayout";
     import { chatBackSwipe } from "./chatBackSwipe";
     export let sideBarWidth: number = INITIAL_SIDEBAR_WIDTH;
+
+    // A page opened from a chat (a Brick's settings) asks how wide the panel is: beside the list, the chat can stay open.
+    $: chatPanelWidthStore.set(sideBarWidth);
 
     installChatHistory(isIOS(), chatDepthStore, closeChatLevel, orbitHoldsHistoryStore);
 
