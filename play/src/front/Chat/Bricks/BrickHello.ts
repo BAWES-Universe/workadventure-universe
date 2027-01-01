@@ -146,7 +146,7 @@ export function newJobTap(
     return job.ask && choice === NEW_JOB_NOT_NOW ? "close" : undefined;
 }
 
-export const BRICK_IDEAS = ["brief", "watch", "goal", "write", "web", "file", "think"] as const;
+export const BRICK_IDEAS = ["brief", "watch", "form", "goal", "write", "web", "file", "think"] as const;
 export type BrickIdea = (typeof BRICK_IDEAS)[number];
 
 /** The ideas under the Brick's "what I can do" answer, in its own voice. */
@@ -155,6 +155,7 @@ export function brickIdeasCard(ll: TranslationFunctions): BotAsk {
     return ownCard(BRICK_IDEAS_CARD, ll.chat.brick.ideasTitle(), [
         { id: "brief", label: ideas.brief(), line: ideas.briefLine() },
         { id: "watch", label: ideas.watch(), line: ideas.watchLine() },
+        { id: "form", label: ideas.form(), line: ideas.formLine() },
         { id: "goal", label: ideas.goal(), line: ideas.goalLine() },
         { id: "write", label: ideas.write(), line: ideas.writeLine() },
         { id: "web", label: ideas.web(), line: ideas.webLine() },
@@ -171,6 +172,8 @@ export function brickIdeaWords(idea: string, ll: TranslationFunctions): string |
             return ideas.briefAsk();
         case "watch":
             return ideas.watchAsk();
+        case "form":
+            return ideas.formAsk();
         case "goal":
             return ideas.goalAsk();
         case "write":

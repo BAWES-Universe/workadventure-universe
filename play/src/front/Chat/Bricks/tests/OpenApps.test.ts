@@ -24,7 +24,7 @@ vi.mock("../../ChatBack", () => ({ leaveChat }));
 vi.mock("../../Stores/ChatStore", () => ({ bricksPageOpenStore, navChat: { switchToChat } }));
 
 import { appsPageRequest, openAppsPage, takeAppsPageRequest } from "../Apps/OpenApps";
-import { appsSearchStart } from "../Apps/AppsSearch";
+import { appsAddOwnStart, appsSearchStart } from "../Apps/AppsSearch";
 import { appBrickStart, takeAppBrickStart } from "../Apps/AppLink";
 
 beforeEach(() => {
@@ -72,5 +72,14 @@ describe("opening the Apps page from a chat", () => {
         openAppsPage({ search: "calendar" });
         expect(get(appBrickStart)).toBeUndefined();
         expect(get(appsSearchStart)).toBe("calendar");
+    });
+});
+
+describe("asking for an app of one's own", () => {
+    it("asks the Apps page for Add your own app with the name, and forgets it on the next plain opening", () => {
+        openAppsPage({ addOwn: " ACE-Step " });
+        expect(get(appsAddOwnStart)).toBe("ACE-Step");
+        openAppsPage();
+        expect(get(appsAddOwnStart)).toBeUndefined();
     });
 });

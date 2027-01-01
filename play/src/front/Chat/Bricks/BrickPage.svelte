@@ -9,6 +9,7 @@
     import BrickAppsPage from "./Apps/BrickAppsPage.svelte";
     import { appUseShown, takeShowAppUse } from "./Apps/BrickShowAppUse";
     import { openAppsPage } from "./Apps/OpenApps";
+    import { openOwnApp } from "./Apps/OpenOwnApp";
     import { brickPageBot, shortDay, type BrickCard } from "./Brick";
     import BrickDidPage from "./BrickDidPage.svelte";
     import BrickPicture from "./BrickPicture.svelte";
@@ -68,6 +69,9 @@
     $: way = {
         save: (change: BrickChange) => changeMyBrick(brick.id, change),
         openApps: (search: string) => openAppsPage({ search }),
+        addApp: (name: string) => {
+            openOwnApp(name).catch((error) => console.error(error));
+        },
         openDid: () => {
             didOpen = true;
         },

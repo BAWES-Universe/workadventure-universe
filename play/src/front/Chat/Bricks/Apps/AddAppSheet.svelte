@@ -49,6 +49,8 @@
      * The sheet is the place a later "Add a key" for a service with no link of its own plugs into.
      */
     export let onClose: () => void;
+    /** A name to start with (a Brick that needs an app by this name); it stays unless the person changes it. */
+    export let startName = "";
     /** The app is connected and the person chose Done: open its page */
     export let onDone: (appId: string) => void;
     /** The address typed is the website of an App that is already in the list: "open Buffer" goes to its page */
@@ -60,8 +62,8 @@
     $: text = $LL.chat.brick.apps.addOwn;
     let phase: Phase = "empty";
     let link = "";
-    let name = "";
-    let nameTouched = false;
+    let name = startName;
+    let nameTouched = startName !== "";
     let discovery: Discovery = NO_DISCOVERY;
     let signIn: SignIn = "oauth";
     let sentAs: SentAs = "bearer";

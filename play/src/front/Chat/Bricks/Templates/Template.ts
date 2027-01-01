@@ -32,7 +32,27 @@ export interface TemplateNeed {
     required: boolean;
     /** The person has it (before creating) or the Brick has it (after). Only said by Orbit when it knows. */
     ready: boolean;
+    /** An https page the maker added to show people how to run their own. Only for an app added by hand. */
+    example?: string;
 }
+
+/** An app the maker added by hand: people run or add their own, so it can carry an example and has nothing ready to connect. */
+export const isOwnApp = (need: Pick<TemplateNeed, "kind" | "key">): boolean =>
+    need.kind === "app" && need.key.startsWith("link:");
+
+/** A link that may be shown and opened: https, with no sign-in in it. Anything else is as if it was not there. */
+function safeLink(value: unknown): string | undefined {
+    if (typeof value !== "string") return undefined;
+    try {
+        const url = new URL(value);
+        return url.protocol === "https:" && !url.username && !url.password ? url.href : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/** The site a link opens, said before it is tapped. */
+export const siteOf = (link: string): string => new URL(link).host;
 
 /** A routine the maker added on purpose. It arrives switched off. */
 export interface TemplateRoutine {
@@ -102,7 +122,17 @@ export function parseNeeds(value: unknown): TemplateNeed[] {
         const key = text(one.key);
         const label = text(one.label);
         if (!key || !label || (one.kind !== "app" && one.kind !== "computer")) return [];
-        return [{ kind: one.kind, key, label, required: one.required !== false, ready: one.ready === true }];
+        const example = safeLink(one.example);
+        return [
+            {
+                kind: one.kind,
+                key,
+                label,
+                required: one.required !== false,
+                ready: one.ready === true,
+                ...(example ? { example } : {}),
+            },
+        ];
     });
 }
 
@@ -230,6 +260,8 @@ export interface MakerChoices {
     firstThing?: string | null;
     optionalNeeds: string[];
     routines: string[];
+    /** Example links the maker added, by the need's key. */
+    examples?: Record<string, string>;
 }
 
 export const NO_CHOICES: MakerChoices = { leaveOutLook: false, optionalNeeds: [], routines: [] };
@@ -248,6 +280,9 @@ export function parseMakerTemplate(value: unknown): MakerTemplate | undefined {
               return id && routine ? [{ id, ...routine }] : [];
           })
         : [];
+    const examples = Object.entries(isRecord(choices.examples) ? choices.examples : {}).flatMap(
+        ([key, link]): [string, string][] => (typeof link === "string" && link !== "" ? [[key, link]] : [])
+    );
     return {
         shared: template.shared === true,
         stopped: template.stopped === true,
@@ -262,6 +297,7 @@ export function parseMakerTemplate(value: unknown): MakerTemplate | undefined {
                 : {}),
             optionalNeeds: strings(choices.optionalNeeds),
             routines: strings(choices.routines),
+            ...(examples.length > 0 ? { examples: Object.fromEntries(examples) } : {}),
         },
         routineChoices,
     };

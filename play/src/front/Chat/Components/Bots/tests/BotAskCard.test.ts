@@ -625,13 +625,14 @@ describe("the card a bot shows before it changes something", () => {
             expect(choices().map((choice) => choice.dataset.choice)).toEqual([
                 "brief",
                 "watch",
+                "form",
                 "goal",
                 "write",
                 "web",
                 "file",
                 "think",
             ]);
-            await click(choices()[5]);
+            await click(choices()[6]);
             expect(onTap.mock.calls[0][1]).toEqual({ action: "pick", choices: ["file"] });
         });
 

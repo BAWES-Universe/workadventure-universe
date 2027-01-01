@@ -49,7 +49,7 @@ import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
 import { MarkerWatch, PrivateAnswers, answeredPrivatelyLine, continuedIn, emotionBlockOf, onlyForThemRule, othersHereRule, privateAnswerRule, privateBodyOf, type PrivateAnswerCopies } from './PrivateAnswers';
-import { describeStep, resultOf, showsAsStep, stepDetails, type ToolStep } from './ToolSteps';
+import { describeStep, gmailOf, namedIn, resultOf, showsAsStep, stepDetails, type ToolStep } from './ToolSteps';
 import { heldContinuation, holdToolsOff, toolsOffClosing, type HeldToolsOff, type ToolsOffOutcome } from './ToolsOffAnswer';
 import { jsonrepair } from 'jsonrepair';
 import { resolveVisionSupport } from './providers/visionModels';
@@ -521,6 +521,8 @@ export class AIService {
     private orbitKeepsFiles = false;
     /** Which tool made each file the bot was given back, by link (#1508). */
     private madeMedia = new Map<string, MadeWith>();
+    /** Where each made file went, by the call's own result: two files can share a name. Kept off the result, so no address reaches the model. */
+    private madeFileUrls = new WeakMap<object, string>();
     private providerRegistry: AIProviderRegistry;
     private mapDataService?: MapDataService;
     /** The one check right before a tool server's tool runs, and before the model is offered it (#1656). */
@@ -3136,9 +3138,16 @@ export class AIService {
                                 .map((tr) => {
                                     const ended = { ...resultOf(tr.id, tr.result, tr.name), ...(tr.endedAt ? { at: tr.endedAt } : {}) };
                                     // In a direct message only the person reads it: a step can open to what it sent (#2061)
-                                    if (channel !== 'dm' || forOthers || !toolServerMap.has(tr.name)) return ended;
-                                    const shows = stepDetails(pendingToolCalls.find((call) => call.id === tr.id)?.arguments, ended.ok ? tr.result : undefined, false, toolServerMap.get(tr.name)?.serverName);
-                                    return shows ? { ...ended, shows } : ended;
+                                    if (channel !== 'dm' || forOthers) return ended;
+                                    // What it made, so the step can open to the file once it is in the chat
+                                    const files = ended.ok ? this.stepFilesOf(tr) : [];
+                                    const made = files.length ? { ...ended, files } : ended;
+                                    if (!toolServerMap.has(tr.name)) return made;
+                                    const args = pendingToolCalls.find((call) => call.id === tr.id)?.arguments;
+                                    const shows = stepDetails(args, ended.ok ? tr.result : undefined, false, toolServerMap.get(tr.name)?.serverName);
+                                    const detail = namedIn(args);
+                                    const gmail = ended.ok ? gmailOf(tr.name, tr.result) : undefined;
+                                    return { ...made, ...(shows ? { shows } : {}), ...(detail ? { detail } : {}), ...(gmail ? { gmail } : {}) };
                                 });
                             if (toolStepResults.length) yield {content: '', done: false, toolStepResults};
                             if (turn) {
@@ -5971,6 +5980,7 @@ ${toolsOffClosing()}`;
         const earlier = memory?.filesMade?.get(once);
         // Marked as a replay: the same file asked for again is not a new one, so it never makes up for a file that was cut off earlier in the turn
         if (earlier) return { ...(await earlier), replayed: true };
+        let sentUrl: string | undefined;
         const making = runMakeFile(args, {
             upload: async (file) => {
                 const location = (await uploadAttachmentWithLink(file.bytes, file.mimeType, file.name))?.location ?? null;
@@ -5979,6 +5989,7 @@ ${toolsOffClosing()}`;
                 return location;
             },
             send: async (file, url) => {
+                sentUrl = url;
                 if (this.someoneCameSince(botClient, spaceName, playerId, present)) return SOMEONE_CAME;
                 return this.sendMadeFile(file, url, {
                     botClient,
@@ -5992,6 +6003,7 @@ ${toolsOffClosing()}`;
         });
         if (memory) (memory.filesMade ??= new Map()).set(once, making);
         const result = await making;
+        if (result.success === true && sentUrl) this.madeFileUrls.set(result, sentUrl);
         // A file that could not be made or sent may be tried again
         if (typeof result.error === 'string' && memory?.filesMade?.get(once) === making) memory.filesMade.delete(once);
         return result;
@@ -8270,6 +8282,25 @@ ${toolsOffClosing()}`;
     }
 
     /** The calls a reset starts, as the steps line shows them: tool servers' tools and our own work tools (#1545). */
+    /** What the files a tool call handed over are known by when they reach the chat: its links, a made file's address, an artifact's id. */
+    private stepFilesOf(tr: { id: string; name: string; result: any; readsData?: boolean }): string[] {
+        if (isMakeFileTool(tr.name)) {
+            const url = tr.result && typeof tr.result === 'object' ? this.madeFileUrls.get(tr.result) : undefined;
+            return url ? [url] : [];
+        }
+        if (isArtifactTool(tr.name)) {
+            const id = tr.result?.success === true || tr.result?.sent === true ? (tr.result.id ?? tr.result.artifact?.id) : undefined;
+            return typeof id === 'string' ? [`artifact:${id}`] : [];
+        }
+        // A look-up or a page read only finds what was there: it made nothing to open
+        if (MADE_NOTHING_TOOLS.has(tr.name) || LOOKS_UP.test(tr.name)) return [];
+        try {
+            return this.extractUrlsFromResult(tr.result, tr);
+        } catch {
+            return [];
+        }
+    }
+
     private stepsOf(
         calls: Array<{ id: string; name: string; arguments?: unknown }>,
         toolServerMap: Map<string, { title?: string; serverName?: string }>

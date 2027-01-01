@@ -270,6 +270,29 @@ describe("msUntilStale", () => {
     });
 });
 
+describe("where a step can be tapped to", () => {
+    const field = (step: Record<string, unknown>) => ({
+        v: 1,
+        state: "done",
+        line: "x",
+        startedAt: 0,
+        steps: [{ doing: "a", done: "b", state: "done", ...step }],
+    });
+
+    it("reads a chat message's id and a Gmail conversation's id", () => {
+        expect(parseBotSteps(field({ open: "$abc-1", gmail: "18c2f0a1b2c3d4e5" }))?.steps[0]).toMatchObject({
+            open: "$abc-1",
+            gmail: "18c2f0a1b2c3d4e5",
+        });
+    });
+
+    it("drops anything else, so no address or markup ever comes with a step", () => {
+        const step = parseBotSteps(field({ open: "https://evil.test/", gmail: "../../x?y=1" }))?.steps[0];
+        expect(step?.open).toBeUndefined();
+        expect(step?.gmail).toBeUndefined();
+    });
+});
+
 describe("stepSignals (Living Bricks)", () => {
     const line = (state: "working" | "done" | "stopped", ...states: string[]) =>
         parseBotSteps({

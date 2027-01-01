@@ -156,3 +156,9 @@ textarea.tp-field {
 .tp-star-on {
     color: #fbbf24;
 }
+
+/* The maker's example link, shown whole */
+.tp-sheet .bkg-cn.tp-link {
+    color: #c4b5fd;
+    overflow-wrap: anywhere;
+}
