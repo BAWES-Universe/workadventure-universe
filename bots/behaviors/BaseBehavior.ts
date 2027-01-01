@@ -64,6 +64,10 @@ export interface ConversationState {
     generation: number;
     /** The id of the reply being written, which the Stop on its line names (#2346) */
     replyId?: string;
+    /** Counts the requests answered, not the tries: a reply changed by a new message is still the same request */
+    request?: number;
+    /** The next reply is the present one changed, not a new request */
+    changing?: boolean;
     /** LLM-generated answers for 'answer' classifications, drained after stream finishes */
     pendingAnswers: Array<{ words: string; arrived: number }>;
     /** LLM-generated acknowledgment for 'update', sent before new generation starts */
@@ -1846,6 +1850,8 @@ export abstract class BaseBehavior {
         state.lastMessageTime = Date.now();
         state.currentTask = currentTask || state.currentTask;
         state.generation = (state.generation || 0) + 1;
+        if (!state.changing) state.request = (state.request ?? 0) + 1;
+        state.changing = false;
         state.replyId = crypto.randomUUID();
         // This reply has no bubble yet: a Stop before it begins one must not touch or mark the last reply's
         state.activeResponseId = undefined;
@@ -2446,6 +2452,7 @@ export abstract class BaseBehavior {
         }
 
         const interruptedGen = state.generation;
+        const interruptedRequest = state.request;
         // Stopped after it was sent, or gone: it goes with whatever else was waiting, and starts no new reply
         const dropped = () => !!state.left || arrived < (state.stoppedBefore ?? 0);
         const currentTask = state.currentTask || originalMessage;
@@ -2482,13 +2489,21 @@ export abstract class BaseBehavior {
 
         // Guard against the generation advancing during the classifyInterruption await
         if (currentState.generation !== interruptedGen) {
-            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard, arrived);
-            return 'queued';
+            if (result.action !== 'cancel') {
+                await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard, arrived);
+                return 'queued';
+            }
+            // A Stop meant for a reply that has finished since: they are told so, and the one being written now is left alone.
+            // One only changed meanwhile is still the one they meant
+            if (currentState.request !== interruptedRequest) {
+                this.sendStatusAck(currentState.spaceName, senderId, ALREADY_FINISHED_LINE);
+                return 'cancelled';
+            }
         }
 
         switch (result.action) {
             case 'cancel': {
-                this.cancelReply(senderId, interruptedGen, arrived);
+                this.cancelReply(senderId, currentState.generation, arrived);
                 if (result.message) {
                     this.sendStatusAck(currentState.spaceName, senderId, result.message);
                 }
@@ -2503,6 +2518,7 @@ export abstract class BaseBehavior {
                 // could resolve before the new generation starts.
                 this.finishGeneration(senderId, true, interruptedGen);
                 currentState.generation = interruptedGen + 1;
+                currentState.changing = true;
                 // Keep messageQueue: those messages were acknowledged to the
                 // player and are unrelated to the correction. Drop only the
                 // pending one-shot answers, which referred to the now-abandoned
