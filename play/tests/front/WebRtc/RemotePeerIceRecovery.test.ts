@@ -1,4 +1,4 @@
-import { get, readable, writable } from "svelte/store";
+import { get, readable, writable, type Readable } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // A stand-in for simple-peer: the real one builds an RTCPeerConnection, which only exists in a browser.
@@ -25,6 +25,7 @@ vi.mock("@workadventure/simple-peer", async () => {
         public write = vi.fn();
         public addStream = vi.fn();
         public removeStream = vi.fn();
+        public replaceTrack = vi.fn();
         constructor(options: { initiator: boolean }) {
             super();
             this.initiator = options.initiator;
@@ -36,7 +37,10 @@ vi.mock("@workadventure/simple-peer", async () => {
     }
     return { default: FakeSimplePeer };
 });
-vi.mock("../../../src/front/Stores/MediaStore", () => ({ videoBandwidthStore: readable("unlimited") }));
+vi.mock("../../../src/front/Stores/MediaStore", () => ({
+    obtainedMediaConstraintStore: readable({ audio: true, video: true }),
+    videoBandwidthStore: readable("unlimited"),
+}));
 vi.mock("../../../src/front/Stores/PeerStore", () => ({ volumeProximityDiscussionStore: readable(1) }));
 vi.mock("../../../src/front/Phaser/Components/SoundMeter", () => ({ SoundMeter: class {} }));
 vi.mock("../../../src/front/Components/Video/utils", () => ({ getSdpTransform: () => (sdp: string) => sdp }));
@@ -47,11 +51,14 @@ vi.mock("../../../src/front/Utils/E2EHooks", () => ({
 
 import { RemotePeer } from "../../../src/front/WebRtc/RemotePeer";
 import type { SpaceInterface } from "../../../src/front/Space/SpaceInterface";
+import type { LocalStreamStoreValue } from "../../../src/front/Stores/MediaStore";
+import { createPrivateMedia } from "../../../src/front/Chat/Calls/PrivateMediaSession";
 
-function createPeer(initiator: boolean) {
+function createPeer(initiator: boolean, call?: { name: string; input: Readable<LocalStreamStoreValue> }) {
     const space = {
         getSpaceUserBySpaceUserId: () => ({ name: "Bob", reactiveUser: {} }),
-        isStreamingStore: writable(false),
+        getName: () => call?.name ?? "room",
+        isStreamingStore: writable(!!call),
         showsCameraToStreamersStore: writable(false),
         emitPrivateMessage: vi.fn(),
     } as unknown as SpaceInterface;
@@ -61,12 +68,12 @@ function createPeer(initiator: boolean) {
         space,
         [],
         false,
-        readable({ type: "success", stream: undefined }),
+        call?.input ?? readable({ type: "success", stream: undefined }),
         "video",
         "bob",
         readable(new Set<string>()),
         vi.fn(),
-        readable({ audio: true, video: true })
+        readable({ audio: true, video: !call })
     );
     const pc = fakePeerConnections[fakePeerConnections.length - 1];
     // The peer connected once: from now on, the call is running
@@ -78,6 +85,70 @@ function iceState(peer: RemotePeer, pc: FakePeerConnection, state: RTCIceConnect
     pc.iceConnectionState = state;
     peer.emit("iceStateChange", state, "complete");
 }
+
+describe("RemotePeer audio recovery on a private call without a camera", () => {
+    it.each([true, false])("resumes the same microphone on the original sender (initiator: %s)", async (initiator) => {
+        class AudioOnlyStream extends EventTarget {
+            constructor(private readonly tracks: MediaStreamTrack[]) {
+                super();
+            }
+            getAudioTracks() {
+                return this.tracks;
+            }
+            getVideoTracks() {
+                return [];
+            }
+        }
+        vi.stubGlobal("MediaStream", AudioOnlyStream);
+        const track = { kind: "audio", id: "microphone", enabled: true } as MediaStreamTrack;
+        const microphone = writable(true);
+        const input = writable<LocalStreamStoreValue>();
+        // MediaStore keeps the microphone open while muted. The same track comes back in a new stream.
+        const stop = microphone.subscribe((on) => {
+            track.enabled = on;
+            input.set({ type: "success", stream: new MediaStream(on ? [track] : []) });
+        });
+        const call = { phase: "active", callId: "one", spaceName: "private-call-one", muted: false };
+        const session = createPrivateMedia({
+            microphone,
+            camera: writable(false),
+            screen: writable(false),
+            endBrick: vi.fn(),
+            endCall: vi.fn(),
+            toggleMute: vi.fn(),
+            join: () => Promise.resolve(call.spaceName),
+            leave: () => Promise.resolve(),
+            watch: (_space, ready) => {
+                ready(true);
+                return () => {};
+            },
+            status: vi.fn(),
+        });
+        session.sync(call, "room");
+        await Promise.resolve();
+        const { peer } = createPeer(initiator, { name: call.spaceName, input });
+        try {
+            const transport = vi.mocked(peer);
+            const original = transport.addStream.mock.calls[0][0];
+            expect(original.getAudioTracks()).toEqual([track]);
+            expect(original.getVideoTracks()).toEqual([]);
+            session.sync({ ...call, muted: true }, "room");
+            expect(transport.replaceTrack.mock.calls).toEqual([[track, null, original]]);
+            session.sync(call, "room");
+            expect(transport.replaceTrack.mock.calls).toHaveLength(2);
+            expect(transport.replaceTrack.mock.calls[1]).toEqual([track, track, original]);
+            expect(track.enabled).toBe(true);
+            // Removing this sender would stop simple-peer from adding the same track again.
+            expect(transport.removeStream.mock.calls).toHaveLength(0);
+            expect(transport.addStream.mock.calls).toHaveLength(1);
+        } finally {
+            peer.destroy();
+            session.destroy();
+            stop();
+            vi.unstubAllGlobals();
+        }
+    });
+});
 
 describe("RemotePeer ICE recovery", () => {
     beforeEach(() => {

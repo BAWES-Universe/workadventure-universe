@@ -15,13 +15,14 @@ import type { Readable, Unsubscriber } from "svelte/store";
 import { derived, get } from "svelte/store";
 import * as Sentry from "@sentry/svelte";
 import type { LocalStreamStoreValue } from "../Stores/MediaStore";
-import { localStreamStore, speakerSelectedStore } from "../Stores/MediaStore";
+import { localStreamStore, obtainedMediaConstraintStore, speakerSelectedStore } from "../Stores/MediaStore";
 import { screenSharingLocalStreamStore as screenSharingLocalStream } from "../Stores/ScreenSharingStore";
 import type { SpaceInterface } from "../Space/SpaceInterface";
 import type { StreamableSubjects } from "../Space/SpacePeerManager/SpacePeerManager";
 import { SCREEN_SHARE_STARTING_PRIORITY, VIDEO_STARTING_PRIORITY } from "../Stores/StreamableCollectionStore";
 import { decrementLivekitRoomCount, incrementLivekitRoomCount } from "../Utils/E2EHooks";
 import { triggerReorderStore } from "../Stores/OrderedStreamableCollectionStore";
+import { routedScreen } from "../Chat/Calls/PrivateMediaRoutes";
 import { streamToSend } from "../Space/StreamToSend";
 import { LiveKitParticipant } from "./LivekitParticipant";
 import type { LiveKitRoomInterface } from "./LiveKitRoomInterface";
@@ -45,6 +46,17 @@ export class LiveKitRoom implements LiveKitRoomInterface {
     private localScreenSharingAudioTrack: LocalAudioTrack | undefined;
     private localCameraTrack: LocalVideoTrack | undefined;
     private localMicrophoneTrack: LocalAudioTrack | undefined;
+    /**
+     * What the room is handed is always a copy of the device's track, and only one copy is live. Stopping it is immediate
+     * and final: a publication or a switch of microphone that livekit-client finishes later attaches a track that sends
+     * nothing, so a call starting meanwhile never leaves the microphone on to the people nearby. The device's own track,
+     * which the call uses, is never touched.
+     */
+    private microphoneCopy: { sourceId: string; track: MediaStreamTrack } | undefined;
+    /** The last microphone track we published, which livekit-client publishes again itself after a full reconnect. */
+    private ownMicrophoneTrack: LocalAudioTrack | undefined;
+    /** The microphone publication still on its way: no track can be replaced on it yet. */
+    private publishingMicrophone: LocalAudioTrack | undefined;
     private unsubscribers: Unsubscriber[] = [];
     // The camera and microphone stream the media tracks were last made from: published again if the media server
     // only lets us send after the track was first offered (see handleParticipantPermissionsChanged).
@@ -68,13 +80,17 @@ export class LiveKitRoom implements LiveKitRoomInterface {
         private _streamableSubjects: StreamableSubjects,
         private _blockedUsersStore: Readable<Set<string>>,
         private abortSignal: AbortSignal,
-        private screenSharingLocalStreamStore: Readable<LocalStreamStoreValue> = screenSharingLocalStream,
+        private screenSharingLocalStreamStore: Readable<LocalStreamStoreValue> = routedScreen(
+            space.getName(),
+            screenSharingLocalStream
+        ),
         private speakerDeviceIdStore: Readable<string | undefined> = speakerSelectedStore,
         private _livekitRoomCounter: LivekitRoomCounter = {
             increment: incrementLivekitRoomCount,
             decrement: decrementLivekitRoomCount,
         },
-        private _localStreamStore: Readable<LocalStreamStoreValue> = localStreamStore
+        private _localStreamStore: Readable<LocalStreamStoreValue> = localStreamStore,
+        private _obtainedDevicesStore: Readable<{ audio: boolean }> = obtainedMediaConstraintStore
     ) {
         this._livekitRoomCounter.increment();
     }
@@ -157,21 +173,6 @@ export class LiveKitRoom implements LiveKitRoomInterface {
         });
     }
 
-    /**
-     * Publishes the microphone track to the room
-     */
-    private async publishMicrophoneTrack(audioTrack: LocalAudioTrack): Promise<void> {
-        if (!this.localParticipant) {
-            throw new Error("Local participant not found");
-        }
-
-        this.localMicrophoneTrack = audioTrack;
-
-        await this.localParticipant.publishTrack(this.localMicrophoneTrack, {
-            source: Track.Source.Microphone,
-        });
-    }
-
     private handleCameraTrack(localStream: LocalStreamStoreValue | undefined): void {
         if (localStream === undefined || localStream.type !== "success" || !localStream.stream) {
             this.unpublishCameraTrack().catch((err) => {
@@ -249,17 +250,13 @@ export class LiveKitRoom implements LiveKitRoomInterface {
     }
 
     private handleMicrophoneTrack(localStream: LocalStreamStoreValue | undefined): void {
-        if (localStream === undefined || localStream.type !== "success" || !localStream.stream) {
-            this.unpublishMicrophoneTrack().catch((err) => {
-                console.error("An error occurred while unpublishing microphone track", err);
-                Sentry.captureException(err);
-            });
-            return;
-        }
-
-        const audioTrack = localStream.stream.getAudioTracks()[0];
+        const track = localStream?.type === "success" ? localStream.stream?.getAudioTracks()[0] : undefined;
+        // A muted microphone may still be listed for a while, disabled or closed: the stream that drops it can be late
+        const audioTrack = track?.enabled && track.readyState === "live" ? track : undefined;
 
         if (!audioTrack) {
+            // Before anything asynchronous: silent from here on, whatever is still being done
+            this.stopMicrophoneCopy();
             this.unpublishMicrophoneTrack().catch((err) => {
                 console.error("An error occurred while unpublishing microphone track", err);
                 Sentry.captureException(err);
@@ -268,11 +265,12 @@ export class LiveKitRoom implements LiveKitRoomInterface {
         }
 
         // Are we trying to publish the same track again?
-        // This happens when unmuting during a conversation: the muted microphone track is kept (see keepAudioWarm
-        // in MediaStore).
-        if (this.localMicrophoneTrack && this.localMicrophoneTrack.mediaStreamTrack.id === audioTrack.id) {
-            if (this.localMicrophoneTrack.isUpstreamPaused) {
-                this.localMicrophoneTrack.resumeUpstream().catch((err) => {
+        const published = this.localMicrophoneTrack;
+        const copy = this.microphoneCopy;
+        if (published && copy && copy.sourceId === audioTrack.id && copy.track.readyState === "live") {
+            // Not while the copy is still on its way: resuming then would put the track before it back
+            if (published.mediaStreamTrack === copy.track && published.isUpstreamPaused) {
+                published.resumeUpstream().catch((err) => {
                     console.error("An error occurred while unmuting microphone track", err);
                     Sentry.captureException(err);
                 });
@@ -284,22 +282,34 @@ export class LiveKitRoom implements LiveKitRoomInterface {
             throw new Error("Local participant not found");
         }
 
-        if (!this.localMicrophoneTrack) {
+        if (!published) {
             if (!this.isRoomConnected()) {
                 // Skipped on purpose: see isRoomConnected(). handleReconnected() publishes it.
                 return;
             }
-            const microphoneTrack = new LocalAudioTrack(audioTrack);
+            const microphoneTrack = new LocalAudioTrack(this.copyMicrophone(audioTrack));
             this.localMicrophoneTrack = microphoneTrack;
+            this.ownMicrophoneTrack = microphoneTrack;
+            this.publishingMicrophone = microphoneTrack;
 
             this.localParticipant
                 .publishTrack(microphoneTrack, {
                     source: Track.Source.Microphone,
                 })
+                .then(() => {
+                    if (this.publishingMicrophone !== microphoneTrack) return;
+                    this.publishingMicrophone = undefined;
+                    // A mute, a call, a hang-up or another microphone while it was on its way
+                    if (!this.destroyed) this.handleMicrophoneTrack(this.lastLocalStream);
+                })
                 .catch((err) => {
                     // Not published: the next update must publish again (see handleCameraTrack)
                     if (this.localMicrophoneTrack === microphoneTrack) {
                         this.localMicrophoneTrack = undefined;
+                        this.stopMicrophoneCopy();
+                    }
+                    if (this.publishingMicrophone === microphoneTrack) {
+                        this.publishingMicrophone = undefined;
                     }
                     if (this.mayNotPublishYet()) {
                         return;
@@ -307,16 +317,40 @@ export class LiveKitRoom implements LiveKitRoomInterface {
                     console.error("An error occurred while publishing microphone track", err);
                     Sentry.captureException(err);
                 });
-        } else {
-            this.localMicrophoneTrack
-                .replaceTrack(audioTrack, {
+        } else if (this.publishingMicrophone !== published) {
+            const copied = this.copyMicrophone(audioTrack);
+            // livekit-client mutes a publication whose device was unplugged, and would send every later track disabled
+            if (published.isMuted) {
+                published.unmute().catch((err) => {
+                    console.error("An error occurred while unmuting microphone track", err);
+                    Sentry.captureException(err);
+                });
+            }
+            published
+                .replaceTrack(copied, {
                     userProvidedTrack: true,
                 })
                 .catch((err) => {
+                    // Not sent: the next update hands over a new copy
+                    if (this.microphoneCopy?.track === copied) {
+                        this.stopMicrophoneCopy();
+                    }
                     console.error("An error occurred while replacing microphone track", err);
                     Sentry.captureException(err);
                 });
         }
+    }
+
+    private copyMicrophone(source: MediaStreamTrack): MediaStreamTrack {
+        this.stopMicrophoneCopy();
+        const track = source.clone();
+        this.microphoneCopy = { sourceId: source.id, track };
+        return track;
+    }
+
+    private stopMicrophoneCopy(): void {
+        this.microphoneCopy?.track.stop();
+        this.microphoneCopy = undefined;
     }
 
     private synchronizeMediaState() {
@@ -326,6 +360,18 @@ export class LiveKitRoom implements LiveKitRoomInterface {
                 this.lastLocalStream = localStream;
                 this.handleCameraTrack(localStream);
                 this.handleMicrophoneTrack(localStream);
+            })
+        );
+
+        // A mute is said here at once. With a background effect the stream that drops the microphone comes later, and the
+        // copy must not go on sending until then.
+        let hadMicrophone = false;
+        this.unsubscribers.push(
+            this._obtainedDevicesStore.subscribe(({ audio }) => {
+                if (hadMicrophone && !audio) {
+                    this.stopMicrophoneCopy();
+                }
+                hadMicrophone = audio;
             })
         );
 
@@ -531,8 +577,24 @@ export class LiveKitRoom implements LiveKitRoomInterface {
             return;
         }
         // Tracks already published are left as they are: only what was skipped meanwhile is published.
+        this.takeBackRepublishedMicrophone();
         this.publishLocalTracksAgain();
     };
+
+    /**
+     * After a full reconnect livekit-client tells us our tracks are unpublished, then publishes the same ones again.
+     * Without taking ours back, a second microphone would be published beside a first one that no longer sends anything.
+     */
+    private takeBackRepublishedMicrophone(): void {
+        const track = this.ownMicrophoneTrack;
+        if (this.localMicrophoneTrack || !track) {
+            return;
+        }
+        const publications = Array.from(this.localParticipant?.trackPublications.values() ?? []);
+        if (publications.some((publication) => publication.track === track)) {
+            this.localMicrophoneTrack = track;
+        }
+    }
 
     /**
      * After a network outage, livekit-client tries to resume the connection for about 50 seconds, then emits
@@ -879,6 +941,8 @@ export class LiveKitRoom implements LiveKitRoomInterface {
         this.destroyed = true;
         try {
             this.unsubscribers.forEach((unsubscriber) => unsubscriber());
+            // Leaving the room keeps the tracks running (see leaveRoom): the copy is ours to stop
+            this.stopMicrophoneCopy();
             this.participants.forEach((participant) => participant.destroy());
             this.room?.off(RoomEvent.ParticipantConnected, this.boundHandleParticipantConnected);
             this.room?.off(RoomEvent.ParticipantDisconnected, this.boundHandleParticipantDisconnected);

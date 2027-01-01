@@ -14,6 +14,7 @@
         startCall,
         toggleCallMute,
     } from "./PrivateCallStore";
+    import PrivateCallMedia from "./PrivateCallMedia.svelte";
     import CallAvatar from "./CallAvatar.svelte";
     import { IconMessage, IconMicrophoneOff, IconMicrophoneOn, IconPhoneCall, IconPhoneOff, IconX } from "@wa-icons";
 
@@ -77,6 +78,8 @@
             ? "المكالمات غير متاحة الآن. سنحاول مجددًا."
             : "Calls are unavailable. Trying again.";
 </script>
+
+<PrivateCallMedia />
 
 {#if call?.phase === "ringing"}
     <section class="panel" dir={ar ? "rtl" : "ltr"} aria-label={ar ? "مكالمة صادرة" : "Outgoing call"}>

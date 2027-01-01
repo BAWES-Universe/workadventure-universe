@@ -33,6 +33,7 @@ import { validateWebsocketQuery } from "../services/QueryValidator";
 import type { SocketData, SpaceName } from "../models/Websocket/SocketData";
 import { emitInBatch } from "../services/IoSocketHelpers";
 import { toServerSpaceName } from "../services/SpaceJoinPolicy";
+import { memberId } from "../services/PrivateCalls/MediaIdentity";
 import { describeError } from "../services/SafeErrorLog";
 import { ClientAbortError } from "../models/ClientAbortError";
 
@@ -1119,7 +1120,7 @@ export class IoSocketController {
                                             answerMessage.answer = {
                                                 $case: "joinSpaceAnswer",
                                                 joinSpaceAnswer: {
-                                                    spaceUserId: socket.getUserData().spaceUserId,
+                                                    spaceUserId: memberId(localSpaceName, socket.getUserData()),
                                                 },
                                             };
                                             this.sendAnswerMessage(socket, answerMessage);

@@ -149,3 +149,36 @@ describe("what each space carries while a call with a Brick is live (#2004, chec
         expect(seen.every((stream) => stream === seen[0])).toBe(true);
     });
 });
+
+describe("muting on a private call", () => {
+    const CALL = "private-call-1";
+    const space = {
+        isStreamingStore: writable(true),
+        showsCameraToStreamersStore: writable(false),
+        getName: () => CALL,
+    };
+    const gate = (muted: boolean, spaceName = CALL) => ({
+        owner: "private" as const,
+        spaceName,
+        muted,
+        camera: false,
+        screen: false,
+    });
+
+    it("sends an empty stream while muted with the camera off, and the microphone again on unmute", () => {
+        const call = writable(gate(false));
+        const seen: (number | undefined)[] = [];
+        const stop = streamToSend(local([camera, microphone]), space, call).subscribe((value) =>
+            seen.push(value?.type === "success" ? value.stream?.getAudioTracks().length : undefined)
+        );
+        call.set(gate(true));
+        call.set(gate(false));
+        stop();
+        expect(seen).toEqual([1, 0, 1]);
+    });
+
+    it("sends nothing at all to a private call we are not on", () => {
+        expect(get(streamToSend(local([microphone]), space, writable(gate(false, "private-call-2"))))).toBeUndefined();
+        expect(get(streamToSend(local([microphone]), space, writable(undefined)))).toBeUndefined();
+    });
+});

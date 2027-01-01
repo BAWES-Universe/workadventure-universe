@@ -9,6 +9,7 @@ import type { Readable, Unsubscriber } from "svelte/store";
 import type { SpaceInterface } from "../SpaceInterface";
 import type { LocalStreamStoreValue } from "../../Stores/MediaStore";
 import { requestedCameraState, requestedMicrophoneState } from "../../Stores/MediaStore";
+import { routedCameraState, routedScreen } from "../../Chat/Calls/PrivateMediaRoutes";
 import { gatedMicrophoneState } from "../CallMicGate";
 import { screenSharingLocalStreamStore } from "../../Stores/ScreenSharingStore";
 import type { Streamable } from "../../Stores/StreamableCollectionStore";
@@ -105,8 +106,11 @@ export class SpacePeerManager {
             space.getName(),
             requestedMicrophoneState
         ),
-        private cameraStateStore: Readable<boolean> = requestedCameraState,
-        private screenSharingStateStore: Readable<LocalStreamStoreValue> = screenSharingLocalStreamStore,
+        private cameraStateStore: Readable<boolean> = routedCameraState(space.getName(), requestedCameraState),
+        private screenSharingStateStore: Readable<LocalStreamStoreValue> = routedScreen(
+            space.getName(),
+            screenSharingLocalStreamStore
+        ),
         _bindMuteEventsToSpace: (space: SpaceInterface) => void = bindMuteEventsToSpace,
         private handRaisedStore: Readable<boolean> = myHandRaisedStore,
         _bindRaiseHandEventsToSpace: (space: SpaceInterface) => void = bindRaiseHandEventsToSpace
