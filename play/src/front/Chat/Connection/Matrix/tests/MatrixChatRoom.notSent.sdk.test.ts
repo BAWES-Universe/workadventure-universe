@@ -14,6 +14,7 @@ import {
 } from "matrix-js-sdk";
 import type { MatrixClient } from "matrix-js-sdk";
 import { get } from "svelte/store";
+import { CALL_SPOKEN_KEY } from "@workadventure/shared-utils/src/Space/callSpaceName";
 
 vi.hoisted(() => {
     (window as unknown as { env: Record<string, unknown> }).env = {};
@@ -406,6 +407,49 @@ describe("a message the chat server does not take", () => {
         expect(words(chat)).toEqual(["half way"]);
         expect(room.getPendingEvents()).toHaveLength(0);
     });
+
+    it.each([
+        [2, 1],
+        [3, 0],
+    ])("sends words said in a call again only into the chat of the two of them (%i there)", async (there, sends) => {
+        const saved = {
+            type: "m.room.message",
+            content: { msgtype: "m.text", body: "said aloud", [CALL_SPOKEN_KEY]: { v: 1, turnId: "t1" } },
+            sender: USER_ID,
+            room_id: ROOM_ID,
+            event_id: `~${ROOM_ID}:m1.1`,
+            origin_server_ts: Date.now(),
+            txn_id: "m1.1",
+        };
+        answer = () => "refuse";
+        const members = (client: MatrixClient) =>
+            client.on(ClientEvent.Room, (room) =>
+                room.setSummary({ "m.joined_member_count": there, "m.invited_member_count": 0 } as never)
+            );
+        const { chat } = open({ savedBySdk: [saved], prepare: members });
+        await settle();
+        expect(requests).toHaveLength(sends);
+        // Still theirs to read and delete; Try again keeps the same rule
+        expect(words(chat)).toEqual(["said aloud"]);
+        rows(chat)[0].unsent!.retry();
+        await settle();
+        expect(requests).toHaveLength(sends * 2);
+    });
+
+    it("does not let the SDK's own retry take words said in a call to someone who joined meanwhile", async () => {
+        const count = (room: Room, there: number) =>
+            room.setSummary({ "m.joined_member_count": there, "m.invited_member_count": 0 } as never);
+        const { room, chat } = open();
+        count(room, 2);
+        answer = () => "trouble";
+        const sending = chat.sendSpoken("said aloud", "t1").catch(() => "not sent");
+        await vi.waitFor(() => expect(requests).toHaveLength(1));
+        count(room, 3);
+        answer = () => "take";
+        await expect(sending).resolves.toBe("not sent");
+        expect(words(chat)).toEqual(["said aloud"]);
+        expect(requests).toHaveLength(1);
+    }, 15000);
 
     it("keeps what each of two tabs could not send, and what one deletes does not come back from the other", async () => {
         answer = () => "refuse";

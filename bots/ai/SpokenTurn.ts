@@ -7,7 +7,7 @@
  * to decide any of this.
  */
 import { ANSWER_LENGTH_TOOL } from './AnswerTools';
-import { CHANGE_TASK_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_WATCH_TOOL } from './BrickTasks';
+import { ASK_BRICK_TOOL, CHANGE_TASK_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_WATCH_TOOL } from './BrickTasks';
 import { isInstantTool } from './InstantTools';
 import { PAYMENT_TOOL } from './KeyTools';
 import { FORGET_MEMORY_TOOL } from './MemoryTools';
@@ -25,6 +25,7 @@ const QUIETING: readonly unknown[] = ['snooze', 'pause', 'close'];
  * for good, or changes a setting of the Brick (how much it says: its card offers Undo, but only after it was saved).
  */
 export function waitsForTyping(name: string, args: Record<string, unknown> | null | undefined): boolean {
-    if (isInstantTool(name) || name === PAYMENT_TOOL || name === FORGET_MEMORY_TOOL || name === ANSWER_LENGTH_TOOL || RECURRING.includes(name)) return true;
+    // A job handed to another Brick spends the owner's allowance and has no card before it starts
+    if (isInstantTool(name) || name === ASK_BRICK_TOOL || name === PAYMENT_TOOL || name === FORGET_MEMORY_TOOL || name === ANSWER_LENGTH_TOOL || RECURRING.includes(name)) return true;
     return name === CHANGE_TASK_TOOL && !QUIETING.includes(args?.action);
 }
