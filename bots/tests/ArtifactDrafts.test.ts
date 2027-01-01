@@ -2,7 +2,7 @@
  * A long file written in parts (#2346): it waits in a private draft until no part is left, and only then is saved once.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { fillPart, MemoryDraftStore, newDraftTurn, partsOf, RedisDraftStore, unfinishedLine, withDraftLock, type ArtifactDraft } from '../ai/ArtifactDrafts';
+import { fillPart, MemoryDraftStore, newDraftTurn, partsOf, RedisDraftStore, SAVE_IF_CURRENT, unfinishedLine, withDraftLock, type ArtifactDraft } from '../ai/ArtifactDrafts';
 import { formatArtifactResult, runArtifactTool, type ArtifactContext } from '../ai/ArtifactTools';
 
 const SKELETON = '<style>/* [[PART: style]] */</style>\n<script>\n// [[PART: game]]\n</script>\n<!-- [[PART: help]] -->';
@@ -169,6 +169,22 @@ describe('a file written in parts', () => {
         expect(await store.list('bot1|uuid-1|dm')).toEqual([]);
     });
 
+    it('finds the lost save under the title it was sent with, though the file was renamed since', async () => {
+        const listed = vi.fn().mockResolvedValueOnce({ artifacts: [], hidden: false }).mockResolvedValue({ artifacts: [summary], hidden: false });
+        const { context, orbit, id } = await unsaved({ makeArtifact: lostThenOk(), readArtifact: holds('x'), listArtifactsInChat: listed });
+        const again = await runArtifactTool('change_artifact', { id, title: 'Tap two' }, context);
+        expect(again.result).toMatchObject({ success: true, finishedDraft: id, title: 'Tap' });
+        expect(again.result.note).toContain('to rename it "Tap two"');
+        expect(orbit.makeArtifact).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a title and summary sent with a part', async () => {
+        const { context, orbit } = setup();
+        const id = (await runArtifactTool('make_artifact', { title: 'Tap', kind: 'app', content: '[[PART: a]]' }, context)).result.id as string;
+        await runArtifactTool('change_artifact', { id, part: 'a', content: 'x', title: 'Tap two', summary: 'Now with sound' }, context);
+        expect((orbit.makeArtifact.mock.calls[0] as unknown[])[1]).toMatchObject({ title: 'Tap two', summary: 'Now with sound' });
+    });
+
     it('saves nothing again while Orbit cannot say whether the last save landed', async () => {
         const listed = vi.fn().mockResolvedValueOnce({ artifacts: [], hidden: false }).mockRejectedValue(new Error('down'));
         const { context, orbit, id, store } = await unsaved({ makeArtifact: lostThenOk(), listArtifactsInChat: listed });
@@ -325,12 +341,23 @@ describe('where drafts are kept', () => {
                 hSet: vi.fn(async (_key: string, field: string, value: string) => void hash.set(field, value)),
                 hDel: vi.fn(async (_key: string, fields: string | string[]) => void [fields].flat().forEach((field) => hash.delete(field))),
                 expire: vi.fn(async () => undefined),
-                eval: vi.fn(async (_script: string, options: { keys: string[]; arguments: string[] }) => {
-                    for (let i = 0; i < options.arguments.length; i += 2) if (hash.get(options.arguments[i]) === options.arguments[i + 1]) hash.delete(options.arguments[i]);
-                }),
+                eval: vi.fn(async (script: string, options: { keys: string[]; arguments: string[] }) => fakeEval(hash, script, options.arguments)),
             },
         };
         return shared;
+    }
+
+    /** The two scripts the store runs, over one hash. */
+    function fakeEval(hash: Map<string, string>, script: string, args: string[]): number {
+        if (script === SAVE_IF_CURRENT) {
+            const [id, value, , expected] = args;
+            const held = hash.get(id);
+            if (expected === '' ? held !== undefined : held === undefined || String(JSON.parse(held).rev ?? 0) !== expected) return 0;
+            hash.set(id, value);
+            return 1;
+        }
+        for (let i = 0; i < args.length; i += 2) if (hash.get(args[i]) === args[i + 1]) hash.delete(args[i]);
+        return 0;
     }
     const hoursAgo = (hours: number) => Date.now() - hours * 60 * 60 * 1000;
 
@@ -342,6 +369,7 @@ describe('where drafts are kept', () => {
 
     it('never drops an expired draft that another server has written since it was read', async () => {
         const shared = sharedStore([draft('a', hoursAgo(25)), draft('b', hoursAgo(1))]);
+        // The other server's own read drops the expired one first, then writes it anew
         shared.afterRead = () => new RedisDraftStore(() => shared.redis).save('s', draft('a', Date.now()));
         await new RedisDraftStore(() => shared.redis).list('s');
         expect([...shared.hash.keys()].sort()).toEqual(['a', 'b']);
@@ -349,7 +377,7 @@ describe('where drafts are kept', () => {
 
     it('never pushes out an oldest draft that another server has written since it was read', async () => {
         const shared = sharedStore([draft('a', hoursAgo(3)), draft('b', hoursAgo(2)), draft('c', hoursAgo(1))]);
-        shared.afterRead = () => new RedisDraftStore(() => shared.redis).save('s', draft('a', Date.now()));
+        shared.afterRead = () => new RedisDraftStore(() => shared.redis).save('s', { ...draft('a', Date.now()), rev: 0 });
         await new RedisDraftStore(() => shared.redis).save('s', draft('d', Date.now()));
         expect([...shared.hash.keys()]).toContain('a');
         expect([...shared.hash.keys()]).toContain('d');
@@ -357,17 +385,12 @@ describe('where drafts are kept', () => {
 
     it('uses the shared store, and this process while it is away', async () => {
         const hash = new Map<string, string>();
-        const redis = {
-            hGetAll: vi.fn(async () => Object.fromEntries(hash)),
-            hSet: vi.fn(async (_key: string, field: string, value: string) => void hash.set(field, value)),
-            hDel: vi.fn(async (_key: string, fields: string | string[]) => void [fields].flat().forEach((field) => hash.delete(field))),
-            expire: vi.fn(async () => undefined),
-            eval: vi.fn(async () => undefined),
-        };
+        const redis = sharedStore().redis;
+        redis.hGetAll.mockImplementation(async () => Object.fromEntries(hash));
+        redis.eval.mockImplementation(async (script: string, options: { arguments: string[] }) => fakeEval(hash, script, options.arguments));
         await new RedisDraftStore(() => redis).save('s', draft('kept', Date.now()));
         // Another server, or this one after a restart
         expect((await new RedisDraftStore(() => redis).list('s')).map((one) => one.id)).toEqual(['kept']);
-        expect(redis.expire).toHaveBeenCalled();
         const alone = new RedisDraftStore(() => null);
         await alone.save('s', draft('here', Date.now()));
         expect((await alone.list('s')).map((one) => one.id)).toEqual(['here']);
@@ -391,6 +414,45 @@ describe('where drafts are kept', () => {
         expect(shared.hash.size).toBe(1);
         expect(await store.list('s')).toEqual([]);
         expect(shared.hash.size).toBe(0);
+    });
+
+    it('refuses a write made on a draft another server has written since', async () => {
+        const shared = sharedStore([draft('a', Date.now())]);
+        const one = new RedisDraftStore(() => shared.redis);
+        const two = new RedisDraftStore(() => shared.redis);
+        const [first] = await one.list('s');
+        const [second] = await two.list('s');
+        expect(await one.save('s', { ...first, content: 'one' })).toBe(true);
+        expect(await two.save('s', { ...second, content: 'two' })).toBe(false);
+        expect((await two.list('s'))[0].content).toBe('one');
+    });
+
+    it('gives the shared store what was written while it was away, once it answers', async () => {
+        const shared = sharedStore([draft('a', hoursAgo(1))]);
+        let away = false;
+        const store = new RedisDraftStore(() => (away ? null : shared.redis));
+        const [read] = await store.list('s');
+        away = true;
+        await store.save('s', { ...read, content: 'written while away', updatedAt: Date.now() });
+        await store.save('s', { ...draft('new', Date.now()) });
+        away = false;
+        await store.list('s');
+        const other = await new RedisDraftStore(() => shared.redis).list('s');
+        expect(other.map((one) => one.id).sort()).toEqual(['a', 'new']);
+        expect(other.find((one) => one.id === 'a')?.content).toBe('written while away');
+    });
+
+    it('never lets what was written while away cover a newer write by another server', async () => {
+        const shared = sharedStore([draft('a', hoursAgo(1))]);
+        let away = false;
+        const store = new RedisDraftStore(() => (away ? null : shared.redis));
+        const [read] = await store.list('s');
+        away = true;
+        await store.save('s', { ...read, content: 'written while away', updatedAt: Date.now() });
+        const other = new RedisDraftStore(() => shared.redis);
+        await other.save('s', { ...(await other.list('s'))[0], content: 'newer elsewhere', updatedAt: Date.now() });
+        away = false;
+        expect((await store.list('s'))[0].content).toBe('newer elsewhere');
     });
 
     it('runs one step of a scope at a time', async () => {
