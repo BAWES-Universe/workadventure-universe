@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+import { dirname } from "node:path";
 import { defineConfig, loadEnv } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { sveltePreprocess } from "svelte-preprocess";
@@ -8,8 +10,6 @@ import Icons from "unplugin-icons/vite";
 import tsconfigPaths from "vite-tsconfig-paths";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
 import { viteStaticCopy } from "vite-plugin-static-copy";
-import { createRequire } from "node:module";
-import { dirname } from "node:path";
 import { scopePdfViewerCss } from "./src/front/FileViewer/scopePdfViewerCss";
 import { matrixCrypto } from "./scripts/matrixCrypto";
 

@@ -36,7 +36,8 @@ export function reportFilesProgress(files: number): void {
 }
 
 /** One step of joining the room is done. Each counts once, in any order. */
-export function reportJoinStep(step: LoadingJoinStep): void {
+export function reportJoinStep(step: LoadingJoinStep, measure?: (step: LoadingJoinStep) => void): void {
+    measure?.(step);
     joinStepsDone.add(step);
     moveForward(LOADING_FILES_DONE + ((LOADING_JOINED - LOADING_FILES_DONE) * joinStepsDone.size) / JOIN_STEPS);
 }
