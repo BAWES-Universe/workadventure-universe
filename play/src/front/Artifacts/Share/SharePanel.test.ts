@@ -577,6 +577,63 @@ describe("Discover from Share", () => {
         expect(text()).not.toContain("rules");
     });
 
+    const scam = { code: "policy_scam", en: "Server line.", ar: "سطر." };
+    const refused: DiscoverStatus = { ...checking, state: "needs_changes", reason: scam, review: { state: "open" } };
+
+    it("names the broken rule, and asks for a review once", async () => {
+        const { client } = await show({}, { status: refused, start: "why", ask: vi.fn() });
+        expect(text()).toContain(words.ruleScam);
+        expect(text()).toContain(words.ruleScamBody);
+        expect(text()).not.toContain(scam.en);
+        const review = byTestId("shareReview") as HTMLButtonElement;
+        review.click();
+        review.click();
+        await flush();
+        expect(client.requestReview).toHaveBeenCalledTimes(1);
+        expect(client.requestReview).toHaveBeenCalledWith("i");
+        expect(text()).toContain(words.reviewTitle);
+        expect(text()).toContain(fill(words.reviewAsked, { when: libraryWords("en-US").today }));
+        expect(text()).toContain(words.noNeedToWait);
+        expect(byTestId("shareReview")).toBeNull();
+        // Still theirs to fix or to take off while a person looks
+        expect(byTestId("shareAskBrick")).not.toBeNull();
+        expect(byTestId("shareDontShow")).not.toBeNull();
+    });
+
+    it("says that a person kept it off, and does not offer to ask again", async () => {
+        await show({}, { status: { ...refused, review: { state: "kept_off" } }, start: "why" });
+        expect(text()).toContain(words.staysOff);
+        expect(text()).toContain(words.agreesScam);
+        expect(byTestId("shareReview")).toBeNull();
+        expect(byTestId("shareDontShow")).not.toBeNull();
+    });
+
+    it("offers a review of a possible password or key, beside stopping the link", async () => {
+        const reason = { code: "secret_found", en: "It may contain a key.", ar: "قد يحتوي على مفتاح." };
+        await show(
+            {},
+            { status: { ...checking, state: "cant_verify", reason, review: { state: "open" } }, start: "why" }
+        );
+        expect(byTestId("shareReview")).not.toBeNull();
+        expect(byTestId("shareStopForNow")).not.toBeNull();
+    });
+
+    it("offers no review where Orbit does not say one can be asked", async () => {
+        const { client, discovery } = await show({}, { status: { ...refused, review: undefined }, start: "why" });
+        expect(byTestId("shareReview")).toBeNull();
+        await discovery.save({ review: true });
+        expect(client.requestReview).not.toHaveBeenCalled();
+    });
+
+    it("shows what Orbit says now when there is nothing left to ask", async () => {
+        const { client } = await show({}, { status: refused, start: "why" });
+        client.requestReview.mockRejectedValue(Object.assign(new Error("already_reviewed"), { status: 409 }));
+        client.getDiscoverStatus.mockResolvedValue({ discover: { ...refused, review: { state: "kept_off" } } });
+        await press("shareReview");
+        expect(text()).toContain(words.staysOff);
+        expect(byTestId("shareReview")).toBeNull();
+    });
+
     it("asks for a review once where the page is held, right to left in Arabic", async () => {
         setLocale("ar-SA");
         const { client, discovery } = await show(

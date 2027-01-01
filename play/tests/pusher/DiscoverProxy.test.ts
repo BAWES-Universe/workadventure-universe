@@ -229,6 +229,10 @@ describe("Discover proxy", () => {
             config
         );
         expect((await request("discover/review", { itemId: "a", text: "Something" })).status).toBe(400);
+        // Where the maker's request stands reaches the game; anything else beside it does not
+        const refused = { ...discover, review: { state: "asked", at: "2027-01-01T09:00:00.000Z" } };
+        post.mockResolvedValue({ data: { discover: { ...refused, review: { ...refused.review, by: "hidden" } } } });
+        expect(await (await request(`${target.subjectId}/discover/status`, {})).json()).toEqual({ discover: refused });
     });
 
     it("keeps Discover separate from access and preserves the owner's hourly-limit refusal", async () => {

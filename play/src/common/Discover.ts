@@ -100,6 +100,9 @@ const status = z.object({
     on: z.boolean(),
     state: z.enum(["off", "not_listed", "checking", "on_discover", "needs_changes", "cant_verify"]),
     held: z.literal(true).optional(),
+    // Only for a version the check refused: whether its maker can ask a person, has asked, or was answered "no". An Orbit
+    // from before does not say, and then nothing is offered
+    review: z.object({ state: z.enum(["open", "asked", "kept_off"]), at: z.string().optional() }).optional(),
     // When this version went on Discover; an Orbit from before does not say
     listedAt: z.string().optional(),
     version: z.number().int().positive().nullable(),

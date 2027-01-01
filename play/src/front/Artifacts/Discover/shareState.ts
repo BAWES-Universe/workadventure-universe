@@ -118,19 +118,29 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
         if (!status || !publication || current.pending) return;
         if ("on" in change && (change.on === status.on || (change.on && !canTurnOn(publication, true, false)))) return;
         if ("shelf" in change && status.shelf.lock) return;
-        if ("review" in change && (!status.held || !status.itemId || current.requested)) return;
+        // A held page is asked about once a session; a refused one when Orbit says it can still be asked about
+        if (
+            "review" in change &&
+            (!status.itemId || (status.held ? current.requested : status.review?.state !== "open"))
+        )
+            return;
         // Taken off: an earlier wish to be listed goes with it
         if ("on" in change && !change.on) wanted = false;
         const call = ++generation;
         reading = false;
         const pending = "review" in change ? "review" : "shelf" in change ? "shelf" : change.on ? "on" : "off";
         patch({ pending, problem: undefined });
+        // What was asked about has changed or was already answered: what Orbit says now is shown instead of a failure
+        let moved = false;
         try {
             const client = await api();
             if (call !== generation) return;
             if ("review" in change && status.itemId) {
                 await client.requestReview(status.itemId);
-                if (call === generation) patch({ requested: true });
+                if (call !== generation) return;
+                if (status.held) patch({ requested: true });
+                // Orbit took it: the next read brings its own time
+                else patch({ status: { ...status, review: { state: "asked", at: new Date().toISOString() } } });
                 return;
             }
             if ("review" in change) return;
@@ -142,11 +152,15 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
             const receipt = acknowledged(result);
             if (receipt && pending === "on") void success(id, receipt.listed).catch(() => undefined);
         } catch (error) {
-            if (call === generation) patch({ problem: writeFailure(error, pending === "off", discoverWords(locale)) });
+            const code = (error as { status?: number } | undefined)?.status;
+            moved = pending === "review" && (code === 404 || code === 409);
+            if (call === generation && !moved)
+                patch({ problem: writeFailure(error, pending === "off", discoverWords(locale)) });
         } finally {
             if (call === generation) {
                 patch({ pending: undefined });
                 if (!current.shelves.length) void shelves();
+                if (moved) void read();
             }
         }
     }
