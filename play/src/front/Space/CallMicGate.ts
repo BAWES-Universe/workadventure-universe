@@ -1,5 +1,5 @@
 import type { Readable } from "svelte/store";
-import { derived, writable } from "svelte/store";
+import { derived, get, writable } from "svelte/store";
 
 /**
  * Who has the person's microphone while they are on a call with a Brick (game #2004, check 64). The microphone goes to
@@ -22,6 +22,23 @@ export const callMicGate: Readable<CallMicGate | undefined> = { subscribe: gate.
 
 export function setCallMicGate(value: CallMicGate | undefined): void {
     gate.set(value);
+}
+
+const isWithACall = (value: CallMicGate | undefined): boolean => value?.owner === "bot";
+
+/** Whether a call has the microphone right now. */
+export function callHasMicrophone(): boolean {
+    return isWithACall(get(callMicGate));
+}
+
+/** Calls back each time the microphone leaves a call for the people around: the call is put on hold or over. */
+export function onCallLettingGoOfMicrophone(callback: () => void): () => void {
+    let withTheCall = false;
+    return gate.subscribe((value) => {
+        const wasWithTheCall = withTheCall;
+        withTheCall = isWithACall(value);
+        if (wasWithTheCall && !withTheCall) callback();
+    });
 }
 
 /** Whether this space may carry the person's microphone right now. */

@@ -802,6 +802,28 @@ describe('each model call of a run is on the books, one row each, under the runâ
         expect(runTool).toHaveBeenCalledTimes(2);
     });
 
+    it('makes no second call for another Brick when its report is never confirmed, and still takes an answer already given', async () => {
+        const answer = [{ content: '', done: false, toolCalls: [{ id: 'f', name: 'finish_check', arguments: '{}' }] }, done(50)];
+        const other = [{ content: '', done: false, toolCalls: [{ id: 'r', name: 'read_web_page', arguments: '{}' }] }, done(50)];
+        const work = { ...base, usage: { ...base.usage, runId: 'work:run-1' } };
+        for (const [rounds, ended, ran] of [[answer, 'final', 1], [other, 'uncounted', 0]] as const) {
+            const { ai, asked } = service([rounds, answer]);
+            Object.assign(ai, { countWorkCall: vi.fn(async () => false) });
+            const runTool = vi.fn(async () => '{"ok":true}');
+            expect(await ai.runBrickTask({ ...work, permit: async () => true, runTool })).toEqual({ ended });
+            expect(asked).toHaveLength(1);
+            expect(runTool).toHaveBeenCalledTimes(ran);
+        }
+    });
+
+    it('asks to let a model call in only before a model call when the caller asks something else before a tool', async () => {
+        const { ai } = service([[{ content: '', done: false, toolCalls: [{ id: 'f', name: 'finish_check', arguments: '{}' }] }, done(50)]]);
+        let asked = 0;
+        const permit = async () => ++asked < 2;
+        expect(await ai.runBrickTask({ ...base, permit, beforeTool: async () => true, runTool: async () => '{"ok":true}' })).toEqual({ ended: 'final' });
+        expect(asked).toBe(1);
+    });
+
     it('stops before the next model call or tool when the run may not go on, and books only what was called', async () => {
         const { ai, tracked } = service([[{ content: '', done: false, toolCalls: [{ id: 'c1', name: 'read_web_page', arguments: '{}' }] }, done(100)]]);
         let asked = 0;
