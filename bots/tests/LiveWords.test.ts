@@ -123,6 +123,13 @@ describe('Live direct answers', () => {
         expect(again).not.toHaveBeenCalled();
         expect(mine).toHaveLength(2);
     });
+    it('takes the words down again when the chat does not take the reply they were shown for', () => {
+        const { turn, next, mine } = chat();
+        next('Three ideas.');
+        turn.commit('Three ideas.');
+        turn.finish(false);
+        expect(mine.map((packet) => packet.state).slice(-2)).toEqual(['final', 'clear']);
+    });
     it('clears a displaced reader even if the next tool reset has no saved event', () => {
         const { service, turn, next, mine, disconnect } = chat();
         next('First ');
