@@ -148,6 +148,16 @@ describe('What the bot server asks Orbit about Bricks', () => {
 });
 
 describe('The two Brick tools', () => {
+    it('uses the existing instructions for the first step and output without requiring extra fields', () => {
+        const [make, suggest] = brickToolDefinitions().map(({ function: tool }) => tool.parameters);
+        expect(make).toMatchObject({ required: ['name', 'line', 'instructions'] });
+        expect(suggest).toMatchObject({ required: ['topic', 'ask', 'name', 'line', 'instructions'] });
+        for (const parameters of [make, suggest]) {
+            expect(parameters).toMatchObject({ properties: { instructions: { description: expect.stringMatching(/first step.*what to show first/) } } });
+            expect(parameters).not.toHaveProperty('properties.known');
+        }
+    });
+
     const admin = { makeBrickFor: vi.fn(), brickOffersFor: vi.fn() };
     const context = (notes: BrickNote[] = []) => ({ admin, botId: BRICK, userId: 'uuid-alice', notes });
 

@@ -22,6 +22,11 @@ export interface BrickCard {
     createdAt: string;
     /** Its own first words in an empty chat (#1996); none: the game's hello. */
     hello: string | null;
+    /**
+     * The Brick of this same person that made it in their chat with it: its empty chat says "Made by" and starts with one
+     * Start card. Null for every other Brick, and when its maker is deleted.
+     */
+    madeBy?: { id: string; name: string } | null;
 }
 
 /** A Brick its owner deleted (#1996): it waits on the Bricks page with Undo until the day it is gone for good. */
@@ -40,7 +45,7 @@ const LINE_MAX = 300;
 
 export function parseBrickCard(value: unknown): BrickCard | undefined {
     if (!value || typeof value !== "object") return undefined;
-    const { id, name, description, characterTextureId, enabled, isDefault, createdAt, hello } = value as Record<
+    const { id, name, description, characterTextureId, enabled, isDefault, createdAt, hello, madeBy } = value as Record<
         string,
         unknown
     >;
@@ -55,7 +60,16 @@ export function parseBrickCard(value: unknown): BrickCard | undefined {
         isDefault: isDefault === true,
         createdAt: typeof createdAt === "string" ? createdAt : "",
         hello: typeof hello === "string" && hello.trim() ? hello.trim().slice(0, LINE_MAX) : null,
+        madeBy: parseMadeBy(madeBy),
     };
+}
+
+/** The maker a card names, when it is whole. */
+function parseMadeBy(value: unknown): { id: string; name: string } | null {
+    if (!value || typeof value !== "object") return null;
+    const { id, name } = value as Record<string, unknown>;
+    if (typeof id !== "string" || !id.trim() || typeof name !== "string" || !name.trim()) return null;
+    return { id, name: name.trim().slice(0, NAME_MAX) };
 }
 
 function botUser(value: unknown): BotUser | null {

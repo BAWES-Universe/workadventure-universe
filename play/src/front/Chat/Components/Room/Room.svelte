@@ -140,7 +140,7 @@
     $: previewWords = latestMessageText
         ? latestMessageText
         : ownBrick && $messages.length === 0
-        ? brickHello(ownBrick.name, $LL, gameManager.getPlayerName(), ownBrick.hello)
+        ? brickHello(ownBrick.name, $LL, gameManager.getPlayerName(), ownBrick.hello, ownBrick)
         : "";
 
     // `lastMessageTimestamp` is a plain getter: read it again whenever the messages change.

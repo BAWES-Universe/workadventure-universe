@@ -1199,6 +1199,16 @@ const chat: BaseTranslation = {
         helloNoName:
             "Hi, I'm {brick}, your own helper in Universe. Ask me anything, hand me a job, or give me a goal and I'll keep at it while you're away.",
         suggests: "{name} suggests",
+        // A Brick another Brick made for its owner (8 Dec): its empty chat says who made it and has one Start card instead of the list of ways to start
+        madeHello: "Hi {name}, I'm {brick}. {maker} made me to help with: {job}. Tap Start and I'll begin.",
+        madeHelloNoName: "Hi, I'm {brick}. {maker} made me to help with: {job}. Tap Start and I'll begin.",
+        madeByBrick: "Made by",
+        readyHead: "{name} is ready",
+        startOnTitle: "Start on “{job}”?",
+        startButton: "Start",
+        // What a tap on Start sends, in the person's words
+        startGo: "Go ahead and start.",
+        tellItFirst: "Or tell it something first",
         startTitle: "Where shall we start?",
         seeWhatICanDo: "See what I can do",
         seeWhatICanDoLine: "A few ideas to start with",

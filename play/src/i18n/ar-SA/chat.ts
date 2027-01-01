@@ -684,6 +684,14 @@ const chat: DeepPartial<Translation["chat"]> = {
         notClear: "ما انسمع زين",
     },
     brick: {
+        madeHello: "مرحبًا {name}، أنا {brick}. أنشأني {maker} لمساعدتك في «{job}». اضغط «ابدأ» وسأبدأ.",
+        madeHelloNoName: "مرحبًا، أنا {brick}. أنشأني {maker} لمساعدتك في «{job}». اضغط «ابدأ» وسأبدأ.",
+        madeByBrick: "أنشأني",
+        readyHead: "{name} جاهز",
+        startOnTitle: "هل أبدأ في «{job}»؟",
+        startButton: "ابدأ",
+        startGo: "تفضّل وابدأ.",
+        tellItFirst: "أو أخبره بشيء أولًا",
         computerFiles: {
             title: "حاسوب {name}",
             home: "الرئيسية",
