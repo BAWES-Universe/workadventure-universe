@@ -22,6 +22,7 @@ import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
 import { parseAnswerSetting, type AnswerLength, type AnswerSetting } from '../../libs/shared-utils/src/AnswerSetting';
 import { SAVED_IDS_HEADERS } from '../utils/playerId';
+import { serverNow } from '../utils/chatServerClock';
 
 // Optional Sentry integration (uncomment if @sentry/node is installed)
 // import * as Sentry from '@sentry/node';
@@ -623,6 +624,8 @@ export const COMPUTER_START_ATTEMPT_HEADER = 'X-Computer-Start-Attempt';
  * answers `earlier` with that job. A start without it is confirmed at creation (an older game is unchanged).
  */
 export const COMPUTER_START_ACKS_HEADER = 'X-Computer-Start-Acks';
+/** What the chat server's clock (a start key is timed on it) reads as the start is sent: Orbit compares it with its own to tell whether a job was over before they asked. */
+export const COMPUTER_SENT_AT_HEADER = 'X-Computer-Sent-At';
 /**
  * "Try again" of an ended job (piece 8): the job to carry on in the conversation of, named by Orbit's own look (`computerState`'s `retry`). A header, so the start's body stays as Orbit
  * takes it: an Orbit without it reads an ordinary fresh start. Orbit decides again from its own record, and says `continued: true` only when the new job does carry on.
@@ -2491,7 +2494,7 @@ export class AdminApiService {
             undefined,
             COMPUTER_START_TIMEOUT_MS,
             // This start's own key, in a header (the body stays as it was): Orbit keeps it with the job, and a start that repeats it is answered with that job and never makes a second
-            { [COMPUTER_START_ATTEMPT_HEADER]: startKey, [COMPUTER_START_ACKS_HEADER]: '1', ...(ask.continuesJobId && START_KEY_SHAPE.test(ask.continuesJobId) ? { [COMPUTER_CONTINUES_HEADER]: ask.continuesJobId } : {}) }
+            { [COMPUTER_START_ATTEMPT_HEADER]: startKey, [COMPUTER_START_ACKS_HEADER]: '1', [COMPUTER_SENT_AT_HEADER]: String(Math.round(serverNow())), ...(ask.continuesJobId && START_KEY_SHAPE.test(ask.continuesJobId) ? { [COMPUTER_CONTINUES_HEADER]: ask.continuesJobId } : {}) }
         );
         const data = response.data;
         const job = data?.job;

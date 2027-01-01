@@ -200,6 +200,14 @@ describe('a job started with a file the person brought', () => {
         expect(seen.turns).toHaveLength(1);
     });
 
+    it('asks again when Orbit answers `not_running` for a job that is still on (it just took a file off the computer): the job goes on', async () => {
+        const { orbit, seen } = orbitWith([{ ok: false, reason: 'not_running' }, COPIED]);
+        await run(orbit, { ...FILE_JOB, hasTurn: true });
+        expect(seen.brings).toEqual([undefined, undefined]);
+        // The job was carried on to its end: the one finish is `done`, nothing failed
+        expect(finishes(seen)).toMatchObject([{ outcome: 'done' }]);
+    });
+
     it('does not send the links again when the answer to the ask with them is lost: it asks how the copy went', async () => {
         const { orbit, seen } = orbitWith([PENDING, new Error('timed out'), COPIED]);
         const link = vi.fn(async () => 'https://x.example.test/a');
