@@ -4,6 +4,9 @@ import type { Translation } from "../i18n-types";
 const megaphone: DeepPartial<Translation["megaphone"]> = {
     modal: {
         selectCamera: "اختر كاميرا 📹", // Select a camera
+        backToSelectCommunication: "العودة إلى اختيار طريقة التواصل",
+        selectCommunication: "اختر طريقة التواصل",
+        title: "التواصل العام",
         selectMicrophone: "اختر ميكروفون 🎙️", // Select a microphone
         liveMessage: {
             startMegaphone: "ابدأ الميكروفون", // Start megaphone

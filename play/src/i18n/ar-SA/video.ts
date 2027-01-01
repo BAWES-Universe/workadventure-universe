@@ -10,6 +10,25 @@ const video: DeepPartial<Translation["video"]> = {
     exit_fullscreen: "الخروج من ملء الشاشة",
     click_to_unmute: "انقر لإلغاء الكتم",
     click_and_drag_to_resize: "انقر واسحب لتغيير الحجم",
+    showEveryone: "عرض الجميع ({count} آخرون)",
+    more: "آخرون",
+    botMood: "في مزاج جيد",
+    botMoods: {
+        happy: "سعيد",
+        content: "راضٍ",
+        cheeky: "مشاكس",
+        puzzled: "حائر",
+        worried: "قلق",
+        unimpressed: "غير منبهر",
+        annoyed: "منزعج",
+        waving: "يلوّح",
+    },
+    botWorking: "يعمل: {work}",
+    botWork: {
+        read: "يقرأ",
+        search: "يبحث",
+        write: "يكتب",
+    },
 };
 
 export default video;
