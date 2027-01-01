@@ -13,8 +13,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-import { ALREADY_FINISHED_LINE, BaseBehavior, BUSY_LINE, MAX_WAITING_MESSAGES, WAITING_FULL_LINE } from '../behaviors/BaseBehavior';
-import { CHECKS_PER_REPLY } from '../server/SharedTurn';
+import { ALREADY_FINISHED_LINE, BaseBehavior, BUSY_LINE } from '../behaviors/BaseBehavior';
 import type { BehaviorConfig } from '../behaviors/BaseBehavior';
 import { ConversationMemory } from '../memory/ConversationMemory';
 
@@ -164,7 +163,7 @@ describe('BaseBehavior interruption routing', () => {
 
         expect(action).toBe('queued');
         const state = behavior.getState(SENDER);
-        expect(state.pendingAnswers).toEqual(['the quick answer']);
+        expect(state.pendingAnswers).toEqual([{ words: 'the quick answer', arrived: 1 }]);
         expect(state.messageQueue).toHaveLength(0);
     });
 
@@ -197,22 +196,6 @@ describe('BaseBehavior interruption routing', () => {
         expect(ai.quickGenerate).not.toHaveBeenCalled();
     });
 
-    it('a flood buys only so many reads for one reply: the rest wait unread, "stop" is still acted on, and the next reply starts afresh', async () => {
-        behavior.testStartGeneration(SENDER, SPACE);
-        ai.quickClassify.mockResolvedValue({ action: 'answer', message: 'yes' });
-        for (let i = 0; i < CHECKS_PER_REPLY + 5; i++) await behavior.testHandleInterruption(SENDER, `msg-${i}`, `msg-${i}`);
-        expect(ai.quickClassify).toHaveBeenCalledTimes(CHECKS_PER_REPLY);
-        expect(behavior.getState(SENDER).messageQueue).toHaveLength(5);
-
-        ai.quickClassify.mockResolvedValue({ action: 'cancel', message: '' });
-        expect(await behavior.testHandleInterruption(SENDER, 'stop', 'stop')).toBe('cancelled');
-
-        behavior.testStartGeneration(SENDER, SPACE);
-        ai.quickClassify.mockClear();
-        await behavior.testHandleInterruption(SENDER, 'again', 'again');
-        expect(ai.quickClassify).toHaveBeenCalledTimes(1);
-    });
-
     it('all the words that waited are answered, the fourth and after included', async () => {
         behavior.testStartGeneration(SENDER, SPACE);
         ai.quickClassify.mockResolvedValue({ action: 'queue', message: 'one moment' });
@@ -225,16 +208,13 @@ describe('BaseBehavior interruption routing', () => {
         expect(answer.mock.calls[0][2]).toBe('msg-0\nmsg-1\nmsg-2\nmsg-3\nmsg-4');
     });
 
-    it('past the safety ceiling the person is told at once, and is not told it was taken', async () => {
+    it('every message waits, however many are sent while one reply is written', async () => {
         behavior.testStartGeneration(SENDER, SPACE);
-        ai.quickClassify.mockResolvedValue({ action: 'queue', message: 'one moment' });
-        for (let i = 0; i < MAX_WAITING_MESSAGES; i++) await behavior.testHandleInterruption(SENDER, `msg-${i}`, `msg-${i}`);
-        bot.sendStreamMessage.mockClear();
+        ai.quickClassify.mockResolvedValue({ action: 'queue', message: '' });
+        for (let i = 0; i < 120; i++) await behavior.testHandleInterruption(SENDER, `msg-${i}`, `msg-${i}`);
 
-        await behavior.testHandleInterruption(SENDER, 'one too many', 'one too many');
-
-        expect(behavior.getState(SENDER).messageQueue).toHaveLength(MAX_WAITING_MESSAGES);
-        expect(bot.sendStreamMessage.mock.calls.map((c: any[]) => c[4])).toEqual([WAITING_FULL_LINE]);
+        expect(ai.quickClassify).toHaveBeenCalledTimes(120);
+        expect(behavior.getState(SENDER).messageQueue).toHaveLength(120);
     });
 
     describe('the reply ends while the new message is being weighed', () => {
@@ -429,6 +409,38 @@ describe('BaseBehavior interruption routing', () => {
 
         expect(await first).toBe('cancelled');
         expect(behavior.getState(SENDER).messageQueue).toHaveLength(0);
+    });
+
+    it.each([
+        ['before', 'queue', ''],
+        ['before', 'answer', 'Sunny.'],
+        ['after', 'queue', ''],
+        ['after', 'answer', 'Sunny.'],
+    ])('a message sent after a stop and checked %s the stop is still answered (%s)', async (order, action, words) => {
+        const flush = vi.spyOn(behavior as any, 'safeGenerateResponse').mockResolvedValue('generated');
+        behavior.testStartGeneration(SENDER, SPACE);
+        const land: Array<(result: { action: string; message: string }) => void> = [];
+        ai.quickClassify.mockImplementation(() => new Promise((resolve) => land.push(resolve)));
+
+        const stop = behavior.testHandleInterruption(SENDER, 'please stop that', 'please stop that');
+        const next = behavior.testHandleInterruption(SENDER, "what's the weather?", "what's the weather?");
+        await vi.waitFor(() => expect(land).toHaveLength(2));
+        if (order === 'before') {
+            land[1]({ action, message: words });
+            await next;
+            land[0]({ action: 'cancel', message: '' });
+        } else {
+            land[0]({ action: 'cancel', message: '' });
+            await stop;
+            land[1]({ action, message: words });
+        }
+        expect(await stop).toBe('cancelled');
+
+        // Checked after the stop, there is no reply running: it gets a reply of its own, or the quick answer at once
+        if (order === 'after') expect(await next).toBe(action === 'answer' ? 'queued' : 'proceed');
+        const said = bot.sendStreamMessage.mock.calls.map((call: any[]) => call[4]);
+        if (action === 'answer') expect(said).toContain(words);
+        else if (order === 'before') expect(flush.mock.calls[0]).toContain("what's the weather?");
     });
 
     it('classify failure: falls back to queue instead of dropping the message', async () => {

@@ -2,7 +2,7 @@
  * BaseBehavior - Abstract base class for all bot behaviors
  */
 
-import { ALREADY_FINISHED_LINE, alreadyFinishedLine, CHECKS_PER_REPLY, isBareStop, wentOutLines } from '../server/SharedTurn';
+import { ALREADY_FINISHED_LINE, alreadyFinishedLine, isBareStop, wentOutLines } from '../server/SharedTurn';
 import { BotClient } from '../client/BotClient';
 import { typedLanguages } from '../voice/NoteWords';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
@@ -31,14 +31,10 @@ import { chatFileKeeper, sentMediaJob, type FileJob } from '../services/ChatFile
 
 /** What a bot says when someone keeps writing while it is still answering (#1159): fixed, so it never calls the AI. */
 export const BUSY_LINE = "I'll answer your messages once I've finished this one.";
-/** The line when so much is already waiting that no more is taken: the person is told at once, never left to think it was kept. */
-export const WAITING_FULL_LINE = "I can't take that one yet. Send it again once I've answered the others.";
 /** What a typed "cancel" gets when the reply ended while the message was being weighed: there is nothing left to stop. */
 export { ALREADY_FINISHED_LINE };
-/** After this many messages wait, the busy line is said once (#315). They all still wait. */
+/** After this many messages wait, the busy line is said once (#315). They all still wait: no message is turned away. */
 export const BUSY_AFTER_WAITING = 3;
-/** A safety ceiling on one person's waiting messages, far above what a person types while one reply is written. */
-export const MAX_WAITING_MESSAGES = 50;
 
 /**
  * Per-player conversation state for mid-stream interruption handling.
@@ -56,8 +52,10 @@ export interface ConversationState {
     currentTask: string;
     /** Messages received while the bot was generating, processed in FIFO order */
     messageQueue: QueuedMessage[];
-    /** How often the person stopped a reply here: a message still being checked when they did was sent before it */
-    stops?: number;
+    /** Lines that arrived while a reply was being made, counted, so a Stop takes only what came before it */
+    arrivals?: number;
+    /** A line with a lower arrival number was sent before the last Stop: it is not answered */
+    stoppedBefore?: number;
     /** The person left: a message still being checked is not answered */
     left?: boolean;
     /** AbortController to cancel the current stream on update/cancel */
@@ -66,10 +64,8 @@ export interface ConversationState {
     generation: number;
     /** The id of the reply being written, which the Stop on its line names (#2346) */
     replyId?: string;
-    /** Messages sent during this reply that the classifier has read (see CHECKS_PER_REPLY) */
-    checks?: number;
     /** LLM-generated answers for 'answer' classifications, drained after stream finishes */
-    pendingAnswers: string[];
+    pendingAnswers: Array<{ words: string; arrived: number }>;
     /** LLM-generated acknowledgment for 'update', sent before new generation starts */
     pendingUpdateMessage?: string;
     /** Stream id of the bubble the current generation writes into, so an abort can close it */
@@ -124,6 +120,8 @@ export interface QueuedMessage {
     heard?: ReadonlyArray<Heard | undefined>;
     /** The person's turn the line arrived in (ConversationMemory.turnOf): its answer is made and remembered as theirs */
     inTurn?: <T>(work: () => T) => T;
+    /** Its arrival number among the lines sent while a reply was being made */
+    arrived?: number;
 }
 
 export interface BehaviorConfig {
@@ -1856,7 +1854,6 @@ export abstract class BaseBehavior {
         state.currentTask = currentTask || state.currentTask;
         state.generation = (state.generation || 0) + 1;
         state.replyId = crypto.randomUUID();
-        state.checks = 0;
         state.abortController = new AbortController();
         // The last reply's bubble is not this one: a Stop before the first word must not mark it
         state.activeResponseId = undefined;
@@ -2203,9 +2200,7 @@ export abstract class BaseBehavior {
             if (!state.endedByPerson) this.onAnswerFinished?.(senderId, state.spaceName);
             // Drain LLM-generated answers first (one-shot, no new generation)
             while (state.pendingAnswers.length > 0) {
-                const answer = state.pendingAnswers.shift()!;
-                const answerId = `bot-answer-${senderId}-${crypto.randomUUID()}`;
-                this.bot?.sendStreamMessage(state.spaceName, answerId, '', true, answer);
+                this.sayPendingAnswer(senderId, state.spaceName, state.pendingAnswers.shift()!.words);
             }
             if (state.messageQueue.length > 0) {
                 this.flushMessageQueue(senderId);
@@ -2241,7 +2236,8 @@ export abstract class BaseBehavior {
 
         const action = await this.handleInterruption(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, heardAt, heard);
         if (action === 'queued' || action === 'cancelled') {
-            if (action === 'cancelled') {
+            // Not when what came after the stop has already started its own reply
+            if (action === 'cancelled' && !this.activeConversations.get(senderId)?.isGenerating) {
                 this.bot?.stopTyping(spaceName);
             }
             return action;
@@ -2291,6 +2287,10 @@ export abstract class BaseBehavior {
         return 'generated';
     }
 
+    private sayPendingAnswer(senderId: number, spaceName: string, words: string): void {
+        this.bot?.sendStreamMessage(spaceName, `bot-answer-${senderId}-${crypto.randomUUID()}`, '', true, words);
+    }
+
     /**
      * The Stop button on the steps line (#2346): ends the reply being made for this person, there and then. Nothing is read, judged by a
      * model, queued or answered, so a press costs nothing. It names one reply: a late press, or one meant for another Brick in the
@@ -2303,7 +2303,7 @@ export abstract class BaseBehavior {
     }
 
     /** Ends the running reply and drops what waited behind it: what the person asked for by stopping. */
-    private cancelReply(senderId: number, generation: number): void {
+    private cancelReply(senderId: number, generation: number, before?: number): void {
         const state = this.activeConversations.get(senderId);
         if (!state) return;
         this.stopCurrentStream(senderId);
@@ -2312,8 +2312,7 @@ export abstract class BaseBehavior {
         // the one path where generation would otherwise never advance.
         this.finishGeneration(senderId, true, generation);
         state.generation = generation + 1;
-        state.stops = (state.stops ?? 0) + 1;
-        this.clearWaiting(state);
+        this.clearWaiting(state, before);
         state.pendingUpdateMessage = undefined;
     }
 
@@ -2425,27 +2424,22 @@ export abstract class BaseBehavior {
         const state = this.activeConversations.get(senderId);
         if (!state || !state.isGenerating) return 'proceed';
 
+        // Taken before anything is awaited: checks finish in any order, and a Stop takes only what was sent before it
+        const arrived = (state.arrivals = (state.arrivals ?? 0) + 1);
+
         // Several people around a voice bot: what a person SAYS while it answers them is kept in line, and never asked about
         // (it costs a call each) nor allowed to cancel or rewrite the answer: the answer may be the one to "stop", and
         // room talk would replace it with an answer to the talk. A TYPED line is never room talk: it is checked as always,
         // so a typed "stop" or "do this instead" still stops or changes the answer
         if (this.bot?.mayEndFollowUp?.(state.spaceName, senderId) && this.bot.saidOutLoud?.(state.spaceName, senderId)) {
             // A full line is dropped without a word: "I'll answer once I've finished" would be spoken to a room that was only talking
-            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'queue', true, heardAt, heard);
+            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'queue', true, heardAt, heard, arrived);
             return 'queued';
         }
-
-        // A flood must not buy a paid read per message (see CHECKS_PER_REPLY): past it, a message waits unread, and a bare "stop" is still acted on
-        if ((state.checks ?? 0) >= CHECKS_PER_REPLY && !isBareStop(originalMessage)) {
-            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard);
-            return 'queued';
-        }
-        state.checks = (state.checks ?? 0) + 1;
 
         const interruptedGen = state.generation;
-        const stopsBefore = state.stops ?? 0;
-        // Stopped, or gone, while this was being checked: it goes with whatever else was waiting, and starts no new reply
-        const dropped = () => !!state.left || (state.stops ?? 0) !== stopsBefore;
+        // Stopped after it was sent, or gone: it goes with whatever else was waiting, and starts no new reply
+        const dropped = () => !!state.left || arrived < (state.stoppedBefore ?? 0);
         const currentTask = state.currentTask || originalMessage;
 
         let result: { action: InterruptionAction; message: string };
@@ -2456,7 +2450,7 @@ export abstract class BaseBehavior {
             if (ConversationMemory.turnIsOver() || dropped()) return 'cancelled';
             // Nothing is being written any more, so nothing would ever take it out of line: it is answered now
             if (!this.activeConversations.get(senderId)?.isGenerating) return 'proceed';
-            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard);
+            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard, arrived);
             return 'queued';
         }
 
@@ -2480,16 +2474,17 @@ export abstract class BaseBehavior {
 
         // Guard against the generation advancing during the classifyInterruption await
         if (currentState.generation !== interruptedGen) {
-            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard);
+            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard, arrived);
             return 'queued';
         }
 
         switch (result.action) {
             case 'cancel': {
-                this.cancelReply(senderId, interruptedGen);
+                this.cancelReply(senderId, interruptedGen, arrived);
                 if (result.message) {
                     this.sendStatusAck(currentState.spaceName, result.message);
                 }
+                this.answerWhatCameAfter(senderId, currentState);
                 return 'cancelled';
             }
             case 'update': {
@@ -2515,20 +2510,20 @@ export abstract class BaseBehavior {
                 // the question gets answered twice (one-shot + full regeneration).
                 currentState.pendingAnswers = currentState.pendingAnswers || [];
                 if (result.message) {
-                    currentState.pendingAnswers.push(result.message);
+                    currentState.pendingAnswers.push({ words: result.message, arrived });
                 } else {
                     // No quick answer produced — fall back to queueing so it isn't lost.
-                    await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'answer', false, heardAt, heard);
+                    await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'answer', false, heardAt, heard, arrived);
                 }
                 return 'queued';
             }
             case 'queue':
             default: {
-                // Send the LLM-generated acknowledgment immediately, unless the message cannot be taken
-                if (result.message && currentState.messageQueue.length < MAX_WAITING_MESSAGES) {
+                // Send the LLM-generated acknowledgment immediately
+                if (result.message) {
                     this.sendStatusAck(currentState.spaceName, result.message);
                 }
-                await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'queue', false, heardAt, heard);
+                await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'queue', false, heardAt, heard, arrived);
                 return 'queued';
             }
         }
@@ -2565,25 +2560,32 @@ export abstract class BaseBehavior {
         classification?: string,
         quiet = false,
         heardAt = Date.now(),
-        heard?: ReadonlyArray<Heard | undefined>
+        heard?: ReadonlyArray<Heard | undefined>,
+        arrived?: number
     ): Promise<void> {
         const state = this.activeConversations.get(senderId);
         if (!state) return;
 
-        // Both lines are fixed text, never an AI call (#1159): a burst of messages must not cost replies
-        if (state.messageQueue.length >= MAX_WAITING_MESSAGES) {
-            if (!quiet) this.sendStatusAck(state.spaceName, WAITING_FULL_LINE);
-            return;
-        }
+        // The line is fixed text, never an AI call (#1159)
         if (state.messageQueue.length === BUSY_AFTER_WAITING && !quiet) this.sendStatusAck(state.spaceName, BUSY_LINE);
 
-        state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard, inTurn: this.turnOf(senderId) });
+        state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard, inTurn: this.turnOf(senderId), arrived });
     }
 
-    /** What "stop everything" means for what waits (#315): one place, for a cancel however it was given. */
-    private clearWaiting(state: ConversationState): void {
-        state.messageQueue = [];
-        state.pendingAnswers = [];
+    /**
+     * What "stop everything" means for what waits (#315): one place, for a cancel however it was given. "Everything" is what
+     * was sent before it; `before` is the stop's own arrival number, and left out (a button) it is now.
+     */
+    private clearWaiting(state: ConversationState, before = (state.arrivals ?? 0) + 1): void {
+        state.stoppedBefore = before;
+        state.messageQueue = state.messageQueue.filter((waiting) => (waiting.arrived ?? 0) > before);
+        state.pendingAnswers = state.pendingAnswers.filter((answer) => answer.arrived > before);
+    }
+
+    /** What was sent after a stop, and was checked before the stop landed, is still answered. */
+    private answerWhatCameAfter(senderId: number, state: ConversationState): void {
+        for (const answer of state.pendingAnswers.splice(0)) this.sayPendingAnswer(senderId, state.spaceName, answer.words);
+        this.flushMessageQueue(senderId);
     }
 
     /**
