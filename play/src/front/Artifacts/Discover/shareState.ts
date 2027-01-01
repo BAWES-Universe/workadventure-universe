@@ -130,8 +130,9 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
         reading = false;
         const pending = "review" in change ? "review" : "shelf" in change ? "shelf" : change.on ? "on" : "off";
         patch({ pending, problem: undefined });
-        // What was asked about has changed or was already answered: what Orbit says now is shown instead of a failure
-        let moved = false;
+        // What was asked about may have changed or been answered: Orbit is read again, and the failure is said only if
+        // it can still be asked about
+        let moved: string | undefined;
         try {
             const client = await api();
             if (call !== generation) return;
@@ -153,14 +154,20 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
             if (receipt && pending === "on") void success(id, receipt.listed).catch(() => undefined);
         } catch (error) {
             const code = (error as { status?: number } | undefined)?.status;
-            moved = pending === "review" && (code === 404 || code === 409);
-            if (call === generation && !moved)
-                patch({ problem: writeFailure(error, pending === "off", discoverWords(locale)) });
+            const failure = writeFailure(error, pending === "off", discoverWords(locale));
+            // A page the Universe team holds has no such answer to show instead, so its failure is always said
+            if (pending === "review" && !status.held && (code === 404 || code === 409)) moved = failure;
+            else if (call === generation) patch({ problem: failure });
         } finally {
             if (call === generation) {
                 patch({ pending: undefined });
                 if (!current.shelves.length) void shelves();
-                if (moved) void read();
+                const failure = moved;
+                if (failure)
+                    void read().then(() => {
+                        if (call === generation && current.status?.review?.state === "open")
+                            patch({ problem: failure });
+                    });
             }
         }
     }

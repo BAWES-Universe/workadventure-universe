@@ -235,6 +235,12 @@
         });
     }
 
+    // The button goes once asked, and the keyboard would fall to the page with it: it moves to the back button
+    function askReview() {
+        void discovery.save({ review: true });
+        void go("why");
+    }
+
     function list() {
         actions.listOnDiscover();
         void go("main");
@@ -845,8 +851,7 @@
                         class="go full"
                         disabled={!!$discovery.pending || $discovery.requested || model.busy}
                         data-testid="shareReview"
-                        on:click={() => discovery.save({ review: true })}
-                        >{$discovery.requested ? gallery.requested : gallery.review}</button
+                        on:click={askReview}>{$discovery.requested ? gallery.requested : gallery.review}</button
                     >
                 {/if}
             {:else if actions.askBrick && fixable}
@@ -876,7 +881,7 @@
                             class="quiet"
                             disabled={!!$discovery.pending || model.busy}
                             data-testid="shareReview"
-                            on:click={() => discovery.save({ review: true })}>{words.askReview}</button
+                            on:click={askReview}>{words.askReview}</button
                         >
                     {/if}
                     <!-- The way to stop asking for Discover without giving up the link -->

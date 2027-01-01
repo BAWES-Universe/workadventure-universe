@@ -5,6 +5,7 @@ import { tick } from "svelte";
 import type { LibraryTeam } from "../../../common/Library";
 import { sharePanelWords } from "../../../i18n/sharePanel";
 import { libraryWords, fill } from "../../../i18n/library";
+import { discoverWords } from "../../../i18n/discoverShare";
 import { setLocale } from "../../../i18n/i18n-svelte";
 import type { DiscoverStatus, Shelf } from "../Discover/api";
 import { fetchArtifactPicture } from "../ArtifactApi";
@@ -632,6 +633,37 @@ describe("Discover from Share", () => {
         await press("shareReview");
         expect(text()).toContain(words.staysOff);
         expect(byTestId("shareReview")).toBeNull();
+    });
+
+    it("says it failed when the page can still be asked about", async () => {
+        const { client } = await show({}, { status: refused, start: "why" });
+        client.requestReview.mockRejectedValue(Object.assign(new Error("busy"), { status: 409 }));
+        client.getDiscoverStatus.mockResolvedValue({ discover: refused });
+        await press("shareReview");
+        expect(byTestId("shareWhy")?.parentElement?.textContent).toContain(discoverWords("en-US").uncertain);
+        expect(byTestId("shareReview")).not.toBeNull();
+    });
+
+    it("says it failed on a held page, whatever Orbit refused with", async () => {
+        const { client } = await show(
+            {},
+            { status: { ...checking, state: "needs_changes", held: true }, start: "why" }
+        );
+        client.requestReview.mockRejectedValue(Object.assign(new Error("not_reviewable"), { status: 409 }));
+        await press("shareReview");
+        expect(text()).toContain(discoverWords("en-US").uncertain);
+    });
+
+    it("keeps the keyboard in the panel once asked, so Escape still steps back", async () => {
+        await show({}, { status: refused, start: "why" });
+        const review = byTestId("shareReview") as HTMLButtonElement;
+        review.focus();
+        await press("shareReview");
+        expect(byTestId("shareReview")).toBeNull();
+        expect(document.activeElement?.hasAttribute("data-back")).toBe(true);
+        document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await flush();
+        expect(byTestId("sharePanel")?.getAttribute("data-page")).toBe("main");
     });
 
     it("asks for a review once where the page is held, right to left in Arabic", async () => {
