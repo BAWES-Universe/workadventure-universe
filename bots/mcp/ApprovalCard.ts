@@ -29,6 +29,8 @@ export interface AskAnswer {
     option?: AskDecision;
     allowedMore?: string;
     result?: string;
+    /** Only fixed card messages have a translation key. Leave the App's own text as it was sent. */
+    resultKind?: 'worked' | 'failed' | 'notSent' | 'ownChat';
     unknown?: boolean;
     typed?: boolean;
     closed?: boolean;
@@ -67,6 +69,7 @@ const LINES_MAX = 20;
 const TEXT_MAX = 2000;
 const LABEL_MAX = 80;
 const TITLE_MAX = 200;
+const RESULT_MAX = 300;
 
 const clip = (value: string, max: number) => (value.length > max ? `${value.slice(0, Math.max(0, max - 1)).trimEnd()}…` : value);
 
@@ -393,10 +396,10 @@ export function resultText(result: unknown, mail = false, max: number = RUN_ANSW
     return undefined;
 }
 
-/** A success longer than this is the answer itself, not a line saying it worked: the bot says it in its own words. */
-const DONE_LINE_MAX = 160;
-/** The most of a look-up's answer that goes on a card. */
-const ANSWER_LINE_MAX = 300;
+/** The result and any words that introduce it share the same space on a card. */
+export function cardResult(line: string): string {
+    return clip(line, RESULT_MAX);
+}
 
 /**
  * Whether an App's text reads as something said to a person. An App writes its answers for the model, so one with data in
@@ -425,7 +428,7 @@ function textLines(result: unknown): string[] {
  */
 export function resultLine(result: unknown): string | undefined {
     // The length first: `readsForPeople` is slow on a very long text, and the bot does nothing else meanwhile
-    return textLines(result).find((line) => line.length <= DONE_LINE_MAX && readsForPeople(line));
+    return textLines(result).find((line) => line.length <= RESULT_MAX && readsForPeople(line));
 }
 
 /**
@@ -436,13 +439,13 @@ export function resultLine(result: unknown): string | undefined {
 export function answerLine(result: unknown): string | undefined {
     for (const line of textLines(result)) {
         let checked = line;
-        if (line.length > ANSWER_LINE_MAX) {
-            const shown = line.slice(0, ANSWER_LINE_MAX - 1);
+        if (line.length > RESULT_MAX) {
+            const shown = line.slice(0, RESULT_MAX - 1);
             // Without the word the cut goes through: half a file name would read as a name from code
-            const whole = /\S/.test(line.charAt(ANSWER_LINE_MAX - 1)) ? shown.replace(/\S+$/, '') : shown;
+            const whole = /\S/.test(line.charAt(RESULT_MAX - 1)) ? shown.replace(/\S+$/, '') : shown;
             checked = whole.trim() ? whole : shown;
         }
-        if (readsForPeople(checked)) return clip(line, ANSWER_LINE_MAX);
+        if (readsForPeople(checked)) return cardResult(line);
     }
     return undefined;
 }

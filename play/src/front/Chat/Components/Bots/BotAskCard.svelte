@@ -9,6 +9,7 @@
         type BotAskDecision,
         type BotAskTap,
     } from "../../Bots/BotAsk";
+    import type { TranslationFunctions } from "../../../../i18n/i18n-types";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import {
         IconAlertTriangle,
@@ -82,8 +83,36 @@
     $: soon = open && closesSoon(shown, now);
     // The order a person reads them in: the action first, then allow more, then "don't"
     const ORDER: BotAskDecision[] = ["approve", "approveAndRemember", "decline"];
-    $: options = [...shown.options].sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
-    $: picked = answer?.option ? shown.options.find((option) => option.id === answer?.option) : undefined;
+    $: options = shownOptions(shown.options, $LL.chat.botAsk).sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
+    $: picked = answer?.option ? options.find((option) => option.id === answer?.option) : undefined;
+
+    type Words = TranslationFunctions["chat"]["botAsk"];
+
+    // Translate the generic pair together. Keep the App's own labels and the option ids sent on a tap.
+    function shownOptions(options: BotAsk["options"], words: Words) {
+        const generic =
+            options.some((item) => item.id === "approve" && item.label === "Allow") &&
+            options.some((item) => item.id === "decline" && item.label === "Don't allow");
+        if (!generic) return [...options];
+        return options.map((item) => {
+            if (item.id === "approve") return { ...item, label: words.allow() };
+            if (item.id === "decline") return { ...item, label: words.dontAllow() };
+            if (item.label === "Allow, and allow more like this in this chat")
+                return { ...item, label: words.allowSimilar() };
+            const phrase = /^Allow, and allow more with (.+) in this chat$/.exec(item.label)?.[1];
+            return phrase ? { ...item, label: words.allowWith({ phrase }) } : item;
+        });
+    }
+
+    // Only a complete, marked system line can be translated. Keep App answers and older cards as received.
+    function shownResult(line: string, kind: string | undefined, name: string, words: Words): string {
+        if (kind === "worked" && line === "It worked.") return words.worked();
+        if (kind === "failed" && line === "It didn't work.") return words.failed();
+        if (kind === "notSent" && line === "It didn't work, so nothing was done.") return words.notSent();
+        if (kind === "ownChat" && line === `It worked. Ask ${name} in your own chat to read the answer.`)
+            return words.ownChat({ name });
+        return line;
+    }
     // Folded, each line keeps to two lines; there is more to show when there are more than three lines or a long one
     $: expandable = shown.lines.length > 3 || shown.lines.some((line) => line.text.length > 90);
     $: shownLines = showAll ? shown.lines : shown.lines.slice(0, 3);
@@ -372,7 +401,9 @@
                     </a>
                 {/if}
             {:else if answer?.result && !looksLikeData(answer.result)}
-                <span class="ask-result" dir="auto">{answer.result}</span>
+                <span class="ask-result" dir="auto"
+                    >{shownResult(answer.result, answer.resultKind, botName, $LL.chat.botAsk)}</span
+                >
             {/if}
         {:else if answer?.typed}
             <!-- In nearby chat what the person said may have been spoken, so the line doesn't say "typed" -->

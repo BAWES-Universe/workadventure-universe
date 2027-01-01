@@ -132,7 +132,7 @@ interface Setup {
     find: ReturnType<typeof vi.fn>;
 }
 
-function setup(options: { runResult?: unknown; followUp?: () => Promise<boolean>; sendFails?: boolean; entry?: ToolServerEntry | null; verdict?: GateDecision; hold?: { call: number; until: Promise<void> } } = {}): Setup {
+function setup(options: { runResult?: unknown; followUp?: () => Promise<boolean>; alone?: () => boolean; sendFails?: boolean; entry?: ToolServerEntry | null; verdict?: GateDecision; hold?: { call: number; until: Promise<void> } } = {}): Setup {
     const orbit = new FakeOrbit();
     const sent: Setup['sent'] = [];
     const said: string[] = [];
@@ -156,6 +156,7 @@ function setup(options: { runResult?: unknown; followUp?: () => Promise<boolean>
             say: async (_bot, _room, text) => void said.push(text),
         },
         gate: { decide } as never,
+        roomStillTheirs: options.alone ?? (() => true),
         tools: { find, run },
         followUp: async (outcome) => {
             outcomes.push(outcome);
@@ -182,6 +183,39 @@ describe("an App's line on a direct chat's card", () => {
     const answer = [{ type: 'text', text: 'Your next meeting is at 3 PM.' }];
     const failed = { error: 'Tool error: no such team', outcome: 'failed' };
     const fails = async () => false;
+
+    it('keeps the fallback line out of a chat someone joined before the reply finished', async () => {
+        let alone = true;
+        s = setup({ runResult: answer, alone: () => alone, followUp: async () => {
+            alone = false;
+            return false;
+        } });
+        await s.approvals.propose(input());
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.run).toHaveBeenCalledTimes(1);
+        expect(s.outcomes).toEqual([expect.objectContaining({ result: 'Your next meeting is at 3 PM.' })]);
+        expect(JSON.stringify(s.sent)).not.toContain('Your next meeting');
+    });
+
+    it('checks the chat again when a slow edit would repeat the fallback result', async () => {
+        let release: () => void = () => undefined;
+        let alone = true;
+        s = setup({ alone: () => alone, followUp: fails, hold: { call: 1, until: new Promise<void>((resolve) => (release = resolve)) } });
+        await s.approvals.propose(input());
+        const edited = s.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
+        await settle();
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(field(s.sent.at(-1)!.content).answer?.result).toBe('Created WEB-12');
+        const before = s.sent.length;
+        alone = false;
+        release();
+        await edited;
+        expect(JSON.stringify(s.sent.slice(before))).not.toContain('Created WEB-12');
+        expect(s.run).toHaveBeenCalledTimes(1);
+    });
+
     const throws = async () => {
         throw new Error('provider down');
     };
@@ -423,6 +457,31 @@ describe('Create (approve)', () => {
         expect(field(edit).answer).toEqual({ option: 'approve' });
         expect(JSON.stringify(edit)).not.toContain('Created WEB-12');
         expect(s.outcomes).toEqual([expect.objectContaining({ state: 'done', title: 'Create issue', result: 'Created WEB-12', person: SARA })]);
+    });
+
+    it.each([true, false])('shows the pick while the tool runs and leaves the other card waiting (reply delivered: %s)', async (delivered) => {
+        s = setup({ followUp: async () => delivered });
+        let finish: (value: unknown) => void = () => undefined;
+        s.run.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+        await s.approvals.propose(input());
+        await s.approvals.propose(input({ args: { team: 'IOS', title: 'Fix sign up' } }));
+        const lastOf = (id: string) => [...s.sent].reverse().find((m) => field(m.content).id === id)!;
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.run).toHaveBeenCalledTimes(1);
+        // The tool has not answered yet: the tapped card is already answered (the game takes it off the waiting cards)
+        const tapped = lastOf('act_1').content;
+        expect(tapped['m.relates_to']).toEqual({ rel_type: 'm.replace', event_id: '$card0' });
+        expect(field(tapped).answer).toEqual({ option: 'approve' });
+        // The other card still waits for its own answer
+        expect(field(lastOf('act_2').content).answer).toBeUndefined();
+        finish([{ type: 'text', text: 'Created WEB-12' }]);
+        await settle();
+        await settle();
+        expect(s.outcomes).toEqual([expect.objectContaining({ state: 'done', result: 'Created WEB-12' })]);
+        if (delivered) expect(field(lastOf('act_1').content).answer).toEqual({ option: 'approve' });
+        else expect(field(lastOf('act_1').content).answer).toEqual({ option: 'approve', result: 'Created WEB-12' });
+        expect(field(lastOf('act_2').content).answer).toBeUndefined();
     });
 
     it('keeps data off the card but still tells the bot what came back', async () => {

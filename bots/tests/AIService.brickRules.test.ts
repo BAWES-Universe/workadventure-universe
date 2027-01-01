@@ -216,7 +216,7 @@ describe("AIService: a person's own Brick in a direct message", () => {
     it("tells a room bot's manager where Apps are added to it, and never to ask for a key in chat", async () => {
         const { prompt, mocks } = await replyOf({ homeRoomUrl: ROOM, manages: true });
         expect(mocks.adminApiService.canManageBotTools).toHaveBeenCalledWith("bot-1", "owner-uuid");
-        expect(prompt).toContain('"Edit this room", then Bots, your name, Apps, Add');
+        expect(prompt).toContain('"Edit this room", then Bricks, your name, Apps, Add');
         expect(prompt).toContain('"OAuth (Connect)"');
         expect(prompt).toContain("Never ask for a key or a password in this chat.");
         expect(prompt).toContain("answer about that App");

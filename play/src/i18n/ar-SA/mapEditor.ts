@@ -461,6 +461,36 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
         bots: {
             page: {
+                tools: {
+                    headings: {
+                        looksUp: { title: "يبحث عن المعلومات" },
+                        makesNew: { title: "ينشئ أشياء جديدة" },
+                        changesThings: { title: "يعدّل الأشياء" },
+                        deletesOrSends: { title: "يحذف أو يرسل" },
+                    },
+                    choices: {
+                        rightAway: "فورًا",
+                        asksFirst: "يسأل أولًا",
+                        off: "متوقّف",
+                    },
+                },
+                say: {
+                    howMuch: "كم يقول {name}؟",
+                    orInChat: "تقدر بعد تقول لـ {name} في المحادثة، في أي وقت.",
+                    answerMatch: "على قدّك",
+                    answerMatchTag: "البريك الجديد يبدأ هنا",
+                    answerMatchHint: "يبدأ باختصار، وبعدين يعرف كم تحب تقرأ.",
+                    answerShort: "باختصار",
+                    answerShortHint: "جملة إلى ثلاث جمل. ويزيد إذا طلبت.",
+                    answerFull: "اشرح كل شيء",
+                    answerFullHint: "الإجابة كاملة، مع الأسباب والخطوات.",
+                    exampleWith: 'مثال مع "{choice}"',
+                    exampleQuestion: "المتحف فاتح يوم الاثنين؟",
+                    exampleMatch: "لا، مسكّر كل اثنين. يفتح الثلاثاء الساعة ١٠ الصبح. تبيني أرتّبها لك ذاك اليوم؟",
+                    exampleShort: "لا، مسكّر كل اثنين. يفتح الثلاثاء الساعة ١٠.",
+                    exampleFull:
+                        "لا، مسكّر كل اثنين لأنهم ينظفون القاعات. يفتح الثلاثاء الساعة ١٠ الصبح ويسكّر ٦ المغرب. عشان تروح: اختر يوم من الثلاثاء إلى الأحد، وصِل قبل الساعة ٤ عشان تشوف كل شيء، وتأكد من دوام الإجازات قبل ما تطلع.",
+                },
                 voice: {
                     title: "الصوت",
                     offDoor: "متوقف · امنح {bot} صوتًا",

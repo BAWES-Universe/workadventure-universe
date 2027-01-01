@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatFileKeeper, type FileJob } from '../services/ChatFileKeeper';
 import { ArtifactCallError } from '../server/AdminApiService';
+import { noteOwnUpload } from '../services/OurUploads';
 import type { ParsedFile } from '../services/FileParser';
+import { playerIdOf } from '../utils/playerId';
 
 const call = { botId: 'bot1', person: { signedIn: true, identifier: 'uuid-alice', name: 'Alice' }, chat: { kind: 'dm' as const, ref: '!room' } };
 const SIGNED = 'https://r2.example.com/user-refs/0b5c1a6e-3f2d-4c8b-9a71-2e4f6d8c0a1b.pdf?X-Amz-Signature=abc';
@@ -23,6 +25,7 @@ function orbit() {
     return {
         addBotFile: vi.fn(async (_call: unknown, file: { name: string }) => ({ file: { ref: `f${next++}`, name: file.name }, hidden: false })),
         keepBotFileText: vi.fn(async () => ({ file: {}, hidden: false })),
+        keepBotFileFingerprint: vi.fn(async () => undefined),
     };
 }
 
@@ -54,6 +57,73 @@ describe('keeping the files people send (#1508)', () => {
         });
         expect(admin.keepBotFileText).toHaveBeenCalledWith(call, 'f1', { from: 0, text: 'all of it', last: true });
         expect(parse).not.toHaveBeenCalled();
+    });
+
+    it("sends the content's fingerprint when it has one, and says when the person's Drive is full (the Drive)", async () => {
+        const sha = 'a'.repeat(64);
+        keeper = new ChatFileKeeper(parse as never, 1, [], async () => ({ sha256: sha, sizeBytes: 9 }));
+        await keeper.keepAll(admin as never, [job({ text: 'all of it' })]);
+        await vi.waitFor(() => expect(admin.keepBotFileFingerprint).toHaveBeenCalledWith(call, 'f1', sha, 9));
+        const onFull = vi.fn();
+        admin.addBotFile.mockReset().mockRejectedValue(new ArtifactCallError('drive_full', 409, 'Your Drive is full.'));
+        expect(await keeper.keepAll(admin as never, [job({ onFull })])).toEqual([null]);
+        expect(onFull).toHaveBeenCalledTimes(1);
+        expect(admin.addBotFile).toHaveBeenCalledTimes(1);
+    });
+
+    it('measures a file sent without its size when the Drive is near full, and asks once more', async () => {
+        keeper = new ChatFileKeeper(parse as never, 1, [], async () => ({ sha256: 'b'.repeat(64), sizeBytes: 9 }));
+        const bare = job({ text: 'all of it', onFull: vi.fn() });
+        delete bare.upload.sizeBytes;
+        const sizes: Array<number | null> = [];
+        admin.addBotFile.mockImplementation(async (_call, file) => {
+            sizes.push((file as unknown as { sizeBytes: number | null }).sizeBytes);
+            if (sizes.length === 1) throw new ArtifactCallError('drive_full', 409, 'Your Drive is full.');
+            return { file: { ref: 'f1', name: file.name }, hidden: false };
+        });
+        expect(await keeper.keepAll(admin as never, [bare])).toEqual(['f1']);
+        expect(sizes).toEqual([null, 9]);
+        expect(bare.onFull).not.toHaveBeenCalled();
+    });
+
+    it('asks nothing more when the person is forgotten while the file is being measured', async () => {
+        keeper = new ChatFileKeeper(parse as never, 1, [], async () => {
+            keeper.forget('bot1', { everyone: false, userUuids: ['uuid-alice'] });
+            return { sha256: 'b'.repeat(64), sizeBytes: 9 };
+        });
+        const bare = job({ text: 'all of it', onFull: vi.fn() });
+        delete bare.upload.sizeBytes;
+        admin.addBotFile.mockReset().mockRejectedValue(new ArtifactCallError('drive_full', 409, 'Your Drive is full.'));
+        expect(await keeper.keepAll(admin as never, [bare])).toEqual([null]);
+        expect(admin.addBotFile).toHaveBeenCalledTimes(1);
+        expect(bare.onFull).not.toHaveBeenCalled();
+    });
+
+    it('tells Orbit a file is known to be theirs only for a proven nearby upload, or its own upload sent in a direct chat', async () => {
+        const nearby = { ...call, chat: { kind: 'nearby' as const, ref: 'bubble' } };
+        const own = 'https://cdn.test/2d7e3c80-5b4f-4ead-9c93-4a6b8f0e2c3d.png';
+        noteOwnUpload(own, 'bot1', 'uuid-alice');
+        const another = 'https://cdn.test/3e8f4d91-6c5a-4fbe-8da4-5b7c9a1f3d4e.png';
+        noteOwnUpload(another, 'bot2', 'uuid-alice');
+        noteOwnUpload(another, 'bot1', 'uuid-omar');
+        const upload = (url: string, uploadProven?: boolean) => ({ url, name: 'a.png', mimeType: 'image/png', ...(uploadProven ? { uploadProven } : {}) });
+        const cases: [Partial<FileJob>, boolean][] = [
+            [{ call: nearby, upload: upload('https://cdn.test/mine.png', true) }, true],
+            [{ call: nearby, upload: upload('https://cdn.test/shown.png') }, false],
+            [{ source: 'bot', upload: upload(own) }, true],
+            // A link the Brick only sent on may be somebody else's
+            [{ source: 'bot', upload: upload('https://cdn.test/sent-on.png') }, false],
+            [{ source: 'bot', call: nearby, upload: upload(own) }, false],
+            // Uploaded by another Brick, or for another person
+            [{ source: 'bot', upload: upload(another) }, false],
+            // What the person sent in a direct chat needs no saying
+            [{ upload: upload(own) }, false],
+        ];
+        for (const [extra, proven] of cases) {
+            admin.addBotFile.mockClear();
+            await keeper.keepAll(admin as never, [job({ kind: 'image', ...extra })]);
+            expect((admin.addBotFile.mock.calls[0][1] as { uploadProven?: boolean }).uploadProven).toBe(proven ? true : undefined);
+        }
     });
 
     it("gives a message's files their ids in the order they were sent", async () => {
@@ -228,6 +298,16 @@ describe('keeping the files people send (#1508)', () => {
         await keeper.idle();
         expect(parse).toHaveBeenCalledTimes(2);
         expect(admin.keepBotFileText).not.toHaveBeenCalled();
+    });
+
+    it('drops a waiting read of a person known by their email when Orbit names them by the saved id (#505)', async () => {
+        parse = vi.fn(async (): Promise<ParsedFile> => ({ type: 'document', text: "[Couldn't read]", summary: 'busy', mimeType: 'application/pdf', outcome: 'busy' }));
+        keeper = new ChatFileKeeper(parse as never, 1, [60_000]);
+        await keeper.keepAll(admin as never, [job({ personRef: 'sam@example.com', readAgain: { mimeType: 'application/pdf' } })]);
+        await vi.waitFor(() => expect(parse).toHaveBeenCalledTimes(1));
+        keeper.forget('bot1', { everyone: false, userUuids: [playerIdOf('sam@example.com')] });
+        expect((keeper as unknown as { retrying: number }).retrying).toBe(0);
+        await keeper.idle();
     });
 
     it("ends a read still going for a person Orbit says to forget (its reader is stopped), and keeps nothing of it", async () => {

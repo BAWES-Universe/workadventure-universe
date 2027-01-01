@@ -284,6 +284,7 @@ describe('how a call ended', () => {
     it('takes the first line of text the tool gave back', () => {
         expect(resultLine([{ type: 'image' }, { type: 'text', text: '  Created   WEB-12\nhttps://x  ' }])).toBe('Created WEB-12 https://x');
         expect(resultLine('plain')).toBe('plain');
+        expect(resultLine('x'.repeat(300))).toBe('x'.repeat(300));
         expect(resultLine([{ type: 'image' }])).toBeUndefined();
         expect(resultLine({ ok: true })).toBeUndefined();
         // an answer that is data never shows as a line

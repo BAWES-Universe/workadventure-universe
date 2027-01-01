@@ -54,7 +54,7 @@ const NAMED_APP_RULES = [
  */
 export function roomAppsNote(manages: boolean): string {
     const how = manages
-        ? '- The person writing manages you. They add an App on your own page: in your room, "Edit this room", then Bots, your name, Apps, Add. It takes the App\'s own link. To sign in there with their own account they choose "OAuth (Connect)"; a key typed into that same form works too.'
+        ? '- The person writing manages you. They add an App on your own page: in your room, "Edit this room", then Bricks, your name, Apps, Add. It takes the App\'s own link. To sign in there with their own account they choose "OAuth (Connect)"; a key typed into that same form works too.'
         : '- Only the people who manage you can add an App for you.';
     return ['**ADDING APPS:**', how, '- Never ask for a key or a password in this chat.', ...NAMED_APP_RULES].join('\n');
 }

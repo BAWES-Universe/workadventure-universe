@@ -447,6 +447,7 @@ describe('the line that says how it ended', () => {
         expect(s.cards.at(-1)!.ask.answer?.result).toBe(shown);
         expect(JSON.stringify(s.cards.at(-1)!.ask.answer)).not.toContain('fahad');
         expect(asked).toEqual(heading === 'looksUp' ? ['uuid-khalid'] : []);
+        expect(s.cards.at(-1)!.ask.answer?.resultKind).toBe(heading === 'looksUp' && name ? 'ownChat' : 'worked');
     });
 
     const short = 'Your next meeting is at 3 PM.';
@@ -470,6 +471,25 @@ describe('the line that says how it ended', () => {
         // What everyone reads or hears, and what the extra reply that writes it was given
         const shared = JSON.stringify([s.lines, s.written]);
         for (const words of ['meeting is at', 'Standup', 'get_event']) expect(shared).not.toContain(words);
+    });
+
+    it('keeps a look-up answer that matches a card message as the App supplied it', async () => {
+        s = setup({ runResult: [{ type: 'text', text: 'It worked.' }] });
+        await proposeSaid(input({ decision: { ...ASK, heading: 'looksUp' } }));
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.cards.at(-1)!.ask.answer?.result).toBe('It worked.');
+        expect(s.cards.at(-1)!.ask.answer?.resultKind).toBeUndefined();
+    });
+
+    it('keeps the whole result under the existing card limit with its introduction', async () => {
+        s = setup({ runResult: [{ type: 'text', text: 'x'.repeat(300) }] });
+        await proposeSaid(input({ decision: { ...ASK, heading: 'changesThings' } }));
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        const result = s.cards.at(-1)!.ask.answer?.result;
+        expect(result).toHaveLength(300);
+        expect(result).toMatch(/^It worked\. x+…$/);
     });
 
     it("says it worked before the App's line after anything that is not a look-up", async () => {

@@ -622,6 +622,19 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         });
     });
 
+    it("names the current refused header after an edit", async () => {
+        await open();
+        await paste(ZAPIER);
+        await click("addAppExtra");
+        await click("addAppAddHeader");
+        await type("addAppHeaderName", "Cookie");
+        await click("addAppSignIn");
+        expect(words(byId("addAppReserved"))).toContain("Cookie");
+        await type("addAppHeaderName", "Authorization");
+        expect(words(byId("addAppReserved"))).toContain("Authorization is set by the key");
+        expect(game.addMyApp).not.toHaveBeenCalled();
+    });
+
     it("drops the line about a refused header when that header is removed", async () => {
         await open();
         await paste(ZAPIER);
@@ -1044,6 +1057,60 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         answer({ things: ["Find music"] });
         await settle();
         expect(words(byId("addAppConnected"))).toContain("Connected · it can do 1 thing");
+    });
+
+    it("lets the owner edit Advanced settings during sign-in and retry with the new details", async () => {
+        game.discoverMcpOAuthEndpoints.mockResolvedValue({ ...found, registrationStatus: "manual" });
+        let started: AbortSignal | undefined;
+        game.reconnect.mockImplementationOnce(async (app, options) => {
+            await app;
+            started = options?.signal;
+            return await stoppedBy(started);
+        });
+        await open();
+        await paste(ZAPIER);
+        await type("addAppClientSecret", "fixture-value");
+        await click("addAppSaveSignIn");
+        expect(started?.aborted).toBe(false);
+        expect((byId("addAppSaveSignIn") as HTMLButtonElement).disabled).toBe(true);
+
+        await type("addAppClientId", "updated-client");
+        expect((byId("addAppSaveSignIn") as HTMLButtonElement).disabled).toBe(false);
+        expect(started?.aborted).toBe(true);
+        expect(byId("addAppStopped")).toBeNull();
+        expect(byId("addAppConnected")).toBeNull();
+        expect(game.addMyApp).toHaveBeenCalledTimes(1);
+
+        game.addMyApp.mockResolvedValueOnce({ id: "app-2" });
+        await click("addAppSaveSignIn");
+        expect(game.addMyApp).toHaveBeenCalledTimes(2);
+        expect(keyOfCall(1)).not.toBe(keyOfCall(0));
+        expect(JSON.parse((game.addMyApp.mock.calls[1][0] as { authConfig: string }).authConfig).clientId).toBe(
+            "updated-client"
+        );
+        expect(game.disconnectMyApp).toHaveBeenCalledTimes(1);
+        expect(game.disconnectMyApp.mock.calls[0][0]).toBe("app-1");
+        expect(byId("addAppConnected")).not.toBeNull();
+    });
+
+    it("keeps an unfinished sign-in on expand, then releases it when the extra header changes", async () => {
+        let started: AbortSignal | undefined;
+        game.reconnect.mockImplementationOnce(async (app, options) => {
+            await app;
+            started = options?.signal;
+            return await stoppedBy(started);
+        });
+        await open();
+        await paste(ZAPIER);
+        await click("addAppSignIn");
+        await click("addAppExtra");
+        await click("addAppAddHeader");
+        expect(started?.aborted).toBe(false);
+        await type("addAppHeaderName", "X-Team");
+        await type("addAppHeaderValue", "design");
+        expect(started?.aborted).toBe(true);
+        expect((byId("addAppSignIn") as HTMLButtonElement).disabled).toBe(false);
+        expect(game.addMyApp).toHaveBeenCalledTimes(1);
     });
 
     it("closes the sign-in window when the sheet is cancelled or goes away", async () => {

@@ -5,8 +5,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { readable, writable } from "svelte/store";
-import { buildReplyBlocks, parseReplyBlocks, type ShortlistCard } from "@workadventure/shared-utils/src/ReplyCards";
+import {
+    buildReplyBlocks,
+    parseReplyBlocks,
+    wordsOutsideCards,
+    type ReplyBlocks,
+    type ShortlistCard,
+} from "@workadventure/shared-utils/src/ReplyCards";
 import { lampShortlist } from "@workadventure/shared-utils/src/ReplyCards/fixtures";
+import { previewedLinkOf } from "../../../LinkPreview/ChatLinkKind";
 
 // The game reads its page configuration when its modules load
 vi.hoisted(() => {
@@ -91,6 +98,7 @@ vi.mock("../../Bots/SpokenReplyControl.svelte", async () => ({
 }));
 
 import type { ChatMessage } from "../../../Connection/ChatConnection";
+import { botApiService } from "../../../../external-modules/bots/services/BotApiService";
 import Message from "../Message.svelte";
 
 const built = buildReplyBlocks([{ text: "Three warm lamps." }, { card: lampShortlist }, { text: "Compare them?" }]);
@@ -116,10 +124,21 @@ function messageWith(options: { body?: string; cards?: boolean; deleted?: boolea
         isDeleted,
         isModified,
         replyCards: options.cards === false ? undefined : read,
+        wordsOutsideCards: options.cards === false ? undefined : wordsOutsideCards(body, reply.blocks),
         brickDirect: true,
         roomLink: undefined,
     } as unknown as ChatMessage;
     return { message, isDeleted, isModified, content };
+}
+
+function carry(body: string, blocks: unknown) {
+    const { message } = messageWith({ body });
+    const read = parseReplyBlocks(body, blocks);
+    Object.assign(message, {
+        replyCards: read.hasCards ? read : undefined,
+        wordsOutsideCards: wordsOutsideCards(body, blocks),
+    });
+    return message;
 }
 
 const setEnv = () => {
@@ -145,6 +164,9 @@ describe("a Brick's reply with cards, in a message", () => {
         shown = new Message({ target, props: { message } });
     };
     const card = () => target.querySelector('[data-testid="replyCardShortlist"]');
+    /** The link the preview would draw, from the words it was given. */
+    const previewed = () =>
+        previewedLinkOf(target.querySelector('[data-testid="linkPreviewProbe"]')?.getAttribute("data-body") ?? "");
     const toggle = () => target.querySelector<HTMLButtonElement>(".show-as-text");
 
     it("draws the card between its words with Show as text under it", async () => {
@@ -155,43 +177,65 @@ describe("a Brick's reply with cards, in a message", () => {
         expect(toggle()?.textContent?.trim()).toBe("Show as text");
     });
 
-    it("hides the link preview when the first link is a card's own", async () => {
+    it("gives the preview nothing to draw from a card's own links, which are sent without one", () => {
+        expect(reply.body).toContain("<https://lumo-store.example/fold>");
+        expect(previewedLinkOf(reply.body)).toBeUndefined();
+    });
+
+    it("draws no preview of a card's own link in a reply sent with bare destinations", async () => {
         setEnv();
-        draw(messageWith().message);
+        const body = reply.body.replace(/<(https:\/\/[^\s>]+)>/g, "$1");
+        const blocks = JSON.parse(JSON.stringify(reply.blocks).replace(/<(https:\/\/[^\s>\\"]+)>/g, "$1")) as unknown;
+        const message = carry(body, blocks);
+        expect(previewedLinkOf(body)).toBe("https://lumo-store.example/fold");
+        draw(message);
         await tick();
-        expect(target.querySelector('[data-testid="linkPreviewProbe"]')).toBeNull();
+        expect(card()).not.toBeNull();
+        expect(previewed()).toBeUndefined();
     });
 
     it("keeps the link preview when the first link is in the words", async () => {
         setEnv();
         const guide = buildReplyBlocks([{ text: "Read https://guide.example/lamps first." }, { card: lampShortlist }]);
         if (!guide.ok) throw new Error("does not build");
-        const { message } = messageWith({ body: guide.reply.body });
-        (message as unknown as { replyCards: unknown }).replyCards = parseReplyBlocks(
-            guide.reply.body,
-            guide.reply.blocks
-        );
+        const message = carry(guide.reply.body, guide.reply.blocks);
         draw(message);
         await tick();
         expect(card()).not.toBeNull();
-        expect(target.querySelector('[data-testid="linkPreviewProbe"]')).not.toBeNull();
+        expect(previewed()).toBe("https://guide.example/lamps");
     });
 
-    it("keeps the link preview when the first link is a domain in the card's title (the title cannot be opened)", async () => {
+    it("draws no preview of a site named in a card's title, which the words send without one", async () => {
         setEnv();
         const titled = buildReplyBlocks([
             { card: { ...(lampShortlist as ShortlistCard), title: "Lamps at shop.com" } },
         ]);
         if (!titled.ok) throw new Error("does not build");
-        const { message } = messageWith({ body: titled.reply.body });
-        (message as unknown as { replyCards: unknown }).replyCards = parseReplyBlocks(
-            titled.reply.body,
-            titled.reply.blocks
-        );
-        draw(message);
+        expect(previewedLinkOf(titled.reply.body)).toBeUndefined();
+        draw(carry(titled.reply.body, titled.reply.blocks));
         await tick();
         expect(card()).not.toBeNull();
-        expect(target.querySelector('[data-testid="linkPreviewProbe"]')).not.toBeNull();
+        expect(previewed()).toBeUndefined();
+    });
+
+    it("draws no preview of a card's words that show as text, in a reply already in a chat", async () => {
+        setEnv();
+        const body = reply.body.replace(/<(https:\/\/[^\s>]+)>/g, "$1");
+        const blocks = JSON.parse(
+            JSON.stringify(reply.blocks).replace(/<(https:\/\/[^\s>\\"]+)>/g, "$1")
+        ) as ReplyBlocks;
+        const broken = {
+            ...blocks,
+            segments: blocks.segments.map((segment) =>
+                segment.card ? { text: segment.text, card: { kind: "unknown" } } : segment
+            ),
+        };
+        expect(previewedLinkOf(body)).toBe("https://lumo-store.example/fold");
+        draw(carry(body, broken));
+        await tick();
+        expect(card()).toBeNull();
+        expect(target.textContent).toContain("Lumo Fold Lamp");
+        expect(previewed()).toBeUndefined();
     });
 
     it("offers no Show as text where the cards cannot be drawn (a quoted message, or one inside a reply)", async () => {
@@ -254,5 +298,46 @@ describe("a Brick's reply with cards, in a message", () => {
         await tick();
         expect(card()).toBeNull();
         expect(toggle()).toBeNull();
+    });
+});
+
+describe("a room link as the whole message", () => {
+    const room = `${window.location.origin}/@/u/w/diwaniya`;
+    let target: HTMLElement;
+    let shown: { $destroy: () => void } | undefined;
+
+    beforeEach(() => {
+        setEnv();
+        vi.spyOn(botApiService, "adminOrigin", "get").mockReturnValue("https://orbit.example");
+        target = document.createElement("div");
+        document.body.appendChild(target);
+    });
+    afterEach(() => {
+        shown?.$destroy();
+        target.remove();
+        vi.restoreAllMocks();
+        (window as unknown as { env?: unknown }).env = undefined;
+    });
+
+    const bubble = (body: string, more: object = {}, mine = true) => {
+        const { message } = messageWith({ body, cards: false });
+        Object.assign(message, { isMyMessage: mine, brickDirect: false, ...more });
+        shown = new Message({ target, props: { message } });
+        return target.querySelector(mine ? ".message.u-bubble-mine" : ".message.bg-contrast");
+    };
+
+    it("is its card with no bubble behind it, whoever sent it", () => {
+        expect(bubble(room)).toBeNull();
+        expect(target.querySelector('[data-testid="linkPreviewProbe"]')).not.toBeNull();
+        shown?.$destroy();
+        expect(bubble(room, {}, false)).toBeNull();
+    });
+
+    it("keeps the bubble with words around it, under a quote, and for any other link", () => {
+        expect(bubble(`Come here ${room}`)).not.toBeNull();
+        shown?.$destroy();
+        expect(bubble(room, { quotedMessage: { id: "$q" } })).not.toBeNull();
+        shown?.$destroy();
+        expect(bubble("https://elsewhere.example/@/u/w/diwaniya")).not.toBeNull();
     });
 });
