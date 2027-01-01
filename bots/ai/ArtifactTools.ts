@@ -735,6 +735,14 @@ function draftResult(draft: ArtifactDraft, written?: string): ArtifactToolRun {
     return { result: { draft: true, id, title, kind, done, total, parts: partsOf(draft.content), ...(written ? { written } : {}) } };
 }
 
+/** The names a call takes out of the file, kept with the draft until it is saved. */
+function keepDrops(value: unknown, draft: ArtifactDraft): void {
+    if (!given(value)) return;
+    const names = argNames(value);
+    if (!names) throw new MediaArgError('dropMedia must be a list of media names.');
+    if (draft.of) draft.dropMedia = [...new Set([...(draft.dropMedia ?? []), ...names])];
+}
+
 /** A write to a draft that saved nothing: after a few in a row the reply stops trying, and what is written is kept. */
 function missed(context: ArtifactContext, id: string, why: string): ArtifactToolRun {
     const turn = context.drafts!.turn;
@@ -760,13 +768,18 @@ async function savedAlready(draft: ArtifactDraft, context: ArtifactContext): Pro
         return hashOf(read.content) === draft.sent!.text ? { artifact: read.artifact, version: read.version.number } : null;
     };
     try {
+        // The artifact itself shows the save only once it has moved past the version the save was made on: its old text may be the very same
         if (draft.of) {
             const changed = await same(draft.of.id);
-            if (changed) return changed;
+            if (changed && changed.version > (draft.sent!.base ?? draft.of.baseVersion)) return changed;
         }
         const listed = await context.admin.listArtifactsInChat(list);
         const alike = listed.artifacts.filter(
-            (one) => one.kind === draft.kind && titleOf(one.title) === titleOf(draft.title) && (!draft.of || one.copiedFromId === draft.of.id)
+            (one) =>
+                !draft.sent!.before.includes(one.id) &&
+                one.kind === draft.kind &&
+                titleOf(one.title) === titleOf(draft.title) &&
+                (!draft.of || one.copiedFromId === draft.of.id)
         );
         // Every one of them, the newest first: a save that landed is never missed for being one of many with its title
         for (const one of alike) {
@@ -827,12 +840,17 @@ async function saveDraft(draft: ArtifactDraft, context: ArtifactContext): Promis
         ...context,
         drafts: undefined,
         sending: async (text) => {
-            draft.sent = { text: hashOf(text), from: hashOf(draft.content) };
+            // Taken before anything is sent: without it a lost answer could not be told from an older artifact with the same text
+            const before = (await context.admin.listArtifactsInChat(reachOf(context).list)).artifacts.map((one) => one.id);
+            draft.sent = { text: hashOf(text), from: hashOf(draft.content), before, ...(draft.of ? { base: draft.of.baseVersion } : {}) };
             await drafts.store.save(drafts.scope, draft);
         },
         media: { turn: [...draft.media, ...(context.media?.turn ?? [])], maxBytes: context.media?.maxBytes ?? 0, fetch: context.media?.fetch },
     };
-    const media = draft.mediaNames.length ? { media: draft.mediaNames } : {};
+    const media = {
+        ...(draft.mediaNames.length ? { media: draft.mediaNames } : {}),
+        ...(draft.of && draft.dropMedia?.length ? { dropMedia: draft.dropMedia } : {}),
+    };
     const run = draft.of
         ? await runArtifactTool(
               CHANGE_ARTIFACT_TOOL,
@@ -872,6 +890,7 @@ async function draftStep(name: string, args: Record<string, unknown>, context: A
         };
         keepPreview(args, draft);
         keepMedia(args.media, draft, context);
+        keepDrops(args.dropMedia, draft);
         await drafts.store.save(drafts.scope, draft);
         drafts.turn.open.set(draft.id, progressOf(draft));
         return draftResult(draft);
@@ -942,6 +961,7 @@ async function draftStep(name: string, args: Record<string, unknown>, context: A
         if (title) next.title = title;
         keepPreview(args, next);
         if (!part) keepMedia(args.media, next, context);
+        keepDrops(args.dropMedia, next);
         if (partsOf(next.content).length === 0) return saveDraft(next, context);
         await drafts.store.save(drafts.scope, next);
         drafts.turn.open.set(id, progressOf(next));
@@ -970,6 +990,7 @@ async function draftStep(name: string, args: Record<string, unknown>, context: A
     const next: ArtifactDraft = { ...draft, content: written, done: draft.done + (whole ? 1 : 0), media: [...draft.media], mediaNames: [...draft.mediaNames], updatedAt: Date.now() };
     keepPreview(args, next);
     keepMedia(args.media, next, context);
+    keepDrops(args.dropMedia, next);
     drafts.turn.misses.delete(id);
     if (partsOf(written).length === 0) return saveDraft(next, context);
     await drafts.store.save(drafts.scope, next);
@@ -1128,14 +1149,16 @@ export function formatArtifactResult(name: string, result: Record<string, unknow
             'One part per call. Say nothing to the person until every part is written.'
         );
     }
+    // What the save left out, when there was such a thing (a lost answer found to have landed)
+    const note = typeof result.note === 'string' ? ` ${result.note}` : '';
     switch (name) {
         case MAKE_ARTIFACT_TOOL:
-            return `${name}: Made "${result.title}" (id ${result.id}), version ${result.version}.${mediaLine(result)} It is ${madeAs(result.kind)} in the chat as a card they can tap to open. Say in one short line what you made, as that. Do NOT paste its code, an address or the id.`;
+            return `${name}: Made "${result.title}" (id ${result.id}), version ${result.version}.${mediaLine(result)} It is ${madeAs(result.kind)} in the chat as a card they can tap to open. Say in one short line what you made, as that. Do NOT paste its code, an address or the id.${note}`;
         case CHANGE_ARTIFACT_TOOL:
             if (typeof result.copiedFrom === 'string') {
-                return `${name}: That artifact is another bot's, so it was left as it is and your change is in a new copy of your own: "${result.title}" (id ${result.id}), version ${result.version}. Use id ${result.id} for any further change; the original is unchanged.${mediaLine(result)} The copy is in the chat as a card. Say in one short line that you made your own copy with the change and left the original as it was. Do NOT paste its code, an address or the id.`;
+                return `${name}: That artifact is another bot's, so it was left as it is and your change is in a new copy of your own: "${result.title}" (id ${result.id}), version ${result.version}. Use id ${result.id} for any further change; the original is unchanged.${mediaLine(result)} The copy is in the chat as a card. Say in one short line that you made your own copy with the change and left the original as it was. Do NOT paste its code, an address or the id.${note}`;
             }
-            return `${name}: Changed "${result.title}" (id ${result.id}); it is version ${result.version} now, and the older versions are kept.${mediaLine(result)} The new version is in the chat as a card. Say in one short line what changed. Do NOT paste its code, an address or the id.`;
+            return `${name}: Changed "${result.title}" (id ${result.id}); it is version ${result.version} now, and the older versions are kept.${mediaLine(result)} The new version is in the chat as a card. Say in one short line what changed. Do NOT paste its code, an address or the id.${note}`;
         case READ_ARTIFACT_TOOL: {
             const state = result.draft === true ? 'not saved yet' : `version ${result.version}`;
             // Markers inside the file cannot close the block

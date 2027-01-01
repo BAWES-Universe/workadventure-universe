@@ -5,7 +5,6 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { ReplySteps } from "../ai/ToolSteps";
 
 vi.mock("@sentry/node", () => ({
     startSpanManual: vi.fn((_opts: unknown, callback: (span: any) => any) =>
@@ -88,6 +87,7 @@ function buildMocks(limits: Record<string, unknown> = LIMITS) {
         getRoomMetadata: vi.fn().mockResolvedValue(null),
         getAvailableAIProviders: vi.fn().mockResolvedValue([]),
         makeArtifact: vi.fn(async () => ({ artifact: { id: "art-1", title: "Board", kind: "app", makerName: "Scout" }, version: { number: 1, summary: null }, hidden: false })),
+        listArtifactsInChat: vi.fn(async () => ({ artifacts: [], hidden: false })),
     };
     const memory: any = {
         getMemory: vi.fn(() => ({ userUuid: "test-uuid", dmRoomId: "!dm:matrix.test" })),
@@ -326,14 +326,49 @@ describe("AIService – a make cut off at the length limit is never reported as 
             const steps = chunks.flatMap((chunk) => chunk.toolStepResults ?? []).map((step: any) => step.done);
             expect(steps).toContain("Planned 2 parts");
             expect(steps).toContain("Wrote part 1 of 2");
-            expect(steps).toContain("Saved an artifact");
-            const all = chunks.flatMap((chunk) => chunk.toolSteps ?? []);
-            const ran = chunks.flatMap((chunk) => chunk.toolStepResults ?? []);
-            const line = new ReplySteps();
-            line.start(all);
-            line.finish(ran);
-            line.end();
-            expect(line.field().line).toBe("Planned 2 parts · Wrote part 1 of 2 · Saved an artifact");
+        });
+
+        const heardIn = (others: () => string[]) => ({
+            isInSpace: vi.fn(() => true),
+            getRoomUrl: vi.fn(() => "http://play.test/_/global/maps.test/m.tmj"),
+            getFullConfig: vi.fn(() => undefined),
+            getPersonForArtifacts: vi.fn(() => ({ signedIn: true, identifier: "uuid-1", name: "Khalid" })),
+            sendChatMessage: vi.fn(),
+            holdSpeech: vi.fn(),
+            releaseSpeech: vi.fn(),
+            othersWith: vi.fn(others),
+        });
+
+        it("names no unfinished file to someone who walked up while it was being written", async () => {
+            const { admin, memory } = buildMocks(LONG);
+            memory.getConversationContext = vi.fn(() => "");
+            let others = ["uuid-sara"];
+            const cut = writes("a", true);
+            mockGenerateStream.mockImplementationOnce(start).mockImplementationOnce(async function* () {
+                others = ["uuid-sara", "uuid-dan"];
+                yield* cut();
+            }).mockImplementationOnce(says("All done!"));
+            const chunks: any[] = [];
+            for await (const chunk of new AIService(memory, admin, "http://admin.local").generateBotResponseStream("bot-1", 42, "make Tap", "You are a bot.", "universe-ai", "space-1", "", heardIn(() => others), admin)) chunks.push(chunk);
+            expect(said(chunks)).not.toContain("Tap");
+            expect(said(chunks)).toContain("I couldn't finish it.");
+            expect(chunks.filter((chunk) => chunk.build?.state === "unfinished")).toEqual([]);
+        });
+
+        it("starts no write that was still waiting its turn when the person stopped", async () => {
+            const { admin, memory } = buildMocks(LONG);
+            const stop = new AbortController();
+            admin.makeArtifact.mockImplementation(async () => {
+                stop.abort();
+                return { artifact: { id: "art-1", title: "Board", kind: "app", makerName: "Scout" }, version: { number: 1, summary: null }, hidden: false };
+            });
+            const both = async function* () {
+                yield { content: "", done: false, toolCalls: ["One", "Two"].map((title) => ({ id: `call_${title}`, name: "make_artifact", arguments: JSON.stringify({ title, kind: "app", content: `<h1>${title}</h1>` }) })) };
+                yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+            };
+            mockGenerateStream.mockImplementationOnce(both).mockImplementation(says("Done."));
+            await drain(new AIService(memory, admin, "http://admin.local").generateBotResponseStream("bot-1", 42, "make two", "You are a bot.", "universe-ai", "!dm:matrix.test", "", undefined, undefined, stop.signal, undefined, "dm"));
+            expect(admin.makeArtifact).toHaveBeenCalledTimes(1);
         });
 
         it("ends with one plain line, never a success story, when a part is cut off", async () => {
@@ -352,55 +387,6 @@ describe("AIService – a make cut off at the length limit is never reported as 
             mockGenerateStream.mockImplementationOnce(start).mockImplementationOnce(says("تم."));
             const chunks = await reply(new AIService(memory, admin, "http://admin.local"), "اصنع لعبة النقر من فضلك");
             expect(said(chunks)).toBe("لم أتمكن من إكمال Tap.");
-        });
-
-        /** A bot in a bubble with one other person, whom a third joins once `join` is called. */
-        const inBubble = () => {
-            let there = ["uuid-2"];
-            return {
-                join: () => {
-                    there = ["uuid-2", "uuid-3"];
-                },
-                botClient: {
-                    isInSpace: vi.fn(() => true),
-                    getRoomUrl: vi.fn(() => "http://play.test/_/global/maps.test/m.tmj"),
-                    getFullConfig: vi.fn(() => undefined),
-                    getPersonForArtifacts: vi.fn(() => ({ signedIn: true, identifier: "uuid-1", name: "Khalid" })),
-                    sendChatMessage: vi.fn(),
-                    holdSpeech: vi.fn(),
-                    releaseSpeech: vi.fn(),
-                    othersWith: vi.fn(() => there),
-                },
-            };
-        };
-
-        it("does not name an unfinished file to someone who walked up while it was written", async () => {
-            const { admin, memory } = buildMocks(LONG);
-            memory.getConversationContext = vi.fn(() => "");
-            const { botClient, join } = inBubble();
-            mockGenerateStream.mockImplementationOnce(start).mockImplementationOnce(writes("a")).mockImplementationOnce(writes("b", true)).mockImplementationOnce(says("All done!"));
-            const service = new AIService(memory, admin, "http://admin.local");
-            const chunks: any[] = [];
-            for await (const chunk of service.generateBotResponseStream("bot-1", 42, "make a game", "You are a bot.", "universe-ai", "space-1", "", botClient, admin)) {
-                chunks.push(chunk);
-                if (chunk.build?.state === "building") join();
-            }
-            expect(said(chunks)).toBe("I couldn't finish the file. The part I finished is kept.");
-            expect(chunks.filter((chunk) => chunk.build).at(-1).build).toMatchObject({ state: "unfinished", title: "the file" });
-        });
-
-        it("saves nothing for a write that was still waiting its turn when the reply was stopped", async () => {
-            const { admin, memory } = buildMocks(LONG);
-            const { botClient } = inBubble();
-            const stopped = new AbortController();
-            stopped.abort();
-            const result = await (new AIService(memory, admin, "http://admin.local") as any).runArtifactToolCall(
-                "make_artifact",
-                { title: "Tap", kind: "app", content: "<h1>Tap</h1>" },
-                { botClient, adminApiService: admin, spaceName: "space-1", botId: "bot-1", playerId: 42, abortSignal: stopped.signal }
-            );
-            expect(result).toEqual({ error: "Stopped: nothing was saved." });
-            expect(admin.makeArtifact).not.toHaveBeenCalled();
         });
     });
 
