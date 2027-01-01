@@ -117,7 +117,8 @@ may come with no `sound` after it (no voice, or the voice replies are used up).
 `words` is what was heard (in `turn_state` heard, at most 120 characters, never when it holds a key) and all that is read
 aloud (in `answer`, at most 600, shown in place of `caption`). `lang` is `ar` or `en`.
 `rest` is what comes after `words`, to be read and not heard, at most 600 characters; it is cut shorter when the frame
-would pass 4 KB. `more` is true when something of the answer is in neither.
+would pass 4 KB. `more` is true when something of the answer is in neither. It does not count what `caption`
+leaves out: a board that shows only `caption` sees that from the ellipsis it ends in.
 
 A turn spoken on a device is talk only: it runs no App or computer, makes and changes nothing, and reads and adds
 nothing to the Brick's memory. So `made` and `needsOk` are not sent yet. A stop, or a device gone for a minute, ends
