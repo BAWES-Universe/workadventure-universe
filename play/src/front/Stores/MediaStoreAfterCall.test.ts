@@ -215,12 +215,12 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
         await wait();
         expect(get(media.localStreamStore).type).toBe("success");
         expect(microphoneTracks(media)).toHaveLength(0);
-        devices.asked = 0;
+        const asked = devices.asked;
 
         gate.setCallMicGate(undefined);
         await wait();
 
-        expect(devices.asked).toBe(1);
+        expect(devices.asked).toBe(asked + 1);
         expect(microphoneTracks(media)).toHaveLength(1);
         unsubscribe();
     });
