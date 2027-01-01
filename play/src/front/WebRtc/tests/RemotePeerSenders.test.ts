@@ -222,6 +222,22 @@ describe("what a peer nearby is sent while a call with a Brick has the microphon
         expect(new TextDecoder().decode(told.mock.calls.at(-1)?.[0] as Uint8Array)).toContain('"video":false');
     });
 
+    it("does not promise a camera when nothing at all is being sent", () => {
+        obtainedMediaConstraintStore.set({ audio: true, video: true });
+        const local = writable<LocalStreamStoreValue>(success(stream(camera, microphone)));
+        const { peer, sent } = nearby(local);
+        const told = vi.spyOn(peer, "write").mockImplementation(() => {});
+        const lastTold = () => new TextDecoder().decode(told.mock.calls.at(-1)?.[0] as Uint8Array);
+        local.set({ type: "error", error: new Error("The other microphone could not be opened") });
+        setCallMicGate(brickCall);
+        expect(sent()).toEqual([]);
+        expect(lastTold()).toContain('"video":false');
+        setCallMicGate(undefined);
+        local.set(success(stream(camera, microphone)));
+        expect(sent()).toEqual([camera, microphone]);
+        expect(lastTold()).toContain('"audio":true,"video":true');
+    });
+
     it("does the same for a sound played before we had sent anything", () => {
         const local = writable<LocalStreamStoreValue>({ type: "error", error: new Error("No device yet") });
         const { peer, sent } = nearby(local);
