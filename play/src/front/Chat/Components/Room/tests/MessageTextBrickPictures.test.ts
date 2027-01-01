@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writable } from "svelte/store";
 
 vi.mock("../../../LinkPreview/openChatLinkHere", () => ({ openChatLinkHere: vi.fn() }));
+vi.mock("../../../../Artifacts/openArtifactLink", () => ({ openArtifactLink: () => false }));
 vi.mock("../../../LinkPreview/ChatLinkKind", () => ({ classifyChatLink: () => ({ kind: "web" }) }));
 
 import type { ChatMessageContent } from "../../../Connection/ChatConnection";

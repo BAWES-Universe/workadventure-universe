@@ -7,6 +7,11 @@ vi.hoisted(() => {
 });
 vi.mock("../../../LinkPreview/openChatLinkHere", () => ({ openChatLinkHere: vi.fn() }));
 vi.mock("../../../LinkPreview/ChatLinkKind", () => ({ classifyChatLink: () => ({ kind: "web" }) }));
+// The link's card and the tap on an artifact's link are MessageForwardedLinks' business
+vi.mock("../../../LinkPreview/LinkPreview.svelte", async () => ({
+    default: (await import("./LinkPreviewProbe.svelte")).default,
+}));
+vi.mock("../../../../Artifacts/openArtifactLink", () => ({ openArtifactLink: () => false }));
 vi.mock("../Details/Pins", () => ({
     pinActionOf: () => readable(undefined),
     runPinAction: vi.fn(),

@@ -58,6 +58,12 @@ describe("an object's link to an artifact (#1737)", () => {
         expect(mocks.lowerChatSheet).toHaveBeenCalledTimes(1);
     });
 
+    it("passes along the chat and still marks the window as opened from a share link", () => {
+        const chat = { kind: "dm", ref: "!room:example.org" } as const;
+        expect(openArtifactLink(LINK, "", chat)).toBe(true);
+        expect(get(coWebsites)).toMatchObject([{ artifactId: ID, chat, fromLink: true }]);
+    });
+
     it("brings its open window back to the front instead of opening a second", () => {
         openArtifactLink(LINK, "View Artifact");
         const first = get(coWebsites)[0];
