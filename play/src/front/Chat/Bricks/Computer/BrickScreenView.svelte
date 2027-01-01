@@ -26,14 +26,24 @@
     import {
         DOUBLE_TAP_ZOOM,
         FIT,
+        canvasFor,
         panBy,
         place,
         visibleShare,
         zoomAt,
         zoomText,
+        type Region,
         type ScreenViewState,
     } from "./screenView";
-    import { KEY_BOX_SEED, KEY_ENTER, KEY_BACKSPACE, KEY_ESCAPE, KEY_TAB, keysForChange } from "./screenKeys";
+    import {
+        KEY_BOX_SEED,
+        KEY_ENTER,
+        KEY_BACKSPACE,
+        KEY_ESCAPE,
+        KEY_TAB,
+        keysForChange,
+        type KeyStroke,
+    } from "./screenKeys";
     import { IconAspectRatio, IconEye, IconLoader2 } from "@wa-icons";
 
     export let brickId: string;
@@ -45,6 +55,10 @@
     /** A touch screen: the picture is zoomed and moved here, and fingers and the phone keyboard are turned into the computer's. */
     export let handheld = false;
     export let brickName = "";
+    /** The part of the screen to show (a phone page); null shows it all. Only on a phone. */
+    export let region: Region | null = null;
+    /** The room the picture has, whenever it changes: a phone page is asked for at this size. */
+    export let onSpace: (width: number, height: number) => void = () => {};
     /** The phone keyboard opened or closed. */
     export let onKeyboard: (open: boolean) => void = () => {};
 
@@ -58,6 +72,9 @@
     let keyBox: HTMLTextAreaElement | undefined;
     let map: HTMLCanvasElement | undefined;
     let live = false;
+    /** Told whether the screen is connected: keys pressed before it is go nowhere. */
+    export let onLive: ((live: boolean) => void) | undefined = undefined;
+    $: onLive?.(live);
     let session: ScreenSession | undefined;
 
     let screen = SCREEN;
@@ -65,8 +82,22 @@
     let spaceHeight = 0;
     let view: ScreenViewState = FIT;
     $: space = { width: spaceWidth, height: spaceHeight };
-    $: placed = place(view, screen, space);
+    // The two numbers, not the object: a new object each time would be told again and again
+    $: onSpace(spaceWidth, spaceHeight);
+    /** What is shown: the region, or the whole screen. */
+    $: content = region ? { width: region.width, height: region.height } : screen;
+    $: placed = place(view, content, space, !!region);
+    $: drawn = canvasFor(placed, screen, region);
     $: zoomed = view.zoom > 1;
+    // Another part of the screen: it starts fitted
+    let regionKey = "";
+    function regionChanged(next: string) {
+        if (next === regionKey) return;
+        regionKey = next;
+        view = FIT;
+        mark = undefined;
+    }
+    $: regionChanged(region ? `${region.x},${region.y},${region.width},${region.height}` : "");
     $: share = visibleShare(placed);
 
     // Where the last click landed, as a share of the screen, so it stays on the same spot when the view moves
@@ -112,12 +143,27 @@
         if (!picture || !layer) return undefined;
         const at = layer.getBoundingClientRect();
         const box = picture.getBoundingClientRect();
+        // A finger beside the part that is shown lands on its edge, never on what is cut away
+        const scale = region && screen.width > 0 ? box.width / screen.width : 0;
+        const from = { x: region ? region.x * scale : 0, y: region ? region.y * scale : 0 };
+        const to = {
+            x: region ? (region.x + region.width) * scale : box.width,
+            y: region ? (region.y + region.height) * scale : box.height,
+        };
         return {
-            x: Math.min(Math.max(0, at.left + point.x - box.left), Math.max(0, box.width - 1)),
-            y: Math.min(Math.max(0, at.top + point.y - box.top), Math.max(0, box.height - 1)),
+            x: Math.min(Math.max(from.x, at.left + point.x - box.left), Math.max(from.x, to.x - 1)),
+            y: Math.min(Math.max(from.y, at.top + point.y - box.top), Math.max(from.y, to.y - 1)),
             width: box.width,
             height: box.height,
         };
+    }
+
+    const zoomedAt = (at: Point): ScreenViewState =>
+        view.zoom > 1 ? FIT : zoomAt(view, DOUBLE_TAP_ZOOM, at, content, space, undefined, !!region);
+
+    /** The zoom button of a phone held sideways: in on the middle, or back to Fit. */
+    export function toggleZoom(): void {
+        view = zoomedAt({ x: placed.box.width / 2, y: placed.box.height / 2 });
     }
 
     function send(point: Point, buttons: number) {
@@ -129,9 +175,9 @@
         inControl: () => inControl,
         onPicture,
         send,
-        pan: (dx, dy) => (view = panBy(view, dx, dy, screen, space)),
-        pinch: (factor, at, by) => (view = zoomAt(view, view.zoom * factor, at, screen, space, by)),
-        toggleZoom: (at) => (view = view.zoom > 1 ? FIT : zoomAt(view, DOUBLE_TAP_ZOOM, at, screen, space)),
+        pan: (dx, dy) => (view = panBy(view, dx, dy, content, space, !!region)),
+        pinch: (factor, at, by) => (view = zoomAt(view, view.zoom * factor, at, content, space, by, !!region)),
+        toggleZoom: (at) => (view = zoomedAt(at)),
         landed(point, right) {
             const at = onScreen(point);
             if (!at || at.width <= 0 || at.height <= 0) return;
@@ -227,6 +273,13 @@
         session?.viewer()?.sendKey(keysym, null);
     }
 
+    /** Several keys in order, some held down while others are pressed. Nothing while watching. */
+    export function pressKeys(strokes: readonly KeyStroke[]): void {
+        if (!inControl) return;
+        const viewer = session?.viewer();
+        for (const stroke of strokes) viewer?.sendKey(stroke.key, null, stroke.down);
+    }
+
     /** Opens the phone's keyboard. Must be called inside the person's own tap, or a phone does not open it. */
     export function openKeyboard(): void {
         if (!inControl || !keyBox) return;
@@ -275,7 +328,19 @@
         if (source && source.width > 0 && source.height > 0) {
             if (source.width !== screen.width || source.height !== screen.height)
                 screen = { width: source.width, height: source.height };
-            if (map) map.getContext("2d")?.drawImage(source, 0, 0, map.width, map.height);
+            const from = region ?? { x: 0, y: 0, width: source.width, height: source.height };
+            if (map)
+                map.getContext("2d")?.drawImage(
+                    source,
+                    from.x,
+                    from.y,
+                    from.width,
+                    from.height,
+                    0,
+                    0,
+                    map.width,
+                    map.height
+                );
         }
     }
 
@@ -284,12 +349,13 @@
     function keepMarkInView(height: number) {
         const shrank = height < lastSpaceHeight;
         lastSpaceHeight = height;
-        if (!shrank || !mark || view.zoom === 1) return;
-        const now = place(view, screen, space);
-        const x = now.x + mark.x * now.picture.width;
-        const y = now.y + mark.y * now.picture.height;
+        if (!shrank || !mark || (view.zoom === 1 && !region)) return;
+        const now = place(view, content, space, !!region);
+        const all = canvasFor(now, screen, region);
+        const x = all.x + mark.x * all.width;
+        const y = all.y + mark.y * all.height;
         const inside = x >= 0 && x <= now.box.width && y >= 0 && y <= now.box.height;
-        if (!inside) view = panBy(view, now.box.width / 2 - x, now.box.height / 2 - y, screen, space);
+        if (!inside) view = panBy(view, now.box.width / 2 - x, now.box.height / 2 - y, content, space, !!region);
     }
     $: keepMarkInView(spaceHeight);
 
@@ -343,7 +409,8 @@
                 class="bsv-target"
                 bind:this={target}
                 style={handheld && placed.picture.width > 0
-                    ? `width: ${placed.picture.width}px; height: ${placed.picture.height}px; transform: translate(${placed.x}px, ${placed.y}px)`
+                    ? `width: ${drawn.width}px; height: ${drawn.height}px; transform: translate(${drawn.x}px, ${drawn.y}px)` +
+                      (drawn.cut ? `; clip-path: inset(${drawn.cut.map((side) => `${side}px`).join(" ")})` : "")
                     : undefined}
             />
             {#if handheld}
@@ -368,8 +435,7 @@
                 {#if mark && inControl}
                     <span
                         class="bsv-mark"
-                        style="left: {placed.x + mark.x * placed.picture.width}px; top: {placed.y +
-                            mark.y * placed.picture.height}px"
+                        style="left: {drawn.x + mark.x * drawn.width}px; top: {drawn.y + mark.y * drawn.height}px"
                         data-testid="brickScreenTapMark"
                     >
                         {#if mark.ringing}<span class="bsv-ring" />{/if}
@@ -406,7 +472,7 @@
                             <canvas
                                 bind:this={map}
                                 width={MAP_WIDTH}
-                                height={Math.round((MAP_WIDTH * screen.height) / screen.width)}
+                                height={Math.round((MAP_WIDTH * content.height) / content.width)}
                             />
                             <span
                                 class="bsv-seen"

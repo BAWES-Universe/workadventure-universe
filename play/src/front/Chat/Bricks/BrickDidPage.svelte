@@ -5,7 +5,7 @@
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import { brickDidList, sayRun, type DidRun } from "./BrickDid";
-    import { IconAlertTriangle, IconCircleCheck, IconClock, IconMessage } from "@wa-icons";
+    import { IconAlertTriangle, IconCircleCheck, IconClock, IconHandStop, IconMessage } from "@wa-icons";
     import "./BrickGroups.css";
 
     /**
@@ -36,6 +36,8 @@
     const iconOf = (run: DidRun) =>
         run.state === "failed"
             ? IconAlertTriangle
+            : run.waitedFrom !== undefined
+            ? IconHandStop
             : run.state === "done" && run.outcome === "spoke"
             ? IconMessage
             : run.state === "done" && run.outcome !== "waiting"

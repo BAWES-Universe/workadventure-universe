@@ -64,6 +64,8 @@ const DIRECT_CHAT_TIMEOUT_MS = 5000;
 const SESSION_EXCHANGE_MS = 15_000;
 /** How long a change to one of the person's Bricks may take before it counts as failed, so no switch or button hangs. */
 const BRICK_WRITE_TIMEOUT_MS = 20_000;
+/** How long "Open browser" may take: it can wake a resting computer first. The browser's own network limit (300 s, as Chrome has it). */
+const OPEN_BROWSER_TIMEOUT_MS = 300_000;
 /**
  * The header a control of a computer job carries its own id in (GPT's sixth answer, finding 4): Orbit does that control once per id and answers a repeat with what it did the first
  * time, so a tap whose request is sent again (the sign-in was renewed in the middle of it) pauses once, cancels once and makes one note.
@@ -1671,6 +1673,28 @@ export class BotApiService {
     }
 
     /**
+     * "Open browser": the owner uses their Brick's browser themselves. Wakes the computer, counts as computer time until they
+     * hand back, and answers `{ job }` once the screen is theirs. A refusal is a 409 whose `reason` says why.
+     */
+    async openBrickBrowser(brickId: string, title: string): Promise<unknown> {
+        return await this.withDeadline("Orbit did not answer in time", OPEN_BROWSER_TIMEOUT_MS, async (signal) => {
+            const response = await this.fetch(`/api/bricks/${encodeURIComponent(brickId)}/computer/browser`, {
+                method: "POST",
+                body: JSON.stringify({ title }),
+                signal,
+            });
+            return (await response.json()) as unknown;
+        });
+    }
+
+    /** "Forget sign-ins": what the owner signed in to with "Open browser" is thrown away. Answers with the computer. */
+    async forgetBrickSignIns(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/computer/browser`, {
+            method: "DELETE",
+        });
+    }
+
+    /**
      * Where the browser posts a ticket to fetch the bytes itself (a form, so a big download streams to the person's disk and nothing of their
      * sign-in is in an address). Undefined before the game is connected to Orbit.
      */
@@ -1678,6 +1702,37 @@ export class BotApiService {
         return this.adminUrl
             ? `${this.adminUrl}/api/bricks/${encodeURIComponent(brickId)}/computer/files/download`
             : undefined;
+    }
+
+    /**
+     * The browser the person holds lays its pages out for a phone of this size, for as long as this is asked again:
+     * `{ page: { width, height, top } }`, the part of the screen the page is drawn in. A 409 when it is not in their hands.
+     */
+    async showBrickPhonePage(brickId: string, size: { width: number; height: number }): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/computer/phone`, {
+            method: "POST",
+            body: JSON.stringify(size),
+        });
+    }
+
+    /** "Whole screen": the browser goes back to the computer's own layout. */
+    async hideBrickPhonePage(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/computer/phone`, {
+            method: "DELETE",
+        });
+    }
+
+    /** Opens a web address in the phone page, where the browser has no address bar for keys to reach. */
+    async openBrickAddress(brickId: string, address: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/computer/phone`, {
+            method: "POST",
+            body: JSON.stringify({ open: address }),
+        });
+    }
+
+    /** Which site the browser in the person's hands is on: `{ page: { host, secure } | null }`. Only reads. */
+    async getBrickBrowserPage(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/computer/browser`, {});
     }
 
     /** One of the owner's calls on a Brick's computer (give, turn off, stop, take over, take over anyway, restart first, hand back, fill in details). */
@@ -2298,6 +2353,17 @@ export class BotApiService {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}`, {
             method: "PATCH",
             body: JSON.stringify({ action, key, onKey }),
+        });
+    }
+
+    /**
+     * The owner's yes or no for this goal or task to use their Brick's computer. Asked per goal, never assumed. `revision` is the item as
+     * it was shown: Orbit refuses a yes to one that changed since.
+     */
+    async allowBrickComputer(brickId: string, itemId: string, allowed: boolean, revision?: number): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ action: "computer", allowed, revision }),
         });
     }
 

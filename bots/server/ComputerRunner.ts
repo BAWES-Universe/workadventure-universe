@@ -22,6 +22,8 @@ import type { AdminApiService } from './AdminApiService';
 import type { CloseAttempt, RefusalNotes, Since } from './ComputerRefusals';
 import { readRunnerEvents } from './ComputerTurnStream';
 import { isTerminalTool, redactSecrets, safeStepLabel } from './redactSecrets';
+import type { AnswerJob, JobAnswer } from './BrickJobAnswer';
+import { questionOf } from './BrickJobAnswer';
 
 export type RunnerEvent =
     | { type: 'created'; id: string; sessionId: string | null }
@@ -43,9 +45,14 @@ export interface RunnableJob {
     hasTurn: boolean;
     /** "Try again" (piece 8): the ended job this one carries on from, in the same agent conversation. Its first words say so (`continuePrompt`). Absent for every other job. */
     continuesJobId?: string;
+    /** A goal or task's check started it: what the computer answers with goes back to that check. */
+    forCheck?: boolean;
     /** The names of the chat files this job was started with (file reading, step 5): the runner copies them onto the computer before the first turn, and tells the agent where they are. */
     files?: string[];
 }
+
+/** The words a check's job ends with, for that check; nothing for any other job. */
+const answerFor = (job: RunnableJob, words: string): { answer?: string } => (job.forCheck ? { answer: words } : {});
 
 /** Whose fault a failed job is, as Orbit's finish call takes it: `ours` is given back to the person, `agent` is the person's. */
 export type FinishCause = 'ours' | 'agent';
@@ -178,13 +185,16 @@ export const RUNNER_GUARDS = {
 export type Ending =
     | { kind: 'done' }
     | { kind: 'failed' }
-    | { kind: 'handover'; waitingFor: 'details' | 'signin' | 'upload' | 'pay' | 'submit' | 'answer'; what: string | null; where: string | null }
+    | { kind: 'handover'; waitingFor: 'details' | 'signin' | 'upload' | 'pay' | 'submit' | 'answer'; what: string | null; where: string | null; plain?: true }
     | { kind: 'none' };
 
 const KINDS = ['details', 'signin', 'upload', 'pay', 'submit', 'answer'] as const;
 const clean = (value: string | undefined) => (value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 150);
 
-/** How the agent said its turn ended: the LAST marker in its words counts. `[[done]]`, `[[failed]]` or `[[handover kind | what | where]]`. */
+/**
+ * How the agent said its turn ended: the LAST marker in its words counts. `[[done]]`, `[[failed]]` or `[[handover kind | what | where]]`. A kind that is
+ * missing, unknown or incomplete waits as `answer` too, but only a handover that said `answer` itself is `plain`.
+ */
 export function endingOf(words: string): Ending {
     let last: Ending = { kind: 'none' };
     const pattern = /\[\[\s*(done|failed|handover)\s*([^\]]*)\]\]/gi;
@@ -200,7 +210,7 @@ export function endingOf(words: string): Ending {
             const where = clean(parts[2]) || null;
             // "details" is only ever asked with what and where named, so the person's one tap fills in exactly that; otherwise it is a question
             if (kind === 'details' && (!what || !where)) last = { kind: 'handover', waitingFor: 'answer', what: null, where: null };
-            else last = { kind: 'handover', waitingFor: kind ?? 'answer', what: kind === 'details' ? what : null, where: kind === 'details' ? where : null };
+            else last = { kind: 'handover', waitingFor: kind ?? 'answer', what: kind === 'details' ? what : null, where: kind === 'details' ? where : null, ...(kind === 'answer' && parts.length === 1 && last.kind === 'none' ? { plain: true as const } : {}) };
         }
     }
     return last;
@@ -366,6 +376,16 @@ export const ANSWERED_PROMPT =
     'The person answered you in the chat instead of on the computer: their words are below. Look at the current page first, then carry on with the job using what they said. If a step still needs them on the computer (signing in, paying, submitting), ask again with the handover line. Remember how to end your reply: [[done]], [[failed]] or [[handover KIND | what | where]].';
 
 /**
+ * The turn after the Brick the job belongs to answered the job's question itself (the person was not asked): its words are below, quoted. They are from the Brick, not
+ * from the person, so nothing that is the person's to do (signing in, paying, submitting) is taken as done or allowed by them.
+ */
+export const BRICK_ANSWERED_PROMPT =
+    'Your question was answered by the Brick this job belongs to, not by the person: its words are below. Look at the current page first, then carry on with the job using them. If a step still needs the person on the computer (signing in, paying, submitting, their own details), ask with the handover line: this answer is not their OK for any of those. Remember how to end your reply: [[done]], [[failed]] or [[handover KIND | what | where]].';
+
+/** The Brick's answer as the agent reads it: quoted, after the words that say who it is from. */
+export const brickAnswerBlock = (text: string): string => `${BRICK_ANSWERED_PROMPT}\n\n${text.trim().split(/\r?\n/).map((line) => `> ${line}`).join('\n')}`;
+
+/**
  * The person's notes as the agent reads them, after the words of the turn: each one quoted, oldest first. They are the person's own words for THEIR job, and they come after
  * everything the agent was told before, so they win over it.
  */
@@ -400,6 +420,11 @@ export interface RunnerDeps {
      * another service), `unknown` when it could not be asked from here at all (no proof either way). Without it nothing is asked.
      */
     relayProbe?: (relay: string) => Promise<RelayProbeResult>;
+    /**
+     * Lets the Brick the job belongs to try a plain `answer` question itself before the person is called (one more kind of the Brick's own run, on the owner's AI budget; see
+     * `brickJobAnswerer`). `permit` is asked before every model call: the job is still running and still the Brick's. `person` (or no answerer) = the wait goes on as it always did.
+     */
+    answerer?: (job: AnswerJob, question: string, permit: () => Promise<boolean>) => Promise<JobAnswer>;
     /** A fresh https link to a kept chat file (see `linkOfStore`), null when none can be made. Without it no file can be brought and a job started with one ends before it starts. */
     fileLink?: (store: FileStoreLike) => Promise<string | null>;
 }
@@ -762,9 +787,11 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             signal?: AbortSignal;
             /** What a failure as ours rests on, for Orbit to check itself: `browser_shared` = Orbit kept answering the handover with `browser_shared` until the bound (an Orbit that does not know the word ignores it). */
             basis?: 'browser_shared';
+            /** What the computer answered with: Orbit keeps it only for a job a goal or task's check started, so the check can say it. */
+            answer?: string;
         } = {}
     ): Promise<'ended' | 'stale' | 'stopped' | 'unsent'> {
-        const { cause, generation, why, turns, run, epoch, signal, basis } = options;
+        const { cause, generation, why, turns, run, epoch, signal, basis, answer } = options;
         let stale = false;
         let unsent = false;
         // Orbit judges a failure from the call rows it holds, so what the relay recorded for this job reaches it BEFORE the finish does (a moment of
@@ -785,6 +812,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             ...(outcome === 'failed' && turns && turns.length > 0 ? { turns: [...turns] } : {}),
             // Every finish names the run it comes from, a done one too: Orbit answers a run that another run has replaced stale, so a delayed end of an old run never ends the work of the replacement
             ...(run ? { run } : {}),
+            ...(answer ? { answer: answer.slice(0, 20_000) } : {}),
         };
         await orbit
             .action(job.botId, job.jobId, fenced(body, generation, epoch))
@@ -1681,6 +1709,10 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         let bad = 0;
         // The generation the last turn started on: a job that was taken and given back between two turns is read on a later one
         let lastGeneration: number | undefined;
+        // The turn in hand was told to ask the person something of their own (they wanted the computer, or a pause cut their step short): its `answer` is for them, never for Brick
+        let personAsked = false;
+        // The Brick answered the last question itself: the next `answer` goes to the person (Brick never answers twice with no other kind of stop between)
+        let brickAnswered = false;
         // Whether any turn of the bad streak was not a failure of ours (the agent said nothing, or the person's allowance or a rule stopped it)
         let notOurs = false;
         // Whether a bad turn of the streak had a confirmed fault of Universe's (kind `fault` in the relay's record), and which turns the streak was made of
@@ -1773,6 +1805,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                     const askAgain = state.askAgain === true;
                     firstWords = (copied) => resumedPrompt({ ...job, copies: copied }, askAgain);
                     pending = firstWords(copies ?? []);
+                    if (askAgain) personAsked = true;
                     if (input !== null) input = pending;
                 }
             }
@@ -1799,6 +1832,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             let restartWords: { text: string; through: number } | null = null;
             if (state.restartAsk && (state.restarts ?? 0) > restartsTold()) {
                 restartWords = { text: restartedPrompt(state.restartAsk), through: state.restarts ?? 0 };
+                if (state.restartAsk.kind === 'person') personAsked = true;
                 input = follow(restartWords.text);
             }
             // An action refused as stale: the job changed hands or paused meanwhile. It is read again, and this turn's words are not acted on
@@ -2058,7 +2092,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             // A turn that was cut off may have said its marker, but the machine's turn may still be running: no ending is taken from it
             const ending = result.failed ? ({ kind: 'none' } as const) : endingOf(result.words);
             if (ending.kind === 'done' || ending.kind === 'failed') {
-                const ended = ending.kind === 'done' ? await finish(job, 'done', { generation, signal, run, ...held() }) : await finish(job, 'failed', { signal, cause: 'agent', generation, run, ...held(), why: failureForChat(whyOf(result.words)) });
+                const ended = ending.kind === 'done' ? await finish(job, 'done', { generation, signal, run, ...answerFor(job, result.words), ...held() }) : await finish(job, 'failed', { signal, cause: 'agent', generation, run, ...answerFor(job, result.words), ...held(), why: failureForChat(whyOf(result.words)) });
                 if (ended === 'stale') {
                     await readAgain();
                     continue;
@@ -2066,6 +2100,29 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                 return;
             }
             if (ending.kind === 'handover') {
+                // A plain question may be answered by the Brick itself (one try, on the owner's AI budget): only a handover that said `answer` and asked something in words, never what is
+                // the person's own to do, never a turn that was told to ask the person, and never twice with no other stop between. Anything but an answer in words leaves the wait as it was
+                const question = ending.plain && !personAsked && !brickAnswered ? questionOf(result.words) : '';
+                brickAnswered = false;
+                personAsked = false;
+                if (question && deps.answerer) {
+                    const stillMine = async (): Promise<boolean> => {
+                        if (signal.aborted || superseded.has(run)) return false;
+                        const now_ = await orbit.job(job.botId, job.jobId).catch(() => null);
+                        return !!now_ && !leftUs(now_, epoch) && now_.status === 'running' && now_.control === 'brick' && !now_.finishPending && (generation === undefined || now_.generation === generation);
+                    };
+                    const reply = await deps.answerer({ jobId: job.jobId, botId: job.botId, title: job.title, brief: job.brief }, question, stillMine).catch((): JobAnswer => ({ kind: 'person' }));
+                    if (signal.aborted) return;
+                    if (reply.kind === 'answer' && (await stillMine())) {
+                        brickAnswered = true;
+                        bad = 0;
+                        notOurs = false;
+                        confirmed = false;
+                        badTurns = [];
+                        input = follow(brickAnswerBlock(reply.text));
+                        continue;
+                    }
+                }
                 bad = 0;
                 notOurs = false;
                 confirmed = false;

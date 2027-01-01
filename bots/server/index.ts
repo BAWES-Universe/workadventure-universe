@@ -45,6 +45,7 @@ import { RedisEvidenceStore, RedisSharedCalls } from './ComputerEvidenceStore';
 import { wireComputerStartKeys } from './ComputerStartKeys';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { RedisToolCallsSettingStore, type ToolCallsRedis } from './ToolCallsSettingStore';
+import { brickJobAnswerer } from './BrickJobAnswer';
 import { createComputerRunner, probeRelay, relayUrlFromEnv, runnerOrbitFor, type ComputerRunner } from './ComputerRunner';
 import { createScreenGateway, screenOrbitFor, type ScreenGateway } from './ComputerScreenGateway';
 import { stopInOrder } from './stopInOrder';
@@ -320,12 +321,28 @@ function startComputers(): void {
     const relayUrl = relayUrlFromEnv();
     // The host only: never a path, a token or anything after it
     console.log(`[BotServer] Computer model address for machines: ${relayUrl ? new URL(relayUrl).host : 'none (a job will end with a clear line)'}`);
-    computerRunner = createComputerRunner({ orbit: runnerOrbitFor(adminApiService), relayUrl, refusals: computerRefusals, relayProbe: (relay) => probeRelay(relay), fileLink: async (store) => {
+    computerRunner = createComputerRunner({
+        orbit: runnerOrbitFor(adminApiService),
+        relayUrl,
+        refusals: computerRefusals,
+        relayProbe: (relay) => probeRelay(relay),
+        fileLink: async (store) => {
             const link = await linkOfStore(store);
             // Orbit copies over https only: say which kind of store gave a plain http link (never the link itself, it carries its key)
             if (link && !/^https:\/\//i.test(link)) console.warn(`[BotServer] A chat file's link for a computer is not https (store kind: ${'url' in store ? 'kept link' : 'bucket'}); Orbit will refuse it.`);
             return link;
-        } });
+        },
+        // A job's plain question goes to its Brick first (its own run, on the owner's AI budget); what the Brick cannot answer for certain still reaches the person
+        answerer: brickJobAnswerer({
+            ai: aiService,
+            allowed: async (botId, userId) => (await adminApiService.checkReplyAllowance(botId, { userId, source: 'universe-ai' })).allowed,
+            brick: async (brickId) => {
+                const config = await adminApiService.getBotConfiguration(brickId, undefined, { bricks: true });
+                if (!config?.brick?.ownerUuid) return null;
+                return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true, userId: config.brick.ownerUuid };
+            },
+        }),
+    });
     computerRunner.start(COMPUTER_RUNNER_EVERY_MS);
 }
 
@@ -473,6 +490,11 @@ async function setupMatrix(): Promise<void> {
                 return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
             },
             readPage: (brickId, url) => readWebPageForTool(url, aiService.readCharsFor(brickId), brickId),
+            // Only for a goal or task its owner said may use their computer
+            computer: {
+                start: (run, ask) => adminApiService.startCheckComputerJob(run.brickId, run.userId, { ...ask, runId: run.runId }),
+                look: (run, jobId) => adminApiService.lookCheckComputerJob(run.brickId, jobId, run.runId),
+            },
             // The owner's Apps, used as their own chat would, a step that makes, sends or deletes asking on a card first
             apps: new TaskApps({
                 discover: (brickId) => aiService.appToolsOf(brickId),
