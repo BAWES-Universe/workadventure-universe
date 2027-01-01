@@ -113,13 +113,81 @@ test.describe('Artifact holder page', () => {
         });
     }
 
+    // The patterns make_artifact and change_artifact recommend must work inside the actual two frames.
+    test('keeps a drag outside the handle and accepts a tap instead', async ({ page }) => {
+        const holder = await openInHolder(
+            page,
+            `<button type="button" style="touch-action: none">Move</button>
+             <button type="button" style="margin-left: 60px">Place</button><output>0</output>
+             <script>
+             const [handle, target] = document.querySelectorAll('button');
+             const count = document.querySelector('output');
+             let moving = false;
+             handle.onpointerdown = e => handle.setPointerCapture(e.pointerId);
+             handle.onpointermove = e => { moving = handle.hasPointerCapture(e.pointerId); };
+             handle.onpointercancel = () => { moving = false; };
+             handle.onpointerup = e => {
+                 if (moving && document.elementFromPoint(e.clientX, e.clientY) === target) count.value++;
+                 moving = false;
+             };
+             target.onclick = () => count.value++;
+             </script>`
+        );
+        const artifact = holder.frameLocator('#page');
+        const target = artifact.getByRole('button', { name: 'Place' });
+        await artifact.getByRole('button', { name: 'Move' }).dragTo(target);
+        await expect(artifact.locator('output')).toHaveText('1');
+        await target.click();
+        await expect(artifact.locator('output')).toHaveText('2');
+    });
+
+    test('runs audio from a button press', async ({ page }) => {
+        const holder = await openInHolder(
+            page,
+            `<button type="button">Play</button><script>
+             const play = document.querySelector('button');
+             play.onclick = async () => {
+                 const audio = new AudioContext();
+                 await audio.resume();
+                 const sound = audio.createBufferSource();
+                 sound.buffer = audio.createBuffer(1, 512, audio.sampleRate);
+                 sound.connect(audio.destination);
+                 sound.onended = () => { play.textContent = 'Played'; audio.close(); };
+                 sound.start();
+             };
+             </script>`
+        );
+        const button = holder.frameLocator('#page').getByRole('button');
+        await button.click();
+        await expect(button).toHaveText('Played');
+    });
+
+    test('buttons still work with only in-memory state when storage is unavailable', async ({ page }) => {
+        const holder = await openInHolder(
+            page,
+            `<form><button type="button">Add</button><output></output></form><script>
+             const result = document.querySelector('output');
+             let count = 0;
+             try { count = Number(localStorage.getItem('count')); }
+             catch { result.value = 'Memory only'; }
+             document.querySelector('button').onclick = () => { result.value = String(++count); };
+             </script>`
+        );
+        const artifact = holder.frameLocator('#page');
+        const count = artifact.locator('output');
+        await expect(count).toHaveText('Memory only');
+        await artifact.getByRole('button').click();
+        await artifact.getByRole('button').click();
+        await expect(count).toHaveText('2');
+    });
+
     test('lets a link go to a part of the page, or open in a new tab, and never says it left', async ({ page }) => {
         await page
             .context()
             .route(`${OTHER}/**`, (route) => route.fulfill({ contentType: 'text/html', body: 'Another website' }));
         const holder = await openInHolder(
             page,
-            `<a href="#below">Below</a> <a href="${OTHER}/next" target="_blank">New tab</a><p id="below">Down here</p>`
+            `<a href="#below">Below</a> <a href="${OTHER}/next" target="_blank" rel="noopener">New tab</a><p id="below">Down here</p>`
         );
         const artifact = holder.frameLocator('#page');
         await artifact.getByRole('link', { name: 'Below' }).click();
