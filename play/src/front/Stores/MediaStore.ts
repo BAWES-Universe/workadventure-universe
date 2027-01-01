@@ -53,6 +53,18 @@ import {
 } from "./NoiseFilterStore";
 
 /**
+ * Remembers a choice for next time. A storage that refuses the write (full, or blocked by the browser) costs only that:
+ * it must not break off what the choice was made for, such as a device request half answered.
+ */
+function remember(save: () => void): void {
+    try {
+        save();
+    } catch (e) {
+        console.warn("Could not save the camera or microphone choice", e);
+    }
+}
+
+/**
  * A store that contains the camera state requested by the user (on or off).
  */
 function createRequestedCameraState() {
@@ -62,11 +74,11 @@ function createRequestedCameraState() {
         subscribe,
         enableWebcam: () => {
             set(true);
-            localUserStore.setRequestedCameraState(true);
+            remember(() => localUserStore.setRequestedCameraState(true));
         },
         disableWebcam: () => {
             set(false);
-            localUserStore.setRequestedCameraState(false);
+            remember(() => localUserStore.setRequestedCameraState(false));
         },
         /** For asking the browser anew: nothing is saved, as the player's choice has not changed. */
         setForNewRequest: (on: boolean) => set(on),
@@ -83,15 +95,14 @@ function createRequestedMicrophoneState() {
         subscribe,
         enableMicrophone: () => {
             set(true);
-            localUserStore.setRequestedMicrophoneState(true);
+            remember(() => localUserStore.setRequestedMicrophoneState(true));
         },
         disableMicrophone: () => {
             set(false);
-            localUserStore.setRequestedMicrophoneState(false);
+            remember(() => localUserStore.setRequestedMicrophoneState(false));
         },
         /**
-         * Off and on again, to have the browser asked anew. Nothing is saved: what the player chose has not changed, and
-         * a storage that refuses the write must not leave the microphone off.
+         * Off and on again, to have the browser asked anew. Nothing is saved: what the player chose has not changed.
          */
         askForMicrophoneAgain: () => {
             set(false);
@@ -879,33 +890,37 @@ export const rawLocalStreamStore = derived<[typeof mediaStreamConstraintsStore],
                             stream: currentStream,
                         });
                         batchGetUserMediaStore.startBatch();
-                        if (currentStream.getVideoTracks().length > 0) {
-                            usedCameraDeviceIdStore.set(currentStream.getVideoTracks()[0]?.getSettings().deviceId);
-                            obtainedMediaConstraintStore.update((c) => {
-                                c.video = true;
-                                return c;
-                            });
-                            // Also, let's switch the webcam back on if it was off (because some code or the user might have turned it off while we were waiting for getUserMedia,
-                            // but we need to show the user that the webcam is on because we just got a stream)
-                            requestedCameraState.enableWebcam();
-                            clearCameraRefused();
+                        // Closed whatever happens: an open batch holds back every later device change
+                        try {
+                            if (currentStream.getVideoTracks().length > 0) {
+                                usedCameraDeviceIdStore.set(currentStream.getVideoTracks()[0]?.getSettings().deviceId);
+                                obtainedMediaConstraintStore.update((c) => {
+                                    c.video = true;
+                                    return c;
+                                });
+                                // Also, let's switch the webcam back on if it was off (because some code or the user might have turned it off while we were waiting for getUserMedia,
+                                // but we need to show the user that the webcam is on because we just got a stream)
+                                requestedCameraState.enableWebcam();
+                                clearCameraRefused();
+                            }
+                            if (currentStream.getAudioTracks().length > 0) {
+                                const audioTrackSettings = currentStream.getAudioTracks()[0]?.getSettings();
+                                usedMicrophoneDeviceIdStore.set(audioTrackSettings?.deviceId);
+                                voiceIsolationSupportedStore.set(
+                                    navigator.mediaDevices?.getSupportedConstraints().voiceIsolation === true &&
+                                        audioTrackSettings?.voiceIsolation !== undefined
+                                );
+                                obtainedMediaConstraintStore.update((c) => {
+                                    c.audio = true;
+                                    return c;
+                                });
+                                // Also, let's switch the microphone back on if it was off (because some code or the user might have turned it off while we were waiting for getUserMedia,
+                                // but we need to show the user that the microphone is on because we just got a stream)
+                                requestedMicrophoneState.enableMicrophone();
+                            }
+                        } finally {
+                            batchGetUserMediaStore.commitChanges();
                         }
-                        if (currentStream.getAudioTracks().length > 0) {
-                            const audioTrackSettings = currentStream.getAudioTracks()[0]?.getSettings();
-                            usedMicrophoneDeviceIdStore.set(audioTrackSettings?.deviceId);
-                            voiceIsolationSupportedStore.set(
-                                navigator.mediaDevices?.getSupportedConstraints().voiceIsolation === true &&
-                                    audioTrackSettings?.voiceIsolation !== undefined
-                            );
-                            obtainedMediaConstraintStore.update((c) => {
-                                c.audio = true;
-                                return c;
-                            });
-                            // Also, let's switch the microphone back on if it was off (because some code or the user might have turned it off while we were waiting for getUserMedia,
-                            // but we need to show the user that the microphone is on because we just got a stream)
-                            requestedMicrophoneState.enableMicrophone();
-                        }
-                        batchGetUserMediaStore.commitChanges();
                         hideHelpCameraSettings();
                         return stream;
                     } catch (e) {
@@ -925,11 +940,14 @@ export const rawLocalStreamStore = derived<[typeof mediaStreamConstraintsStore],
                                 if (microphone) requestedMicrophoneState.setForNewRequest(false);
                                 if (camera) requestedCameraState.setForNewRequest(false);
                                 batchGetUserMediaStore.startBatch();
-                                requestedCameraDeviceIdStore.set(undefined);
-                                requestedMicrophoneDeviceIdStore.set(undefined);
-                                if (microphone) requestedMicrophoneState.setForNewRequest(true);
-                                if (camera) requestedCameraState.setForNewRequest(true);
-                                batchGetUserMediaStore.commitChanges();
+                                try {
+                                    requestedCameraDeviceIdStore.set(undefined);
+                                    requestedMicrophoneDeviceIdStore.set(undefined);
+                                    if (microphone) requestedMicrophoneState.setForNewRequest(true);
+                                    if (camera) requestedCameraState.setForNewRequest(true);
+                                } finally {
+                                    batchGetUserMediaStore.commitChanges();
+                                }
                             });
                         } else if (constraints.video !== false /* || constraints.audio !== false*/) {
                             console.info(
