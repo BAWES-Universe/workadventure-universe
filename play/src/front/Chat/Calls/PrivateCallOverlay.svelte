@@ -178,7 +178,9 @@
         margin-inline: auto;
         top: max(env(safe-area-inset-top), 12px);
         width: min(588px, calc(100vw - 20px));
-        z-index: 55;
+        /* Above the chat, which can cover a phone's whole screen, its sheets and a picture opened full screen (9999):
+           a call must stay answerable */
+        z-index: 10000;
         color: #fff;
         pointer-events: auto;
     }
