@@ -135,6 +135,16 @@ function recall(key: string): string | null {
     }
 }
 
+/** A camera or microphone choice: on when never saved, off when it cannot be read. */
+function requested(key: string): boolean {
+    try {
+        return JSON.parse(localStorage.getItem(key) || "true");
+    } catch (e) {
+        console.warn("Could not read a setting", key, e);
+        return false;
+    }
+}
+
 function forget(key: string): void {
     try {
         localStorage.removeItem(key);
@@ -152,7 +162,7 @@ class LocalUserStore {
     }
 
     getLocalUser(): LocalUser | null {
-        const data = localStorage.getItem("localUser");
+        const data = recall("localUser");
         return data ? JSON.parse(data) : null;
     }
 
@@ -228,7 +238,7 @@ class LocalUserStore {
         if (this.name) {
             return this.name;
         }
-        const value = localStorage.getItem(playerNameKey) || "";
+        const value = recall(playerNameKey) || "";
         return isUserNameValid(value) ? value : null;
     }
 
@@ -249,7 +259,7 @@ class LocalUserStore {
     }
 
     getRequestedCameraState(): boolean {
-        return JSON.parse(recall(requestedCameraStateKey) || "true");
+        return requested(requestedCameraStateKey);
     }
 
     setRequestedCameraState(value: boolean): void {
@@ -257,7 +267,7 @@ class LocalUserStore {
     }
 
     getRequestedMicrophoneState(): boolean {
-        return JSON.parse(recall(requestedMicrophoneStateKey) || "true");
+        return requested(requestedMicrophoneStateKey);
     }
 
     setRequestedMicrophoneState(value: boolean): void {
@@ -1195,7 +1205,7 @@ class LocalUserStore {
 
     //TODO : Remove duplicate code (getMatrixUserId) and change matrix id to chatID in localStorage
     getChatId(): string | null {
-        return localStorage.getItem(matrixUserId);
+        return recall(matrixUserId);
     }
 
     isGuest(): boolean {

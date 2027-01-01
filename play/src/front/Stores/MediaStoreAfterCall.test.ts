@@ -269,14 +269,15 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
         const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
         document.dispatchEvent(new Event("visibilitychange"));
         await wait();
-        denied.mockRestore();
         hidden.mockReturnValue("visible");
         document.dispatchEvent(new Event("visibilitychange"));
         await wait();
 
+        // Turned off while the storage still cannot be read
         media.requestedMicrophoneState.disableMicrophone();
         media.requestedCameraState.disableWebcam();
         await wait();
+        denied.mockRestore();
 
         const after = get(media.localStreamStore);
         const now = after.type === "success" ? after.stream?.getTracks() ?? [] : [];
