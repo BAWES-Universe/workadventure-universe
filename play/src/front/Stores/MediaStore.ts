@@ -22,7 +22,7 @@ import { waitForFirstVideoFrame } from "../WebRtc/BackgroundProcessor/waitForFir
 import { NoiseSuppressionTransformer } from "../WebRtc/NoiseSuppression/NoiseSuppressionTransformer";
 import { retryPlanFor } from "../WebRtc/CameraHelp";
 import { LL } from "../../i18n/i18n-svelte";
-import { onCallLettingGoOfMicrophone } from "../Space/CallMicGate";
+import { callHasMicrophone, onCallLettingGoOfMicrophone } from "../Space/CallMicGate";
 import { MediaStreamConstraintsError } from "./Errors/MediaStreamConstraintsError";
 import { BrowserTooOldError } from "./Errors/BrowserTooOldError";
 import { errorStore, warningMessageStore } from "./ErrorStore";
@@ -767,6 +767,21 @@ export function updateBackgroundProcessor(config: {
 // The promise to start the cam starts. Before the promise is fulfilled, the camera is stopped.
 // Then, the MediaStream of the camera start resolves (resulting in the LED being turned on instead of off)
 let currentGetUserMediaPromise: Promise<MediaStream | undefined> = Promise.resolve(undefined);
+/** The latest request that asks for the microphone, while the browser has not answered it. */
+let pendingMicrophoneRequest: Promise<unknown> | undefined = undefined;
+/** How many times the microphone has been asked for anew, not counting what we ask again ourselves after a failure. */
+let microphoneRequests = 0;
+let fallingBack = false;
+
+/** Runs what makes us ask again after a failure: that is the same attempt, not a newer request. */
+function asFallback(askAgain: () => void): void {
+    fallingBack = true;
+    try {
+        askAgain();
+    } finally {
+        fallingBack = false;
+    }
+}
 
 /**
  * A store containing the MediaStream object (or undefined if nothing requested, or Error if an error occurred)
@@ -889,10 +904,12 @@ export const rawLocalStreamStore = derived<[typeof mediaStreamConstraintsStore],
                                 constraints,
                                 e
                             );
-                            batchGetUserMediaStore.startBatch();
-                            requestedCameraDeviceIdStore.set(undefined);
-                            requestedMicrophoneDeviceIdStore.set(undefined);
-                            batchGetUserMediaStore.commitChanges();
+                            asFallback(() => {
+                                batchGetUserMediaStore.startBatch();
+                                requestedCameraDeviceIdStore.set(undefined);
+                                requestedMicrophoneDeviceIdStore.set(undefined);
+                                batchGetUserMediaStore.commitChanges();
+                            });
                         } else if (constraints.video !== false /* || constraints.audio !== false*/) {
                             console.info(
                                 "Error. Unable to get microphone and/or camera access. Trying audio only.",
@@ -907,7 +924,7 @@ export const rawLocalStreamStore = derived<[typeof mediaStreamConstraintsStore],
                             });
                             // Let's try without video constraints
                             //if (constraints.video !== false) {
-                            requestedCameraState.disableWebcam();
+                            asFallback(() => requestedCameraState.disableWebcam());
                         } else if (!constraints.video && !constraints.audio) {
                             console.error("Error. getUserMedia called with no audio and no video.");
                             set({
@@ -932,6 +949,17 @@ export const rawLocalStreamStore = derived<[typeof mediaStreamConstraintsStore],
                     });
                     return undefined;
                 });
+            if (constraints.audio) {
+                const request = currentGetUserMediaPromise;
+                pendingMicrophoneRequest = request;
+                if (!fallingBack) microphoneRequests += 1;
+                // Never rejects: the catch above answers every failure
+                request
+                    .finally(() => {
+                        if (pendingMicrophoneRequest === request) pendingMicrophoneRequest = undefined;
+                    })
+                    .catch((e) => console.error("Error after a microphone request", e));
+            }
             return currentGetUserMediaPromise;
         }
 
@@ -1315,13 +1343,32 @@ export const obtainedMediaConstraintStore = writable<ObtainedMediaStreamConstrai
 });
 
 // A device error while a call had the microphone leaves nothing to give the people around once it lets go, and nothing
-// would ask the browser again by itself. So ask right then, if the microphone is still wanted. Off and on, as in "Try
+// would ask the browser again by itself. So ask once more, if the microphone is still wanted. Off and on, as in "Try
 // again": they hear nothing until the browser hands over a working microphone.
-onCallLettingGoOfMicrophone(() => {
-    if (get(requestedMicrophoneState) && get(localStreamStore).type === "error") {
+function askAgainForFailedMicrophone(): void {
+    const devices = get(localStreamStore);
+    // A refusal is the player's answer, not a passing failure: asking again would only prompt them again
+    if (devices.type !== "error" || devices.error.name === "NotAllowedError") return;
+    if (get(requestedMicrophoneState) && !callHasMicrophone()) {
         requestedMicrophoneState.askForMicrophoneAgain();
     }
-});
+}
+
+// The browser may not have answered yet, and may still fail after the call is gone: follow the request until it has
+function followMicrophoneRequest(asked: number): void {
+    // A newer request (an unmute, another microphone) has taken its place and answers for itself
+    if (asked !== microphoneRequests) return;
+    const pending = pendingMicrophoneRequest;
+    if (!pending) {
+        askAgainForFailedMicrophone();
+        return;
+    }
+    pending
+        .then(() => followMicrophoneRequest(asked))
+        .catch((e) => console.error("Could not ask for the microphone again", e));
+}
+
+onCallLettingGoOfMicrophone(() => followMicrophoneRequest(microphoneRequests));
 
 export const localVolumeStore = derived<typeof localStreamStore, number[] | undefined>(
     localStreamStore,
