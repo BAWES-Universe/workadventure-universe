@@ -257,10 +257,12 @@ describe("what a peer nearby is sent while a call with a Brick has the microphon
     it("gives the microphone back after a call in which a script played a sound", () => {
         const { peer, sent } = nearby(writable(success(stream(microphone))));
         setCallMicGate(brickCall);
-        peer.dispatchStream(stream({ kind: "audio", id: "sound" }));
+        const sound = { kind: "audio", id: "sound" };
+        peer.dispatchStream(stream(sound));
+        expect(sent()).toEqual([sound]);
         setCallMicGate(undefined);
-        expect(sent()).toContain(microphone);
+        expect(sent()).toEqual([microphone]);
         setCallMicGate(brickCall);
-        expect(sent()).not.toContain(microphone);
+        expect(sent()).toEqual([]);
     });
 });
