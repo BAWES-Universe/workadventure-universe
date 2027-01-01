@@ -804,6 +804,8 @@ describe("the artifact window", () => {
             expect(api.shareArtifact).toHaveBeenLastCalledWith(ID, { openScope: "me" }, CHAT);
             await vi.waitFor(() => expect(byTestId("shareFailed")).not.toBeNull());
             await vi.waitFor(() => expect(access()).toBe("off"));
+            // No link ever opened anything, so nothing is said about links already sent
+            expect(document.querySelector(".old-links")).toBeNull();
             await openWho();
             expect(byTestId("artifactOpenMe")?.getAttribute("aria-checked")).toBe("true");
             expect(byTestId("artifactOpenLink")?.getAttribute("aria-checked")).toBe("false");
@@ -2312,6 +2314,8 @@ describe("the artifact window", () => {
             expect(api.shareArtifact).toHaveBeenCalledTimes(1);
             expect(api.shareArtifact).toHaveBeenCalledWith(ID, { openScope: "me" }, { kind: "nearby", ref: "bubble" });
             expect(byTestId("artifactCopyLink")).toBeNull();
+            // The link never opened anything, so nothing is said about links already sent
+            expect(document.querySelector(".old-links")).toBeNull();
             await openWho();
             expect(byTestId("artifactOpenChat")?.getAttribute("aria-checked")).toBe("true");
         });

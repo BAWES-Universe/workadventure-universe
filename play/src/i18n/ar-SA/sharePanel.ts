@@ -13,7 +13,7 @@ export default {
     noLink: "لا يوجد رابط",
     anyone: "أي شخص لديه الرابط",
     noSignIn: "لا حاجة لتسجيل الدخول",
-    publishes: "ينشرها وينسخ الرابط",
+    publishes: "ينشره وينسخ الرابط",
     published: "نُشر {when}",
     peopleHere: "الأشخاص في هذه المحادثة",
     unpublishes: "يُلغي النشر ويتوقف الرابط عن العمل.",

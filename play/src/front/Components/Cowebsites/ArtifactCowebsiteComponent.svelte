@@ -1401,6 +1401,8 @@
         if (change === now || (change === "link" && now === "public")) return Promise.resolve(true);
         if (!opened || pendingShare || publishing || $discovery.pending) return Promise.resolve(false);
         const before = opened.artifact.openScope;
+        // Read before the change: a link that never opened anything leaves nothing behind to say a word about
+        const linkWorked = publishState.kind === "published" || publishState.kind === "live";
         pendingShare = change;
         shareFailed = false;
         forgetCopy();
@@ -1420,12 +1422,7 @@
                         published: artifact.published !== undefined ? artifact.published : opened.artifact.published,
                     },
                 };
-                if (
-                    (before === "link" || before === "public") &&
-                    artifact.openScope !== "link" &&
-                    artifact.openScope !== "public"
-                )
-                    explainOldLinks();
+                if (linkWorked && artifact.openScope !== "link" && artifact.openScope !== "public") explainOldLinks();
                 // To or from "Just you" its files move, and the address they had stops: the version on show is opened
                 // again where they are now. A document is drawn from its text, and has no address.
                 if ((before === "me" || artifact.openScope === "me") && kind !== "markdown") void renewAddress();
