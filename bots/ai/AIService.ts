@@ -319,6 +319,22 @@ function claimedUnsavedArtifact(turn: TurnFacts, reply: string): boolean {
     return turn.guard && turn.artifactTools && !turn.artifactSaved && !turn.fileMade && claimsArtifactSaved(reply);
 }
 
+/** How often a reply that waits for another one to end asks again whether there is room for it. */
+const REPLY_ASK_AGAIN_MS = 3_000;
+
+/** Waits this long, or less when stopped. */
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+        const done = () => {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', done);
+            resolve();
+        };
+        const timer = setTimeout(done, ms);
+        signal?.addEventListener('abort', done, { once: true });
+    });
+}
+
 /**
  * What two answers to one message share (#1993), so the message is recorded once: one row of usage, which is one reply
  * of the person's allowance, with the cost of both.
@@ -2166,12 +2182,27 @@ export class AIService {
             if (talker.userId && !isRetry && !greeting) {
                 // A direct message is named by its own event, so another server taking it up names the same reply
                 const asked = replyTurn ? (channel === 'dm' && turnMemory?.dmEventId ? clientTurnIdOf(turnMemory.dmEventId) : randomUUID()) : undefined;
-                const allowance = await (adminApiService || this.adminApiService).checkReplyAllowance?.(botId, {
-                    userId: talker.userId,
-                    ...(talker.isGuest !== undefined ? { isGuest: talker.isGuest } : {}),
-                    source: resolved.source,
-                    ...(asked ? { replyId: asked } : {}),
-                });
+                const ask = async () =>
+                    (adminApiService || this.adminApiService).checkReplyAllowance?.(botId, {
+                        userId: talker.userId!,
+                        ...(talker.isGuest !== undefined ? { isGuest: talker.isGuest } : {}),
+                        source: resolved.source,
+                        ...(asked ? { replyId: asked } : {}),
+                    });
+                let allowance = await ask();
+                // Only replies still being made are in the way: a typed message waits a short while for one to end. Something
+                // said aloud gets the card at once
+                const saidAloud = channel === 'world' && spaceName !== undefined && botClient?.saidOutLoud?.(spaceName, playerId) === true;
+                if (!saidAloud) {
+                    const { limits } = (resolved as Extract<ResolvedProvider, { resting: false }>).config;
+                    const giveUpAt = Date.now() + (limits ?? BOT_LIMIT_DEFAULTS).waitSeconds * 1000;
+                    while (allowance && 'limit' in allowance && allowance.waiting && Date.now() < giveUpAt) {
+                        await pause(REPLY_ASK_AGAIN_MS, abortSignal);
+                        // Stopped while it waited: whoever stopped it says so
+                        if (abortSignal?.aborted) return;
+                        allowance = await ask();
+                    }
+                }
                 if (allowance && 'limit' in allowance) {
                     const { limit, resetsAt, who } = allowance;
                     yield { content: '', done: true, replyLimit: { limit, resetsAt, who }, metadata: { tokensUsed: 0, latency: Date.now() - startTime } };

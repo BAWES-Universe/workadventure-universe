@@ -124,4 +124,46 @@ describe("AIService: a reply holds its place while it is being made", () => {
         expect(h.askedWith()).toEqual(["$event-4"]);
         expect(h.reportedWith()).toEqual(["$event-4", undefined, undefined]);
     });
+
+    const WAIT = { allowed: false, limit: "universe-ai", resetsAt: "2027-01-01T00:00:00Z", who: "member", waiting: true };
+
+    it("asks again while only replies being made are in the way, and answers when one ends", async () => {
+        const h = await harness({ person: { dmEventId: "$event-5" } });
+        h.adminApi.checkReplyAllowance.mockResolvedValueOnce(WAIT).mockResolvedValueOnce(WAIT);
+        vi.useFakeTimers();
+        const answered = h.reply("dm");
+        await vi.advanceTimersByTimeAsync(10_000);
+        const chunks = await answered;
+        vi.useRealTimers();
+        expect(h.askedWith()).toEqual(["$event-5", "$event-5", "$event-5"]);
+        expect(chunks.some((chunk) => chunk.replyLimit)).toBe(false);
+        expect(h.reportedWith()).toEqual(["$event-5"]);
+    });
+
+    it("shows the card once it has waited as long as the bot waits for its AI", async () => {
+        const h = await harness({ allowance: WAIT, person: { dmEventId: "$event-6" } });
+        vi.useFakeTimers();
+        const answered = h.reply("dm");
+        await vi.advanceTimersByTimeAsync(70_000);
+        const chunks = await answered;
+        vi.useRealTimers();
+        expect(chunks).toHaveLength(1);
+        expect(chunks[0].replyLimit).toEqual({ limit: "universe-ai", resetsAt: "2027-01-01T00:00:00Z", who: "member" });
+        expect(h.askedWith().length).toBeGreaterThan(15);
+        expect(h.adminApi.trackAIUsage).not.toHaveBeenCalled();
+    });
+
+    it("stops waiting when the person stops it", async () => {
+        const stopped = new AbortController();
+        const h = await harness({ allowance: WAIT, person: { dmEventId: "$event-7" } });
+        vi.useFakeTimers();
+        const answered = h.reply("dm", false, stopped.signal);
+        await vi.advanceTimersByTimeAsync(4_000);
+        stopped.abort();
+        const chunks = await answered;
+        vi.useRealTimers();
+        expect(chunks).toEqual([]);
+        expect(h.askedWith()).toHaveLength(2);
+        expect(h.adminApi.replyPlaces).not.toHaveBeenCalled();
+    });
 });
