@@ -286,6 +286,8 @@ export class ToolApprovals {
 
     /** A call the gate says needs an OK: a remembered approval that covers it, or a card. Never throws. */
     async propose(input: ProposeInput): Promise<Proposed> {
+        // The visible tool alias is local to a listing. Cards and grants use the App plus the action it actually offers.
+        if (input.entry.sourceToolName) input = { ...input, toolName: input.entry.sourceToolName };
         // The same call asked for twice at the same moment (a model repeating itself in one round) is one question
         // The App's grant is part of it: two Apps (or two grants) with the same action and inputs are two questions
         const key = JSON.stringify([input.botId, input.roomId, input.person.uuid, input.entry.serverId, input.toolName, input.args, input.decision.fingerprint, input.decision.heading, input.decision.notReviewed, !!input.cardOnly, input.batch ?? null, input.task?.itemId ?? null, input.task?.work ?? null]);
@@ -312,7 +314,7 @@ export class ToolApprovals {
                 requesterKey: input.person.uuid,
                 conversationKey: conversationKeyOf(input.roomId, nearby),
                 connectionRef: input.entry.serverId,
-                toolName: input.toolName,
+                toolName: input.entry.sourceToolName ?? input.toolName,
                 heading: decision.heading,
                 toolFingerprint: decision.fingerprint,
                 policyRevision: decision.policyRevision,

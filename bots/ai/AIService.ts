@@ -473,7 +473,7 @@ const DM_NO_ROOM_FOLLOW_UP = `- For "take me to X" questions: You can't walk any
  * ready-made App's: its actions are judged one by one for the owner only (game "Ask, Do, Ignore" for Bricks), so nothing of it
  * reaches anyone else.
  */
-const sharedForOthers = (entry: ToolServerEntry | undefined): boolean => !!entry?.sharedJob && !!entry.connectionId && !entry.readyMade;
+const sharedForOthers = (entry: ToolServerEntry | undefined): boolean => !!entry?.sharedJob && !!entry.connectionId && !entry.readyMade && !entry.priceMicros;
 
 /** Every ready-made App a link tool stands for on this Brick: the one the model is offered, then the others with the same tool. */
 const appsOf = (entry: ToolServerEntry): ToolServerEntry[] => [entry, ...(entry.otherApps ?? [])];
@@ -668,6 +668,11 @@ export class AIService {
         const entry = found.toolServerMap.get(toolName) ?? null;
         // A card saved before the server was known (or by another App with a tool of the same name) is not this App's
         if (entry && (!serverId || entry.serverId === serverId)) return entry;
+        // Saved cards keep the real action name and the selected App, even if the model now sees a different alias.
+        if (serverId) {
+            const custom = [...found.toolServerMap.values()].find((one) => one.serverId === serverId && one.sourceToolName === toolName);
+            if (custom) return custom;
+        }
         // A tool every ready-made App's link has (search, connections, the batch tool) saved on another of the Brick's Apps is that App's own tool
         const own = serverId && entry ? appsOf(entry).find((one) => one.readyMade && one.serverId === serverId) : undefined;
         if (own) return own;
@@ -736,6 +741,7 @@ export class AIService {
         /** Who is asking, which call this is and what heading the tool is under: needed when the App sits on a connection (#2001). */
         use?: AppUseRequest & { botId: string; forOthers?: boolean; taskKey?: string }
     ): Promise<any> {
+        toolName = entry.sourceToolName ?? toolName;
         // Set when someone else is asking for a job its owner shared (#2006); an error then reaches them in the bot's words only
         let shared: { returns: string[] | null } | undefined;
         // Someone else asks for the job: what is sent to the App is held to the inputs the owner picked, here, whatever Orbit says
@@ -1028,7 +1034,7 @@ export class AIService {
         return {
             botId,
             ...(botName ? { botName } : {}),
-            toolName,
+            toolName: entry.sourceToolName ?? toolName,
             ...(entry.title ? { toolTitle: entry.title } : {}),
             ...(entry.priceMicros !== undefined ? { priceMicros: entry.priceMicros } : {}),
             serverId: entry.serverId,
@@ -2478,6 +2484,8 @@ export class AIService {
                 for (const [name, first] of [...toolServerMap]) {
                     const alt = first.sharedAlt;
                     if (first.sharedJob || !alt || !botId) continue;
+                    // A separately listed custom App has its own job and selected inputs. Never offer it twice.
+                    if ([...toolServerMap.values()].some((one) => one.sourceToolName === name && one.serverId === alt.entry.serverId && sharedForOthers(one))) continue;
                     if (!(await this.toolGate.offers(this.gateCallFor(botId, name, alt.entry, this.gatePerson(botId, playerId, botClient, spaceName), botClient)))) continue;
                     const at = tools.findIndex((tool) => tool?.function?.name === name);
                     if (at >= 0) tools[at] = alt.tool;

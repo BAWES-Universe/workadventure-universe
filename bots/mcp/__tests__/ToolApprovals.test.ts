@@ -1034,6 +1034,24 @@ describe("a ready-made App's actions on a Brick (Ask, Do, Ignore)", () => {
     });
 });
 
+describe('the same action on two custom Apps', () => {
+    it('names the selected App and keeps that App and its original action after a restart', async () => {
+        const other = { ...ENTRY, serverId: 's2', serverName: 'Calendar', sourceToolName: 'create_issue' };
+        await s.approvals.propose(input());
+        await s.approvals.propose(input({ toolName: 'app_two_create_issue', entry: other }));
+        expect(field(s.sent[0].content).actsAs).toBe(ENTRY.serverName);
+        expect(field(s.sent[1].content).actsAs).toBe('Calendar');
+        expect(s.orbit.actions.get('act_2')).toMatchObject({ toolName: 'create_issue', connectionRef: 's2' });
+        const restarted = setup({ entry: other });
+        restarted.orbit.actions = s.orbit.actions;
+        await restarted.approvals.handleTap('b1', ROOM, SARA, tap('act_2', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(restarted.find).toHaveBeenCalledWith('b1', 'create_issue', 's2');
+        expect(restarted.run).toHaveBeenCalledWith('b1', other, 'create_issue', ARGS, SARA.uuid, expect.anything());
+        expect(field(restarted.sent.at(-1)!.content).actsAs).toBe('Calendar');
+    });
+});
+
 describe('a paid card says the price it was saved with', () => {
     const paid = (title: string, micros: number): ToolServerEntry => ({ ...ENTRY, takesWait: true, priceMicros: micros, serverName: 'Music maker', title });
     const PAID = paid('Make a song · $0.40 a use', 400_000);

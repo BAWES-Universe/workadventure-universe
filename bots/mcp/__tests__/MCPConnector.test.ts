@@ -951,6 +951,27 @@ describe('MCPConnector', () => {
             expect(result.toolServerMap.get('get_forecast')?.sharedJob).toBeUndefined();
         });
 
+        it('offers both custom Apps under distinct names while keeping each App’s original action', async () => {
+            const app = (id: string, name: string) => ({ id, name, botId: 'same-action', serverUrl: `https://${id}.example/mcp`, authType: 'none', enabled: true, connectionId: `conn-${id}` });
+            const servers = [app('north', 'North'), app('south', 'الجنوب')];
+            mockedAxios.get.mockResolvedValueOnce({ data: servers });
+            mockedAxios.post.mockImplementation(async (_url: string, body: any) => body?.method === 'initialize' ? MOCK_INIT_RESPONSE : { data: MOCK_WEATHER_TOOLS_RESPONSE });
+            const found = await MCPConnector.discoverToolsWithMapping('same-action', 'https://admin.example.com', 'admin-token', 'bot-service-token');
+            expect(found.tools).toHaveLength(4);
+            expect(new Set(found.tools.map((t) => t.function.name)).size).toBe(4);
+            for (const server of servers) {
+                const own = found.tools.filter((t) => found.toolServerMap.get(t.function.name)?.serverId === server.id);
+                expect(own).toHaveLength(2);
+                for (const tool of own) {
+                    expect(tool.function.name).toMatch(/^[a-zA-Z0-9_-]{1,64}$/);
+                    expect(tool.function.description).toContain(server.name);
+                    const entry = found.toolServerMap.get(tool.function.name)!;
+                    expect(entry.serverName).toBe(server.name);
+                    expect(['get_weather', 'get_forecast']).toContain(entry.sourceToolName ?? tool.function.name);
+                }
+            }
+        });
+
         it('keeps a job another App shared under a name an unshared App took first, for the ones who may only ask for shared jobs (#2006)', async () => {
             const weather = (id: string, name: string, shared: boolean) => ({
                 id,

@@ -98,6 +98,23 @@ const call = (ai: AIService, servers: Map<string, object> = LENT, id = 'call-7')
     ai['executeToolCalls']([{ id, name: 'search', arguments: '{}' }], signedIn as never, undefined, servers as never, undefined, 'room', 'b1', 7);
 
 describe('every use of an App on a connection', () => {
+    it('checks and sends a same-named action using the selected App and its real tool name', async () => {
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
+        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true }));
+        const ai = service(check);
+        const second = { ...LENT.get('search')!, serverId: 's2', connectionId: 'conn-2', sourceToolName: 'search' };
+        const servers = new Map([...LENT, ['app_two_search', second] as const]);
+        const decide = vi.spyOn(ai['toolGate'], 'decide');
+        await ai['executeToolCalls']([{ id: 'second', name: 'app_two_search', arguments: '{}' }], signedIn as never, undefined, servers, undefined, 'room', 'b1', 7);
+        expect(decide).toHaveBeenCalledWith(expect.objectContaining({ serverId: 's2', toolName: 'search' }));
+        expect(check).toHaveBeenCalledWith('b1', 's2', expect.objectContaining({ tool: 'search' }));
+        expect(execute.mock.calls[0].slice(0, 3)).toEqual(['s2', second.serverUrl, 'search']);
+        vi.spyOn(MCPConnector, 'discoverToolsWithMapping').mockResolvedValue({ tools: [], toolServerMap: servers, issues: [] });
+        const restored = new AIService(null!, { adminApiToken: 'test' } as never, 'https://orbit.example');
+        expect(await restored.findToolEntry('b1', 'search', 's2')).toBe(second);
+        expect(await restored.findToolEntry('b1', 'search', 'missing')).toBeNull();
+    });
+
     it('asks Orbit with the call id, the heading and who is asking, then runs it', async () => {
         const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
         const check = vi.fn<AppUseCheck>(async () => ({ allowed: true }));

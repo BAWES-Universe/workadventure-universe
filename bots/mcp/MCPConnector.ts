@@ -12,6 +12,7 @@
 import { keyAppTools, loadKeyApps, type KeyApp } from './KeyApps';
 import { GITHUB_ACCESS_META, GITHUB_FORK_TOOL, readGitHubAccess } from './GitHubAccessCard';
 import { withStructured } from './AppUse';
+import { createHash } from 'crypto';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
 import { decryptApiKey } from '../ai/encryption';
@@ -135,6 +136,8 @@ interface CachedTools {
 
 /** Where a tool lives, for routing a call to it and for telling whether it is the tool a person confirmed. */
 export interface ToolServerEntry {
+    /** A second custom App may expose the same action. Only its name in the model's tool list changes. */
+    sourceToolName?: string;
     /** The bot this entry was found for, so a call that is refused can tell Orbit whose sign-in it was (#1819). */
     botId?: string;
     serverId: string;
@@ -1036,6 +1039,13 @@ export class MCPConnector {
 
         // Track seen tool names across all servers to avoid duplicates
         const seenToolNames = new Set<string>();
+        const originalNames = new Set<string>();
+        const namedApps = new Set<string>();
+
+        // Name each App in the tool description. Never modify the cached definition or the App's own catalog.
+        function named(tool: McpToolDefinition, app: string, name: string): McpToolDefinition {
+            return { ...tool, function: { ...tool.function, name, description: `${app}: ${tool.function.description || tool.function.name}` } };
+        }
 
         // The entry a tool of a server has in the map
         function entryFor(tool: McpToolDefinition, server: McpServerConfig, title: string | undefined, raw: RawTool | undefined): ToolServerEntry {
@@ -1077,6 +1087,25 @@ export class MCPConnector {
                 const { otherApps: before = [], ...previous } = first;
                 toolServerMap.set(tool.function.name, { ...entryFor(tool, server, title, raw), otherApps: [previous, ...before] });
                 return;
+            }
+            // Independent custom Apps can both offer "search". Keep the first name for existing conversations and
+            // reserve every real name, including those on servers later in the list, before assigning the other names.
+            if (first && !first.readyMade && !server.readyMade && first.serverId !== server.id) {
+                const original = tool.function.name;
+                if (!namedApps.has(original)) {
+                    const at = allTools.findIndex((one) => one.function.name === original);
+                    if (at >= 0 && first.serverName) allTools[at] = named(allTools[at], first.serverName, original);
+                    namedApps.add(original);
+                }
+                let attempt = 0;
+                let name: string;
+                do {
+                    const suffix = createHash('sha256').update(JSON.stringify([server.id, original, attempt++])).digest('hex').slice(0, 12);
+                    name = `mcp_${original.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 47)}_${suffix}`;
+                } while (originalNames.has(name) || seenToolNames.has(name));
+                seenToolNames.add(name);
+                allTools.push(named(tool, server.name, name));
+                toolServerMap.set(name, { ...entryFor(tool, server, title, raw), sourceToolName: original });
             }
             // The name is taken by another App. The owner keeps the first, as always; but a job another App's owner shared under this name is kept
             // aside, so someone else asking is still offered it and does not lose it to an App that shares nothing (#2006).
@@ -1192,6 +1221,7 @@ export class MCPConnector {
                 );
             }
         }
+        for (const entries of staged.values()) for (const [tool] of entries) originalNames.add(tool.function.name);
         // The oldest App holds a name every App has (Orbit lists them oldest first), whoever answered first
         for (const server of enabledServers) for (const added of staged.get(server.id) ?? []) addUniqueTool(...added);
 
