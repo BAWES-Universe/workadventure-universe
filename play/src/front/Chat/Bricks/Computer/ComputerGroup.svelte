@@ -8,14 +8,16 @@
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import { shortDay } from "../Brick";
+    import { fileSize } from "../fileSize";
     import {
         brickComputerAction,
         brickComputers,
         dismissComputerNotice,
         followBrickComputer,
     } from "./BrickComputerStore";
-    import { canWatch, fileSize, holdsComputer, inLine, monthWord, noticeToTell, pausedJobs } from "./BrickComputer";
+    import { canWatch, holdsComputer, inLine, monthWord, noticeToTell, pausedJobs } from "./BrickComputer";
     import { openBrickScreen, type BrickRef } from "./BrickScreenStore";
+    import ComputerDownloadButton from "./ComputerDownloadButton.svelte";
     import ComputerJobRows from "./ComputerJobRows.svelte";
     import { askToEnd, openComputerJobs } from "./OpenComputerJobs";
     import {
@@ -71,7 +73,8 @@
     $: filesLine = !view
         ? ""
         : view.files.savedAt
-        ? $LL.chat.brick.computer.filesLine({ size: fileSize(view.files.bytes) })
+        ? // The same units as the files on the page below, so one computer never shows two sizes
+          $LL.chat.brick.computer.filesLine({ size: fileSize(view.files.bytes, $locale) })
         : $LL.chat.brick.computer.filesNone();
     // The line says which step it is on, not what the step is: the bar above the chat says that. It keeps this card to two lines.
     $: stepLine = !active
@@ -286,13 +289,24 @@
                     </svelte:element>
                 {/if}
 
-                <div class="vg-tap">
+                <div class="vg-tap" data-testid="brickComputerFiles">
                     <span class="vg-ico"><IconFolder font-size="20" /></span>
                     <span class="bp-mtx"
                         ><span class="vg-t">{$LL.chat.brick.computer.itsFiles()}</span><span class="bp-cn"
                             >{filesLine}</span
                         ></span
                     >
+                    {#if view.files.savedAt}
+                        <ComputerDownloadButton
+                            brickId={brick.id}
+                            kind="folder"
+                            label={$LL.chat.brick.computerFiles.download()}
+                            ariaLabel={$LL.chat.brick.computerFiles.downloadName({
+                                name: $LL.chat.brick.computer.itsFiles(),
+                            })}
+                            testId="brickComputerFilesDownload"
+                        />
+                    {/if}
                 </div>
                 <div class="vg-tap">
                     <span class="vg-ico"><IconEye font-size="20" /></span>
