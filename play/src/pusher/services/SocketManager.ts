@@ -58,6 +58,7 @@ import {
     SetPlayerDetailsMessage as SetPlayerDetailsMessageTsProto,
 } from "@workadventure/messages";
 import * as Sentry from "@sentry/node";
+import { isAxiosError } from "axios";
 import type { WebSocket } from "uWebSockets.js";
 import { AbortError } from "@workadventure/shared-utils/src/Abort/AbortError";
 import { hasPermission, Permission } from "@workadventure/shared-utils/src/Permissions/permissions";
@@ -859,6 +860,16 @@ export class SocketManager implements ZoneEventListener {
                 socketData.roomId
             );
         } catch (e) {
+            // Orbit refuses (403) a ban on somebody whose role is not below the banner's: the banner is told why
+            if (isAxiosError(e) && e.response?.status === 403) {
+                await this.emitSendUserMessage(
+                    socketData.userUuid,
+                    "You can only ban people whose role is below yours",
+                    "ban",
+                    socketData.roomId
+                );
+                return;
+            }
             Sentry.captureException(`An error occurred on "handleBanPlayerMessage" ${e}`);
             console.error(`An error occurred on "handleBanPlayerMessage" ${e}`);
         }

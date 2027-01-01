@@ -1,4 +1,5 @@
 import axios, { AxiosError } from "axios";
+import { mayCarryToken } from "./adminApiUrl";
 import type { RoomDetailsMap, RoomMetadata, RoomStats } from "../types";
 
 export class RoomDiscovery {
@@ -134,7 +135,7 @@ export class RoomDiscovery {
 
     /**
      * Get room metadata (names) from room path
-     * Calls the public API endpoint /api/room/info
+     * Calls Orbit's /api/room/info with the admin token: without it Orbit names public rooms only
      */
     async getRoomMetadata(roomPath: string): Promise<RoomMetadata | null> {
         try {
@@ -154,6 +155,11 @@ export class RoomDiscovery {
                     params: {
                         slug: roomPath,
                     },
+                    // Only to the configured Orbit, never to an address worked out from the pusher's
+                    headers:
+                        this.adminApiUrl && mayCarryToken(this.adminApiUrl)
+                            ? { Authorization: `Bearer ${this.adminApiToken}` }
+                            : {},
                 }
             );
             return response.data;
