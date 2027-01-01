@@ -37,6 +37,11 @@ class FakeRfb implements RfbConnection {
     disconnect() {
         this.disconnected = true;
     }
+    keys: Array<[number, string | null, boolean | undefined]> = [];
+    sendKey(keysym: number, code: string | null, down?: boolean) {
+        if (this.viewOnly) return;
+        this.keys.push([keysym, code, down]);
+    }
     fire(type: string) {
         for (const listener of this.listeners[type] ?? []) listener(new Event(type));
     }
@@ -497,5 +502,96 @@ describe("a Brick's screen connection", () => {
             document.dispatchEvent(new Event("visibilitychange"));
             expect(seen).toEqual(["true"]);
         });
+    });
+});
+
+describe("what the screen lets the page send to the computer (touch and phone keyboard)", () => {
+    const target = document.createElement("div");
+    const flushAll = flush;
+    class Socket {
+        readyState = 1;
+        sent: string[] = [];
+        send(data: string) {
+            this.sent.push(data);
+        }
+    }
+    let sockets: Socket[];
+    let deps: ScreenSessionDeps;
+    beforeEach(() => {
+        FakeRfb.all = [];
+        sockets = [];
+        deps = {
+            ticket: vi.fn(() => Promise.resolve({ ticket: "t" })),
+            socketUrl: (ticket: string) => `wss://bots.test/screen?ticket=${ticket}`,
+            load: vi.fn(() => Promise.resolve(FakeRfb as unknown as RfbConstructor)),
+            createSocket: () => {
+                const socket = new Socket();
+                sockets.push(socket);
+                return socket as unknown as WebSocket & { send(data: string): void };
+            },
+        };
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it("hands out nothing while the person only watches, before the screen is up and after it is gone", async () => {
+        const session = createScreenSession(deps, target, () => undefined);
+        expect(session.input()).toBeUndefined();
+        session.want("watch");
+        await flushAll();
+        expect(session.input()).toBeUndefined();
+        FakeRfb.all[0].fire("connect");
+        expect(session.input()).toBeUndefined();
+        session.destroy();
+        expect(session.input()).toBeUndefined();
+    });
+
+    it("hands out the input only once the screen opened for the person is up, and the keys it sends reach the viewer", async () => {
+        const session = createScreenSession(deps, target, () => undefined);
+        session.want("input");
+        await flushAll();
+        // Not yet connected
+        expect(session.input()).toBeUndefined();
+        FakeRfb.all[0].fire("connect");
+        const input = session.input();
+        expect(input).toBeDefined();
+        input?.key(0x61, null);
+        expect(FakeRfb.all[0].keys).toEqual([[0x61, null, undefined]]);
+    });
+
+    it("takes the input away the moment the keyboard is handed back, and sends nothing after", async () => {
+        const session = createScreenSession(deps, target, () => undefined);
+        session.want("watch");
+        await flushAll();
+        FakeRfb.all[0].fire("connect");
+        session.want("input");
+        await flushAll();
+        const input = session.input();
+        expect(input).toBeDefined();
+        input?.key(0x62, null);
+        expect(FakeRfb.all[0].keys).toHaveLength(1);
+        session.want("watch");
+        expect(session.input()).toBeUndefined();
+        // Even a stale hand on the old object cannot send: the viewer is view only again
+        input?.key(0x63, null);
+        expect(FakeRfb.all[0].keys).toHaveLength(1);
+    });
+
+    it("does not hand out the input while the keyboard is still changing hands (the ticket has not come back)", async () => {
+        const session = createScreenSession(deps, target, () => undefined);
+        session.want("watch");
+        await flushAll();
+        FakeRfb.all[0].fire("connect");
+        let release: (value: { ticket: string }) => void = () => undefined;
+        (deps.ticket as ReturnType<typeof vi.fn>).mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    release = resolve;
+                })
+        );
+        session.want("input");
+        expect(session.input()).toBeUndefined();
+        release({ ticket: "in-1" });
+        await flushAll();
+        expect(session.input()).toBeDefined();
     });
 });
