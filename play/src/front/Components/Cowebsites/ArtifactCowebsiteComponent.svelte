@@ -18,6 +18,7 @@
     } from "../../Artifacts/ArtifactApi";
     import { observeArtifactRender } from "../../Artifacts/artifactRender";
     import { artifactBadge } from "../../Artifacts/artifactBadge";
+    import { artifactCredit, brickCalled, personNameToShow } from "../../Artifacts/artifactCredit";
     import {
         ARTIFACT_LEFT,
         ARTIFACT_RELOADED,
@@ -32,13 +33,24 @@
     import { changesSince, publishStateOf, publishWhen } from "../../Artifacts/publishState";
     import { mayOfferSendTo } from "../../Artifacts/sendTo";
     import { openSendTo } from "../../Artifacts/sendToStore";
-    import { codeKindOfArtifact, codeLinesOf, coloredCodeBlocks } from "../../FileViewer/codeHighlight";
+    import { codeKindOfArtifact, codeLinesOf } from "../../FileViewer/codeHighlight";
+    import DocumentText from "../../Artifacts/DocumentText.svelte";
+    import TeamCopyBar from "../../Artifacts/Library/TeamCopyBar.svelte";
+    import TeamCopyShare from "../../Artifacts/Library/TeamCopyShare.svelte";
     import { renderMarkdown } from "../../FileViewer/textFiles";
     import { versionMenuRoom, VERSION_MENU_MIN_ROOM } from "../../Artifacts/versionMenuRoom";
     import { chatOwnSheetHeightStore } from "../../Chat/ChatSheetStore";
     import { windowSize } from "../../Stores/CoWebsiteStore";
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { askOpenHereForRoom } from "../../Stores/OpenHereSheetStore";
+    import DiscoverStatus from "../../Artifacts/Discover/DiscoverStatus.svelte";
+    import { discoverWords as galleryWords } from "../../../i18n/discover";
+    import SharePicture from "../../Artifacts/SharePicture.svelte";
+    import { publicVersion, sharePictureWords } from "../../Artifacts/sharePicture";
+    import DiscoverShare from "../../Artifacts/Discover/DiscoverShare.svelte";
+    import { discoverShare } from "../../Artifacts/Discover/shareState";
+    import { publishWarning, statusTitle } from "../../Artifacts/Discover/share";
+    import { discoverWords } from "../../../i18n/discoverShare";
     import OpenHereRow from "../EmbedScreens/OpenHereRow.svelte";
     import OpenHereItemIcon from "../EmbedScreens/OpenHereItemIcon.svelte";
     import {
@@ -59,6 +71,9 @@
         IconEye,
         IconEyeOff,
         IconHistory,
+        IconDots,
+        IconLock,
+        IconLink,
         IconLoader,
         IconRefresh,
         IconShare,
@@ -102,6 +117,7 @@
     /** `private`: its owner keeps it to themselves ("Just you"), said to someone in the chat it was made in. */
     let failure: "gone" | "private" | "offline" = "offline";
     let opened: OpenedArtifact | undefined;
+    let everOpened = false;
     let render: ReturnType<typeof observeArtifactRender>;
     let documentElement: HTMLDivElement | undefined;
     let versions: ArtifactVersionInfo[] | undefined;
@@ -114,6 +130,18 @@
     let restoreFailed = false;
     /** The owner's Share list is open (one list drops down at a time). */
     let shareOpen = false;
+    let pickingPicture = false;
+    let stoppedSharing = false;
+    let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+    function explainOldLinks() {
+        if (stoppedSharing) return;
+        stoppedSharing = true;
+        noticeTimer = setTimeout(() => (stoppedSharing = false), 7500);
+    }
+    onDestroy(() => clearTimeout(noticeTimer));
+    let discoverChoice: DiscoverShare | undefined;
+    const discovery = discoverShare(id);
+    let discoverTimer: ReturnType<typeof setInterval> | undefined;
     /** The Download list is open: only a document with a table has one, any other downloads its file at once. */
     let downloadOpen = false;
     let downloadButton: HTMLButtonElement | undefined;
@@ -185,6 +213,7 @@
     let confirmReturnTo: HTMLElement | null = null;
     /** How tall the list may be, so it ends above the chat where the chat covers the window. */
     let menuRoom: number | undefined;
+    let coveredHeight = 0;
     /** The window was asked for room once while the list is open; it is not asked again until the list opens again. */
     let roomAsked = false;
     let codeOn = false;
@@ -340,6 +369,8 @@
     });
 
     onDestroy(() => {
+        discovery.connect(false, { kind: "none" }, $locale);
+        if (discoverTimer) clearInterval(discoverTimer);
         payments.destroy();
         destroyed = true;
         if (copiedTimer) clearTimeout(copiedTimer);
@@ -355,6 +386,15 @@
     $: kind = (opened?.artifact.kind ?? $summaryStore.kind) as ArtifactKind | undefined;
     $: makerName = opened?.artifact.makerName ?? $summaryStore.makerName ?? "";
     $: title = opened?.artifact.title ?? $summaryStore.title;
+    // Who it is by: the person who asked for it with the Brick, so that a page passed on is never read as the reader's own
+    $: credit = artifactCredit(
+        {
+            maker: makerName,
+            owner: opened ? opened.artifact.owner?.name : $summaryStore.ownerName,
+            yours: opened ? opened.you.owner : $summaryStore.yours,
+        },
+        $LL.chat.artifacts
+    );
     $: shown = opened?.version;
     // A newer version may have been made while the window stayed open, and the list of versions is where that shows
     $: latest = (versions ?? []).reduce(
@@ -392,7 +432,7 @@
     $: lastPublished = publishState.kind === "published" ? when(publishState.at) : "";
     // The line under the name on the Send to sheet: who made it, and where it stands for the people who get its link
     $: sendLine = ((): string => {
-        const by = $LL.chat.artifacts.by({ maker: makerName });
+        const by = credit;
         // Only its owner is told what was published
         if (!opened?.you.owner) return by;
         const state =
@@ -407,14 +447,49 @@
                 : $LL.chat.artifacts.justYou();
         return `${by} · ${state}`;
     })();
-    $: ownerName = opened?.artifact.owner?.name ?? makerName;
+    $: discovery.connect(visible && !!opened?.you.owner && phase === "ready", publishState, $locale);
+    $: gallery = galleryWords($locale);
+    // "Isn't shared with you" only answers a link someone followed. Elsewhere (their own list or calendar, or a page
+    // that was showing and is gone) the plain "can't open" screen blames nobody and asks nobody for access.
+    $: denied =
+        phase === "failed" &&
+        failure !== "offline" &&
+        !offByOwner &&
+        !everOpened &&
+        actualCowebsite.fromLink &&
+        !actualCowebsite.chat;
+    $: if (denied) summaryStore.set({ title: gallery.deniedTitle, kind: undefined, makerName: undefined });
+    $: discoverCopy = discoverWords($locale);
+    $: ownerStatus = opened?.you.owner ? $discovery.status : undefined;
+    $: discoverLine =
+        ownerStatus && ownerStatus.on
+            ? statusTitle(ownerStatus, $discovery.shelves, $locale.startsWith("ar") ? "ar" : "en", discoverCopy)
+            : "";
+    $: discoverWarning = publishWarning(ownerStatus || undefined, discoverCopy);
+    // Reuse this window's visitor refresh cadence. A failed read may retry, a write never does.
+    $: watchDiscover(
+        visible &&
+            !!opened?.you.owner &&
+            (shareOpen ||
+                ownerStatus?.state === "checking" ||
+                ownerStatus?.state === "cant_verify" ||
+                !!ownerStatus?.held)
+    );
+    function watchDiscover(watch: boolean) {
+        if (watch && !discoverTimer) discoverTimer = setInterval(() => void discovery.read(), VISITOR_POLL_MS);
+        if (!watch && discoverTimer) {
+            clearInterval(discoverTimer);
+            discoverTimer = undefined;
+        }
+    }
+    $: ownerName = personNameToShow(opened?.artifact.owner?.name) ?? makerName;
     $: if (ownerName) lastOwnerName = ownerName;
     // The row under the page's name says who made it and when: when its owner last edited it (a visitor: when it was published).
     $: visitorView = !!opened && !opened.you.owner && !opened.you.inChat;
     $: everPublished = unpublishedHere || (versions ?? []).some((version) => !!version.publishedAt);
     $: line = ((): string => {
-        if (!shown) return makerName ? $LL.chat.artifacts.by({ maker: makerName }) : "";
-        const by = $LL.chat.artifacts.by({ maker: makerName });
+        if (!shown) return makerName ? credit : "";
+        const by = credit;
         let about: string;
         if (justHappened === "restored") about = $LL.chat.artifacts.restoredNow();
         else if (justHappened === "published")
@@ -568,6 +643,7 @@
             const answer = await fetchArtifact(id, actualCowebsite.chat, version, intent);
             if (destroyed || mine !== request) return false;
             opened = withNewerChoices(answer, choicesBefore);
+            everOpened = true;
             if (intent === "window" && visible) {
                 render = observeArtifactRender(
                     id,
@@ -598,6 +674,8 @@
                 title: answer.artifact.title,
                 kind: answer.artifact.kind as ArtifactKind,
                 makerName: answer.artifact.makerName,
+                ownerName: answer.artifact.owner?.name ?? undefined,
+                yours: answer.you.owner,
             });
             // What the window shows is now a concrete version, so a card for it can show as open.
             if ($versionStore !== answer.version.number) versionStore.set(answer.version.number);
@@ -841,14 +919,18 @@
     // The list drops down from the button. On a phone the window sits behind the chat, so the list ends above the chat,
     // and is measured again as the window or the chat moves.
     $: if ((menuOpen || shareOpen || sheetOpen) && menu)
-        measureMenu(panelHeight, $windowSize.height, $chatOwnSheetHeightStore);
+        measureMenu(panelHeight, $windowSize.height, $chatOwnSheetHeightStore, compact && shareOpen);
 
-    function measureMenu(_panelHeight: number, viewportHeight: number, chatHeight: number) {
+    function measureMenu(_panelHeight: number, viewportHeight: number, chatHeight: number, bottomSheet: boolean) {
         const panel = menu?.parentElement;
         if (!menu || !panel) return;
+        const rect = panel.getBoundingClientRect();
+        // On phones the Share sheet grows up from the visible bottom, clear of chat.
+        // Measure from the fixed header, not the sheet, whose height changes in the picker.
+        coveredHeight = Math.max(0, rect.bottom - (viewportHeight - chatHeight));
         menuRoom = versionMenuRoom({
-            menuTop: menu.getBoundingClientRect().top,
-            windowBottom: panel.getBoundingClientRect().bottom,
+            menuTop: bottomSheet ? rect.top + 60 : menu.getBoundingClientRect().top,
+            windowBottom: rect.bottom,
             viewportHeight,
             chatHeight,
         });
@@ -863,6 +945,8 @@
         // A question waiting for a yes is answered with its own buttons, or by a tap on the dimmed page behind it
         if ((!menuOpen && !shareOpen && !downloadOpen && !sheetOpen) || confirm) return;
         const target = event.target;
+        // The Library's sheets are drawn over the whole window, outside the menu they were opened from
+        if (target instanceof Element && target.closest("[data-library-sheet]")) return;
         if (
             target instanceof Node &&
             (menu?.contains(target) ||
@@ -992,7 +1076,9 @@
 
     function toggleShare() {
         shareOpen = !shareOpen;
+        pickingPicture = false;
         if (!shareOpen) return;
+        void discovery.read();
         // (A failure of Unpublish is told in the menu that is open, and moves to the window when it closes: it is put away
         // by the next thing the owner opens or does, not by closing it)
         unpublishFailed = false;
@@ -1035,7 +1121,14 @@
         // preview opened (`previewReviewed`), not one made since: that one has to be opened and looked at first. And only once
         // that version has come on show in the preview (`previewSeen`): a newer one the list revealed after the sheet opened
         // is never sent without having been opened.
-        if (!opened || publishing || unpublishing || pendingShare || !(previewing ? previewPublishable : isLatest))
+        if (
+            !opened ||
+            publishing ||
+            unpublishing ||
+            pendingShare ||
+            $discovery.pending ||
+            !(previewing ? previewPublishable : isLatest)
+        )
             return;
         const first = publishState.kind !== "published";
         const number = previewing ? previewReviewed ?? latest : opened.version.number;
@@ -1081,7 +1174,7 @@
 
     // Takes the page back from everyone who has its link, at once (also for those with it open). It can be published again.
     function unpublish() {
-        if (!opened || unpublishing || publishing || pendingShare) return;
+        if (!opened || unpublishing || publishing || pendingShare || $discovery.pending) return;
         // Yes is disabled while this runs, and a disabled button drops the keyboard focus to the page: keep it in the question
         confirmCancel?.focus();
         const asked = confirmSerial;
@@ -1096,6 +1189,7 @@
                 if (!opened) return;
                 publishedChoices++;
                 unpublishedHere = true;
+                explainOldLinks();
                 opened = {
                     ...opened,
                     artifact: { ...opened.artifact, published: artifact.published ?? null, followsLatest: false },
@@ -1117,6 +1211,7 @@
 
     /** The Publish changes sheet: what changed since the last publish is read from the versions. */
     function openSheet() {
+        void discovery.read();
         if (!isLatest) return;
         sheetOpen = true;
         shareOpen = false;
@@ -1188,7 +1283,15 @@
         // "Public" (an older choice) is "Anyone with the link" now, so tapping that row again changes nothing: it must not
         // become a plain link, which shows the latest version to everyone
         const now = opened?.artifact.openScope;
-        if (!opened || pendingShare || publishing || change === now || (change === "link" && now === "public")) return;
+        if (
+            !opened ||
+            pendingShare ||
+            publishing ||
+            $discovery.pending ||
+            change === now ||
+            (change === "link" && now === "public")
+        )
+            return;
         const before = opened.artifact.openScope;
         pendingShare = change;
         shareFailed = false;
@@ -1209,6 +1312,12 @@
                         published: artifact.published !== undefined ? artifact.published : opened.artifact.published,
                     },
                 };
+                if (
+                    (before === "link" || before === "public") &&
+                    artifact.openScope !== "link" &&
+                    artifact.openScope !== "public"
+                )
+                    explainOldLinks();
                 // To or from "Just you" its files move, and the address they had stops: the version on show is opened
                 // again where they are now. A document is drawn from its text, and has no address.
                 if ((before === "me" || artifact.openScope === "me") && kind !== "markdown") void renewAddress();
@@ -1408,26 +1517,40 @@
     bind:clientHeight={panelHeight}
     data-testid="artifactPanel"
 >
-    <OpenHereRow name={title} {line}>
-        <span slot="icon"><OpenHereItemIcon {badge} /></span>
+    <OpenHereRow name={denied ? gallery.deniedTitle : title} line={denied ? undefined : line} wrapLine>
+        <span slot="icon"
+            >{#if !denied}<OpenHereItemIcon {badge} />{/if}</span
+        >
         {#if phase === "ready" && opened && !previewing}
+            {#if visitorView && link && linkOpens}
+                <button
+                    type="button"
+                    class="open-here-action"
+                    title={$LL.chat.artifacts.copyLink()}
+                    aria-label={copied === "yes" ? $LL.chat.artifacts.linkCopied() : $LL.chat.artifacts.copyLink()}
+                    on:click={copyLink}
+                >
+                    {#if copied === "yes"}<IconCheck font-size="22" />{:else}<IconLink font-size="22" />{/if}
+                </button>
+            {/if}
             <button
                 type="button"
                 class="open-here-action"
                 class:picked={menuOpen}
-                title={$LL.chat.artifacts.versions()}
-                aria-label={$LL.chat.artifacts.versions()}
+                title={visitorView ? gallery.menu : $LL.chat.artifacts.versions()}
+                aria-label={visitorView ? gallery.menu : $LL.chat.artifacts.versions()}
                 aria-expanded={menuOpen}
                 data-testid="artifactVersions"
                 bind:this={versionsButton}
-                on:click={toggleVersions}><IconHistory font-size="22" /></button
+                on:click={toggleVersions}
+                >{#if visitorView}<IconDots font-size="22" />{:else}<IconHistory font-size="22" />{/if}</button
             >
             {#if opened.you.owner}
                 <button
                     type="button"
                     class="open-here-action"
                     class:picked={shareOpen}
-                    title={$LL.chat.artifacts.share()}
+                    title={discoverLine || $LL.chat.artifacts.share()}
                     aria-label={$LL.chat.artifacts.share()}
                     aria-expanded={shareOpen}
                     data-testid="artifactShare"
@@ -1465,6 +1588,26 @@
             {/if}
         {/if}
     </OpenHereRow>
+    {#if phase === "ready" && opened?.you.owner && isLatest && !shareOpen && !sheetOpen && !previewing && !menuOpen}
+        <DiscoverStatus
+            controller={discovery}
+            changing={publishing || unpublishing || !!pendingShare}
+            onWhy={toggleShare}
+        />
+    {/if}
+    {#if phase === "ready" && opened?.you.owner && shown && isLatest && !shareOpen && !sheetOpen && !previewing && !menuOpen}
+        <TeamCopyBar
+            artifactId={id}
+            chat={actualCowebsite.chat}
+            version={shown.number}
+            title={shown.title ?? title}
+            kind={opened.artifact.kind}
+            {makerName}
+        />
+    {/if}
+    {#if visitorView && link && linkOpens && copied === "failed" && !menuOpen}
+        <div class="download-note" role="alert">{$LL.chat.artifacts.copyFailed()} <bdi>{link}</bdi></div>
+    {/if}
 
     <!-- Drawn while the other side opens too: the bar the keys were pressed in stays, and keeps the keyboard focus -->
     {#if (phase === "ready" || phase === "opening") && opened && previewing}
@@ -1557,7 +1700,7 @@
         {:else}
             <div class="old-note" data-testid="artifactNotPublished">
                 <span
-                    >{#if everPublished}{$LL.chat.artifacts.notPublishedBar()}{:else}<b
+                    >{#if discoverWarning}{discoverWarning}{:else if everPublished}{$LL.chat.artifacts.notPublishedBar()}{:else}<b
                             >{$LL.chat.artifacts.notPublishedYet()}</b
                         >{/if}</span
                 >
@@ -1565,7 +1708,7 @@
                     <button
                         type="button"
                         class="go publish-pill"
-                        disabled={publishing || !!pendingShare}
+                        disabled={publishing || !!pendingShare || !!$discovery.pending}
                         data-testid="artifactPublishBar"
                         on:click={() => publish()}
                         >{#if publishing}<IconLoader font-size="16" class="spin" />{/if}
@@ -1633,6 +1776,12 @@
                 <b>{$LL.chat.artifacts.offTitle()}</b>
                 <span>{$LL.chat.artifacts.offBody({ owner: lastOwnerName })}</span>
             </div>
+        {:else if denied}
+            <div class="state" role="alert" data-testid="artifactFailed" data-failure={failure}>
+                <IconLock font-size="28" />
+                <b>{gallery.denied}</b>
+                <span>{gallery.askSender}</span>
+            </div>
         {:else if phase === "failed"}
             <div class="state" role="alert" data-testid="artifactFailed" data-failure={failure}>
                 <IconAlertTriangle font-size="28" />
@@ -1673,16 +1822,8 @@
                     {/if}
                 </div>
             {:else if kind === "markdown"}
-                <div
-                    class="document code-colors"
-                    data-testid="artifactDocument"
-                    bind:this={documentElement}
-                    use:coloredCodeBlocks={documentHtml}
-                >
-                    {#if text}
-                        <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-                        {@html documentHtml}
-                    {:else if textFailed}
+                <DocumentText html={documentHtml} ready={!!text} bind:element={documentElement}>
+                    {#if textFailed}
                         <div class="state" role="alert">
                             <b>{$LL.chat.artifacts.cantReach()}</b>
                             <button type="button" class="quiet" on:click={retryText}
@@ -1692,7 +1833,7 @@
                     {:else}
                         <div class="state" role="status"><IconLoader font-size="28" class="spin" /></div>
                     {/if}
-                </div>
+                </DocumentText>
             {:else if opened.version.url === null || addressOver}
                 <!-- No address to draw it from yet: a new one is on its way. Never from anywhere else. -->
                 <div class="state" role="status"><IconLoader font-size="28" class="spin" /></div>
@@ -1720,13 +1861,13 @@
                 {#if leftFor && leftFor.opening === opening}
                     <ArtifactLeftScreen
                         site={leftFor.site}
-                        owner={opened.artifact.owner?.name ?? undefined}
+                        owner={personNameToShow(opened.artifact.owner?.name)}
                         back={backToThePage}
                     />
                 {:else}
                     {#key opening}
                         <iframe
-                            title={$LL.chat.artifacts.frameTitle({ title, maker: makerName })}
+                            title={$LL.chat.artifacts.frameTitle({ title, by: credit })}
                             srcdoc={artifactHolderDocument(opened.version.url)}
                             sandbox={HOLDER_SANDBOX}
                             referrerpolicy="no-referrer"
@@ -1798,6 +1939,9 @@
 
     {#if previewing && (phase === "ready" || phase === "opening")}
         <div class="foot" data-testid="artifactPreviewFooter">
+            {#if discoverWarning && previewSeen}
+                <p class="foot-hint" data-testid="discoverPreviewWarning">{discoverWarning}</p>
+            {/if}
             {#if !previewSeen}
                 <!-- A newer version came in after the sheet opened: Publish changes waits until it has been opened here, and says so -->
                 <p class="foot-hint" id="artifact-preview-hint-{id}" data-testid="artifactPreviewHint">
@@ -1810,7 +1954,7 @@
             <button
                 type="button"
                 class="go"
-                disabled={publishing || !previewSeen}
+                disabled={publishing || !!$discovery.pending || !previewSeen}
                 aria-describedby={previewSeen ? undefined : `artifact-preview-hint-${id}`}
                 data-testid="artifactPreviewPublish"
                 on:click={() => publish()}
@@ -1870,16 +2014,25 @@
         </div>
     {/if}
 
+    {#if stoppedSharing}
+        <div class="old-links" role="status">{sharePictureWords($locale).stopped}</div>
+    {/if}
+
     {#if menuOpen || shareOpen || sheetOpen}
         <div
             class="menu"
+            class:picking={shareOpen && pickingPicture}
+            class:share-sheet={compact && shareOpen}
+            style:bottom={compact && shareOpen ? `${coveredHeight}px` : undefined}
             class:wide={sheetOpen || (menuOpen && !!opened?.you.owner)}
             bind:this={menu}
             style:max-height={menuRoom !== undefined ? `${menuRoom}px` : undefined}
             data-testid={sheetOpen ? "artifactPublishSheet" : shareOpen ? "artifactShareMenu" : "artifactVersionMenu"}
         >
             {#if sheetOpen}
-                <b class="menu-title">{$LL.chat.artifacts.publishChanges()}</b>
+                <b class="menu-title"
+                    >{discoverWarning ? discoverCopy.confirmPublish : $LL.chat.artifacts.publishChanges()}</b
+                >
                 {#if publishState.kind === "published"}
                     <p class="p dim">{$LL.chat.artifacts.lastPublished({ when: lastPublished })}</p>
                     <div class="sec">{$LL.chat.artifacts.changedSince()}</div>
@@ -1895,10 +2048,10 @@
                                     >{change.summary ?? $LL.chat.artifacts.changeNoSummary()}<small
                                         >{change.askedByName
                                             ? $LL.chat.artifacts.changeMadeAsked({
-                                                  maker: makerName,
+                                                  maker: brickCalled(makerName),
                                                   name: change.askedByName,
                                               })
-                                            : $LL.chat.artifacts.changeMade({ maker: makerName })}</small
+                                            : $LL.chat.artifacts.changeMade({ maker: brickCalled(makerName) })}</small
                                     ></span
                                 >
                             </div>
@@ -1907,8 +2060,16 @@
                     <div class="sec">{$LL.chat.artifacts.whoSees()}</div>
                     <p class="p">{$LL.chat.artifacts.whoSeesBody()}</p>
                 {/if}
+                {#if discoverWarning}
+                    <p class="menu-note" data-testid="discoverPublishWarning">{discoverWarning}</p>
+                {/if}
                 <p class="menu-note">{$LL.chat.artifacts.onlyYouPublish({ maker: makerName })}</p>
                 <div class="acts">
+                    {#if discoverWarning}
+                        <button type="button" class="glass" on:click={() => (sheetOpen = false)}
+                            >{discoverCopy.cancel}</button
+                        >
+                    {/if}
                     <button type="button" class="glass" data-testid="artifactPreview" on:click={startPreview}
                         ><IconEye font-size="18" /> {$LL.chat.artifacts.preview()}</button
                     >
@@ -1916,7 +2077,7 @@
                         <button
                             type="button"
                             class="go"
-                            disabled={publishing}
+                            disabled={publishing || !!$discovery.pending}
                             data-testid="artifactPublishChanges"
                             on:click={() => publish()}
                             >{#if publishing}<IconLoader font-size="16" class="spin" />{/if}
@@ -1949,7 +2110,25 @@
                     on:click={() => ask("unpublish")}>{$LL.chat.artifacts.unpublish()}</button
                 >
             {:else if shareOpen}
+                {#if opened?.you.owner && shown}
+                    {@const version = publicVersion(publishState, latest)}
+                    {#key id + ":" + version + ":" + sharedChoices}
+                        <SharePicture
+                            {id}
+                            {version}
+                            title={version === shown.number ? shown.title ?? title : ""}
+                            chat={actualCowebsite.chat}
+                            bind:picking={pickingPicture}
+                            onClose={compact ? toggleShare : undefined}
+                            busy={!!pendingShare || !!$discovery.pending || publishing || unpublishing}
+                            onSaved={() => void discovery.read()}
+                        />
+                    {/key}
+                {/if}
                 <b class="menu-title" id="artifact-open-scope-{id}">{$LL.chat.artifacts.whoCanOpen()}</b>
+                {#if !sharedByLinkNow && ownerStatus?.on}
+                    <p class="menu-note">{discoverCopy.kept}</p>
+                {/if}
                 <div class="choices" role="radiogroup" aria-labelledby="artifact-open-scope-{id}">
                     {#if inItsChat}
                         <button
@@ -1958,7 +2137,7 @@
                             class="choice"
                             class:picked={openScope === "me"}
                             aria-checked={openScope === "me"}
-                            disabled={!!pendingShare || publishing}
+                            disabled={!!pendingShare || publishing || !!$discovery.pending}
                             data-testid="artifactOpenMe"
                             on:click={() => setSharing("me")}
                         >
@@ -1974,7 +2153,7 @@
                             class="choice"
                             class:picked={openScope === "chat"}
                             aria-checked={openScope === "chat"}
-                            disabled={!!pendingShare || publishing}
+                            disabled={!!pendingShare || publishing || !!$discovery.pending}
                             data-testid="artifactOpenChat"
                             on:click={() => setSharing("chat")}
                         >
@@ -1992,7 +2171,7 @@
                             class="choice"
                             class:picked={openScope !== "link" && openScope !== "public"}
                             aria-checked={openScope !== "link" && openScope !== "public"}
-                            disabled={!!pendingShare || publishing}
+                            disabled={!!pendingShare || publishing || !!$discovery.pending}
                             data-testid="artifactOpenChat"
                             on:click={pickJustYou}
                         >
@@ -2008,22 +2187,53 @@
                         type="button"
                         role="radio"
                         class="choice"
-                        class:picked={sharedByLinkNow}
-                        aria-checked={sharedByLinkNow}
-                        disabled={!!pendingShare || publishing}
+                        class:picked={sharedByLinkNow && !(ownerStatus?.on && publishState.kind === "published")}
+                        aria-checked={sharedByLinkNow && !(ownerStatus?.on && publishState.kind === "published")}
+                        disabled={!!pendingShare || publishing || !!$discovery.pending}
                         data-testid="artifactOpenLink"
-                        on:click={() => setSharing("link")}
+                        on:click={() =>
+                            sharedByLinkNow && ownerStatus?.on ? discoverChoice?.askToRemove() : setSharing("link")}
                     >
                         <span class="menu-text"
-                            ><b>{$LL.chat.artifacts.openLink()}</b><small>{$LL.chat.artifacts.openLinkHelp()}</small
+                            ><b>{$LL.chat.artifacts.openLink()}</b><small
+                                >{ownerStatus?.on
+                                    ? discoverCopy.openHelp
+                                    : ownerStatus && !ownerStatus.held
+                                    ? discoverCopy.linkOnly
+                                    : $LL.chat.artifacts.openLinkHelp()}</small
                             ></span
                         >
                         <span class="radio" />
                     </button>
+                    {#if opened?.you.owner}
+                        <DiscoverShare
+                            bind:this={discoverChoice}
+                            controller={discovery}
+                            publication={publishState}
+                            changing={publishing || unpublishing || !!pendingShare}
+                            publishedAt={publishState.kind === "published"
+                                ? $LL.chat.artifacts.publishedCheck({ when: lastPublished })
+                                : ""}
+                            publicTitle={publishState.kind === "published" && shown?.number === publishState.version
+                                ? shown.title ?? title
+                                : undefined}
+                        />
+                    {/if}
                 </div>
+                {#if opened?.you.owner && shown}
+                    <TeamCopyShare
+                        artifactId={id}
+                        chat={actualCowebsite.chat}
+                        version={shown.number}
+                        title={shown.title ?? title}
+                        kind={opened.artifact.kind}
+                        {makerName}
+                        editedAt={shown.createdAt}
+                    />
+                {/if}
                 {#if sharedByLinkNow}
                     {#if publishState.kind === "published"}
-                        <div class="publish-box" data-testid="artifactPublished">
+                        <div class="publish-box published" data-testid="artifactPublished">
                             <b
                                 ><span class="ok"
                                     ><IconCheck font-size="18" />
@@ -2035,7 +2245,7 @@
                                 <button
                                     type="button"
                                     class="quiet danger start"
-                                    disabled={publishing || unpublishing || !!pendingShare}
+                                    disabled={publishing || unpublishing || !!pendingShare || !!$discovery.pending}
                                     data-testid="artifactUnpublishShare"
                                     on:click={() => ask("unpublish")}>{$LL.chat.artifacts.unpublish()}</button
                                 >
@@ -2054,7 +2264,7 @@
                                 <button
                                     type="button"
                                     class="glass publish-full"
-                                    disabled={publishing || !!pendingShare}
+                                    disabled={publishing || !!pendingShare || !!$discovery.pending}
                                     data-testid="artifactPublish"
                                     on:click={() => publish()}
                                     >{#if publishing}<IconLoader font-size="16" class="spin" />{/if}
@@ -2066,7 +2276,7 @@
                                 <button
                                     type="button"
                                     class="quiet danger start"
-                                    disabled={publishing || unpublishing || !!pendingShare}
+                                    disabled={publishing || unpublishing || !!pendingShare || !!$discovery.pending}
                                     data-testid="artifactUnpublishShare"
                                     on:click={() => ask("unpublish")}>{$LL.chat.artifacts.unpublish()}</button
                                 >
@@ -2081,11 +2291,12 @@
                         <div class="publish-box" data-testid="artifactNotPublished">
                             <b>{$LL.chat.artifacts.notPublishedYet()}</b>
                             <small>{$LL.chat.artifacts.firstBody()}</small>
+                            {#if discoverWarning}<small>{discoverWarning}</small>{/if}
                             {#if isLatest}
                                 <button
                                     type="button"
                                     class="go publish-full"
-                                    disabled={publishing || !!pendingShare}
+                                    disabled={publishing || !!pendingShare || !!$discovery.pending}
                                     data-testid="artifactPublish"
                                     on:click={() => publish(true)}
                                     >{#if publishing}<IconLoader font-size="16" class="spin" />{:else}<IconCopy
@@ -2176,6 +2387,21 @@
                     <p class="menu-note" data-testid="artifactJustYouNote">{$LL.chat.artifacts.justYouNote()}</p>
                 {/if}
             {:else}
+                {#if opened}
+                    {#await import("../../Artifacts/Discover/OpenActions.svelte") then actions}
+                        <svelte:component
+                            this={actions.default}
+                            {id}
+                            version={opened.version.number}
+                            chat={actualCowebsite.chat}
+                            canCopy={opened.you.copy && !opened.you.owner}
+                            copyLink={link && linkOpens ? copyLink : undefined}
+                            {copied}
+                        />
+                    {:catch}
+                        <!-- History stays available when the gallery chunk cannot load. -->
+                    {/await}
+                {/if}
                 <b class="menu-title">{$LL.chat.artifacts.history()}</b>
                 {#if versionsFailed}
                     <p class="menu-note">{$LL.chat.artifacts.cantReach()}</p>
@@ -2423,91 +2649,6 @@
         padding: 12px;
         box-sizing: border-box;
     }
-    .document {
-        padding: 16px;
-        font-size: 15px;
-        line-height: 1.55;
-        overflow-wrap: anywhere;
-    }
-    /* The game's own heading styles are big and capital; a document reads like a document. */
-    .document :global(h1),
-    .document :global(h2),
-    .document :global(h3),
-    .document :global(h4) {
-        margin: 1.2em 0 0.4em;
-        font-family: inherit;
-        font-weight: 700;
-        line-height: 1.25;
-        text-transform: none;
-        letter-spacing: 0;
-    }
-    .document :global(h1) {
-        font-size: 24px;
-    }
-    .document :global(h2) {
-        font-size: 20px;
-    }
-    .document :global(h3),
-    .document :global(h4) {
-        font-size: 16px;
-    }
-    .document :global(:first-child) {
-        margin-top: 0;
-    }
-    .document :global(p),
-    .document :global(ul),
-    .document :global(ol),
-    .document :global(blockquote),
-    .document :global(pre) {
-        margin: 0 0 0.8em;
-    }
-    .document :global(pre) {
-        padding: 10px 12px;
-        border-radius: 8px;
-        background: rgba(255, 255, 255, 0.06);
-        overflow: auto;
-    }
-    .document :global(code) {
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        font-size: 13px;
-    }
-    .document :global(a) {
-        color: #c4b5fd;
-    }
-    /*
-     * A table: the document's "break anywhere" rule would shrink every column to one letter and make each row thousands of
-     * pixels tall, so a cell keeps to one line and a table wider than the window scrolls sideways inside the document. The
-     * page's own table style (outer space, stretched rows, centred headings) never applies.
-     */
-    .document :global(table) {
-        display: block;
-        max-width: 100%;
-        height: auto;
-        margin: 0 0 0.8em;
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
-        border: 0;
-        border-radius: 0;
-        border-collapse: collapse;
-        font-size: 13px;
-    }
-    .document :global(th),
-    .document :global(td) {
-        height: auto;
-        padding: 5px 10px;
-        border: 1px solid rgba(255, 255, 255, 0.18);
-        text-align: left;
-        text-transform: none;
-        letter-spacing: normal;
-        vertical-align: top;
-        white-space: nowrap;
-        overflow-wrap: normal;
-        word-break: normal;
-    }
-    .document :global(th) {
-        background: rgba(255, 255, 255, 0.08);
-        font-weight: 700;
-    }
     .state {
         height: 100%;
         min-height: 160px;
@@ -2662,6 +2803,49 @@
         background: linear-gradient(160deg, rgb(31 28 47 / 0.98), rgb(20 18 30 / 0.99));
         box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 0 0 1px rgba(167, 139, 250, 0.18),
             0 18px 40px rgb(0 0 0 / 0.5);
+    }
+    .menu.share-sheet {
+        top: auto;
+        inset-inline: 0;
+        width: 100%;
+        border-radius: 21px 21px 0 0;
+        overscroll-behavior: contain;
+        scroll-padding-bottom: 72px;
+    }
+    .menu.share-sheet:not(.picking) .published {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        column-gap: 8px;
+    }
+    .menu.share-sheet:not(.picking) .published .start {
+        grid-column: 2;
+        grid-row: 1 / 3;
+        align-self: center;
+        margin: 0;
+    }
+    .menu.share-sheet .link-actions {
+        position: sticky;
+        z-index: 1;
+        bottom: -10px;
+        padding: 10px;
+        margin: 0 -10px -10px;
+        background: #181523;
+    }
+    .menu.picking > :global(:not(.share-picture)) {
+        display: none;
+    }
+    .old-links {
+        position: absolute;
+        z-index: 10;
+        top: 8px;
+        inset-inline: 8px;
+        padding: 10px 14px;
+        text-align: center;
+        color: white;
+        font-size: 13px;
+        border-radius: 12px;
+        background: #32284d;
+        pointer-events: none;
     }
     .menu-title {
         font-size: 12px;

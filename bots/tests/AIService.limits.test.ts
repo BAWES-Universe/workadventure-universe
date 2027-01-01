@@ -21,6 +21,10 @@ vi.mock("../ai/PostHogClient", () => ({
     flushPostHog: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("../ai/encryption", () => ({ decryptApiKey: vi.fn(() => "decrypted-key") }));
+vi.mock("../matrix/uploadAttachment", () => ({
+    uploadAttachmentWithLink: vi.fn(async () => ({ location: "https://files.example/bot-gens/plan.md" })),
+    uploadAttachment: vi.fn(),
+}));
 const mockGenerateStream = vi.fn();
 const mockGetOrCreateProvider = vi.fn();
 const mockSupportsVision = vi.fn(() => false);
@@ -184,6 +188,22 @@ describe("AIService – a bot's limits from Orbit", () => {
         expect(admin.makeArtifact).toHaveBeenCalledTimes(1);
         expect(admin.makeArtifact.mock.calls[0][2]).toBe(60_000);
         expect(said(chunks)).not.toContain("No new version was saved.");
+        expect(mockGenerateStream).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not write the answer again when the turn sent a file, whatever it calls it (31 Dec, a file answered twice)", async () => {
+        vi.stubEnv("UPLOADER_URL", "http://uploader.test");
+        vi.stubEnv("BOT_SERVICE_TOKEN", "token");
+        const { admin, memory } = buildMocks();
+        const remembered = { userUuid: "test-uuid", dmRoomId: "!dm:matrix.test", pendingMedia: [] as unknown[] };
+        memory.getMemory = vi.fn(() => remembered);
+        mockGenerateStream.mockImplementationOnce(async function* () {
+            yield { content: "", done: false, toolCalls: [{ id: "call_file", name: "make_file", arguments: JSON.stringify({ name: "Plan", format: "md", content: "# Plan" }) }] };
+            yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+        }).mockImplementationOnce(says("I've made the dashboard notes as a file."));
+        const chunks = await reply(new AIService(memory, admin, "http://admin.local"), "send it as a file");
+        expect(remembered.pendingMedia).toHaveLength(1);
+        expect(said(chunks)).toBe("I've made the dashboard notes as a file.");
         expect(mockGenerateStream).toHaveBeenCalledTimes(2);
     });
 

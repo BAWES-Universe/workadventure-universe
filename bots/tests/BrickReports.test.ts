@@ -85,7 +85,7 @@ describe('The send_to_universe_team tool', () => {
         expect(tool.function.description).toContain('The note holds no words');
         const parameters = tool.function.parameters as { required: string[]; properties: Record<string, unknown> };
         expect(parameters.required).toEqual(['kind', 'area', 'effect']);
-        expect(Object.keys(parameters.properties).sort()).toEqual(['app', 'area', 'effect', 'kind', 'reason', 'step', 'words']);
+        expect(Object.keys(parameters.properties).sort()).toEqual(['app', 'area', 'effect', 'kind', 'lookup', 'reason', 'step', 'words']);
     });
 
     it('a check that told the same thing again is one closed note about Checks and goals: no step, no words, whatever else the model said (mock "tell once", frame 6)', async () => {
@@ -116,6 +116,48 @@ describe('The send_to_universe_team tool', () => {
         expect(sentOf(ctx).draftWords).toBe('The alert repeated; key [hidden] and login code: [hidden] were in it');
     });
 
+    it('fits long words to what Orbit keeps: whole sentences, else whole words, never cut inside one', async () => {
+        const drafted = async (words: string) => {
+            const ctx = context();
+            await runReportTool({ ...args, words }, ctx);
+            return sentOf(ctx).draftWords as string;
+        };
+        const short = 'The job ended and still blocks a new one.';
+        expect(await drafted(short)).toBe(short);
+        const exact = 'x'.repeat(279) + '.';
+        expect(await drafted(exact)).toBe(exact);
+        const first = `The old job ended without finishing ${'and then nothing happened '.repeat(6)}at all.`;
+        expect(await drafted(`${first} It then blocked a new job, and after I approved the card it said I already have a job from an earlier ask, so nothing started.`)).toBe(first);
+        // One long sentence: the last whole word, and Orbit writes "…" as three dots
+        const long = await drafted('blocked '.repeat(60));
+        expect(long).toBe(`${'blocked '.repeat(34).trim()}…`);
+        expect(long.normalize('NFKC').length).toBeLessThanOrEqual(280);
+        // A dot inside a number is not the end of a sentence
+        expect(await drafted(`${'a'.repeat(200)} version 1.5 ${'b '.repeat(60)}`)).toMatch(/b…$/);
+    });
+
+    it('fits the words as Orbit will rewrite them, so a character that becomes several never pushes one past the limit', async () => {
+        const drafted = async (words: string) => {
+            const ctx = context();
+            await runReportTool({ ...args, words }, ctx);
+            const out = sentOf(ctx).draftWords as string;
+            // What is shown is what Orbit keeps: rewriting it again changes nothing but "…", and it is inside the limit
+            expect(out.replace(/…$/, '').normalize('NFKC')).toBe(out.replace(/…$/, ''));
+            expect(Array.from(out.normalize('NFKC')).length).toBeLessThanOrEqual(280);
+            return out;
+        };
+        // 272 characters as typed, 285 once "ﬁ" is written as two letters
+        expect(await drafted('The \uFB01le was blocked. '.repeat(13))).toBe('The file was blocked. '.repeat(12).trim());
+        const arabic = await drafted('\uFEFB شيء '.repeat(47));
+        expect(arabic.replace(/…$/, '').split(' ').every((word) => word === 'لا' || word === 'شيء')).toBe(true);
+        expect(await drafted('作業が止まりました！'.repeat(40))).toBe('作業が止まりました!'.repeat(28));
+        const unspaced = await drafted('作業が止まりました'.repeat(40));
+        expect('作業が止まりました'.repeat(40).startsWith(unspaced.slice(0, -1))).toBe(true);
+        expect(unspaced).toMatch(/…$/);
+        // A letter and the mark on it are never parted
+        expect(await drafted('q\u0301'.repeat(200))).toBe(`${'q\u0301'.repeat(138)}…`);
+    });
+
     it('sends only fixed fields, filled from what the reply ran, and keeps the note for the line under the answer', async () => {
         const ctx = context();
         const result = await runReportTool({ ...args, title: 'Cannot open Blue Plover binder', tried: 'Alice asked about the Blue Plover binder' }, ctx);
@@ -128,6 +170,7 @@ describe('The send_to_universe_team tool', () => {
             kind: 'problem',
             area: 'pages',
             operation: 'read_page',
+            code: 'page_read_failed',
             failure: 'failed',
             retried: false,
             effect: 'stopped',
@@ -206,6 +249,7 @@ describe('The send_to_universe_team tool', () => {
                 // The area is the App's, whatever the model picked
                 area: 'apps',
                 operation: 'app:linear',
+                code: 'app_not_allowed',
                 appConnectionId: LINEAR_CONNECTION,
                 failure: 'not_allowed',
                 retried: false,
@@ -456,6 +500,23 @@ describe('The send_to_universe_team tool', () => {
         const quiet = context({ turn: emptyOnly });
         await runReportTool({ kind: 'problem', area: 'pages', effect: 'stopped' }, quiet);
         expect(sentOf(quiet)).toMatchObject({ operation: 'list_files', failure: 'no_result' });
+    });
+
+    it('a computer problem with no step named never borrows an App that failed in the same reply', async () => {
+        const sources = { apps: new Map([['Blue_Plover_binder_open', { connectionId: CONNECTION }]]), offered: new Set(['use_computer', 'Blue_Plover_binder_open']) };
+        const turn = newReportTurn('$event-1');
+        noteWhatRan(turn, [{ name: 'Blue_Plover_binder_open', result: { success: false, error: 'Not found' } }], sources);
+        const ctx = context({ turn });
+        await runReportTool({ kind: 'problem', area: 'computer', effect: 'stopped' }, ctx);
+        expect(sentOf(ctx)).toMatchObject({ area: 'computer', operation: 'none', failure: 'failed' });
+        expect(sentOf(ctx)).not.toHaveProperty('appConnectionId');
+        // The computer's own failed step is still what it is about, even with an App failing after it
+        const both = newReportTurn('$event-2');
+        noteWhatRan(both, [{ name: 'use_computer', result: { started: false, reason: 'expired' } }], sources);
+        noteWhatRan(both, [{ name: 'Blue_Plover_binder_open', result: { success: false, error: 'Not found' } }], sources);
+        const own = context({ turn: both });
+        await runReportTool({ kind: 'problem', area: 'computer', effect: 'stopped' }, own);
+        expect(sentOf(own)).toMatchObject({ operation: 'use_computer', code: 'start_expired' });
     });
 
     it('the same note again in this reply with words gets the words: the same receipt, nothing new kept, words shown with Send', async () => {

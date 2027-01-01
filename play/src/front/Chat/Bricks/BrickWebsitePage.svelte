@@ -26,8 +26,8 @@
     /**
      * A Brick's "Website" screen (item 73): where its bubble shows, the line to paste, what it may use for visitors, what
      * visitors see, who pays for their answers, and the limits. Every change is saved as it is made. Nothing is picked for
-     * the owner: who pays stays empty until they choose, together with how many replies all visitors may get, and visitors
-     * are not answered before that.
+     * the owner: who pays stays empty until they choose, together with limits for one visitor and all visitors.
+     * Visitors are not answered before that.
      */
     export let botId: string;
     export let name: string;
@@ -48,8 +48,10 @@
         | "total"
         | "files";
     let editing: Editor = "";
-    // A pick of who pays that waits for the total it is saved with
+    // A new payer and any missing limits go to Orbit in one change.
     let pendingPay: WebsiteChange | null = null;
+    let visitorReplies: string | undefined;
+    let visitorSeconds: string | undefined;
     // The key shown as picked: the one waiting to be saved, else the saved one
     $: pickedKey = pendingPay ? pendingPay.keyId : view?.payer === "own-key" ? view.keyId : null;
     let text = "";
@@ -167,6 +169,8 @@
 
     function dropPick() {
         pendingPay = null;
+        visitorReplies = undefined;
+        visitorSeconds = undefined;
         ownKeyPicked = false;
         editing = "";
         redraw += 1;
@@ -182,9 +186,37 @@
         const pick = pendingPay;
         if (!(await save(change))) return;
         if (editing === saving) editing = "";
-        if (pendingPay !== pick) return;
+        if (!pick || pendingPay !== pick) return;
         pendingPay = null;
+        visitorReplies = undefined;
+        visitorSeconds = undefined;
         ownKeyPicked = false;
+    }
+
+    function visitorLimit() {
+        const perVisitorReplies = wholeNumber(visitorReplies ?? view?.perVisitorReplies ?? "", 1_000_000);
+        const perVisitorSeconds = wholeNumber(visitorSeconds ?? view?.perVisitorSeconds ?? "", 31 * 24 * 3600);
+        if (perVisitorReplies === null || perVisitorSeconds === null) return null;
+        if (perVisitorReplies === view?.perVisitorReplies && perVisitorSeconds === view?.perVisitorSeconds) return {};
+        return { perVisitorReplies, perVisitorSeconds };
+    }
+
+    async function saveVisitorLimit() {
+        // While choosing who pays the Save button handles all four fields together.
+        if (!view || pendingPay) return;
+        if (visitorReplies === undefined && view.perVisitorReplies === null) return;
+        if (visitorSeconds === undefined && view.perVisitorSeconds === null) return;
+        const replies = visitorReplies;
+        const seconds = visitorSeconds;
+        const limits = visitorLimit();
+        if (!limits) {
+            problem = $LL.chat.brick.website.badNumber();
+        } else if (limits.perVisitorReplies !== undefined) {
+            await save(limits);
+        }
+        if (visitorReplies !== replies || visitorSeconds !== seconds) return;
+        visitorReplies = undefined;
+        visitorSeconds = undefined;
     }
 
     function saveTotal(typedReplies: string, typedHours: string) {
@@ -194,7 +226,14 @@
             problem = $LL.chat.brick.website.badNumber();
             return;
         }
-        saveNumbers({ ...pendingPay, totalReplies: replies, totalHours: hours }).catch((error) => console.error(error));
+        const limits = pendingPay ? visitorLimit() : {};
+        if (!limits) {
+            problem = $LL.chat.brick.website.badNumber();
+            return;
+        }
+        saveNumbers({ ...pendingPay, ...limits, totalReplies: replies, totalHours: hours }).catch((error) =>
+            console.error(error)
+        );
     }
 
     function saveFileSpace(typedVisitor: string, typedTotal: string) {
@@ -221,9 +260,9 @@
         save({ filesOn }).catch((error) => console.error(error));
     }
 
-    /** Saves who pays, or first asks for the total where none was ever typed. */
+    /** Previously saved limits stay in effect when changing the payer. */
     async function savePayer(change: WebsiteChange) {
-        if (view && (view.totalReplies === null || view.totalHours === null)) {
+        if (view && (!view.perVisitorReplies || !view.perVisitorSeconds || !view.totalReplies || !view.totalHours)) {
             edit("total");
             pendingPay = change;
             return;
@@ -318,15 +357,15 @@
             .finally(() => (asking = false));
     }
 
-    function setNumber(field: "perVisitorReplies" | "perVisitorSeconds" | "keepMonths", value: string, max: number) {
-        const number = wholeNumber(value, max);
+    function setMonths(value: string) {
+        const number = wholeNumber(value, 120);
         if (number === null) {
             problem = $LL.chat.brick.website.badNumber();
             redraw += 1;
             return;
         }
-        if (view && view[field] === number) return;
-        save({ [field]: number }).catch((error) => console.error(error));
+        if (view?.keepMonths === number) return;
+        save({ keepMonths: number }).catch((error) => console.error(error));
     }
 
     // A key connected in Orbit is here when the person comes back to this screen
@@ -410,7 +449,7 @@
             {:else if view.problem === "no-key"}
                 <p class="bw-warn" data-testid="websiteNoKey">{$LL.chat.brick.website.keyGone()}</p>
             {/if}
-            {#if problem}
+            {#if problem && editing !== "total"}
                 <p class="bw-bad" role="alert" data-testid="websiteProblem">{problem}</p>
             {/if}
 
@@ -894,28 +933,7 @@
                 </p>
             {/if}
 
-            {#if pendingPay && editing === "total"}
-                <BrickWebsiteNumbers
-                    hint={selected === "own-key"
-                        ? $LL.chat.brick.website.totalHintOwnKey()
-                        : $LL.chat.brick.website.totalHint()}
-                    first={{
-                        label: $LL.chat.brick.website.total(),
-                        unit: $LL.chat.brick.website.repliesIn(),
-                        testId: "websiteTotalReplies",
-                        value: view.totalReplies,
-                    }}
-                    second={{
-                        label: $LL.chat.brick.website.hours(),
-                        unit: $LL.chat.brick.website.hours(),
-                        testId: "websiteTotalHours",
-                        value: view.totalHours,
-                    }}
-                    {busy}
-                    onSave={saveTotal}
-                    onCancel={cancelNumbers}
-                />
-            {:else if view.problem === "no-total"}
+            {#if !pendingPay && view.problem === "no-total"}
                 <p class="bw-warn" data-testid="websiteNoTotal">{$LL.chat.brick.website.totalNeeded()}</p>
             {/if}
 
@@ -931,9 +949,10 @@
                             max="1000000"
                             data-testid="websitePerVisitorReplies"
                             aria-label={$LL.chat.brick.website.perVisitor()}
-                            value={view.perVisitorReplies}
+                            value={visitorReplies ?? view.perVisitorReplies ?? ""}
+                            on:input={(e) => (visitorReplies = e.currentTarget.value)}
                             readonly={busy}
-                            on:change={(e) => setNumber("perVisitorReplies", e.currentTarget.value, 1_000_000)}
+                            on:change={saveVisitorLimit}
                         />
                         {$LL.chat.brick.website.messagesIn()}
                         <input
@@ -943,9 +962,10 @@
                             max="2678400"
                             data-testid="websitePerVisitorSeconds"
                             aria-label={$LL.chat.brick.website.seconds()}
-                            value={view.perVisitorSeconds}
+                            value={visitorSeconds ?? view.perVisitorSeconds ?? ""}
+                            on:input={(e) => (visitorSeconds = e.currentTarget.value)}
                             readonly={busy}
-                            on:change={(e) => setNumber("perVisitorSeconds", e.currentTarget.value, 31 * 24 * 3600)}
+                            on:change={saveVisitorLimit}
                         />
                         {$LL.chat.brick.website.seconds()}
                     </span>
@@ -957,17 +977,22 @@
                             ? $LL.chat.brick.website.totalIs({ replies: view.totalReplies, hours: view.totalHours })
                             : $LL.chat.brick.website.totalNone()}
                     </span>
-                    <button type="button" class="bw-small" data-testid="websiteEditTotal" on:click={() => edit("total")}
-                        >{view.totalReplies === null
-                            ? $LL.chat.brick.website.totalSet()
-                            : $LL.chat.brick.website.edit()}</button
-                    >
+                    {#if editing !== "total"}
+                        <button type="button" class="bw-small" data-testid="websiteEditTotal" on:click={() => edit("total")}
+                            >{view.totalReplies === null
+                                ? $LL.chat.brick.website.totalSet()
+                                : $LL.chat.brick.website.edit()}</button
+                        >
+                    {/if}
                 </div>
             {/key}
             <!-- Outside the redraw: what was typed stays when Orbit turns the save down -->
-            {#if editing === "total" && !pendingPay}
+            {#if editing === "total"}
+                {#if problem}
+                    <p class="bw-bad" role="alert" data-testid="websiteProblem">{problem}</p>
+                {/if}
                 <BrickWebsiteNumbers
-                    hint={view.payer === "own-key"
+                    hint={selected === "own-key"
                         ? $LL.chat.brick.website.totalHintOwnKey()
                         : $LL.chat.brick.website.totalHint()}
                     first={{
@@ -1000,7 +1025,7 @@
                             aria-label={$LL.chat.brick.website.keep()}
                             value={view.keepMonths}
                             readonly={busy}
-                            on:change={(e) => setNumber("keepMonths", e.currentTarget.value, 120)}
+                            on:change={(e) => setMonths(e.currentTarget.value)}
                         />
                         {$LL.chat.brick.website.months()}
                     </span>

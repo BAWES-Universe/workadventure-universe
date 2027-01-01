@@ -38,8 +38,8 @@ export interface WebsiteView {
     payer: WebsitePayer | null;
     keyId: string | null;
     keys: { id: string; name: string; model: string | null; down: boolean }[];
-    perVisitorReplies: number;
-    perVisitorSeconds: number;
+    perVisitorReplies: number | null;
+    perVisitorSeconds: number | null;
     totalReplies: number | null;
     totalHours: number | null;
     /** The space visitors' files may take, in MB. Null until the owner says: no file is taken before. */
@@ -107,7 +107,8 @@ export function isWebsiteView(value: unknown): value is WebsiteView {
         Array.isArray(value.pages) &&
         record(value.allowance) &&
         record(value.chats) &&
-        typeof value.perVisitorReplies === "number"
+        (value.perVisitorReplies === null || typeof value.perVisitorReplies === "number") &&
+        (value.perVisitorSeconds === null || typeof value.perVisitorSeconds === "number")
     );
 }
 
@@ -246,7 +247,7 @@ export function problemWhenOn(view: WebsiteView): WebsiteProblem | null {
     if (view.problem !== "off") return view.problem;
     if (view.sites.length === 0) return "no-sites";
     if (!view.payer) return "no-payer";
-    if (!view.totalReplies || !view.totalHours) return "no-total";
+    if (!view.perVisitorReplies || !view.perVisitorSeconds || !view.totalReplies || !view.totalHours) return "no-total";
     if (view.payer === "own-key" && !view.keys.some((key) => key.id === view.keyId)) return "no-key";
     return null;
 }

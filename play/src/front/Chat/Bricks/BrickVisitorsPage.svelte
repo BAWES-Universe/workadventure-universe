@@ -25,6 +25,9 @@
     export let name: string;
     export let onBack: () => void;
 
+    // Orbit supplies a stable label such as "Visitor 4F2A". Keep its identifier in both languages.
+    const visitorLabel = (label: string, visitor: string) => label.replace(/^Visitor (?=[0-9A-F]{4}$)/, visitor + " ");
+
     let rows: VisitorChatRow[] = [];
     let next: string | null = null;
     let state: "loading" | "ready" | "failed" = "loading";
@@ -169,7 +172,7 @@
 {#if openId}
     <div class="dp bw flex h-full min-h-0 flex-col" data-testid="brickVisitorChat">
         <PanelHeader
-            title={chat?.label ?? rows.find((row) => row.id === openId)?.label ?? ""}
+            title={visitorLabel(chat?.label ?? rows.find((row) => row.id === openId)?.label ?? "", $LL.chat.role.visitor())}
             onBack={back}
             backLabel={$LL.chat.brick.website.chatsTitle()}
             canHide={false}
@@ -251,7 +254,7 @@
                 {#each rows as row (row.id)}
                     <button type="button" class="bw-chat" data-testid="visitorRow" on:click={() => open(row.id)}>
                         <span class="bw-chat-words">
-                            <b>{row.label}</b>
+                            <b>{visitorLabel(row.label, $LL.chat.role.visitor())}</b>
                             <small
                                 ><bdi>{row.preview}</bdi> · <bdi dir="ltr">{row.site}</bdi> · {ago(
                                     row.lastAt,

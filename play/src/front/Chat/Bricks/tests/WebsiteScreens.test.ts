@@ -138,6 +138,76 @@ describe("the owner's website screens (item 73)", () => {
         field.dispatchEvent(new Event("input"));
     };
 
+    const noVisitorLimit = { perVisitorReplies: null, perVisitorSeconds: null };
+
+    it.each(["universe-ai", "own-key"] as const)("holds %s until the owner types both limits", async (payer) => {
+        const key = { id: "k1", name: "My key", model: null, down: false };
+        await website({ ...noVisitorLimit, keys: [key] });
+        expect(byId<HTMLInputElement>("websitePayUniverse")?.checked).toBe(false);
+        expect(byId<HTMLInputElement>("websitePayKey")?.checked).toBe(false);
+        expect(byId<HTMLInputElement>("websiteFiles")?.checked).toBe(false);
+        expect(byId<HTMLInputElement>("websitePerVisitorReplies")?.value).toBe("");
+        expect(byId<HTMLInputElement>("websitePerVisitorSeconds")?.value).toBe("");
+        byId(payer === "own-key" ? "websitePayKey" : "websitePayUniverse")?.click();
+        await settle();
+        typeIn("websiteTotalReplies", "100");
+        typeIn("websiteTotalHours", "24");
+        byId("websiteSave")?.click();
+        await settle();
+        expect(game.saveBrickWebsite).not.toHaveBeenCalled();
+        typeIn("websitePerVisitorReplies", "7");
+        byId("websitePerVisitorReplies")?.dispatchEvent(new Event("change"));
+        byId("websiteSave")?.click();
+        await settle();
+        expect(game.saveBrickWebsite).not.toHaveBeenCalled();
+        typeIn("websitePerVisitorSeconds", "60");
+        byId("websitePerVisitorSeconds")?.dispatchEvent(new Event("change"));
+        await settle();
+        expect(game.saveBrickWebsite).not.toHaveBeenCalled();
+        const change = {
+            payer,
+            ...(payer === "own-key" ? { keyId: key.id } : {}),
+            perVisitorReplies: 7,
+            perVisitorSeconds: 60,
+            ...total,
+        };
+        game.saveBrickWebsite.mockResolvedValue(view({ ...change, problem: null }));
+        byId("websiteSave")?.click();
+        await settle();
+        expect(game.saveBrickWebsite.mock.calls).toEqual([["b1", change]]);
+        expect(byId("websiteTotalReplies")).toBeNull();
+    });
+
+    it("waits for a missing visitor limit even with a total, and drops a cancelled payer", async () => {
+        await website({ ...noVisitorLimit, ...total });
+        byId("websitePayUniverse")?.click();
+        await settle();
+        expect(game.saveBrickWebsite).not.toHaveBeenCalled();
+        expect(byId<HTMLInputElement>("websiteTotalReplies")?.value).toBe("100");
+        typeIn("websitePerVisitorReplies", "7");
+        target.querySelector<HTMLButtonElement>(".bw-editor button[type=button]")?.click();
+        await settle();
+        expect(byId<HTMLInputElement>("websitePayUniverse")?.checked).toBe(false);
+        expect(byId<HTMLInputElement>("websitePerVisitorReplies")?.value).toBe("");
+        expect(game.saveBrickWebsite).not.toHaveBeenCalled();
+    });
+
+    it("can set the visitor pair before picking a payer, starting with the window", async () => {
+        await website(noVisitorLimit);
+        const pair = { perVisitorReplies: 7, perVisitorSeconds: 60 };
+        game.saveBrickWebsite.mockResolvedValue(view(pair));
+        typeIn("websitePerVisitorSeconds", "60");
+        byId("websitePerVisitorSeconds")?.dispatchEvent(new Event("change"));
+        await settle();
+        expect(game.saveBrickWebsite).not.toHaveBeenCalled();
+        typeIn("websitePerVisitorReplies", "7");
+        byId("websitePerVisitorReplies")?.dispatchEvent(new Event("change"));
+        await settle();
+        expect(game.saveBrickWebsite.mock.calls).toEqual([["b1", pair]]);
+        expect(byId<HTMLInputElement>("websitePayUniverse")?.checked).toBe(false);
+        expect(byId<HTMLInputElement>("websitePayKey")?.checked).toBe(false);
+    });
+
     it("asks for the total at the moment who pays is picked, with nothing filled in, and saves both together", async () => {
         const key = { id: "k1", name: "My key", model: "m1", down: false };
         await website({ keys: [key] });
@@ -475,6 +545,23 @@ describe("the owner's website screens (item 73)", () => {
         sentAt: new Date().toISOString(),
         messages: [],
     };
+
+    it("keeps the visitor identifier in the Arabic list and chat header", async () => {
+        loadLocale("ar-SA");
+        setLocale("ar-SA");
+        try {
+            game.getBrickWebsiteChats.mockResolvedValue(oneChat);
+            game.getBrickWebsiteChat.mockResolvedValue(askingChat);
+            page = new BrickVisitorsPage({ target, props: { botId: "b1", name: "Brick", onBack: () => undefined } });
+            await settle();
+            expect(byId("visitorRow")?.textContent).toContain("زائر 4F2A");
+            byId("visitorRow")?.click();
+            await settle();
+            expect(byId("brickVisitorChat")?.textContent).toContain("زائر 4F2A");
+        } finally {
+            setLocale("en-US");
+        }
+    });
 
     it("says when older chats could not be loaded, and adds them once on another try", async () => {
         game.getBrickWebsite.mockResolvedValue(view());
