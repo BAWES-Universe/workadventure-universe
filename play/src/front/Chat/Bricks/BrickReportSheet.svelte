@@ -43,6 +43,24 @@
     // What became of the note, from Orbit: nothing changes when it can't say
     void readReportStatus(report.id, report.key).catch(() => undefined);
 
+    // "Check for updates" says what came of the tap: a read that changed nothing, or failed, would otherwise look like a dead button
+    let checking = false;
+    let checked: "same" | "failed" | null = null;
+
+    function check() {
+        if (checking) return;
+        checking = true;
+        checked = null;
+        const before = JSON.stringify(receipt);
+        readReportStatus(report.id, report.key)
+            .then((read) => {
+                if (!read) checked = "failed";
+                else if (JSON.stringify($privateReceipts.get(report.id)) === before) checked = "same";
+            })
+            .catch(() => (checked = "failed"))
+            .finally(() => (checking = false));
+    }
+
     function sendWords() {
         if (sendingWords) return;
         sendingWords = true;
@@ -102,9 +120,12 @@
                             · {$LL.chat.brick.report.frequency.recurring()}
                         {/if}
                     </div>
-                    <button type="button" on:click={() => readReportStatus(report.id, report.key)}>
-                        {$LL.chat.brick.report.update()}
+                    <button type="button" disabled={checking} data-testid="brickReportCheck" on:click={check}>
+                        {checking ? $LL.chat.brick.report.checking() : $LL.chat.brick.report.update()}
                     </button>
+                    <span class="rs-checked" role="status" data-testid="brickReportChecked">
+                        {#if checked === "same"}{$LL.chat.brick.report.noNews()}{:else if checked === "failed"}{$LL.chat.brick.report.checkFailed()}{/if}
+                    </span>
                 </section>
             {/if}
             <dl class="rs-fields">
@@ -188,6 +209,14 @@
         font: inherit;
         text-decoration: underline;
         padding: 6px 0;
+    }
+    .rs-receipt button:disabled {
+        opacity: 0.64;
+    }
+    .rs-checked {
+        margin-inline-start: 8px;
+        font-size: 12.5px;
+        color: rgba(244, 242, 250, 0.64);
     }
     .rs-scrim {
         position: fixed;

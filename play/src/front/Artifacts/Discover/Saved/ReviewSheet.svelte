@@ -32,7 +32,8 @@
         <p class="hint">{w.hiddenUntil.replace("{collection}", () => collection.title)}</p>
         <div class="look">
             <Cover
-                title={entry.title}
+                passive
+                item={entry}
                 format={entry.kind === "brick_template" ? entry.kind : entry.artifactKind ?? "page"}
             />
             <button type="button" class="pill try" data-testid="reviewOpen" disabled={busy} on:click={open}
