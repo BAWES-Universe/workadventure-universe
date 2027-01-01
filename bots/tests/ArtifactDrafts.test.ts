@@ -329,7 +329,7 @@ describe('where drafts are kept', () => {
         const hash = new Map(entries.map((one) => [one.id, JSON.stringify(one)]));
         const shared = {
             hash,
-            afterRead: undefined as (() => Promise<void>) | undefined,
+            afterRead: undefined as (() => Promise<unknown>) | undefined,
             redis: {
                 hGetAll: vi.fn(async () => {
                     const read = Object.fromEntries(hash);
