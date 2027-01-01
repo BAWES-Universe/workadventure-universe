@@ -3850,7 +3850,7 @@ export class AdminApiService {
         replyId?: string;
         /** This report's own id: sent again until Orbit has it, it is counted once, and "tracked" then means saved. */
         reportId?: string;
-    }): Promise<boolean> {
+    }): Promise<boolean | 'refused'> {
         if (!this.isConfigured()) {
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.warn('[AdminApiService] Admin API not configured, skipping AI usage tracking');
@@ -3928,7 +3928,10 @@ export class AdminApiService {
             } else if (error.message) {
                 console.error('[AdminApiService] Error message:', error.message);
             }
-            // Said to the caller: work one Brick does for another goes no further on a call Orbit has not counted
+            // Said to the caller: work one Brick does for another goes no further on a call Orbit has not counted. Orbit's own
+            // 400 or 404 is an answer that sending again can't change. The same number from a proxy, with Orbit away, is not
+            const status = error.response?.status;
+            if ((status === 400 || status === 404) && typeof error.response?.data?.error === 'string') return 'refused';
             return false;
         }
     }

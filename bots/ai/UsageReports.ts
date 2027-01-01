@@ -9,36 +9,39 @@ export class UsageReports {
     private readonly unconfirmed = new Set<() => Promise<boolean>>();
 
     /**
-     * `send` sends the one report and says whether Orbit has it. `done` is told once: when Orbit has it, or when the last try
-     * failed. Resolves with how the first try went.
+     * `send` sends the one report and says whether Orbit has it, or 'refused' when sending it again can't change the answer.
+     * `done` is told once: when Orbit has it, or when it is given up. Resolves with whether the first try was saved.
      */
-    send(send: () => Promise<boolean>, done: (saved: boolean) => void): Promise<boolean> {
+    send(send: () => Promise<boolean | 'refused'>, done: (saved: boolean) => void): Promise<boolean> {
         let over = false;
         const finish = (saved: boolean) => {
             if (over) return;
             over = true;
             this.unconfirmed.delete(once);
+            if (!saved) console.error("[AIService] A usage report could not be delivered");
             done(saved);
         };
         const once = async () => {
-            let saved = false;
+            let answer: boolean | 'refused' = false;
             try {
-                saved = (await send()) !== false;
+                answer = await send();
             } catch {
                 // As a try that was not confirmed
             }
-            if (saved) finish(true);
-            return saved;
+            if (answer === 'refused') finish(false);
+            else if (answer !== false) finish(true);
+            return answer !== false && answer !== 'refused';
         };
         this.unconfirmed.add(once);
         const first = once();
         void first.then(async (saved) => {
             if (saved) return;
             for (const ms of USAGE_REPORT_AGAIN_MS) {
+                if (over) return;
                 await wait(ms);
-                if (over || (await once())) return;
+                if (over) return;
+                await once();
             }
-            console.error("[AIService] A usage report could not be delivered");
             finish(false);
         });
         return first;

@@ -4385,13 +4385,17 @@ ${toolsOffClosing()}`;
             const send = () => this.adminApiService.trackAIUsage(report);
 
             // Work one Brick does for another is sent again its own way (countWorkCall), never both
-            const counted = talker?.runId?.startsWith('work:')
-                ? (await send()) !== false
-                : await this.usageReports.send(send, (saved) => {
-                      if (!replyId) return;
-                      if (saved) this.replyPlaces.confirmed(botId, replyId);
-                      else this.replyPlaces.lost(botId, replyId);
-                  });
+            let counted: boolean;
+            if (talker?.runId?.startsWith('work:')) {
+                const answer = await send();
+                counted = answer !== false && answer !== 'refused';
+            } else {
+                counted = await this.usageReports.send(send, (saved) => {
+                    if (!replyId) return;
+                    if (saved) this.replyPlaces.confirmed(botId, replyId);
+                    else this.replyPlaces.lost(botId, replyId);
+                });
+            }
 
             if (counted && (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true')) {
                 console.log(`[AIService] Usage tracked successfully for ${providerId}`);

@@ -54,6 +54,17 @@ describe('the report of what a model call used', () => {
         expect(written).not.toContain('Bearer');
     });
 
+    it.each([
+        ['Orbit refusing the report', 400, { error: 'botId and providerId are required' }, 'refused'],
+        ['Orbit not knowing the provider', 404, { error: 'Provider not found' }, 'refused'],
+        ['a proxy with no Orbit behind it', 404, '404 page not found', false],
+        ['a token turned down', 401, { error: 'Unauthorized' }, false],
+        ['Orbit not having saved it', 503, { error: 'Could not save usage' }, false],
+    ])('says whether sending again could help: %s', async (_case, status, data, answer) => {
+        post.mockRejectedValue(Object.assign(new Error(`Request failed with status code ${status}`), { response: { status, data } }));
+        await expect(new AdminApiService('http://orbit.test', 'admin-token').trackAIUsage({ botId: 'brick-1', providerId: 'deepseek-flash' })).resolves.toBe(answer);
+    });
+
     it('does not throw when the time runs out', async () => {
         post.mockRejectedValue(Object.assign(new Error('timeout of 10000ms exceeded'), { code: 'ECONNABORTED' }));
         await expect(new AdminApiService('http://orbit.test', 'admin-token').trackAIUsage({ botId: 'brick-1', providerId: 'deepseek-flash' })).resolves.toBe(false);

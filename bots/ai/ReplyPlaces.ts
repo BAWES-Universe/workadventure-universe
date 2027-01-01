@@ -2,6 +2,8 @@ import type { AdminApiService } from "../server/AdminApiService";
 
 /** How often Orbit is told which replies are still being made. It gives a place up after two minutes of silence. */
 export const REPLY_PLACE_BEAT_MS = 30_000;
+/** The most places Orbit takes in one call. */
+const RENEWED_AT_ONCE = 1_000;
 /** How many reply ids are remembered, so a message that already asked for its reply is not given up by whoever took it in. */
 const REMEMBERED = 2_000;
 
@@ -70,7 +72,9 @@ export class ReplyPlaces {
     private beat(): void {
         const byOrbit = new Map<Orbit, ReplyName[]>();
         for (const { name, orbit } of this.held.values()) byOrbit.set(orbit, [...(byOrbit.get(orbit) ?? []), name]);
-        for (const [orbit, renew] of byOrbit) this.tell(orbit, { renew });
+        for (const [orbit, names] of byOrbit) {
+            for (let from = 0; from < names.length; from += RENEWED_AT_ONCE) this.tell(orbit, { renew: names.slice(from, from + RENEWED_AT_ONCE) });
+        }
         this.rest();
     }
 

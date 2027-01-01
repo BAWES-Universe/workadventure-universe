@@ -62,6 +62,16 @@ describe("reply places", () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
+    it("renews in groups Orbit takes, at most a thousand places each", async () => {
+        const places = new ReplyPlaces();
+        const admin = orbit();
+        for (let index = 0; index < 2_001; index += 1) places.hold("bot-1", `$${index}`, admin);
+        await vi.advanceTimersByTimeAsync(REPLY_PLACE_BEAT_MS);
+        const groups = admin.replyPlaces.mock.calls.map((call) => (call[0] as { renew: { replyId: string }[] }).renew);
+        expect(groups.map((group) => group.length)).toEqual([1_000, 1_000, 1]);
+        expect(new Set(groups.flat().map((one) => one.replyId)).size).toBe(2_001);
+    });
+
     it("gives up a voice note no reply was asked for, and leaves one that was asked for to its turn", () => {
         const places = new ReplyPlaces();
         const admin = orbit();

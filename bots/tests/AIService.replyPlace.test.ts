@@ -321,6 +321,17 @@ describe("AIService: a usage report is sent until Orbit has it", () => {
         expect(h.adminApi.trackAIUsage).toHaveBeenCalledTimes(6);
     });
 
+    it("sends a report once when Orbit's answer can't change, and lets the place go", async () => {
+        const h = await harness({ person: { dmEventId: "$event-1" } });
+        h.adminApi.trackAIUsage.mockResolvedValue("refused");
+        vi.useFakeTimers();
+        await h.reply("dm");
+        await vi.advanceTimersByTimeAsync(20 * 60_000);
+        expect(h.adminApi.trackAIUsage).toHaveBeenCalledTimes(1);
+        expect(gaveUp()).toEqual([["[AIService] A usage report could not be delivered"]]);
+        expect(h.adminApi.replyPlaces).not.toHaveBeenCalled();
+    });
+
     it("answers a device while its report still hangs", async () => {
         const h = await harness();
         h.adminApi.trackAIUsage.mockImplementation(() => new Promise(() => undefined));
