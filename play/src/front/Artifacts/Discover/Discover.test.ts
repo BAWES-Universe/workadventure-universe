@@ -201,6 +201,18 @@ describe("Discover in the artifact window", () => {
         expect(find('[data-testid="discoverBackToShare"]').textContent?.trim()).toBe("Back to Share");
     });
 
+    it("does not keep the maker's card on screen when the home view is read again and fails", async () => {
+        view = new GalleryWindow({ target: list, props: { visible: true } });
+        openDiscover("quiz", undefined, true);
+        await arrived(quiz.title);
+        await search("quiz");
+        page.mockRejectedValue(new Error("unavailable"));
+        await search("");
+        await arrived(words.offline);
+        expect(list.querySelector('[data-testid="discoverYours"]')).toBeNull();
+        expect(cards()).toHaveLength(0);
+    });
+
     it("reads as it always does when the maker's card is not listed any more", async () => {
         detail.mockImplementation(() => {
             throw new Error("gone");

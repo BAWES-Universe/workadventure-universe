@@ -387,6 +387,31 @@ describe("stopping while Discover is still saving", () => {
     });
 });
 
+describe("stopping while a Library write is on its way", () => {
+    it("waits until the Libraries are read again, so that the list names every one that keeps it", async () => {
+        orbit.checkCopy.mockResolvedValue({ action: "add", version: 2 });
+        orbit.addCopy.mockResolvedValue({});
+        await show({}, { teams: [studio] });
+        await press("shareLibraryAdd");
+        let answer: (value: unknown) => void = () => undefined;
+        orbit.post.mockReturnValue(
+            new Promise((resolve) => {
+                answer = resolve;
+            })
+        );
+        await press("teamCopyAdd");
+        document.querySelector<HTMLButtonElement>(".share-panel [data-back]")?.click();
+        await flush();
+        await press("shareAccess");
+        await press("artifactOpenChat");
+        expect((byTestId("shareStopYes") as HTMLButtonElement).disabled).toBe(true);
+        answer({ teams: [holds()] });
+        await flush();
+        expect((byTestId("shareStopYes") as HTMLButtonElement).disabled).toBe(false);
+        expect(byTestId("shareStopList")?.textContent).toContain(fill(words.stopKeeps, { team: "Sunny Studio" }));
+    });
+});
+
 describe("stopping while the Libraries are not known", () => {
     it("waits for them to answer, and says one may still keep it when they could not be read", async () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);

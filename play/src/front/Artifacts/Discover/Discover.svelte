@@ -124,6 +124,7 @@
         if (!more) {
             page = emptyPage();
             picks = [];
+            mine = undefined;
         }
         try {
             const own = !more && home(selected) && focus?.yours ? focus.artifactId : undefined;

@@ -1740,6 +1740,18 @@ describe("the artifact window", () => {
             expect(byTestId("shareStopList")).toBeNull();
         });
 
+        it('keeps "Just you" as chosen inside its chat: where files cannot be private it says so, and never picks the chat', async () => {
+            vi.spyOn(console, "warn").mockImplementation(() => undefined);
+            api.unpublishArtifact.mockResolvedValue({ ...sharedAs("link", 4).artifact, published: null });
+            api.shareArtifact.mockRejectedValue(new api.ArtifactRequestError(409, "private_files_not_configured"));
+            await mountAs(sharedAs("link", 4, { version: 4 }));
+            await openShareMenu();
+            await stopSharing("artifactOpenMe");
+            await vi.waitFor(() => expect(byTestId("shareFailed")).not.toBeNull());
+            expect(api.shareArtifact).toHaveBeenCalledTimes(1);
+            expect(api.shareArtifact).toHaveBeenCalledWith(ID, { openScope: "me" }, CHAT);
+        });
+
         it("takes the link back when who can open it is narrowed, also with nothing new to publish, and asks first", async () => {
             api.unpublishArtifact.mockResolvedValue({ ...sharedAs("link", 4).artifact, published: null });
             api.shareArtifact.mockResolvedValue({ ...sharedAs("chat", 4).artifact });

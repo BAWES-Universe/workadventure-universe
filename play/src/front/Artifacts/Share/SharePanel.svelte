@@ -663,15 +663,15 @@
                         <li><IconUsers font-size="18" /><span>{words.stopMayKeep}</span></li>
                     {/if}
                 </ul>
-                <!-- Not before the Libraries have answered: what stays is part of what is being agreed to. Nor while a
-                     Discover choice is still saving, which could not be turned off until it had landed -->
+                <!-- Not before the Libraries have answered, also after a write to one: what stays is part of what is being
+                     agreed to. Nor while a Discover choice is still saving, which could not be turned off until it had landed -->
                 <button
                     type="button"
                     class="go full"
-                    disabled={stopping || $teams.state === "loading" || !!$discovery.pending}
+                    disabled={stopping || $teams.state === "loading" || !!$teams.pending || !!$discovery.pending}
                     data-testid="shareStopYes"
                     on:click={stopNow}
-                    >{#if stopping || $teams.state === "loading" || $discovery.pending}<IconLoader
+                    >{#if stopping || $teams.state === "loading" || $teams.pending || $discovery.pending}<IconLoader
                             font-size="18"
                             class="spin"
                         />{/if}{words.stopSharing}</button
