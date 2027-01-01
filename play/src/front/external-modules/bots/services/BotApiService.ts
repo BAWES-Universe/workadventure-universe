@@ -1590,6 +1590,13 @@ export class BotApiService {
         }
     }
 
+    /** Receipts and taps come from the signed-in visitor, never from a message body. */
+    async visitorThanks(botId: string, change?: Record<string, unknown>): Promise<unknown> {
+        return change
+            ? this.brickWrite("/api/brick-thanks", { method: "POST", body: JSON.stringify(change) })
+            : this.brickWrite(`/api/brick-thanks?botId=${encodeURIComponent(botId)}`, { cache: "no-store" });
+    }
+
     /** The signed-in person's Bricks, for their Bricks page: the one everyone gets first, then the ones they made. */
     async listMyBricks(): Promise<unknown> {
         const response = await this.fetch("/api/bricks");

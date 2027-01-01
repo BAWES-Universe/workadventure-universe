@@ -112,6 +112,8 @@
     import { signInInPopup } from "../../Bricks/Apps/Reconnect";
     import { loadMyApps } from "../../Bricks/Apps/AppsStore";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
+    import { visitorInbox } from "../../Bricks/Teaching/visitor";
+    import VisitorThanks from "../../Bricks/Teaching/VisitorThanks.svelte";
     import BrickMadeLinks from "../../Bricks/BrickMadeLinks.svelte";
     import BrickReportLine from "../../Bricks/BrickReportLine.svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
@@ -722,6 +724,10 @@
         else if (shownHello?.key !== hello.key) shownHello = { key: hello.key, message: hello.make() };
     }
     const noneDeleted = readable(false);
+    $: thanksInbox = visitorInbox(
+        matrixRoom && !botClosed && !botLeft && !ownBrick && matrixRoom.stillJoined() ? partnerBotId : undefined,
+        $messages
+    );
     $: newestMessage = $messages.length > 0 ? $messages[$messages.length - 1] : undefined;
     // A deleted message drives no card: its ideas or suggestion went with it
     $: newestDeletedStore = newestMessage?.isDeleted ?? noneDeleted;
@@ -1880,6 +1886,10 @@
                                     plain={entry.message.local === true}
                                 />
                             {/key}
+                            {@const receipt = $thanksInbox.get(entry.message.id)}
+                            {#if receipt}
+                                <VisitorThanks offer={receipt} language={$locale} deleted={entry.message.isDeleted} />
+                            {/if}
                             {#if entry.message.brickMade?.length}
                                 <BrickMadeLinks made={entry.message.brickMade} content={entry.message.content} />
                             {/if}

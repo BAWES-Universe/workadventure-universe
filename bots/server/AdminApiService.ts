@@ -1556,6 +1556,10 @@ export class AdminApiService {
         };
     }
 
+    async recordVisitorHelp(help: import('./BrickTeachingVisitor').DeliveredHelp): Promise<void> {
+        await this.brickCall('post', 'api/brick-thanks/visitor', help);
+    }
+
     private async brickCall<T>(method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, body?: unknown, params?: Record<string, string>, timeoutMs: number = BRICK_CALL_TIMEOUT_MS, extraHeaders?: Record<string, string>): Promise<AxiosResponse<T>> {
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
         if (!this.isConfigured() || !botServiceToken) throw new Error('Orbit is not set up for Bricks');
