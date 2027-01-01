@@ -61,6 +61,10 @@ export interface ConversationState {
     abortController?: AbortController;
     /** Monotonically increasing generation counter — used by .finally() to detect stale calls */
     generation: number;
+    /** Counts the requests answered, not the tries: a reply changed by a new message is still the same request */
+    request?: number;
+    /** The next reply is the present one changed, not a new request */
+    changing?: boolean;
     /** LLM-generated answers for 'answer' classifications, drained after stream finishes */
     pendingAnswers: Array<{ words: string; arrived: number }>;
     /** LLM-generated acknowledgment for 'update', sent before new generation starts */
@@ -1839,6 +1843,8 @@ export abstract class BaseBehavior {
         state.lastMessageTime = Date.now();
         state.currentTask = currentTask || state.currentTask;
         state.generation = (state.generation || 0) + 1;
+        if (!state.changing) state.request = (state.request ?? 0) + 1;
+        state.changing = false;
         state.abortController = new AbortController();
     }
 
@@ -2402,6 +2408,7 @@ export abstract class BaseBehavior {
         }
 
         const interruptedGen = state.generation;
+        const interruptedRequest = state.request;
         // Stopped after it was sent, or gone: it goes with whatever else was waiting, and starts no new reply
         const dropped = () => !!state.left || arrived < (state.stoppedBefore ?? 0);
         const currentTask = state.currentTask || originalMessage;
@@ -2437,20 +2444,29 @@ export abstract class BaseBehavior {
 
         // Guard against the generation advancing during the classifyInterruption await
         if (currentState.generation !== interruptedGen) {
-            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard, arrived);
-            return 'queued';
+            if (result.action !== 'cancel') {
+                await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard, arrived);
+                return 'queued';
+            }
+            // A Stop meant for a reply that has finished since: they are told so, and the one being written now is left alone.
+            // One only changed meanwhile is still the one they meant
+            if (currentState.request !== interruptedRequest) {
+                this.sendStatusAck(currentState.spaceName, ALREADY_FINISHED_LINE);
+                return 'cancelled';
+            }
         }
 
         switch (result.action) {
             case 'cancel': {
+                const running = currentState.generation;
                 this.abortCurrentStream(senderId);
                 // Pass expectedGen AND invalidate the aborted generation so the
-                // original stream's stale .finally() (carrying capturedGen ===
-                // interruptedGen) is dropped by the guard instead of running the
+                // original stream's stale .finally() (carrying the generation of
+                // it) is dropped by the guard instead of running the
                 // normal-completion path (drain answers + flush queue). Cancel is
                 // the one path where generation would otherwise never advance.
-                this.finishGeneration(senderId, true, interruptedGen);
-                currentState.generation = interruptedGen + 1;
+                this.finishGeneration(senderId, true, running);
+                currentState.generation = running + 1;
                 this.clearWaiting(currentState, arrived);
                 currentState.pendingUpdateMessage = undefined;
                 if (result.message) {
@@ -2467,6 +2483,7 @@ export abstract class BaseBehavior {
                 // could resolve before the new generation starts.
                 this.finishGeneration(senderId, true, interruptedGen);
                 currentState.generation = interruptedGen + 1;
+                currentState.changing = true;
                 // Keep messageQueue: those messages were acknowledged to the
                 // player and are unrelated to the correction. Drop only the
                 // pending one-shot answers, which referred to the now-abandoned
