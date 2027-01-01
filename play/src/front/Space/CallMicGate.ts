@@ -26,6 +26,16 @@ export function setCallMicGate(value: CallMicGate | undefined): void {
     gate.set(value);
 }
 
+/** Calls back each time the microphone leaves a call, with a Brick or a friend, for the people around. */
+export function onCallLettingGoOfMicrophone(callback: () => void): () => void {
+    let withTheCall = false;
+    return callMicGate.subscribe((value) => {
+        const wasWithTheCall = withTheCall;
+        withTheCall = value?.owner === "bot" || value?.owner === "private";
+        if (wasWithTheCall && !withTheCall) callback();
+    });
+}
+
 /** Whether this space may carry the person's microphone right now. */
 export function microphoneAllowedIn(spaceName: string, value: CallMicGate | undefined): boolean {
     if (value?.owner === "private") return !!value.spaceName && value.spaceName === spaceName && !value.muted;
