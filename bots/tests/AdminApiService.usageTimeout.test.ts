@@ -1,3 +1,4 @@
+import { inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
 import { AdminApiService } from '../server/AdminApiService';
@@ -35,6 +36,22 @@ describe('the report of what a model call used', () => {
         post.mockResolvedValue({ status: 200, data });
         vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         await expect(new AdminApiService('http://orbit.test', 'admin-token').trackAIUsage({ botId: 'brick-1', providerId: 'deepseek-flash' })).resolves.toBe(counted);
+    });
+
+    it('carries the report’s own id, so Orbit knows it when it is sent again', async () => {
+        post.mockResolvedValue({ status: 200, data: { status: 'tracked' } });
+        await new AdminApiService('http://orbit.test', 'admin-token').trackAIUsage({ botId: 'brick-1', providerId: 'deepseek-flash', reportId: '0f0e0d0c-1111-4222-8333-444455556666' });
+        expect(post.mock.calls[0][1]).toMatchObject({ reportId: '0f0e0d0c-1111-4222-8333-444455556666' });
+    });
+
+    it('says why a try failed without writing down what was sent', async () => {
+        const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        post.mockRejectedValue(Object.assign(new Error('connect ECONNREFUSED'), { config: { headers: { Authorization: 'Bearer bot-token' }, data: '{"userId":"uuid-sara"}' } }));
+        await new AdminApiService('http://orbit.test', 'admin-token').trackAIUsage({ botId: 'brick-1', providerId: 'deepseek-flash', userId: 'uuid-sara' });
+        const written = said.mock.calls.map((call) => inspect(call, { depth: 5 })).join('\n');
+        expect(written).toContain('ECONNREFUSED');
+        expect(written).not.toContain('uuid-sara');
+        expect(written).not.toContain('Bearer');
     });
 
     it('does not throw when the time runs out', async () => {

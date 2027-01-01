@@ -245,3 +245,119 @@ describe("AIService: a reply holds its place while it is being made", () => {
         expect(h.adminApi.replyPlaces).not.toHaveBeenCalled();
     });
 });
+
+describe("AIService: a usage report is sent until Orbit has it", () => {
+    let errors: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+        vi.clearAllMocks();
+        hoisted.generateStream.mockReset().mockImplementation(plainAnswer);
+        errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+        errors.mockRestore();
+        vi.resetModules();
+    });
+
+    const renewed = (h: Awaited<ReturnType<typeof harness>>) => h.adminApi.replyPlaces.mock.calls.filter((call: any[]) => call[0].renew);
+    const ended = (h: Awaited<ReturnType<typeof harness>>) => h.adminApi.replyPlaces.mock.calls.filter((call: any[]) => call[0].ended);
+    const gaveUp = () => errors.mock.calls.filter((call) => String(call[0]).includes("could not be delivered"));
+    const talk = (h: Awaited<ReturnType<typeof harness>>, over: Record<string, unknown> = {}) =>
+        h.service.talkOnly({ botId: "bot-1", providerId: "test-provider", instructions: "Talk.", words: "hi", userId: "wa-uuid-sara", signal: new AbortController().signal, stillOn: async () => true, replyId: "dev:turn-1", ...over });
+
+    it("sends the very same report again while Orbit is away, and asks the model once", async () => {
+        const h = await harness({ person: { dmEventId: "$event-1" } });
+        const sent: string[] = [];
+        h.adminApi.trackAIUsage.mockImplementation(async (report: unknown) => {
+            sent.push(JSON.stringify(report));
+            return sent.length > 2;
+        });
+        vi.useFakeTimers();
+        await h.reply("dm");
+        await vi.advanceTimersByTimeAsync(500);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(sent).toHaveLength(3);
+        expect(new Set(sent).size).toBe(1);
+        expect(JSON.parse(sent[0])).toMatchObject({ replyId: "$event-1", reportId: expect.stringMatching(/^[0-9a-f-]{36}$/), timestamp: expect.any(String) });
+        await vi.advanceTimersByTimeAsync(20 * 60_000);
+        expect(sent).toHaveLength(3);
+        expect(hoisted.generateStream).toHaveBeenCalledTimes(1);
+    });
+
+    it("gives each report an id of its own", async () => {
+        const h = await harness();
+        await h.reply("world");
+        await h.reply("world");
+        const ids = h.adminApi.trackAIUsage.mock.calls.map((call: any[]) => call[0].reportId);
+        expect(ids).toHaveLength(2);
+        expect(new Set(ids).size).toBe(2);
+    });
+
+    it("keeps the place renewed, and not given back, until Orbit has the report", async () => {
+        const h = await harness({ person: { dmEventId: "$event-1" } });
+        h.adminApi.trackAIUsage.mockResolvedValue(false);
+        vi.useFakeTimers();
+        await h.reply("dm");
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(renewed(h)).toEqual([[{ renew: [{ botId: "bot-1", replyId: "$event-1" }] }]]);
+        h.adminApi.trackAIUsage.mockResolvedValue(true);
+        await vi.advanceTimersByTimeAsync(2_500);
+        h.adminApi.replyPlaces.mockClear();
+        await vi.advanceTimersByTimeAsync(20 * 60_000);
+        expect(h.adminApi.replyPlaces).not.toHaveBeenCalled();
+    });
+
+    it("stops after the last try with one line in the log, and lets the place lapse without calling it ended", async () => {
+        const h = await harness({ person: { dmEventId: "$event-1" } });
+        h.adminApi.trackAIUsage.mockResolvedValue(false);
+        vi.useFakeTimers();
+        await h.reply("dm");
+        await vi.advanceTimersByTimeAsync(500 + 2_000 + 30_000 + 120_000 + 600_000);
+        expect(h.adminApi.trackAIUsage).toHaveBeenCalledTimes(6);
+        expect(gaveUp()).toEqual([["[AIService] A usage report could not be delivered"]]);
+        h.adminApi.replyPlaces.mockClear();
+        await vi.advanceTimersByTimeAsync(20 * 60_000);
+        expect(h.adminApi.replyPlaces).not.toHaveBeenCalled();
+        expect(h.adminApi.trackAIUsage).toHaveBeenCalledTimes(6);
+    });
+
+    it("answers a device while its report still hangs", async () => {
+        const h = await harness();
+        h.adminApi.trackAIUsage.mockImplementation(() => new Promise(() => undefined));
+        await expect(talk(h)).resolves.toEqual({ text: "Hello there." });
+        expect(ended(h)).toHaveLength(0);
+    });
+
+    it("gives the place back once, with no report, when stopped before the model is asked", async () => {
+        const h = await harness();
+        await expect(talk(h, { stillOn: async () => false })).resolves.toMatchObject({ unasked: true });
+        expect(h.adminApi.trackAIUsage).not.toHaveBeenCalled();
+        expect(ended(h)).toEqual([[{ ended: [{ botId: "bot-1", replyId: "dev:turn-1" }] }]]);
+    });
+
+    it("reports once, and gives nothing back, when stopped after the model began", async () => {
+        const h = await harness();
+        const stop = new AbortController();
+        hoisted.generateStream.mockImplementation(async function* () {
+            yield { content: "Hel", done: false };
+            stop.abort();
+            yield { content: "lo", done: false };
+        });
+        await expect(talk(h, { signal: stop.signal })).resolves.toMatchObject({ failed: true });
+        expect(h.adminApi.trackAIUsage).toHaveBeenCalledTimes(1);
+        expect(ended(h)).toHaveLength(0);
+    });
+
+    it("sends what Orbit has not confirmed once more when the server stops", async () => {
+        const h = await harness();
+        h.adminApi.trackAIUsage.mockResolvedValueOnce(false).mockResolvedValue(true);
+        vi.useFakeTimers();
+        await h.reply("world");
+        await h.service.sendUnconfirmedUsage();
+        expect(h.adminApi.trackAIUsage).toHaveBeenCalledTimes(2);
+        expect(h.adminApi.trackAIUsage.mock.calls[1][0]).toEqual(h.adminApi.trackAIUsage.mock.calls[0][0]);
+        await h.service.sendUnconfirmedUsage();
+        await vi.advanceTimersByTimeAsync(20 * 60_000);
+        expect(h.adminApi.trackAIUsage).toHaveBeenCalledTimes(2);
+    });
+});

@@ -11,10 +11,11 @@ export type ReplyName = { botId: string; replyId: string };
 /**
  * A reply holds its place in the person's limits while it is being made (Orbit's reply-allowance gives it, under the reply's
  * id). This keeps the places of the replies being made here renewed, and gives back the place of a reply that ended without
- * reporting any usage. A usage report takes the place over by itself.
+ * reporting any usage. A usage report takes the place over by itself, once Orbit has it: until then the place stays renewed.
  */
 export class ReplyPlaces {
-    private readonly held = new Map<string, { name: ReplyName; orbit: Orbit }>();
+    /** `making`: the turn is still on it. `unconfirmed`: its usage reports on their way to Orbit. */
+    private readonly held = new Map<string, { name: ReplyName; orbit: Orbit; making: boolean; unconfirmed: number }>();
     private readonly asked = new Set<string>();
     private timer?: NodeJS.Timeout;
 
@@ -22,22 +23,38 @@ export class ReplyPlaces {
     hold(botId: string, replyId: string, orbit: Orbit): void {
         const key = keyOf(botId, replyId);
         this.remember(key);
-        this.held.set(key, { name: { botId, replyId }, orbit });
+        this.held.set(key, { name: { botId, replyId }, orbit, making: true, unconfirmed: this.held.get(key)?.unconfirmed ?? 0 });
         this.timer ??= setInterval(() => this.beat(), REPLY_PLACE_BEAT_MS);
         this.timer.unref?.();
     }
 
-    /** Its usage is on its way to Orbit. */
+    /** Its usage is on its way to Orbit: the turn no longer gives the place back. */
     reported(botId: string, replyId: string): void {
+        const one = this.held.get(keyOf(botId, replyId));
+        if (!one) return;
+        one.making = false;
+        one.unconfirmed += 1;
+    }
+
+    /** Orbit has its usage, so the reply counts there now: the place is let go. */
+    confirmed(botId: string, replyId: string): void {
         this.held.delete(keyOf(botId, replyId));
         this.rest();
     }
 
-    /** The turn is over: a place still held has no usage coming, so it is given back. */
-    giveBack(botId: string, replyId: string): void {
+    /** A report could not be delivered. The place is no longer renewed, and Orbit gives it up by itself: it never "ended". */
+    lost(botId: string, replyId: string): void {
         const one = this.held.get(keyOf(botId, replyId));
         if (!one) return;
-        this.reported(botId, replyId);
+        one.unconfirmed -= 1;
+        if (one.unconfirmed <= 0 && !one.making) this.confirmed(botId, replyId);
+    }
+
+    /** The turn is over: a place with no usage coming is given back. */
+    giveBack(botId: string, replyId: string): void {
+        const one = this.held.get(keyOf(botId, replyId));
+        if (!one?.making) return;
+        this.confirmed(botId, replyId);
         this.tell(one.orbit, { ended: [one.name] });
     }
 

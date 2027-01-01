@@ -10,6 +10,7 @@
 
 import { createHash, randomUUID } from 'crypto';
 import { ReplyPlaces } from './ReplyPlaces';
+import { UsageReports } from './UsageReports';
 import { clientTurnIdOf } from '../voice/NoteTurns';
 import { pointedArtifactIds, universeArtifactIdOf } from './ArtifactReferences';
 import type { ConversationMemory } from '../memory/ConversationMemory';
@@ -1563,6 +1564,14 @@ export class AIService {
 
     /** The places of the replies being made here, in people's limits. */
     private readonly replyPlaces = new ReplyPlaces();
+
+    /** The usage reports Orbit has not confirmed yet. */
+    private readonly usageReports = new UsageReports();
+
+    /** The server is stopping: the usage reports Orbit has not confirmed go once more. */
+    sendUnconfirmedUsage(): Promise<void> {
+        return this.usageReports.sendUnconfirmed();
+    }
 
     /** The fixed lines resting bots have said (#374): the same line twice in a row is not a repetition to fix. */
     private readonly restingLines = new Set<string>();
@@ -4327,9 +4336,10 @@ ${toolsOffClosing()}`;
         turn: TurnCost | null,
         talker?: UsageTalker
     ): Promise<boolean> {
-        // The report takes the reply's held place over. A failed try leaves it: the reply may be written again, and the end of
-        // the turn gives it back
-        if (talker?.replyId && !metadata.error) this.replyPlaces.reported(botId, talker.replyId);
+        // The report takes the reply's held place over, once Orbit has it. A failed try leaves it: the reply may be written again,
+        // and the end of the turn gives it back
+        const replyId = talker?.replyId && !metadata.error ? talker.replyId : undefined;
+        if (replyId) this.replyPlaces.reported(botId, replyId);
         try {
             const cost: TurnCost = turn ?? {
                 basis: 'priced',
@@ -4348,8 +4358,9 @@ ${toolsOffClosing()}`;
             const promptTokens = Math.max(metadata.promptTokens || 0, estimate ? estimate.inputTokens + estimate.cachedTokens + estimate.cacheWriteTokens : 0);
             const completionTokens = Math.max(metadata.completionTokens || 0, estimate ? estimate.outputTokens + estimate.reasoningTokens : 0);
 
-            // Track via Admin API
-            const counted = await this.adminApiService.trackAIUsage({
+            // Made once, so a report sent again is the very same one, under the same id
+            const report: Parameters<AdminApiService['trackAIUsage']>[0] = {
+                reportId: randomUUID(),
                 botId,
                 providerId,
                 tokensUsed: Math.max(metadata.tokensUsed || 0, estimate ? promptTokens + completionTokens : 0),
@@ -4370,13 +4381,24 @@ ${toolsOffClosing()}`;
                 error: metadata.error || false,
                 timestamp: new Date().toISOString(),
                 ...(talker ?? {}),
-            });
+            };
+            const send = () => this.adminApiService.trackAIUsage(report);
 
-            if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
+            // Work one Brick does for another is sent again its own way (countWorkCall), never both
+            const counted = talker?.runId?.startsWith('work:')
+                ? (await send()) !== false
+                : await this.usageReports.send(send, (saved) => {
+                      if (!replyId) return;
+                      if (saved) this.replyPlaces.confirmed(botId, replyId);
+                      else this.replyPlaces.lost(botId, replyId);
+                  });
+
+            if (counted && (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true')) {
                 console.log(`[AIService] Usage tracked successfully for ${providerId}`);
             }
-            return counted !== false;
+            return counted;
         } catch (error) {
+            if (replyId) this.replyPlaces.lost(botId, replyId);
             // Fire-and-forget: don't throw
             console.error('[AIService] Error tracking usage:', error);
             if (process.env.ENABLE_BOT_DEBUG === 'true' && error instanceof Error) {
@@ -5757,7 +5779,7 @@ ${toolsOffClosing()}`;
                 summary,
                 { channel: 'task', runId: opts.usage.runId, eventId: `${opts.usage.attempt}.${round}`, ...(opts.usage.userId ? { userId: opts.usage.userId } : {}) }
             );
-            // Only work one Brick does for another waits on its report: a goal's or task's is sent once, as before
+            // Only work one Brick does for another goes no further uncounted. A goal's or task's waits for one try, and its report goes on being sent by itself
             if (!opts.usage.runId.startsWith('work:')) await report();
             else if (!(await this.countWorkCall(report))) return { ended: 'failed', error: 'The call could not be counted' };
             if (errored) {
@@ -8903,7 +8925,8 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
             (signal.aborted
                 ? { basis: 'unknown', micros: null, source: null, version: null, usage: { inputTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0 } }
                 : null);
-        await this.trackUsage(botId, config.providerId, { ...counts, latency: Date.now() - startedAt, error: failed }, cost, { channel: 'dm', userId, isGuest: false, ...(replyId ? { replyId } : {}) });
+        // Never waited for: a person holding a device hears the answer now, and the report goes on being sent if it must
+        void this.trackUsage(botId, config.providerId, { ...counts, latency: Date.now() - startedAt, error: failed }, cost, { channel: 'dm', userId, isGuest: false, ...(replyId ? { replyId } : {}) });
         if (failed) giveBack();
         if (resolved.source === 'own-key' && !signal.aborted) {
             // 401 and 403 mean the provider turned the key down

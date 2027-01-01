@@ -3848,6 +3848,8 @@ export class AdminApiService {
         imageRead?: boolean;
         /** The reply's id, the same one its limits were asked with: Orbit counts the reply once, in its held place. */
         replyId?: string;
+        /** This report's own id: sent again until Orbit has it, it is counted once, and "tracked" then means saved. */
+        reportId?: string;
     }): Promise<boolean> {
         if (!this.isConfigured()) {
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -3888,6 +3890,7 @@ export class AdminApiService {
                 // count; an Orbit that knows `imageRead` stores it as a look at an image and not as a greeting
                 ...(usage.imageRead ? { imageRead: true, greeting: true } : {}),
                 ...(usage.replyId ? { replyId: usage.replyId } : {}),
+                ...(usage.reportId ? { reportId: usage.reportId } : {}),
             };
 
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -3917,8 +3920,8 @@ export class AdminApiService {
             }
             return true;
         } catch (error: any) {
-            // Fire-and-forget: don't throw, just log
-            console.error('[AdminApiService] Error tracking AI usage:', error);
+            // Fire-and-forget: don't throw, just log. Never the error as a whole: it carries what was sent
+            console.error('[AdminApiService] Error tracking AI usage');
             if (error.response) {
                 console.error('[AdminApiService] Error response status:', error.response.status);
                 console.error('[AdminApiService] Error response reason:', reasonOf(error.response.data));

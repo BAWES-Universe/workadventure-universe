@@ -8,7 +8,7 @@ describe("reply places", () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());
 
-    it("renews every reply being made in one call, until each has reported its usage", async () => {
+    it("renews every reply being made in one call, until Orbit has each one's usage", async () => {
         const places = new ReplyPlaces();
         const admin = orbit();
         places.hold("bot-1", "$a", admin);
@@ -18,12 +18,19 @@ describe("reply places", () => {
         expect(admin.replyPlaces).toHaveBeenLastCalledWith({ renew: [{ botId: "bot-1", replyId: "$a" }, { botId: "bot-2", replyId: "$b" }] });
 
         places.reported("bot-1", "$a");
+        places.confirmed("bot-1", "$a");
         await vi.advanceTimersByTimeAsync(REPLY_PLACE_BEAT_MS);
         expect(admin.replyPlaces).toHaveBeenLastCalledWith({ renew: [{ botId: "bot-2", replyId: "$b" }] });
 
+        // Reported and not confirmed: still renewed, and the end of the turn leaves it alone
         places.reported("bot-2", "$b");
+        places.giveBack("bot-2", "$b");
+        await vi.advanceTimersByTimeAsync(REPLY_PLACE_BEAT_MS);
+        expect(admin.replyPlaces).toHaveBeenLastCalledWith({ renew: [{ botId: "bot-2", replyId: "$b" }] });
+
+        places.confirmed("bot-2", "$b");
         await vi.advanceTimersByTimeAsync(10 * REPLY_PLACE_BEAT_MS);
-        expect(admin.replyPlaces).toHaveBeenCalledTimes(2);
+        expect(admin.replyPlaces).toHaveBeenCalledTimes(3);
         expect(vi.getTimerCount()).toBe(0);
     });
 
@@ -37,6 +44,22 @@ describe("reply places", () => {
         places.reported("bot-1", "$b");
         places.giveBack("bot-1", "$b");
         expect(admin.replyPlaces.mock.calls).toEqual([[{ ended: [{ botId: "bot-1", replyId: "$a" }] }]]);
+    });
+
+    it("lets a place lapse, without calling it ended, once its last report could not be delivered", async () => {
+        const places = new ReplyPlaces();
+        const admin = orbit();
+        places.hold("bot-1", "$a", admin);
+        places.reported("bot-1", "$a");
+        places.reported("bot-1", "$a");
+        places.lost("bot-1", "$a");
+        await vi.advanceTimersByTimeAsync(REPLY_PLACE_BEAT_MS);
+        expect(admin.replyPlaces).toHaveBeenLastCalledWith({ renew: [{ botId: "bot-1", replyId: "$a" }] });
+        places.lost("bot-1", "$a");
+        places.giveBack("bot-1", "$a");
+        await vi.advanceTimersByTimeAsync(10 * REPLY_PLACE_BEAT_MS);
+        expect(admin.replyPlaces).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
     });
 
     it("gives up a voice note no reply was asked for, and leaves one that was asked for to its turn", () => {
