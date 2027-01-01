@@ -485,3 +485,18 @@ describe('a make or change cut off at the length limit, as the line shows it (8 
         expect(resultOf('d', { error: 'Something else' }, 'make_artifact')).not.toMatchObject({ done: "Couldn't finish the artifact" });
     });
 });
+
+describe('what a stopped reply says had left', () => {
+    const call = { id: 'a', doing: 'Using Send email', done: 'Used Send email', group: 'tool:send_email', kind: 'write' as const };
+
+    it('says nothing of a call only announced, and says it may have once the call was sent', () => {
+        const steps = new ReplySteps();
+        const unsent = { yes: true };
+        // Announced as it begins, then named again with its arguments: still not sent
+        steps.start([{ ...call, unsent: { yes: true } }]);
+        steps.start([{ ...call, detail: 'to Sara', unsent }]);
+        expect(steps.wentOut()).toEqual({ done: [], maybe: [] });
+        unsent.yes = false;
+        expect(steps.wentOut()).toEqual({ done: [], maybe: ['Send email'] });
+    });
+});

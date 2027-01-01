@@ -3110,7 +3110,9 @@ export class AIService {
                         // Yield reset to clear any streamed pre-tool content from frontend
                         // before executing tools — the bubble will be finalized by the
                         // behavior with the accumulated pre-tool text.
-                        yield {content: '', done: false, reset: true, toolNames: displayToolNames, toolSteps: this.stepsOf(Array.from(toolCallAccumulator.values()).filter(call => canAnnounce(call.name)), toolServerMap)};
+                        // The round's steps, kept so each is known to have gone once its call is made
+                        let roundSteps = this.stepsOf(Array.from(toolCallAccumulator.values()).filter(call => canAnnounce(call.name)), toolServerMap);
+                        yield {content: '', done: false, reset: true, toolNames: displayToolNames, toolSteps: roundSteps};
 
                         // Convert accumulated tool calls to array (arguments should now be complete)
                         pendingToolCalls = Array.from(toolCallAccumulator.values()).map(tc => ({
@@ -3192,6 +3194,7 @@ export class AIService {
                                     parentSpan?.setAttribute('bot.write_cut_off', `${cutOffWrites.join(', ')}: ${problem}`);
                                 }
                             }
+                            for (const step of roundSteps) if (step.unsent) step.unsent.yes = false;
                             const toolResults = await this.executeToolCalls(pendingToolCalls, botClient, adminApiService || this.adminApiService, toolServerMap, playerUuid, spaceName, botId, playerId, abortSignal, toolTimeoutSeconds ?? botClient?.getFullConfig()?.toolTimeoutSeconds, replyCutOff, (resolved as { source?: string }).source, turnMedia, present, !!taskSettings, forOthers, options?.onlyForThem === true, reviewedApps, channel, (resolved as { vision?: ResolvedVision }).vision, reportTurn, {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
@@ -3589,7 +3592,8 @@ export class AIService {
                                 // Yield reset so the behavior creates a new bubble
                                 // for the next follow-up round's content, instead of
                                 // concatenating all rounds into the current bubble.
-                                yield {content: '', done: false, reset: true, toolNames: displayFollowUpToolNames, toolSteps: this.stepsOf(pendingToolCalls.filter(call => canAnnounce(call.name)), toolServerMap)};
+                                roundSteps = this.stepsOf(pendingToolCalls.filter(call => canAnnounce(call.name)), toolServerMap);
+                                yield {content: '', done: false, reset: true, toolNames: displayFollowUpToolNames, toolSteps: roundSteps};
                                 continue; // Back to while loop to execute new tool calls
                             }
                         }
@@ -8465,7 +8469,7 @@ ${toolsOffClosing()}`;
     ): ToolStep[] {
         return calls
             .filter((call) => call.name && showsAsStep(call.name, toolServerMap.has(call.name)))
-            .map((call) => describeStep(call, toolServerMap.get(call.name)?.title, toolServerMap.get(call.name)?.serverName));
+            .map((call) => ({ ...describeStep(call, toolServerMap.get(call.name)?.title, toolServerMap.get(call.name)?.serverName), unsent: { yes: true } }));
     }
 
     /**

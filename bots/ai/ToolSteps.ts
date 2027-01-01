@@ -41,6 +41,8 @@ export interface ToolStep {
     kind?: StepKind;
     /** A batch call named by what its tools do. A call announced before its arguments were complete is not, and is renamed once they are. */
     byActions?: boolean;
+    /** Given by a reply whose calls are announced before they are made: `yes` until the call has gone to its tool. */
+    unsent?: { yes: boolean };
 }
 
 /** One labelled line of what a step sent or got back, for a step opened in a direct message (#2061). */
@@ -355,6 +357,7 @@ export class ReplySteps {
             // fills in what it is about
             const begun = this.steps.find((s) => s.id === step.id && s.state === 'running');
             if (begun) {
+                if (step.unsent) begun.unsent = step.unsent;
                 // A batch call announced before its tools were known has the provider's title: it takes its real name now
                 if (step.byActions && !begun.byActions) {
                     Object.assign(begun, { doing: step.doing, done: step.done, kind: step.kind, byActions: true });
@@ -404,8 +407,9 @@ export class ReplySteps {
      * have (still running, or no answer came back). Read before `stop`, which gives up on the running ones.
      */
     wentOut(): { done: string[]; maybe: string[] } {
+        // A call only announced has not left: there is nothing to say about it
         const named = (states: StepState[]) => [
-            ...new Set(this.steps.filter((step) => step.group?.startsWith('tool:') && step.kind === 'write' && states.includes(step.state)).map((step) => hideSecrets(step.done.replace(/^Used /, '')))),
+            ...new Set(this.steps.filter((step) => step.group?.startsWith('tool:') && step.kind === 'write' && states.includes(step.state) && !(step.state === 'running' && step.unsent?.yes)).map((step) => hideSecrets(step.done.replace(/^Used /, '')))),
         ];
         return { done: named(['done']), maybe: named(['running', 'unknown']) };
     }

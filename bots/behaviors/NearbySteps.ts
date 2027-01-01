@@ -23,6 +23,8 @@ export interface NearbyStepsLine {
     replyId?: string;
     /** The reply was cut off with App actions already gone: the ones done, and the ones that may have. */
     gone?: (out: { done: string[]; maybe: string[] }) => void;
+    /** The caller's record of what ran, for one that tells what left itself (a direct message's second try). */
+    ran?: ReplySteps;
 }
 
 export async function* withNearbySteps(stream: AsyncIterable<AIStreamChunk>, line: NearbyStepsLine): AsyncGenerator<AIStreamChunk> {
@@ -40,7 +42,7 @@ export async function* withNearbySteps(stream: AsyncIterable<AIStreamChunk>, lin
     // What the line says while no call runs: thinking, or how far a file written in parts has got (#2346)
     const progress = new ReplyProgress(show);
     // What ran, kept whether or not the line is shown
-    const ran = new ReplySteps();
+    const ran = line.ran ?? new ReplySteps();
     try {
         for await (const chunk of stream) {
             if (chunk.thinking) {
@@ -76,7 +78,7 @@ export async function* withNearbySteps(stream: AsyncIterable<AIStreamChunk>, lin
     } finally {
         // Also runs when the reply's loop stops early: after its last chunk, when it was cut off, or when it failed
         progress.close();
-        if (line.aborted?.()) {
+        if (line.aborted?.() && !line.ran) {
             const out = ran.wentOut();
             if (out.done.length || out.maybe.length) line.gone?.(out);
         }

@@ -584,4 +584,30 @@ describe('the reply a Stop names (#2346)', () => {
         expect(retry).toHaveBeenCalledTimes(1);
         expect(reply).toEqual({ text: '', media: [], stopped: true });
     });
+
+    it('tells what the second try had done when it was stopped', async () => {
+        const stopper = new AbortController();
+        const dm = await service(
+            async function* () {
+                yield answer;
+            },
+            { responseProcessor: { processResponse: () => ({ cleaned: 'Here you go.', metrics: { repetitionScore: 0.95 } }) } }
+        );
+        const ai = (dm as any).aiService;
+        ai.isRestingLine = () => false;
+        const first = ai.generateBotResponseStream;
+        let tries = 0;
+        ai.generateBotResponseStream = (...args: unknown[]) =>
+            ++tries === 1
+                ? first(...args)
+                : (async function* () {
+                      yield { content: '', done: false, toolSteps: [{ id: 'r1', doing: 'Using Send email', done: 'Used Send email', group: 'tool:send_email', kind: 'write' as const }] };
+                      yield { content: '', done: false, toolStepResults: [{ id: 'r1', ok: true }] };
+                      stopper.abort();
+                      yield answer;
+                  })();
+        const reply = await (dm as any).replyNow(BOT, person, 'hello', [], { roomId: '!room', signal: stopper.signal });
+        expect(tries).toBe(2);
+        expect(reply).toMatchObject({ text: 'This had already been done before you stopped: Send email.', stopped: true });
+    });
 });

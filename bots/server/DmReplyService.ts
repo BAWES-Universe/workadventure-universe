@@ -1123,6 +1123,8 @@ export class DmReplyService extends BaseBehavior {
                     context,
                     processed,
                     processedMessage: processed.cleaned,
+                    // What the second try runs is told with the first's, should the person stop it
+                    ran,
                     fullMessage,
                     responseTime,
                     tokenUsage,
