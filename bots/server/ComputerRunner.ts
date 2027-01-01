@@ -22,7 +22,7 @@ import { failureForChat, hasMachinePath, stepForChat } from './ComputerRunnerDet
 import type { AdminApiService } from './AdminApiService';
 import type { CloseAttempt, RefusalNotes, Since } from './ComputerRefusals';
 import { readRunnerEvents } from './ComputerTurnStream';
-import { redactSecrets, safeStepLabel } from './redactSecrets';
+import { isTerminalTool, redactSecrets, safeStepLabel } from './redactSecrets';
 
 export type RunnerEvent =
     | { type: 'created'; id: string; sessionId: string | null }
@@ -1016,6 +1016,8 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         const onStop = () => turnController.abort();
         signal.addEventListener('abort', onStop, { once: true });
         let renewTimer: ReturnType<typeof setTimeout> | undefined;
+        // One retry of the background state that was not sent, at the end of the progress interval after a failed report: a step that starts inside the interval is not sent then, and a long command may say nothing more for minutes. Cleared when it is confirmed and when the turn ends
+        let backgroundRetry: ReturnType<typeof setTimeout> | undefined;
         let lost = false;
         // A superseded answer to a request outside this turn's own (the note acknowledgement) stops the reader the same way one to a renew does: the provider turn is the replacement's
         accepted.stop = () => {
@@ -1209,6 +1211,12 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             let words = '';
             let stepDone = 0;
             let label: string | null = null;
+            // Whether the step in hand has no browser page to show: it ran in a terminal or shell (commands, installs, long runs). Said with the label it belongs to, so Watch can name the step instead of showing a blank tab (game #2170)
+            let background: boolean | null = null;
+            // What the last report said about it, so a step that changes it (a first long command, a browser step after one) is reported when it starts, not only when it completes
+            // It is the one Orbit CONFIRMED: a report that did not get through leaves it as it was, so the next step start sends it again (after the progress interval, not in a tight loop)
+            let reportedBackground: boolean | null = null;
+            let backgroundFailedAt = 0;
             let lastReport = 0;
             let reported = -1;
             const report = async (force = false) => {
@@ -1217,9 +1225,21 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                 if (stepDone === reported && !label) return;
                 lastReport = at;
                 reported = stepDone;
+                const sentBackground = background;
                 await orbit
-                    .action(job.botId, job.jobId, fenced({ action: 'progress', stepDone, label }, generation, ids.epoch))
+                    .action(job.botId, job.jobId, fenced({ action: 'progress', stepDone, label, ...(background === null ? {} : { background }) }, generation, ids.epoch))
                     .then((answer) => {
+                        if (answer.ok === false) {
+                            backgroundFailedAt = at;
+                            retryBackground();
+                        } else {
+                            reportedBackground = sentBackground;
+                            backgroundFailedAt = 0;
+                            if (background === reportedBackground && backgroundRetry) {
+                                clearTimeout(backgroundRetry);
+                                backgroundRetry = undefined;
+                            }
+                        }
                         // Another worker owns the job: this turn stops, and nothing is cancelled (the machine and the turn are the replacement's)
                         if (answer.ok === false && runStaleOf(answer) && !turnController.signal.aborted) {
                             superseded.add(ids.run);
@@ -1228,6 +1248,8 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                         }
                     })
                     .catch(async (error) => {
+                        backgroundFailedAt = at;
+                        retryBackground();
                         if (turnController.signal.aborted) return;
                         if (staleForOrbit(error) && runStaleOf(error)) {
                             superseded.add(ids.run);
@@ -1241,6 +1263,18 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                         turnController.abort();
                         await cancelTurn();
                     });
+            };
+
+            const retryBackground = () => {
+                if (backgroundRetry || background === reportedBackground || lost || turnController.signal.aborted) return;
+                backgroundRetry = setTimeout(
+                    () => {
+                        backgroundRetry = undefined;
+                        if (lost || turnController.signal.aborted || background === reportedBackground) return;
+                        void report(true);
+                    },
+                    Math.max(0, timing.progressMs - (Date.now() - backgroundFailedAt))
+                );
             };
 
             // A turn that was stopped here (the pool had no room, the job's room was gone, a stop) before its stream opened, or while it waited to
@@ -1295,7 +1329,12 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                             if (event.id) responseId = event.id;
                         } else if (event.type === 'text') words = (words + event.text).slice(-RUNNER_GUARDS.maxWords);
                         else if (event.type === 'tool') {
-                            if (event.state === 'started' && event.label) label = stepForChat(safeStepLabel(event.label, event.tool));
+                            if (event.state === 'started' && event.label) {
+                                label = stepForChat(safeStepLabel(event.label, event.tool));
+                                background = isTerminalTool(event.tool);
+                                // The panel in Watch follows this: a long first command, or a browser step after one, must not wait for its own end to be said
+                                if (background !== reportedBackground) await report(backgroundFailedAt === 0 || Date.now() - backgroundFailedAt >= timing.progressMs);
+                            }
                             if (event.state === 'completed') {
                                 stepDone += 1;
                                 await report();
@@ -1340,6 +1379,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             }
         } finally {
             if (renewTimer) clearTimeout(renewTimer);
+            if (backgroundRetry) clearTimeout(backgroundRetry);
             if (poolTimer) clearTimeout(poolTimer);
             if (poolWatch) clearTimeout(poolWatch);
             signal.removeEventListener('abort', onStop);

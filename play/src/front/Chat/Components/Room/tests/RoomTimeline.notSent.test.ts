@@ -32,6 +32,12 @@ vi.mock("../../../../Phaser/Game/GameManager", () => ({
                 // never settles: the users of the map do not matter here
             }),
         }),
+        currentMapRoom: { isChatEnabled: true },
+        tryGetCurrentGameScene: () => ({
+            userProviderMerger: new Promise(() => {
+                // never settles, as above
+            }),
+        }),
         chatConnection: {},
     },
 }));

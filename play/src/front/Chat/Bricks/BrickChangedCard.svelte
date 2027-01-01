@@ -1,9 +1,10 @@
 <script lang="ts">
     import { onMount } from "svelte";
+    import { readable, type Readable } from "svelte/store";
     import LL from "../../../i18n/i18n-svelte";
     import { botApiService } from "../../external-modules/bots/services/BotApiService";
     import type { BrickChange } from "../../external-modules/bots/types";
-    import { brickPageBot, DEFAULT_BRICK_LOOK, type BrickCard, type BrickChanged } from "./Brick";
+    import { DEFAULT_BRICK_LOOK, type BrickCard, type BrickChanged } from "./Brick";
     import { changeMyBrick, loadMyBricksAfterPending, myBricksStore } from "./MyBricksStore";
     import { addedWords, cardState, changeTo } from "./BrickChangedState";
     import BrickPicture from "./BrickPicture.svelte";
@@ -14,6 +15,8 @@
      * never puts back over something changed since. Drawn only for the person's own Brick.
      */
     export let changed: BrickChanged;
+    export let deleted: Readable<boolean> = readable(false);
+    export let edited: Readable<boolean> = readable(false);
 
     let instructions: string | undefined;
     let busy = false;
@@ -21,20 +24,27 @@
     let reads = 0;
     let retry: ReturnType<typeof setTimeout> | undefined;
 
-    $: card = $myBricksStore?.find((brick) => brick.id === changed.botId);
+    $: card = !$deleted && !$edited ? $myBricksStore?.find((brick) => brick.id === changed.botId) : undefined;
     $: words = changed.personality && !("long" in changed.personality) ? changed.personality : undefined;
     // Read again whenever the person's Bricks are (another card's change, the Brick's page): an older card stops offering Undo
-    $: if (card && words) void read(card);
+    $: refresh(card, !!words);
+
+    function refresh(mine: BrickCard | undefined, needsWords: boolean) {
+        ++reads;
+        clearTimeout(retry);
+        instructions = undefined;
+        if (mine && needsWords) void read(mine);
+    }
     $: state = card && (!words || instructions !== undefined) ? cardState(changed, card, instructions) : undefined;
 
     async function read(mine: BrickCard, tries = 3): Promise<void> {
         const asked = ++reads;
         clearTimeout(retry);
         try {
-            const now = brickPageBot(await botApiService.getBot(mine.id), mine).chatInstructions ?? "";
-            if (asked === reads) instructions = now;
-        } catch (error) {
-            console.warn("Could not read a changed Brick", error);
+            const now = (await botApiService.getBot(mine.id)).chatInstructions;
+            if (asked === reads && (typeof now === "string" || now === null)) instructions = now ?? "";
+        } catch {
+            console.warn("Could not read a changed Brick");
             if (asked === reads && tries > 1) readLater(mine, tries - 1);
         }
     }
@@ -45,12 +55,20 @@
 
     onMount(() => {
         loadMyBricksAfterPending().catch((error: unknown) => console.warn("Could not read your Bricks", error));
-        return () => clearTimeout(retry);
+        return () => {
+            ++reads;
+            clearTimeout(retry);
+        };
     });
 
-    async function put(change: BrickChange): Promise<void> {
+    function put(change: BrickChange): void {
+        if (busy || !card) return;
         busy = true;
         failed = false;
+        void save(change);
+    }
+
+    async function save(change: BrickChange): Promise<void> {
         try {
             if (await changeMyBrick(changed.botId, change)) {
                 if (change.chatInstructions !== undefined) instructions = change.chatInstructions ?? "";
@@ -60,6 +78,8 @@
                 await loadMyBricksAfterPending();
                 if (card && words) await read(card);
             }
+        } catch {
+            failed = true;
         } finally {
             busy = false;
         }

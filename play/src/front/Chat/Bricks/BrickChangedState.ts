@@ -16,10 +16,13 @@ export function cardState(
     const parts: Array<[ChangedPart, string]> = [];
     if (changed.name) parts.push([changed.name, card.name]);
     if (changed.look) parts.push([changed.look, card.characterTextureId ?? DEFAULT_BRICK_LOOK]);
-    if (changed.personality) parts.push([changed.personality, instructions ?? ""]);
-    if (parts.every(([part, now]) => now.trim() === part.after.trim())) return "done";
+    if (changed.personality) {
+        if (instructions === undefined) return "since";
+        parts.push([changed.personality, instructions]);
+    }
+    if (parts.every(([part, now]) => now === part.after)) return "done";
     const was = (part: ChangedPart) => (part === changed.look ? part.before ?? DEFAULT_BRICK_LOOK : part.before ?? "");
-    return parts.every(([part, now]) => now.trim() === was(part).trim()) ? "undone" : "since";
+    return parts.every(([part, now]) => now === was(part)) ? "undone" : "since";
 }
 
 /**
@@ -27,6 +30,7 @@ export function cardState(
  * it changes nothing when something else changed the Brick meanwhile.
  */
 export function changeTo(changed: BrickChanged, side: "before" | "after"): BrickChange {
+    if (changed.personality && "long" in changed.personality) throw new Error("Missing previous instructions");
     const from = side === "before" ? "after" : "before";
     const change: BrickChange = {};
     const expected: NonNullable<BrickChange["expected"]> = {};
@@ -39,7 +43,7 @@ export function changeTo(changed: BrickChanged, side: "before" | "after"): Brick
         change.characterTextureId = changed.look[side] ?? DEFAULT_BRICK_LOOK;
         expected.characterTextureId = changed.look[from] ?? DEFAULT_BRICK_LOOK;
     }
-    if (changed.personality && !("long" in changed.personality)) {
+    if (changed.personality) {
         change.chatInstructions = changed.personality[side] ?? "";
         expected.chatInstructions = changed.personality[from] ?? "";
     }
@@ -50,5 +54,5 @@ export function changeTo(changed: BrickChanged, side: "before" | "after"): Brick
 export function addedWords(part: ChangedPart): string {
     const before = part.before?.trim() ?? "";
     const after = part.after.trim();
-    return before && after.startsWith(before) ? after.slice(before.length).trim() : after;
+    return before && after.startsWith(before + "\n\n") ? after.slice(before.length).trim() : after;
 }

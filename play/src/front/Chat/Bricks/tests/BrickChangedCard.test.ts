@@ -9,8 +9,8 @@ const game = vi.hoisted(() => ({
     onInitialize: () => undefined,
 }));
 const mine = writable<BrickCard[] | undefined>([]);
-// The pictures a card draws come from the pusher: its address is all they need here
-vi.hoisted(() => Object.assign(window, { env: { PUSHER_URL: "http://play.test/" } }));
+// None of the test Bricks wears a WOKA, so there is no map to load.
+vi.mock("../BrickLookPicture", () => ({ brickPicture: vi.fn() }));
 
 // eslint-disable-next-line svelte/no-svelte-internal
 vi.mock("svelte", async () => await import("svelte/internal"));
@@ -73,6 +73,46 @@ describe("the card of a change a Brick made to itself", () => {
             chatInstructions: "Short.",
             expected: { chatInstructions: "Short.\n\nBe playful." },
         });
+        expect(find("brickChangedUndo")).toBeNull();
+    });
+
+    it("can undo and redo with the corresponding old value, and drops actions on a removed message", async () => {
+        mine.set([brick]);
+        game.getBot.mockResolvedValue({ chatInstructions: changed.personality.after });
+        game.changeMyBrick.mockResolvedValue(true);
+        const deleted = writable(false);
+        const edited = writable(false);
+        card = new BrickChangedCard({ target: document.body, props: { changed, deleted, edited } });
+        await settle();
+        find("brickChangedUndo")!.click();
+        await settle();
+        expect(find("brickChangedAgain")).not.toBeNull();
+        find("brickChangedAgain")!.click();
+        await settle();
+        expect(game.changeMyBrick).toHaveBeenLastCalledWith("brick-1", {
+            chatInstructions: changed.personality.after,
+            expected: { chatInstructions: changed.personality.before },
+        });
+        expect(find("brickChangedUndo")).not.toBeNull();
+        edited.set(true);
+        await tick();
+        expect(find("brickChangedCard")).toBeNull();
+        edited.set(false);
+        await settle();
+        deleted.set(true);
+        await tick();
+        expect(find("brickChangedCard")).toBeNull();
+    });
+
+    it("does not interpret a missing personality as an empty one", async () => {
+        mine.set([brick]);
+        game.getBot.mockResolvedValue({});
+        card = new BrickChangedCard({
+            target: document.body,
+            props: { changed: { botId: brick.id, personality: { before: null, after: "Short." } } },
+        });
+        await settle();
+        expect(find("brickChangedAgain")).toBeNull();
         expect(find("brickChangedUndo")).toBeNull();
     });
 

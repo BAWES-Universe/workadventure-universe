@@ -367,8 +367,8 @@ export interface MadeBrick {
 }
 
 const MADE_MAX = 5;
-/** A personality longer than this never rides a chat message. */
-const PERSONALITY_MAX = 20_000;
+// Values must fit the same fields when the owner puts them back.
+const PERSONALITY_MAX = 4_000;
 const text = (value: unknown, max: number): string =>
     typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
 
@@ -413,8 +413,10 @@ export interface BrickChanged {
 function changedPart(value: unknown, max: number): ChangedPart | undefined {
     if (!value || typeof value !== "object") return undefined;
     const { before, after } = value as Record<string, unknown>;
-    if (typeof after !== "string" || !after || after.length > max) return undefined;
-    return { before: typeof before === "string" && before.length <= max ? before : null, after };
+    if (typeof after !== "string" || !after || after.length > max || after !== after.trim()) return undefined;
+    if (before !== null && (typeof before !== "string" || before.length > max || before !== before.trim()))
+        return undefined;
+    return { before: typeof before === "string" ? before : null, after };
 }
 
 /** What a bot's message says it changed about itself; nothing for anyone else's message or anything malformed. */
@@ -427,15 +429,22 @@ export function readBrickChanged(
     if (botId === undefined || content.msgtype !== "m.text" || !value || typeof value !== "object") return undefined;
     const { name, look, personality } = value as Record<string, unknown>;
     const changed: BrickChanged = { botId };
-    const namePart = changedPart(name, NAME_MAX * 3);
-    if (namePart?.before) changed.name = namePart;
-    const lookPart = changedPart(look, NAME_MAX * 3);
-    if (lookPart) changed.look = lookPart;
+    if (name !== undefined) {
+        const part = changedPart(name, NAME_MAX);
+        if (!part?.before) return undefined;
+        changed.name = part;
+    }
+    if (look !== undefined) {
+        const part = changedPart(look, NAME_MAX);
+        if (!part || part.before === "" || !isBrickLook(part.after)) return undefined;
+        changed.look = part;
+    }
     if (personality && typeof personality === "object" && (personality as { long?: unknown }).long === true) {
         changed.personality = { long: true };
-    } else {
+    } else if (personality !== undefined) {
         const part = changedPart(personality, PERSONALITY_MAX);
-        if (part) changed.personality = part;
+        if (!part) return undefined;
+        changed.personality = part;
     }
     return changed.name || changed.look || changed.personality ? changed : undefined;
 }

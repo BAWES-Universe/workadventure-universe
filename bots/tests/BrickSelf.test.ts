@@ -5,21 +5,60 @@
 import { describe, it, expect, vi } from 'vitest';
 import { CHANGE_MYSELF_TOOL, readsOutside, runSelfTool, selfToolDefinition, type SelfToolContext } from '../ai/BrickSelf';
 import type { BrickNote } from '../ai/BrickTools';
+import { AIService } from '../ai/AIService';
 import { runAnswerTool } from '../ai/AnswerTools';
 
 const context = (change = vi.fn(), over: Partial<SelfToolContext> = {}) => {
     const notes: BrickNote[] = [];
-    return { change, notes, ctx: { admin: { changeBrickItself: change }, botId: 'brick-1', userId: 'uuid-alice', notes, readOutside: false, ...over } };
+    const brickSelfState = vi.fn(async () => {
+        const last = notes.find((note) => note.kind === 'changed');
+        return { name: last?.kind === 'changed' && last.name ? last.name.after : 'Pixel', characterTextureId: 'brick-orange', chatInstructions: 'Short.' };
+    });
+    return { change, notes, brickSelfState, ctx: { admin: { changeBrickItself: change, brickSelfState }, botId: 'brick-1', userId: 'uuid-alice', notes, readOutside: false, ...over } };
 };
 
 describe('change_myself', () => {
+    it('executes an offered change only for a signed-in owner alone in the direct chat', async () => {
+        const service = new AIService(null!, null!, '');
+        const memory = { userUuid: 'owner', isGuest: false, dmRoomId: 'dm', pendingBricks: [] as BrickNote[], outsideRead: false };
+        Object.assign(service, { conversationMemory: { getMemory: () => memory } });
+        service.noteBrick('brick', { ownerUuid: 'owner', isDefault: false });
+        const admin = {
+            isConfigured: () => true,
+            brickSelfState: vi.fn(async () => ({ name: 'Brick', characterTextureId: null, chatInstructions: null })),
+            changeBrickItself: vi.fn(async () => ({ changed: { name: { before: 'Brick', after: 'Chef' } } })),
+        };
+        const call = { id: 'call', name: CHANGE_MYSELF_TOOL, arguments: JSON.stringify({ name: 'Chef' }) };
+        const send = (channel: 'world' | 'dm', present?: string[], offered = true) => service['executeToolCalls'](
+            [call], undefined, admin as never, new Map(), undefined, undefined, 'brick', 4, undefined, null, false,
+            'own-key', undefined, present, false, false, false, undefined, channel, undefined, undefined,
+            { apps: new Map(), offered: new Set(offered ? [CHANGE_MYSELF_TOOL] : []) }
+        );
+        await send('world');
+        await send('dm', ['another']);
+        await send('dm', undefined, false);
+        memory.isGuest = true;
+        await send('dm');
+        memory.isGuest = false;
+        memory.userUuid = 'visitor';
+        await send('dm');
+        memory.userUuid = 'owner';
+        memory.outsideRead = true;
+        await send('dm');
+        expect(admin.brickSelfState).not.toHaveBeenCalled();
+        memory.outsideRead = false;
+        await send('dm');
+        expect(admin.changeBrickItself).toHaveBeenCalledTimes(1);
+        expect(memory.pendingBricks).toEqual([{ kind: 'changed', name: { before: 'Brick', after: 'Chef' } }]);
+    });
+
     it('sends what was asked to Orbit and keeps it for the card', async () => {
         const change = vi.fn(async () => ({
             changed: { name: { before: 'Pixel', after: 'Chef' }, characterTextureId: { before: 'brick-orange', after: 'brick-teal' }, chatInstructions: { before: 'Short.', after: 'Short.\n\nBe playful.' } },
         }));
         const { ctx, notes } = context(change);
         const result = await runSelfTool({ name: '  Chef ', look: 'teal', add_personality: 'Be playful.' }, ctx);
-        expect(change).toHaveBeenCalledWith('brick-1', 'uuid-alice', { name: 'Chef', characterTextureId: 'brick-teal', personality: { mode: 'add', text: 'Be playful.' } });
+        expect(change).toHaveBeenCalledWith('brick-1', 'uuid-alice', { expected: { name: 'Pixel', characterTextureId: 'brick-orange', chatInstructions: 'Short.' }, name: 'Chef', characterTextureId: 'brick-teal', personality: { mode: 'add', text: 'Be playful.' } });
         expect(result).toMatchObject({ changed: true, your_name_is_now: 'Chef' });
         expect(notes).toEqual([
             { kind: 'changed', name: { before: 'Pixel', after: 'Chef' }, look: { before: 'brick-orange', after: 'brick-teal' }, personality: { before: 'Short.', after: 'Short.\n\nBe playful.' } },
@@ -63,10 +102,36 @@ describe('change_myself', () => {
         expect([...full.notes, ...down.notes]).toEqual([]);
     });
 
-    it('leaves the words off the card when they are too long for a chat message', async () => {
-        const { ctx, notes } = context(vi.fn(async () => ({ changed: { chatInstructions: { before: 'a '.repeat(15_000), after: 'b '.repeat(1_000) } } })));
-        await runSelfTool({ new_personality: 'b' }, ctx);
-        expect(notes).toEqual([{ kind: 'changed', personality: { long: true } }]);
+    it('does not change any field when the prior value cannot be shown or restored', async () => {
+        for (const prior of [
+            { name: '' }, { name: ' Pixel ' }, { name: 'a'.repeat(101) }, { characterTextureId: ' invalid ' },
+            { chatInstructions: ' x ' }, { chatInstructions: 'a'.repeat(4001) }, { chatInstructions: 'password: hunter2-Secret!9' },
+        ]) {
+            const { ctx, change, notes, brickSelfState } = context();
+            brickSelfState.mockResolvedValueOnce({ name: 'Pixel', characterTextureId: 'brick-orange', chatInstructions: 'Short.', ...prior });
+            await runSelfTool({ name: 'Chef', look: 'red', new_personality: 'Be formal.' }, ctx);
+            expect(change).not.toHaveBeenCalled();
+            expect(notes).toEqual([]);
+        }
+    });
+
+    it('accepts an addition above a thousand characters when the resulting value fits the settings page', async () => {
+        const addition = 'x'.repeat(3992);
+        const change = vi.fn(async () => ({ changed: { chatInstructions: { before: 'Short.', after: 'Short.\n\n' + addition } } }));
+        const { ctx } = context(change);
+        expect(await runSelfTool({ add_personality: addition }, ctx)).toMatchObject({ changed: true });
+        expect(change).toHaveBeenCalledWith('brick-1', 'uuid-alice', { expected: { chatInstructions: 'Short.' }, personality: { mode: 'add', text: addition } });
+    });
+
+    it('sends the prior value even when it was unset, and keeps the prior look for Undo', async () => {
+        const change = vi.fn(async () => ({ changed: {
+            characterTextureId: { before: 'woka-old', after: 'brick-teal' }, chatInstructions: { before: null, after: 'Short.' },
+        } }));
+        const { ctx, notes } = context(change);
+        ctx.admin.brickSelfState = async () => ({ name: 'Brick', characterTextureId: 'woka-old', chatInstructions: null });
+        await runSelfTool({ look: 'teal', add_personality: 'Short.' }, ctx);
+        expect(change).toHaveBeenCalledWith('brick-1', 'uuid-alice', expect.objectContaining({ expected: { characterTextureId: 'woka-old', chatInstructions: null } }));
+        expect(notes).toMatchObject([{ look: { before: 'woka-old' }, personality: { before: null } }]);
     });
 
     it('counts web pages, files, Apps and every tool server tool as outside words, and its own tools as not', () => {
@@ -110,20 +175,25 @@ describe('change_myself', () => {
         expect(live).toBe('Sky');
     });
 
-    it('keeps a key or password, and words too big for one message, off the card', async () => {
-        for (const after of ['Sign in with password: hunter2-Secret!9', '語'.repeat(11_000)]) {
-            const { ctx, notes } = context(vi.fn(async () => ({ changed: { chatInstructions: { before: 'Short.', after } } })));
-            await runSelfTool({ new_personality: 'x' }, ctx);
-            expect(notes).toEqual([{ kind: 'changed', personality: { long: true } }]);
+    it('rejects an unrepresentable new value before saving, without shortening it or saving a second field', async () => {
+        for (const invalid of [
+            { new_personality: 'Sign in with password: hunter2-Secret!9' },
+            { new_personality: '語'.repeat(11000) }, { name: 'x'.repeat(101) }, { name: 'password: hunter2-Secret!9' },
+            { new_personality: 'x', add_personality: 'y' }, { add_personality: 'a'.repeat(3993) },
+        ]) {
+            const { ctx, notes, change } = context();
+            await runSelfTool({ look: 'green', ...invalid }, ctx);
+            expect(change).not.toHaveBeenCalled();
+            expect(notes).toEqual([]);
         }
     });
 });
 
-describe('how much it says, under the same rule', () => {
-    it('is not changed in a reply that read something from outside the chat', async () => {
-        const changeAnswerLength = vi.fn();
-        const result = await runAnswerTool({ length: 'short' }, { admin: { changeAnswerLength }, botId: 'b1', userId: 'u1', notes: [], readOutside: true });
-        expect(changeAnswerLength).not.toHaveBeenCalled();
-        expect(result.error).toContain('outside this chat');
+describe('how much it says', () => {
+    it('keeps answer length on its existing save path', async () => {
+        const changeAnswerLength = vi.fn(async () => ({ before: { length: 'match' as const, topics: [] }, after: { length: 'short' as const, topics: [] } }));
+        const result = await runAnswerTool({ length: 'short' }, { admin: { changeAnswerLength }, botId: 'b1', userId: 'u1', notes: [] });
+        expect(changeAnswerLength).toHaveBeenCalledOnce();
+        expect(result.ok).toBe(true);
     });
 });

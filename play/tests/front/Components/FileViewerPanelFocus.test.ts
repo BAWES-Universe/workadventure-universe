@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
 import { tick } from "svelte";
 import type * as SvelteRuntime from "svelte";
@@ -17,9 +17,16 @@ vi.mock("svelte", async (importOriginal) => {
 import FileViewerCowebsiteComponent from "../../../src/front/Components/Cowebsites/FileViewerCowebsiteComponent.svelte";
 import { FileViewerCoWebsite } from "../../../src/front/WebRtc/CoWebsite/FileViewerCoWebsite";
 import { inputFormFocusStore } from "../../../src/front/Stores/UserInputStore";
+import { setLocale } from "../../../src/i18n/i18n-svelte";
+import { loadLocaleAsync } from "../../../src/i18n/i18n-util.async";
 
 describe("the file panel and the game's keys", () => {
     let target: HTMLElement | undefined;
+
+    beforeAll(async () => {
+        await loadLocaleAsync("en-US");
+        setLocale("en-US");
+    });
 
     afterEach(() => {
         target?.remove();

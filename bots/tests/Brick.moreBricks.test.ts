@@ -823,6 +823,22 @@ describe("More Bricks in a Brick's chat", () => {
         vi.spyOn(console, 'info').mockImplementation(() => undefined);
     });
 
+    it('sends a change with its before and after values in the owner conversation only', async () => {
+        for (const ownerUuid of ['uuid-alice', 'uuid-other']) {
+            const { bridge, client, deps } = makeBridge({ botId: BRICK, name: 'Brick', enabled: true, aiProviderRef: 'universe-ai', roomUrl: '', brick: { ownerId: 'user-alice', ownerUuid, isDefault: true } });
+            const name = { before: 'Brick', after: 'Chef' };
+            deps.reply.mockResolvedValue({ text: 'Done.', media: [], bricks: [{ kind: 'changed', name }] });
+            await bridge.onEvent(invite());
+            await bridge.onEvent(message('call yourself Chef'));
+            if (ownerUuid === 'uuid-alice') {
+                expect(client.sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, expect.objectContaining({ 'universe.brick_changed': { name } }));
+            } else {
+                expect(client.sendMessage).not.toHaveBeenCalled();
+                expect(client.sendText).not.toHaveBeenCalled();
+            }
+        }
+    });
+
     it('marks the answer that made a Brick, so the game shows a line for it one tap from its chat', async () => {
         const { bridge, client, deps } = makeBridge();
         deps.reply.mockResolvedValue({ text: 'Done. Recipe Brick is ready.', media: [], bricks: [{ kind: 'made', id: 'made-1', name: 'Recipe Brick', line: "Keeps your mum's recipes", look: 'brick-red', made: true }] });
