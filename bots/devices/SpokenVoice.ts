@@ -228,13 +228,22 @@ const MOST_LIFT_DB = 30;
 
 const FROM_WAV = ['-hide_banner', '-nostats', '-f', 'wav', '-i', 'pipe:0', '-vn', '-ac', '1'];
 
-/** The filters that bring this line to a steady loudness, or none when it could not be measured or holds no sound. */
-async function levelling(wav: Buffer, ffmpegPath: string): Promise<string[]> {
-    const result = await runCommand(ffmpegPath, [...FROM_WAV, '-af', `${LEVEL},ebur128=framelog=verbose`, '-f', 'null', '-'], wav, { timeoutMs: 10_000, maxOutputBytes: 1024 }).catch(() => null);
-    if (!result || result.code !== 0 || result.stopped) return [];
+/** The meter reads nothing from a line shorter than 0.4 seconds ("Yes"), so one it could not read is heard over and over. */
+const AGAIN = 'aloop=loop=7:size=480000';
+
+/** The loudness of this line after the compressor, or null when nothing could be read: too short, silent or ffmpeg failed. */
+async function loudnessOf(wav: Buffer, ffmpegPath: string, filters: string): Promise<number | null> {
+    const result = await runCommand(ffmpegPath, [...FROM_WAV, '-af', `${filters},ebur128=framelog=verbose`, '-f', 'null', '-'], wav, { timeoutMs: 10_000, maxOutputBytes: 1024 }).catch(() => null);
+    if (!result || result.code !== 0 || result.stopped) return null;
     // The summary at the end: the lines before it carry no "I:" of their own at this log level
     const loudness = Number(/Integrated loudness:\s+I:\s+(-?\d+(?:\.\d+)?) LUFS/.exec(result.stderr)?.[1]);
-    if (!(loudness > SILENT_LUFS)) return [];
+    return loudness > SILENT_LUFS ? loudness : null;
+}
+
+/** The filters that bring this line to a steady loudness, or none when it could not be measured or holds no sound. */
+async function levelling(wav: Buffer, ffmpegPath: string): Promise<string[]> {
+    const loudness = (await loudnessOf(wav, ffmpegPath, LEVEL)) ?? (await loudnessOf(wav, ffmpegPath, `${LEVEL},${AGAIN}`));
+    if (loudness === null) return [];
     const lift = Math.min(LOUDNESS - loudness + LIMITED_DB, MOST_LIFT_DB);
     return ['-af', `${LEVEL},volume=${lift.toFixed(1)}dB,${CEILING}`];
 }

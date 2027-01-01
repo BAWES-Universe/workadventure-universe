@@ -249,6 +249,13 @@ const FFMPEG = process.env.FFMPEG_PATH ?? '/usr/bin/ffmpeg';
         expect(loudness).toBeLessThan(-12);
         expect(peak).toBeLessThan(0);
     });
+    // Too short for the loudness meter, which needs 0.4 seconds
+    it('lifts a line as short as one word, without clipping', async () => {
+        const word = speechLike('2dB', 0.3);
+        const { peak } = levels((await wavToMp3(word, FFMPEG))!);
+        expect(peak).toBeGreaterThan(levels(word).peak + 3);
+        expect(peak).toBeLessThan(0);
+    });
     it('does not lift silence into noise', async () => {
         const silence = execFileSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=24000:cl=mono', '-t', '1', '-f', 'wav', 'pipe:1'], { maxBuffer: 4 * 1024 * 1024 });
         const mp3 = await wavToMp3(silence, FFMPEG);
