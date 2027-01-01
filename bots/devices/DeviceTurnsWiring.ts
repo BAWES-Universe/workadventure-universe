@@ -5,6 +5,7 @@
 import type { AIService } from '../ai/AIService';
 import type { MatrixDmBridge } from '../matrix/MatrixDmBridge';
 import type { ToolApprovals } from '../mcp/ToolApprovals';
+import type { MakeAsks } from '../mcp/MakeAsks';
 import type { SpeechEvidence } from '../voice/protocol';
 import type { AdminApiService } from '../server/AdminApiService';
 import type { DmReplyService } from '../server/DmReplyService';
@@ -26,6 +27,8 @@ export interface DeviceTurnsDeps {
     /** The questions asked out loud before an action, and whether a card went into a chat since a time. */
     approvals?: Pick<ToolApprovals, 'spokenQuestion' | 'spokenQuestionNeedsTap' | 'questionHeard' | 'dropSpokenQuestion' | 'onYesEnded'>;
     cardSince?: (roomId: string, at: number) => string | undefined;
+    /** The questions asked before making something new. */
+    makes?: Pick<MakeAsks, 'get' | 'yes' | 'no' | 'onEnd'>;
     voiceIn?: (bytes: Uint8Array) => Promise<SpeechEvidence>;
     env?: NodeJS.ProcessEnv;
 }
@@ -48,7 +51,7 @@ export function buildDeviceTurns(deps: DeviceTurnsDeps): DeviceTurns {
         toMp3: (wav) => wavToMp3(wav),
         log,
     });
-    const { chat, approvals, cardSince } = deps;
+    const { chat, approvals, cardSince, makes } = deps;
     const acting: DeviceActing | undefined =
         chat?.answerDeviceLine && chat.nextDeviceFollowUp && approvals
             ? {
@@ -58,7 +61,17 @@ export function buildDeviceTurns(deps: DeviceTurnsDeps): DeviceTurns {
                   needsTap: (botId, roomId, person) => approvals.spokenQuestionNeedsTap(botId, roomId, person as Parameters<typeof approvals.spokenQuestionNeedsTap>[2]),
                   heard: (botId, roomId, person, question) => approvals.questionHeard(botId, roomId, person as Parameters<typeof approvals.questionHeard>[2], question),
                   drop: (botId, roomId, person) => approvals.dropSpokenQuestion(botId, roomId, person as Parameters<typeof approvals.dropSpokenQuestion>[2]),
-                  cardSince: (roomId, at) => cardSince?.(roomId, at) !== undefined,
+                  cardSince: (roomId, at) => cardSince?.(roomId, at),
+                  ...(makes
+                      ? {
+                            makes: {
+                                get: (id) => makes.get(id),
+                                yes: (id) => makes.yes(id, 'device'),
+                                no: (id) => makes.no(id, 'device'),
+                                onEnd: (id, tell) => makes.onEnd(id, () => tell()),
+                            },
+                        }
+                      : {}),
               }
             : undefined;
     return new DeviceTurns({

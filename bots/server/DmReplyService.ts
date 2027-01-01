@@ -22,6 +22,7 @@ import { KEPT_WORK_MAX, type ConversationMessage, type PendingMedia } from '../m
 import type { ArtifactCard } from '../ai/ArtifactTools';
 import { DoneInTurn, ReplySteps, type StepsField } from '../ai/ToolSteps';
 import type { ReplyLimitReached } from '../ai/types';
+import { ASK_BEFORE_MAKING, madeInstruction, type Made, type MakeGrant } from '../ai/MakeAskTool';
 import type { KeyFailure } from '../ai/keyRefusal';
 import type { ToolSignInCard, ToolSignInDelivery } from '../mcp/ToolSignInCard';
 import type { ParsedFile } from '../services/FileParser';
@@ -213,6 +214,8 @@ export interface DmReplyHooks {
     cardAfter?: boolean;
     /** What they said yes to out loud that is still being done. */
     runningOutLoud?: string[];
+    /** They said yes to "shall I make it?" (mcp/MakeAsks): this turn makes that one thing. Their message is their first words. */
+    make?: MakeGrant;
 }
 
 export interface DmReply {
@@ -227,7 +230,7 @@ export interface DmReply {
     spokenInCall?: boolean;
     /** They asked in a call to have it all read: the reply before this one is said in full (see BotSpeech). */
     readItAll?: boolean;
-    /** The words only tell the person that a tap on their phone is needed. */
+    /** The words only tell the person that a tap in Universe is needed. */
     needsTap?: boolean;
     /** Their spoken yes approved what was asked: nothing else was done with the line, and the result comes by itself. */
     spokenYes?: boolean;
@@ -262,6 +265,12 @@ export interface DmReply {
     replyLimit?: ReplyLimitReached;
     /** The request to another of their Bricks this reply made (game #2277): the message carries it, so the game draws the job card. */
     work?: string;
+    /** This reply asked "shall I make it?" (mcp/MakeAsks): the id of what was asked. */
+    makeAsk?: string;
+    /** What this turn of a device made, as its board names it. */
+    made?: Made;
+    /** What waits for a tap in Universe, in a few words. */
+    tapIn?: string;
     /** The text is a Brick's fixed "what I can do" (#1995): the game shows its ideas to tap with it. */
     ideas?: boolean;
     /** What this turn did about Bricks (#1996): Bricks it made go with the text, a suggestion goes out as a card after it. */
@@ -522,7 +531,7 @@ export class DmReplyService extends BaseBehavior {
         // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
         // Nor two system lines of which only one carries on something typed: one mark would cover both
         // Nor lines from different places: a yes counts only where its question was asked, and the batch has one place
-        if (waiting && attachments.length === 0 && waiting.via === hooks.via && !hooks.device && waiting.note === !!hooks.note && this.countAlike(botId, person, waiting, hooks) && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked && !hooks.saidYes && !hooks.cardAfter) {
+        if (waiting && attachments.length === 0 && waiting.via === hooks.via && !hooks.device && waiting.note === !!hooks.note && this.countAlike(botId, person, waiting, hooks) && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked && !hooks.saidYes && !hooks.cardAfter && !hooks.make) {
             waiting.texts.push(text);
             // One answer covers them all: a spoken line among them makes the whole of it one that agrees to nothing
             if (hooks.outLoud) waiting.outLoud = true;
@@ -572,7 +581,7 @@ export class DmReplyService extends BaseBehavior {
         batch.answer = next.catch(() => null);
         // Words that come after a file wait behind the file, never in a batch from before it. A line said into a device is
         // never answered with another: each turn of it is stopped, counted and said back on its own
-        if (attachments.length > 0 || hooks.device) this.waiting.delete(key);
+        if (attachments.length > 0 || hooks.device || hooks.make) this.waiting.delete(key);
         else if (previous) this.waiting.set(key, batch);
         this.queues.set(key, next);
         void next.finally(() => {
@@ -802,7 +811,8 @@ export class DmReplyService extends BaseBehavior {
         // A person's own first Brick can make Bricks and suggest one (#1996)
         this.aiService.noteBrick?.(botId, config.brick, config.name);
         this.aiService.noteAnswerLength?.(botId, config.behaviorConfig);
-        const chatInstructions = hooks.device ? `${instructionsFor(config)}${SPOKEN_TURN}${DEVICE_ASKS_BRICKS}` : instructionsFor(config);
+        const spokenInstructions = hooks.device ? `${SPOKEN_TURN}${DEVICE_ASKS_BRICKS}${hooks.make ? '' : ASK_BEFORE_MAKING}` : '';
+        const chatInstructions = `${instructionsFor(config)}${spokenInstructions}${hooks.make ? madeInstruction(hooks.make) : ''}`;
         const playerId = this.playerIdFor(person.matrixUserId);
         const memory = this.conversationMemory;
 
@@ -956,6 +966,17 @@ export class DmReplyService extends BaseBehavior {
             this.markSpoken(botId, playerId, person, hooks);
             turnMemory.dmInCall = hooks.inCall === true;
             turnMemory.dmVia = hooks.via;
+            turnMemory.dmMake = hooks.make;
+            turnMemory.dmWords = hooks.device ? text : undefined;
+            turnMemory.dmProviderRef = config.aiProviderRef;
+            delete turnMemory.makeAsked;
+            delete turnMemory.makeLimit;
+            delete turnMemory.madeKind;
+            delete turnMemory.madeId;
+            delete turnMemory.makingDone;
+            delete turnMemory.makingUnsure;
+            delete turnMemory.tapWaits;
+            delete turnMemory.makeable;
             turnMemory.dmTapJobs = hooks.device?.heard.tapJobs;
             turnMemory.dmStillOn = hooks.stillOn;
             delete turnMemory.askedAloud;
@@ -1322,6 +1343,8 @@ export class DmReplyService extends BaseBehavior {
         const silent = this.keyFailureField(botId, playerId);
         // ...and one that is let go must not keep holding the notice it may have reserved
         if (replyText.trim()) silent.keyFailure?.noticeFailed?.();
+        // Nothing was asked for want of a reply to make it with: the usual limit card, and no question
+        if (turnMemory?.makeLimit) return { text: '', media: [], replyLimit: turnMemory.makeLimit };
         return {
             text: replyText,
             ...(replyMood ? { mood: replyMood } : {}),
@@ -1350,6 +1373,9 @@ export class DmReplyService extends BaseBehavior {
             ...(roomLink ? { roomLink } : {}),
             ...(cardsOutcome.cards ? { cards: cardsOutcome.cards } : {}),
             ...(work ? { work } : {}),
+            ...(turnMemory?.makeAsked ? { makeAsk: turnMemory.makeAsked } : {}),
+            ...(turnMemory?.madeKind ? { made: turnMemory.madeKind } : {}),
+            ...(turnMemory?.tapWaits ? { needsTap: true, tapIn: turnMemory.tapWaits } : {}),
             ...(artifacts.length ? { artifacts } : {}),
             ...(bricks.length ? { bricks } : {}),
             ...(newJob && replyText.trim() ? { newJob } : {}),

@@ -39,7 +39,9 @@ export type DeviceMessage =
     | { t: "turn_ask"; turn: string }
     | { t: "turn_stop"; turn: string }
     // `whole`: the voice played to its natural end on a working speaker. A board from before never says it
-    | { t: "turn_done"; turn: string; whole?: 1 };
+    | { t: "turn_done"; turn: string; whole?: 1 }
+    // Their button under "shall I make it?": `later` is no button for half a minute
+    | { t: "turn_say"; turn: string; say: "yes" | "no" | "later" };
 
 const FIELDS: Record<DeviceMessage["t"], string[]> = {
     hello: ["v", "publicKey"],
@@ -52,6 +54,7 @@ const FIELDS: Record<DeviceMessage["t"], string[]> = {
     turn_ask: ["turn"],
     turn_stop: ["turn"],
     turn_done: ["turn"],
+    turn_say: ["turn", "say"],
 };
 /** The fields that are whole numbers above zero; every other field is text. */
 const NUMBERS = new Set(["bytes", "seconds"]);
@@ -85,6 +88,7 @@ export function readDeviceMessage(text: string): DeviceMessage | null {
     }
     if (type === "answer" && message.answer !== "link" && message.answer !== "refuse") return null;
     if (typeof message.turn === "string" && !TURN.test(message.turn)) return null;
+    if (type === "turn_say" && message.say !== "yes" && message.say !== "no" && message.say !== "later") return null;
     if (type === "turn") {
         const { seat, sha256 } = message as { seat: string; sha256: string };
         if (!seat || seat.length > 64 || !/^[0-9a-f]{64}$/.test(sha256)) return null;

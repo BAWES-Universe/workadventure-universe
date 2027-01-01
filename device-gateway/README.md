@@ -99,11 +99,13 @@ at a time per device.
 | `turn` { turn, seat, bytes, sha256, seconds }        | `turn_go` { turn, have } or `turn_no` { turn, reason, resetsAt? }                   |
 | binary frames of at most 4 KB, in order, from `have` |                                                                                     |
 | `turn_end` { turn }                                  | `turn_state` { turn, state }: `heard`, `thinking`, `working`, as it goes            |
-|                                                      | `answer` { turn, caption, more, made?, needsOk? }                                   |
+|                                                      | `answer` { turn, caption, more, made?, needsOk?, ask?, tap? }                       |
 |                                                      | `sound` { turn, bytes, sha256, format: "mp3" }, binary frames, `sound_end` { turn } |
 | `turn_ask` { turn }, after a reconnect               | how it stands and the answer again, or `turn_no` { reason: "unknown" }              |
 | `turn_stop` { turn }                                 | nothing more for that turn                                                          |
 | `turn_done` { turn, whole? }, shown and played       |                                                                                     |
+| `turn_say` { turn, say }, after an `ask`             | after `yes`: `turn_state` `working`, then one more `answer`                         |
+|                                                      | `ask_over` { turn }: answered in the chat, the buttons go                           |
 
 The device waits for `turn_go` before it sends sound, and `have` is how many bytes the gateway already holds: 0 for a
 new turn, more after a drop. `seconds` is the recording's length rounded up, and `bytes` may be at most 8,000 a second
@@ -115,9 +117,17 @@ volume above zero, never when a hold, a tap, a button or the screen going off cu
 counts as heard only then; without it a spoken yes runs nothing, and the card in the chat can be tapped.
 
 A turn spoken on a link that may act (its owner linked it under the warning that says so) is answered like a message of
-theirs in that chat, with the same memory, tools and limits. `needsOk` is true when something waits for their tap on the
-phone, as paying and deleting for good always do. On any other link a turn is talk only: it runs no App or computer,
-makes and changes nothing, and reads and adds nothing to the Brick's memory. `made` is not sent yet.
+theirs in that chat, with the same memory, tools and limits. `needsOk` is true when something waits for their tap in
+Universe, as paying and deleting for good always do, and `tap` (at most 32 characters) says what. On any other link a turn
+is talk only: it runs no App or computer, makes and changes nothing, and reads and adds nothing to the Brick's memory.
+`made` is `page`, `picture`, `file` or `brick` when something was just made.
+
+Nothing new is made before they say yes. The answer then carries `ask` { title (at most 32 characters), place:
+`universe` } and `needsOk`, so a board that doesn't know `ask` says something waits. The card is in their chat too. The
+turn stays open: `turn_done` is sent for the question's sound as for any answer and does not end it. `turn_say` is `yes`,
+`no` or `later` (no button for 30 seconds), and counts once. After `yes` the same turn goes on to one more `answer`, which
+has words and no sound. After `no`, `later` or `ask_over` nothing more comes. `turn_stop` or a new turn takes the buttons
+off; the card stays in the chat.
 
 A stop, or a device gone for a minute, ends the work at the bot server when nothing has been done for that turn yet; once
 something has started it is finished and written in the chat. What had already been bought stays counted.

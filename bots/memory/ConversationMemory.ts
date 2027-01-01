@@ -237,6 +237,28 @@ export interface BotPlayerMemory {
     dmStillOn?: () => Promise<boolean>;
     /** This turn is their spoken yes to a question about the computer (SpokenAsk). Runtime only. */
     dmSaidYes?: import('../mcp/SpokenAsk').ComputerYes;
+    /** This turn is the one their yes started: the one thing it may make (ai/MakeAskTool). Runtime only. */
+    dmMake?: import('../ai/MakeAskTool').MakeGrant;
+    /** What this turn said into a device is made from, should it ask before making. Runtime only. */
+    dmWords?: string;
+    /** What the Brick's reply runs on, to ask whether they have another reply to make it with. Runtime only. */
+    dmProviderRef?: string;
+    /** What the granted making call saved: the only thing that turn may go on to change. Runtime only. */
+    madeId?: string;
+    /** This turn asked "shall I make it?": the id of what was asked. Runtime only. */
+    makeAsked?: string;
+    /** This turn did not ask, as they have no replies left to make it with. Runtime only. */
+    makeLimit?: import('../ai/types').ReplyLimitReached;
+    /** What this turn made of what was granted or asked for, as the board names it. Runtime only. */
+    madeKind?: import('../ai/MakeAskTool').Made;
+    /** The one making call of this turn is on its way or done: a second is refused. Runtime only. */
+    makingDone?: true;
+    /** That making may or may not have happened. */
+    makingUnsure?: true;
+    /** What this turn could not do without a tap in Universe, in a few words. Runtime only. */
+    tapWaits?: string;
+    /** The kinds this turn could ask to make. Runtime only. */
+    makeable?: import('../ai/MakeAskTool').NewKind[];
     /** The question this turn asks the person out loud: it is the whole reply. Runtime only. */
     askedAloud?: string;
     /** The written line that the question asked out loud stands in for, so both are not said. */

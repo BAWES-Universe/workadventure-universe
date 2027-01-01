@@ -38,7 +38,9 @@ import { actionName } from '../mcp/AppBatch';
 import { isJoinedLookup, joinLookupAnswers, lookupRequests, retryWithoutSession, SessionOwners, withoutSession } from '../mcp/AppLookups';
 import { AppActionSorter } from '../mcp/AppActionSorter';
 import { ToolPolicySource } from '../mcp/ToolPolicy';
-import type { ProposeInput, ToolApprovals } from '../mcp/ToolApprovals';
+import type { Asker, ProposeInput, ToolApprovals } from '../mcp/ToolApprovals';
+import type { MakeAsks } from '../mcp/MakeAsks';
+import { ASK_TO_MAKE_TOOL, askToMakeDefinition, changeTitle, grantAllows, grantedArgs, makeableWith, makeTitle, madeOf, makesSomething, type MakeGrant } from './MakeAskTool';
 import { alreadyAskedLine, appNotUsedLine, narrowToReturns, SHARED_FAILED_LINE, ownerNoteText, settleOutcomeOf, type AppUseAnswer, type AppUseCheck, type AppUseContext, type AppUseRequest, type AppUseSettle, type OwnerNote, type SettleOutcome } from '../mcp/AppUse';
 import { cardTitle, outcomeOf } from '../mcp/ApprovalCard';
 import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
@@ -181,6 +183,7 @@ import { MAX_OUTGOING_MEDIA_BYTES, type BotPlayerMemory, type PendingMedia } fro
 import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL } from './FileReviewTools';
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
+import { nothingMade, surelyMadeNothing } from './nothingMade';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
 import { noteOwnUpload } from '../services/OurUploads';
 import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLinks';
@@ -404,6 +407,10 @@ function shortText(value: unknown, max: number): value is string {
  * reads is the bot's whole reply, so what the model might add never goes out.
  */
 /** What a call from a reply cut off at its length limit is told where it would spend or act: nothing ran. */
+/** An hour: how long what was made or changed in their chat can be changed again with no question. */
+const MADE_HERE_MS = 60 * 60_000;
+/** Said to the model when a making failed in a way that does not prove nothing was made. */
+const MAKE_UNSURE = "It can't be confirmed whether this was made. Say so in one short sentence, and do not make it again.";
 const cutOffRequest = () => ({ success: false, outcome: 'not_sent', error: 'That request was cut off before it was complete.', note: 'Nothing ran and nothing was taken, because your request was cut off before it was whole. Say so in one plain sentence and, if they still want it, ask for it again in a shorter way.' });
 const SHARED_LINE = 'sharedLine';
 /** With it, the cards whose "the bot asks" line this is, so what comes after is said after it. */
@@ -2571,6 +2578,7 @@ export class AIService {
                       instantListing,
                       computerOn || (channel === 'dm' && !!botId && playerId !== undefined && this.computerCouldBeOn(botId, playerId))
                   );
+            if (!botClient && channel === 'dm' && botId && playerId !== undefined) this.applyMakeRules(tools, toolServerMap, botId, playerId);
             // The bot's own tools, by name, at the moment an event is made (the list changes as tools are offered or taken away): the only names analytics may carry
             const ownToolNames = (): Set<string> => new Set<string>((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter((name) => name && !toolServerMap.has(name) && !isInstantTool(name)));
             // A Brick standing in a room never uses its owner's apps, files or computer for anyone else (#2005), except a job from an App
@@ -5719,6 +5727,173 @@ ${toolsOffClosing()}`;
         return question;
     }
 
+    /** The "shall I make it?" questions of linked devices' owners (mcp/MakeAsks). */
+    private makes?: MakeAsks;
+    /**
+     * When each thing was last made or changed, by Brick and person: for an hour, changing it again needs no question.
+     */
+    private readonly madeHere = new Map<string, Map<string, number>>();
+    /** What the gate answered in a call's place: nothing ran for it, and nothing of their yes was taken. */
+    private readonly gateAnswers = new WeakSet<object>();
+
+    setMakes(makes: MakeAsks): void {
+        this.makes = makes;
+    }
+
+    private noteMadeHere(botId: string, playerId: number, id: string): void {
+        const key = `${botId}|${playerId}`;
+        let made = this.madeHere.get(key);
+        if (!made) {
+            this.madeHere.set(key, (made = new Map()));
+            if (this.madeHere.size > 500) this.madeHere.delete(this.madeHere.keys().next().value!);
+        }
+        made.set(id.toLowerCase(), Date.now());
+        if (made.size > 100) made.delete(made.keys().next().value!);
+    }
+
+    private madeLately(botId: string, playerId: number, id: string): boolean {
+        const at = this.madeHere.get(`${botId}|${playerId}`)?.get(id);
+        return at !== undefined && Date.now() - at < MADE_HERE_MS;
+    }
+
+    /**
+     * The tools of a turn said into a device, and of the turn their yes started (ai/MakeAskTool): what makes something new is
+     * not offered, except the one thing they said yes to. A device turn is offered the question in its place.
+     */
+    private applyMakeRules(tools: any[], toolServerMap: Map<string, ToolServerEntry>, botId: string, playerId: number): void {
+        const memory = this.conversationMemory?.getMemory(botId, playerId);
+        const grant = memory?.dmMake;
+        if (!memory || (!grant && !memory.dmVia)) return;
+        const named = (tool: any) => ({ name: String(tool?.function?.name ?? ''), fromApp: toolServerMap.has(String(tool?.function?.name ?? '')) });
+        if (!grant) memory.makeable = makeableWith(tools.map(named));
+        for (let at = tools.length - 1; at >= 0; at--) {
+            const { name, fromApp } = named(tools[at]);
+            if (makesSomething(name, fromApp) && !(grant && grantAllows(grant, name, fromApp))) tools.splice(at, 1);
+        }
+        if (!grant && this.makes && memory.makeable?.length) tools.push(askToMakeDefinition(memory.makeable));
+    }
+
+    /**
+     * Held to before a call of such a turn runs: what is answered in its place, or the arguments it runs with. Nothing when
+     * the call runs as it is.
+     */
+    private async makeGate(...call: Parameters<AIService['gateOf']>): ReturnType<AIService['gateOf']> {
+        const gated = await this.gateOf(...call);
+        if (gated && 'result' in gated) this.gateAnswers.add(gated.result);
+        return gated;
+    }
+
+    private async gateOf(
+        name: string,
+        args: Record<string, unknown>,
+        where: { botId?: string; playerId?: number; botClient?: BotClient; adminApiService?: AdminApiService; toolServerMap?: Map<string, ToolServerEntry> }
+    ): Promise<{ result: Record<string, unknown> } | { args: Record<string, unknown> } | undefined> {
+        const { botId, playerId } = where;
+        const memory = botId && playerId !== undefined && !where.botClient ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        const grant = memory?.dmMake;
+        if (!memory || !botId || playerId === undefined || (!grant && !memory.dmVia)) return undefined;
+        const refuse = (note: string) => ({ result: { success: false, outcome: 'not_sent', note } });
+        if (name === ASK_TO_MAKE_TOOL) {
+            const kind = memory.makeable?.find((one) => one === args.kind);
+            const title = makeTitle(args.title);
+            if (grant || !kind) return refuse("That can't be made from here, so nothing was asked. Say so in one short sentence.");
+            if (!title) return refuse('Not asked: give a short plain title.');
+            return { result: await this.askToMake({ kind, title }, botId, playerId) };
+        }
+        const fromApp = where.toolServerMap?.has(name) === true;
+        if (makesSomething(name, fromApp)) {
+            if (!grant) return refuse(`Nothing is made before they say yes. Call ${ASK_TO_MAKE_TOOL} instead.`);
+            if (!grantAllows(grant, name, fromApp) || memory.makingDone) return refuse(memory.makingUnsure ? MAKE_UNSURE : 'Not made: only the one thing they said yes to is made, once.');
+            memory.makingDone = true;
+            return { args: grantedArgs(grant, name, args) };
+        }
+        if (name !== CHANGE_ARTIFACT_TOOL || fromApp) return undefined;
+        const id = String(args.id ?? '').toLowerCase();
+        const isIt = (other?: string) => !!other && other.toLowerCase() === id;
+        if (grant) return isIt(grant.artifactId) || isIt(memory.madeId) ? undefined : refuse('Not changed: only what they said yes to is changed.');
+        const admin = where.adminApiService ?? this.adminApiService;
+        const who = this.chatCallFor(botId, playerId);
+        const read = id && admin && who ? await admin.readArtifact(String(args.id), { botId, ...who, referencedArtifactIds: this.pointedFor(memory, botId, undefined) }).catch(() => null) : null;
+        if (!read) return refuse("It couldn't be looked at, so nothing was changed. Say so in one short sentence.");
+        // Others would see the change at once: never from the device, by voice or by button
+        const { openScope, chatKind, followsLatest } = read.artifact;
+        const onlyTheirs = openScope === 'me' || (openScope === 'chat' && chatKind === 'dm');
+        if (followsLatest || !onlyTheirs) {
+            memory.tapWaits = `Change ${read.artifact.title}`;
+            return refuse('Others would see this change at once, so it takes a tap in Universe. Nothing was changed. Say that in one short sentence.');
+        }
+        if (this.madeLately(botId, playerId, id)) return undefined;
+        const title = changeTitle(read.artifact.title, isArabic(memory.dmWords ?? ''));
+        if (!title) return refuse("It couldn't be asked about, so nothing was changed. They can ask for it in chat.");
+        return { result: await this.askToMake({ kind: 'change', title, artifactId: read.artifact.id }, botId, playerId) };
+    }
+
+    /** Asks "shall I make it?" in their chat and on their device. The question is then the whole reply. */
+    private async askToMake(grant: MakeGrant, botId: string, playerId: number): Promise<Record<string, unknown>> {
+        const memory = this.conversationMemory?.getMemory(botId, playerId);
+        const turnId = memory?.dmEventId?.startsWith('$device-') ? memory.dmEventId.slice('$device-'.length) : undefined;
+        const refused = (note: string) => ({ success: false, outcome: 'not_sent', note });
+        if (!this.makes || !memory?.dmVia || !memory.dmRoomId || !memory.userUuid || !memory.dmProviderRef || !turnId) return refused("That can't be asked here, so nothing was made.");
+        if (memory.askedAloud !== undefined || memory.makeAsked) return refused('One question at a time: nothing more was asked.');
+        // Nothing is asked that their yes could not then make
+        const limit = await this.replyLimitFor(memory.dmProviderRef, botId, { userId: memory.userUuid, isGuest: false });
+        if (limit) {
+            memory.makeLimit = limit;
+            return refused('They have no replies left for now, so it was not asked. Write nothing more.');
+        }
+        // Marked before anything is awaited, so a second call of the same round asks nothing
+        memory.makeAsked = '';
+        const words = memory.dmWords ?? '';
+        const ask = await this.makes.open({
+            ...grant,
+            botId,
+            roomId: memory.dmRoomId,
+            person: { uuid: memory.userUuid, ...(memory.playerName ? { name: memory.playerName } : {}) } as Asker,
+            words,
+            via: memory.dmVia,
+            turnId,
+            arabic: isArabic(words),
+        });
+        if (!ask) {
+            delete memory.makeAsked;
+            return refused("It couldn't be asked, so nothing was made. Say so in one short sentence.");
+        }
+        memory.makeAsked = ask.id;
+        memory.askedAloud = ask.question;
+        return { success: true, note: 'The question was put to them. Write nothing more.' };
+    }
+
+    /** What the calls of a round made: for the board's word for it, and so that changing it again needs no question. */
+    private noteMade(results: Array<{ name: string; result: any }>, botId: string | undefined, playerId: number | undefined, botClient: BotClient | undefined, toolServerMap?: Map<string, ToolServerEntry>): void {
+        const memory = botId && playerId !== undefined && !botClient ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        if (!memory || !botId || playerId === undefined) return;
+        for (const entry of results) {
+            const { name, result } = entry;
+            const fromApp = toolServerMap?.has(name) === true;
+            const artifact = !fromApp && (name === MAKE_ARTIFACT_TOOL || name === CHANGE_ARTIFACT_TOOL);
+            const making = makesSomething(name, fromApp);
+            if (!artifact && !making) continue;
+            if (result && typeof result === 'object' && this.gateAnswers.has(result)) continue;
+            const ok = !!result && !result.error && result.success !== false && !result.isError;
+            if (!ok) {
+                // A failed change takes nothing back. A making that failed gives their yes back only when it surely made nothing
+                if (making && memory.dmMake) {
+                    if (surelyMadeNothing(result)) delete memory.makingDone;
+                    else {
+                        memory.makingUnsure = true;
+                        if (result && typeof result === 'object' && !Array.isArray(result)) entry.result = { ...result, note: MAKE_UNSURE };
+                    }
+                }
+                continue;
+            }
+            if (artifact && typeof result.id === 'string') this.noteMadeHere(botId, playerId, result.id);
+            if (memory.dmMake || memory.dmVia) {
+                memory.madeKind = memory.dmMake ? madeOf(memory.dmMake.kind) : 'page';
+                if (artifact && typeof result.id === 'string') memory.madeId = result.id;
+            }
+        }
+    }
+
     /** The job "try again" would carry on, as Orbit names it now. */
     private async retryFor(botId: string, userId: string | undefined, adminApiService?: AdminApiService) {
         const admin = adminApiService ?? this.adminApiService;
@@ -6624,12 +6799,12 @@ ${toolsOffClosing()}`;
     ): Promise<Record<string, unknown>> {
         const { botClient, spaceName, botId, playerId, present } = where;
         const admin = where.adminApiService ?? this.adminApiService;
-        if (!admin || !botId || playerId === undefined) return { error: 'Artifacts are not available right now.' };
+        if (!admin || !botId || playerId === undefined) return nothingMade({ error: 'Artifacts are not available right now.' });
 
         const memory = this.conversationMemory?.getMemory(botId, playerId);
         if (botClient && !spaceName) return { error: 'Cannot make an artifact: not currently in a conversation space' };
         const who = this.chatCallFor(botId, playerId, botClient, spaceName);
-        if (!who) return { error: 'Artifacts are not available in this chat.' };
+        if (!who) return nothingMade({ error: 'Artifacts are not available in this chat.' });
         const { person, chat } = who;
 
         // The same make or change asked again in the same turn is that turn being regenerated: answer with what it did
@@ -6770,6 +6945,13 @@ ${toolsOffClosing()}`;
                 // A Universe share address asked of the web reader is read with the artifact reader (see artifactLinkRead). Inside the
                 // call's own try, so arguments it cannot read end this call alone, never the whole round
                 if (!forOthers) toolCall = this.artifactLinkRead(asked, adminApiService, toolServerMap);
+                // Said into their device, or started by their yes: nothing new is made but what they said yes to (ai/MakeAskTool)
+                if (!forOthers && channel === 'dm') {
+                    const parsed = typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : (toolCall.arguments ?? {});
+                    const gated = await this.makeGate(toolCall.name, parsed ?? {}, { botId, playerId, botClient, adminApiService, toolServerMap });
+                    if (gated && 'result' in gated) return { id: toolCall.id, name: toolCall.name, result: gated.result, endedAt: Date.now() };
+                    if (gated && 'args' in gated) toolCall = { ...toolCall, arguments: JSON.stringify(gated.args) };
+                }
                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                     console.log(`[AIService] 🔧 Executing tool: ${toolCall.name}, id: ${toolCall.id}, botClient: ${botClient ? 'available' : 'missing'}`);
                 }
@@ -7492,6 +7674,7 @@ ${toolsOffClosing()}`;
         // Wait for all tool calls to complete in parallel
         const results = await Promise.all(toolPromises);
         await recorded.catch(() => undefined);
+        if (!forOthers && channel === 'dm') this.noteMade(results, botId, playerId, botClient, toolServerMap);
         return results;
     }
 

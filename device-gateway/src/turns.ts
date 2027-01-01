@@ -3,6 +3,9 @@
 //
 //   turn ─▶ turn_go ─▶ binary frames ─▶ turn_end ─▶ turn_state… ─▶ answer ─▶ sound, frames, sound_end ─▶ turn_done
 //
+// An answer with `ask` leaves the turn open: the board sends `turn_say`, or is told `ask_over` when it was answered in the
+// chat. After a yes the same turn goes on: turn_state working, then one more answer.
+//
 // Before anything about a turn is sent, Orbit is asked whether it is still live: a seat taken off, a Brick handed over
 // or a link ended means nothing more reaches the board. Nothing here is written down or logged; a recording is dropped
 // when its turn ends or a minute after its board has gone.
@@ -48,6 +51,8 @@ const MAX_STOPPED = 32;
 /** Orbit takes a recording a little over its longest, as the length is only measured later. */
 const SLACK_SECONDS = 5;
 const CAPTION_MAX = 200;
+/** The name of a thing to make, and of what waits for a tap. */
+const ASK_MAX = 32;
 const REASONS = new Set(["too-long", "limit", "busy", "no-hearing", "no-brick", "unknown", "failed"]);
 const MADE = new Set(["page", "picture", "file", "brick"]);
 
@@ -98,6 +103,12 @@ interface Turn {
     /** What the board was last told. */
     told?: string;
     resubmitted: boolean;
+    /** The board was asked "shall I make it?" and its buttons may be showing. */
+    asked?: boolean;
+    /** Its `turn_done` for the question went to the bot server: once. */
+    heardSent?: boolean;
+    /** What it answered, which counts once. */
+    said?: "yes" | "no" | "later";
     life: NodeJS.Timeout;
     kept?: NodeJS.Timeout;
 }
@@ -256,7 +267,43 @@ export class Turns {
     done(port: DevicePort, name: string, whole = false): void {
         const turn = this.find(port, name);
         if (!turn) return;
+        // The question was heard, or cut short: the turn stays open for the buttons
+        if (turn.asked && !turn.said) {
+            if (!turn.heardSent) void this.bot?.tell(turn.ticket, "done", whole);
+            turn.heardSent = true;
+            return;
+        }
+        // Said of the question, arriving while what they said yes to is being made
+        if (turn.said === "yes" && turn.state !== "answered") return;
         if (turn.state === "answered") void this.bot?.tell(turn.ticket, "done", whole);
+        turn.state = "over";
+        this.forget(turn);
+    }
+
+    /** `turn_say`: their button under the question. Only after a question, and once for it. */
+    async say(port: DevicePort, name: string, say: "yes" | "no" | "later"): Promise<void> {
+        const turn = this.find(port, name);
+        if (!turn || !turn.asked || turn.said || !this.bot) return;
+        turn.said = say;
+        this.attach(turn, port);
+        // The look for the buttons ends here
+        turn.look++;
+        const taken = await this.bot.say(turn.ticket, say);
+        if (this.byDevice.get(turn.publicKey) !== turn) return;
+        if (say === "yes" && taken) {
+            turn.asked = false;
+            turn.state = "sent";
+            return this.follow(turn);
+        }
+        // The card stays in their chat
+        if (say === "yes") this.no(turn.port ?? port, name, "failed");
+        turn.state = "over";
+        this.forget(turn);
+    }
+
+    /** The question was answered somewhere else, or is gone: the buttons go, and nothing more comes of this turn. */
+    private askOver(turn: Turn, port: DevicePort): void {
+        port.send({ t: "ask_over", turn: turn.name });
         turn.state = "over";
         this.forget(turn);
     }
@@ -442,12 +489,17 @@ export class Turns {
         const current = () => !this.closed && turn.look === look && port.open();
         let after = 0;
         let trouble = 0;
+        /** The question went to the board on this look, so the turn's view is watched for its end. */
+        let asking = false;
         while (current()) {
             const found = await this.bot!.look(turn.ticket, after);
             if (!current()) return;
             if (found.kind !== "ok") {
+                // A question does not outlive the server that asked it
+                if (found.kind === "gone" && asking) return this.askOver(turn, port);
                 // Restarted, and the sound is still here: hand it over once more. Orbit counts the turn once
-                if (found.kind === "gone" && !turn.resubmitted) {
+                // After a yes it is not: they would be asked the same again, with buttons that do nothing
+                if (found.kind === "gone" && !turn.resubmitted && !turn.said) {
                     turn.resubmitted = true;
                     turn.ticket = "";
                     turn.state = "sending";
@@ -473,7 +525,15 @@ export class Turns {
             trouble = 0;
             const { view } = found;
             after = view.rev;
-            if (view.state === "done") return this.answer(turn, port, view, current);
+            if (view.state === "done") {
+                // Their yes came a moment after it was answered in the chat
+                if (view.over === true && (asking || turn.said === "yes")) return this.askOver(turn, port);
+                if (asking) continue;
+                await this.answer(turn, port, view, current);
+                if (!turn.asked || !current()) return;
+                asking = true;
+                continue;
+            }
             if (view.state === "failed") {
                 const live = await this.confirmed(turn, port, current);
                 if (!current()) return;
@@ -498,13 +558,21 @@ export class Turns {
         if (!(await this.confirmed(turn, port, current)) || !current()) return;
         turn.state = "answered";
         this.counts.add("turn_answered");
+        // A question already answered in the chat is not asked on the board
+        const stale = !!answer.ask && view.over === true;
+        const needsOk = answer.needsOk === true && !stale;
+        const title = needsOk ? cleanText(answer.ask?.title, ASK_MAX) : "";
+        const tap = needsOk && !answer.ask ? cleanText(answer.tap, ASK_MAX) : "";
+        turn.asked = !!title;
         port.send({
             t: "answer",
             turn: turn.name,
             caption: cleanText(answer.caption, CAPTION_MAX),
             more: answer.more === true,
             ...(typeof answer.made === "string" && MADE.has(answer.made) ? { made: answer.made } : {}),
-            ...(answer.needsOk === true ? { needsOk: true } : {}),
+            ...(needsOk ? { needsOk: true } : {}),
+            ...(title ? { ask: { title, place: answer.ask?.place === "here" ? "here" : "universe" } } : {}),
+            ...(tap ? { tap } : {}),
         });
         if (!view.sound) return;
         const sound = await this.bot!.sound(turn.ticket, view.sound.bytes);

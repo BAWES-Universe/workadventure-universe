@@ -71,7 +71,7 @@ export class FakeBot {
             return void (this.submitDelayMs ? setTimeout(take, this.submitDelayMs) : take());
         }
         if (!this.tickets.has(ticket)) return json(404, { reason: "unknown" });
-        if (path === "/stop" || path === "/done") {
+        if (path === "/stop" || path === "/done" || path === "/say") {
             this.told.push(`${path.slice(1)}${url.search}`);
             return json(200, { ok: true });
         }
@@ -88,8 +88,10 @@ export class FakeBot {
         };
         const timer = setTimeout(answer, 100);
         const state = this.view.state;
-        if ((this.view.rev as number) > Number(url.searchParams.get("after")) || state === "done" || state === "failed")
-            return answer();
+        // As the bot server: a turn that asked is still waited on after its answer
+        const asked = !!(this.view.answer as { ask?: unknown } | undefined)?.ask && !this.view.over;
+        const ended = (state === "done" && !asked) || state === "failed";
+        if ((this.view.rev as number) > Number(url.searchParams.get("after")) || ended) return answer();
         this.waiting.add(answer);
     }
 }

@@ -9,6 +9,7 @@
  */
 import type { AdminApiService } from '../server/AdminApiService';
 import { BrickLimitReached } from './BrickLimit';
+import { nothingMade } from './nothingMade';
 import type { AnswersNote } from './AnswerTools';
 
 export const MAKE_BRICK_TOOL = 'make_brick';
@@ -230,7 +231,7 @@ async function makeBrick(brickName: string, line: string, instructions: string, 
     } catch (error) {
         // Over "New Bricks per hour": nothing was made, and trying again now cannot work. Orbit's line names when it can.
         if (error instanceof BrickLimitReached) {
-            return { error: `They have made a lot of Bricks this hour, so no new one can be made yet. Do not try again. Tell them so in their language in one or two kind sentences, with the time in this line exactly as written: "${error.line}"` };
+            return nothingMade({ error: `They have made a lot of Bricks this hour, so no new one can be made yet. Do not try again. Tell them so in their language in one or two kind sentences, with the time in this line exactly as written: "${error.line}"` });
         }
         console.warn('[BrickTools] Could not make a Brick:', error instanceof Error ? error.message : error);
         return { error: 'The Brick could not be made just now. Say so in one plain sentence and offer to try again.' };
@@ -241,9 +242,9 @@ export async function runBrickTool(name: string, args: Record<string, unknown>, 
     const brickName = text(args.name, NAME_MAX);
     const line = text(args.line, LINE_MAX);
     const instructions = longText(args.instructions, INSTRUCTIONS_MAX);
-    if (!brickName) return { error: 'Give the Brick a name.' };
+    if (!brickName) return nothingMade({ error: 'Give the Brick a name.' });
     // Its job is what makes it a Brick: one without its line or instructions is neither made nor offered
-    if (!line || !instructions) return { error: 'Give the Brick its one line and its instructions, then call this again.' };
+    if (!line || !instructions) return nothingMade({ error: 'Give the Brick its one line and its instructions, then call this again.' });
 
     if (name === MAKE_BRICK_TOOL) {
         // One Brick per ask: a model that calls twice in one reply gets the first one back, also while the first is

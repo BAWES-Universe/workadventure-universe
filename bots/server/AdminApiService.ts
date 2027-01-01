@@ -161,6 +161,10 @@ export interface ArtifactSummary {
     version: number;
     /** Set when this artifact is a copy; a change to another bot's artifact answers with the bot's own copy (Orbit #800). */
     copiedFromId?: string | null;
+    /** Who can open it (me | chat | link | public), where it was made, and whether its link shows every change at once. */
+    openScope?: string;
+    chatKind?: string | null;
+    followsLatest?: boolean;
 }
 
 export interface ArtifactVersionSummary {

@@ -17,6 +17,7 @@ import type {
 } from '../server/AdminApiService';
 import { ArtifactCallError, isUnknownField } from '../server/AdminApiService';
 import { ASK_IN_PRIVATE } from './PrivateAnswers';
+import { nothingMade } from './nothingMade';
 import { MediaFetchError, fetchMedia, mediaFileName, type TurnMedia } from './ArtifactMedia';
 import { FIND_FILES_TOOL } from './FileTools';
 
@@ -626,7 +627,7 @@ export async function runArtifactTool(name: string, args: Record<string, unknown
         switch (name) {
             case MAKE_ARTIFACT_TOOL: {
                 const kind = argString(args.kind) as ArtifactKind;
-                if (!KINDS.includes(kind)) return { result: { error: 'kind must be app, page, markdown or svg.' } };
+                if (!KINDS.includes(kind)) return { result: nothingMade({ error: 'kind must be app, page, markdown or svg.' }) };
                 const media = await gatherMedia(args.media, context);
                 const pointed = new Set<string>();
                 const made = await context.admin.makeArtifact(
@@ -714,8 +715,10 @@ export async function runArtifactTool(name: string, args: Record<string, unknown
                 return { result: { error: `Unknown tool ${name}` } };
         }
     } catch (error) {
-        if (error instanceof MediaArgError) return { result: { error: `${error.message} Nothing was saved.` } };
-        return { result: { error: describeArtifactError(error, context.everyoneHere === true) } };
+        if (error instanceof MediaArgError) return { result: nothingMade({ error: `${error.message} Nothing was saved.` }) };
+        const failed = { error: describeArtifactError(error, context.everyoneHere === true) };
+        // Orbit said no: nothing was saved. Where it did not answer, it may have been
+        return { result: error instanceof ArtifactCallError && error.code !== 'orbit_unavailable' ? nothingMade(failed) : failed };
     }
 }
 

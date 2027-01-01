@@ -30,6 +30,7 @@ import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT, fileJobAr
 import { OWN_ACTION_FINGERPRINT, ownArgsOf } from './OwnActionCard';
 import { askToTap, computerTapKind, flaggedDestructive, jobWordsTap, ownTapKind, tapKind, tapLine, unwatchedTap, type TapKind } from './TapOnly';
 import { PRIVATE_WORDS_KEY, PrivateWords, stillShowsLine, type PrivateWordsChat, type PrivateWordsStore } from './PrivateWords';
+import type { MakeAsk, MakeAsks } from './MakeAsks';
 import { askVerbs, cannotSayLine, closesAsk, composeQuestion, notRecordedLine, payKey, refusesOrChanges, refusesSoFar, sayable, SpokenAsks, takesBack, type AskVerb, type ComputerYes, type Heard, type SpokenVerdict } from './SpokenAsk';
 import { batchCalls } from './AppBatch';
 import { KnownItems } from './KnownItems';
@@ -842,7 +843,7 @@ export class ToolApprovals {
      */
     askComputer(botId: string, roomId: string, person: Asker, ask: { question: string; then: ComputerYes; arabic?: boolean; via?: string; verbs?: AskVerb[]; tap?: string }): boolean {
         if (!sayable(ask.question)) return false;
-        const verbs: AskVerb[] = ask.then.kind === 'control' ? [] : ['start', 'run'];
+        const verbs: AskVerb[] = ask.then.kind === 'control' ? [] : ask.then.kind === 'make' ? ['make'] : ['start', 'run'];
         // Whether only a tap does it is TapOnly.ts's to say, whatever the caller passes
         const kind = computerTapKind(ask.then);
         const tap = kind ? ask.tap ?? tapLine(kind, ask.arabic === true) : undefined;
@@ -856,6 +857,18 @@ export class ToolApprovals {
         return [...this.cards]
             .filter(([id, card]) => card.saidYes && this.dispatching.has(id) && card.botId === botId && card.roomId === roomId && card.person.uuid === person.uuid)
             .map(([, card]) => card.facts.title);
+    }
+
+    /** The "shall I make it?" questions of linked devices' owners: set once at start, as it asks through this class too. */
+    private makes?: MakeAsks;
+
+    useMakes(makes: MakeAsks): void {
+        this.makes = makes;
+    }
+
+    /** Their spoken yes to making it: what was asked about, or nothing when it was answered or closed since. */
+    takeMake(id: string): MakeAsk | undefined {
+        return this.makes?.yes(id, 'spoken');
     }
 
     /** The question this person is being asked out loud here, if any. */
@@ -914,7 +927,7 @@ export class ToolApprovals {
      * `again`: the words to say back instead, the question once more or that they should tap. `newJob`: the "Start a new job?" card
      * to send after those words. `newJobAgain`: that card, to send after the answer their line gets. Never throws.
      */
-    async spokenAnswer(botId: string, roomId: string, person: Asker, words: string, heard: Heard): Promise<SpokenVerdict['kind'] | { again: string; newJob?: NewJobCard } | { newJobAgain: NewJobCard } | { computer: ComputerYes }> {
+    async spokenAnswer(botId: string, roomId: string, person: Asker, words: string, heard: Heard): Promise<SpokenVerdict['kind'] | { again: string; newJob?: NewJobCard; make?: string } | { newJobAgain: NewJobCard } | { computer: ComputerYes }> {
         const key = SpokenAsks.key(botId, roomId, person.uuid);
         const asked = this.spokenAsks.get(key);
         if (!asked) return 'none';
@@ -939,6 +952,8 @@ export class ToolApprovals {
         const sent = this.jobCards.get(key);
         const offer = sent?.cardId === asked.cardId ? sent.offer : undefined;
         const verdict = this.spokenAsks.answer(key, words, heard, this.yesWaitMs);
+        // A no, or a change ("make it a card game"), closes what would have been made, in the chat too
+        if (verdict.kind === 'no' && asked.then?.kind === 'make') this.makes?.no(asked.then.id, 'spoken');
         // A new yes: a no said before it was about something else
         if (verdict.kind === 'yes') this.calledOffSince.delete(key);
         if (asked.then && verdict.kind === 'yes') {
@@ -958,7 +973,7 @@ export class ToolApprovals {
                 return 'none';
             }
             const job = this.jobCards.get(key);
-            if (!job?.offer || job.cardId !== asked.cardId) return { again: verdict.question };
+            if (!job?.offer || job.cardId !== asked.cardId) return { again: verdict.question, ...(verdict.make ? { make: verdict.make } : {}) };
             // The game shows the new job card only while it is the newest message, so it goes out again after the words, and the
             // one before stops saying that a yes starts it
             this.jobCards.delete(key);
@@ -1896,6 +1911,7 @@ export class ToolApprovals {
         if (!refusesSoFar(words, asked)) return;
         this.callOff(key);
         if (!asked) return;
+        if (asked.then?.kind === 'make') this.makes?.no(asked.then.id, 'spoken');
         this.spokenAsks.drop(key);
         await this.closeWaiting(botId, roomId, person);
         await this.unsay(botId, roomId, person);
@@ -1905,6 +1921,7 @@ export class ToolApprovals {
     typedWords(botId: string, roomId: string, person: Asker, words: string): void {
         const key = SpokenAsks.key(botId, roomId, person.uuid);
         if (closesAsk(words, this.spokenAsks.get(key))) this.callOff(key);
+        this.makes?.typed(botId, roomId, person.uuid, words);
     }
 
     /** Whether they said no or wait after their last spoken yes: asked right before what that yes allowed is started. */

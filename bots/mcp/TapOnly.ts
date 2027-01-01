@@ -101,6 +101,7 @@ export function jobWordsTap(words: unknown): 'pay' | 'delete' | null {
  * known here (`details`): the code can't tell what it would do. So is a job asked for in a language the words can't be read in.
  */
 export function computerTapKind(then: ComputerYes): TapKind | null {
+    if (then.kind === 'make') return null;
     if (then.kind === 'control') return then.loses ? 'confirm' : null;
     if (then.unread) return 'start';
     if (then.kind === 'retry') return then.details === undefined || jobWordsTap(`${then.title}. ${then.details}`) ? 'start' : null;
