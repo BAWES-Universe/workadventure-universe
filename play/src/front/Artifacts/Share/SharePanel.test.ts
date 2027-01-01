@@ -437,6 +437,67 @@ describe("stopping while the Libraries are not known", () => {
     });
 });
 
+describe("one tap on Anyone with the link", () => {
+    const unshared: Partial<ShareModel> = { openScope: "me", publication: { kind: "none" }, linkOpens: false };
+
+    it("publishes and copies in that tap, and goes back to the panel", async () => {
+        await show(unshared);
+        await press("shareAccess");
+        expect(byTestId("artifactOpenLink")?.textContent).toContain(words.publishes);
+        byTestId("artifactOpenLink")?.click();
+        // In the tap itself, for Safari's clipboard
+        expect(did.publishAndCopy).toHaveBeenCalledOnce();
+        expect(did.setAccess).not.toHaveBeenCalled();
+        await flush();
+        expect(byTestId("sharePanel")?.getAttribute("data-page")).toBe("main");
+    });
+
+    it("sends nothing out while an older version is on screen: the panel asks for the latest first", async () => {
+        await show({ ...unshared, isLatest: false });
+        await press("shareAccess");
+        await press("artifactOpenLink");
+        expect(did.publishAndCopy).not.toHaveBeenCalled();
+        expect(did.setAccess).not.toHaveBeenCalled();
+        expect(byTestId("sharePublishLatest")).not.toBeNull();
+    });
+
+    // Shared by link, never published: pages made before one tap
+    const between: Partial<ShareModel> = {
+        openScope: "link",
+        publication: { kind: "notPublished" },
+        linkOpens: false,
+        justYouHelp: "It stays in your chat with Midas",
+    };
+
+    it("shows a page shared but never published as unshared, away from a nearby chat", async () => {
+        await show({ ...between, inItsChat: false });
+        expect(byTestId("shareAccess")?.textContent).toContain(words.justYou);
+        expect(byTestId("shareAccess")?.textContent).toContain("It stays in your chat with Midas");
+        expect(byTestId("shareAccess")?.textContent).not.toContain(words.anyone);
+        await press("shareAccess");
+        expect(byTestId("artifactOpenChat")?.getAttribute("aria-checked")).toBe("true");
+        expect(byTestId("artifactOpenChat")?.textContent).toContain("It stays in your chat with Midas");
+        expect(byTestId("artifactOpenLink")?.getAttribute("aria-checked")).toBe("false");
+        await press("artifactOpenLink");
+        expect(did.publishAndCopy).toHaveBeenCalledOnce();
+    });
+
+    it("never says Just you of it inside its nearby chat, which can still open it", async () => {
+        await show({ ...between, inItsChat: true });
+        expect(byTestId("shareAccess")?.getAttribute("data-access")).toBe("chat");
+        expect(byTestId("shareAccess")?.textContent).toContain(words.peopleHere);
+        await press("shareAccess");
+        expect(byTestId("artifactOpenChat")?.getAttribute("aria-checked")).toBe("true");
+        expect(byTestId("artifactOpenMe")?.getAttribute("aria-checked")).toBe("false");
+        expect(byTestId("artifactOpenLink")?.getAttribute("aria-checked")).toBe("false");
+    });
+
+    it("names the Library that holds it", async () => {
+        await show({ ...between, inItsChat: false }, { teams: [holds()] });
+        expect(byTestId("shareAccess")?.textContent).toContain(fill(words.onlyYouAnd, { team: "Sunny Studio" }));
+    });
+});
+
 describe("Discover from Share", () => {
     it("says what listing does before it lists, and that it publishes too when nothing is published", async () => {
         await show({ publication: { kind: "notPublished" }, linkOpens: false });

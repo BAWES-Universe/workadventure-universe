@@ -36,7 +36,8 @@ import { openHereTuckedStore, sideWindowInFrontStore } from "../../Stores/SideWi
 import OpenHereChatButton from "./OpenHereChatButton.svelte";
 
 // The sheet is up while the sheet store says so.
-const { sheetUp, listOpen } = vi.hoisted(() => ({
+const { sheetUp, listOpen, shareOpen } = vi.hoisted(() => ({
+    shareOpen: { store: undefined as undefined | { set: (value: number) => void } },
     sheetUp: { store: undefined as undefined | { set: (value: boolean) => void } },
     listOpen: { store: undefined as undefined | { set: (value: boolean) => void } },
 }));
@@ -46,7 +47,9 @@ vi.mock("../../Stores/OpenHereSheetStore", async () => {
     sheetUp.store = store;
     const list = writable(false);
     listOpen.store = list;
-    return { openHereSheetUpStore: store, openHereListOpenStore: list };
+    const share = writable(0);
+    shareOpen.store = share;
+    return { openHereSheetUpStore: store, openHereListOpenStore: list, openHereShareOpenStore: share };
 });
 
 describe("the chat button that floats over a phone's sheet", () => {
@@ -110,6 +113,15 @@ describe("the chat button that floats over a phone's sheet", () => {
         expect(button()).toBeNull();
 
         listOpen.store?.set(false);
+        await tick();
+        expect(button()).not.toBeNull();
+    });
+
+    it("waits while an item's Share sheet is open, where it would cover its buttons", async () => {
+        shareOpen.store?.set(1);
+        await tick();
+        expect(button()).toBeNull();
+        shareOpen.store?.set(0);
         await tick();
         expect(button()).not.toBeNull();
     });

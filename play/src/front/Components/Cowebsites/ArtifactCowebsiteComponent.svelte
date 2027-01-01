@@ -42,7 +42,7 @@
     import { chatOwnSheetHeightStore } from "../../Chat/ChatSheetStore";
     import { windowSize } from "../../Stores/CoWebsiteStore";
     import { localUserStore } from "../../Connection/LocalUserStore";
-    import { askOpenHereForRoom } from "../../Stores/OpenHereSheetStore";
+    import { askOpenHereForRoom, openHereShareOpenStore } from "../../Stores/OpenHereSheetStore";
     import DiscoverStatus from "../../Artifacts/Discover/DiscoverStatus.svelte";
     import { discoverWords as galleryWords } from "../../../i18n/discover";
     import SharePanel from "../../Artifacts/Share/SharePanel.svelte";
@@ -993,6 +993,16 @@
 
     // The list drops down from the button. On a phone the window sits behind the chat, so the list ends above the chat,
     // and is measured again as the window or the chat moves.
+    // A phone's floating chat button sits over the Share sheet's buttons, so it waits while this item's Share is on screen
+    let holdingChatButton = false;
+    function holdChatButton(hold: boolean) {
+        if (hold === holdingChatButton) return;
+        holdingChatButton = hold;
+        openHereShareOpenStore.update((count) => count + (hold ? 1 : -1));
+    }
+    $: holdChatButton(visible && shareOpen);
+    onDestroy(() => holdChatButton(false));
+
     $: if ((menuOpen || shareOpen || sheetOpen) && menu)
         measureMenu(panelHeight, $windowSize.height, $chatOwnSheetHeightStore, compact && shareOpen);
 
@@ -1460,21 +1470,25 @@
                 return false;
             }
         }
-        if (!sharedByLinkNow && !(await setSharing("link"))) return false;
+        return publishByLink();
+    }
+
+    /** Shared by link and published in one step. Where nothing goes out, who can open it goes back to what it was. */
+    async function publishByLink(): Promise<boolean> {
+        const before = opened?.artifact.openScope;
+        const wasByLink = sharedByLinkNow;
+        if (!wasByLink && !(await setSharing("link"))) return false;
         await tick();
-        return publish(true);
+        const out = await publish(true);
+        if (!out && !wasByLink && before && !destroyed) await setSharing(before as ArtifactOpenScope);
+        return out;
     }
 
     async function listOnDiscover() {
         discovery.turnOnNext();
         if (publishState.kind === "published") return;
-        let out = sharedByLinkNow || (await setSharing("link"));
-        if (out) {
-            await tick();
-            out = await publish(true);
-        }
         // Nothing went out, so nothing is listed later by itself
-        if (!out) discovery.forget();
+        if (!(await publishByLink())) discovery.forget();
     }
 
     /** "Stop sharing": it leaves Discover, the link stops, and it is kept as asked. */

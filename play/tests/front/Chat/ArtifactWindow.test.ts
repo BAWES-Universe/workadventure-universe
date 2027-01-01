@@ -66,7 +66,7 @@ import ArtifactCowebsiteComponent from "../../../src/front/Components/Cowebsites
 import { ArtifactCoWebsite } from "../../../src/front/WebRtc/CoWebsite/ArtifactCoWebsite";
 import { chatOwnSheetHeightStore } from "../../../src/front/Chat/ChatSheetStore";
 import { windowSize } from "../../../src/front/Stores/CoWebsiteStore";
-import { openHereRoomRequestStore } from "../../../src/front/Stores/OpenHereSheetStore";
+import { openHereRoomRequestStore, openHereShareOpenStore } from "../../../src/front/Stores/OpenHereSheetStore";
 import { heldAddress } from "./heldAddress";
 
 const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -630,39 +630,42 @@ describe("the artifact window", () => {
         expect(byTestId("artifactCopyLink")).toBeNull();
         await openWho();
         expect(byTestId("artifactOpenChat")?.getAttribute("aria-checked")).toBe("true");
+        expect(byTestId("artifactOpenLink")?.textContent).toContain("Publishes it and copies the link");
 
-        await pick("artifactOpenLink");
-        expect(api.shareArtifact).toHaveBeenCalledWith(ID, { openScope: "link" }, { kind: "nearby", ref: "bubble" });
-        // Nothing is said from what was only asked for, and nothing else is sent until it is saved
-        await openWho();
-        expect(byTestId("artifactOpenLink")?.getAttribute("aria-checked")).toBe("false");
-        byTestId("artifactOpenChat")?.click();
-        expect(api.shareArtifact).toHaveBeenCalledTimes(1);
-        byTestId("sharePanel")?.querySelector<HTMLButtonElement>("[data-back]")?.click();
-        await tick();
-
-        // A new link opens nothing until it is published: Publish and copy link waits for the choice to be saved
-        expect((byTestId("artifactPublish") as HTMLButtonElement).disabled).toBe(true);
-        expect(byTestId("artifactCopyLink")).toBeNull();
-        saved({ ...opened(3).artifact, openScope: "link", followsLatest: false, published: null });
-        await vi.waitFor(() => expect((byTestId("artifactPublish") as HTMLButtonElement).disabled).toBe(false));
-        expect(linkState()).toBe("notPublished");
+        // One tap: it shares by link, publishes the page on show and copies the link
         api.publishArtifact.mockResolvedValue({
             ...opened(3).artifact,
             openScope: "link",
             published: { version: 3, at: "2026-11-20T09:12:00Z" },
         });
-        byTestId("artifactPublish")?.click();
+        await pick("artifactOpenLink");
+        expect(api.shareArtifact).toHaveBeenCalledWith(ID, { openScope: "link" }, { kind: "nearby", ref: "bubble" });
+        // Nothing is said from what was only asked for, and nothing else is sent until it is saved
+        expect(access()).toBe("chat");
+        expect((byTestId("artifactPublish") as HTMLButtonElement).disabled).toBe(true);
+        expect(byTestId("artifactCopyLink")).toBeNull();
+        await openWho();
+        expect(byTestId("artifactOpenLink")?.getAttribute("aria-checked")).toBe("false");
+        byTestId("artifactOpenChat")?.click();
+        expect(api.shareArtifact).toHaveBeenCalledTimes(1);
+        expect(api.publishArtifact).not.toHaveBeenCalled();
+        byTestId("sharePanel")?.querySelector<HTMLButtonElement>("[data-back]")?.click();
+        await tick();
+
+        saved({ ...opened(3).artifact, openScope: "link", followsLatest: false, published: null });
         await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(`https://orbit.test/a/${ID}`));
         expect(api.publishArtifact).toHaveBeenCalledWith(ID, 3, { kind: "nearby", ref: "bubble" });
         // The panel stays, and says it itself
         await vi.waitFor(() => expect(linkState()).toBe("published"));
+        await vi.waitFor(() => expect(byTestId("artifactLinkCopied")).not.toBeNull());
         expect(byTestId("artifactReceipt")).toBeNull();
-        expect(byTestId("artifactCopyLink")).not.toBeNull();
 
         // Picking what is already saved sends nothing
+        await openWho();
+        expect(byTestId("artifactOpenLink")?.textContent).toContain("No sign-in needed");
         await pick("artifactOpenLink");
         expect(api.shareArtifact).toHaveBeenCalledTimes(1);
+        expect(api.publishArtifact).toHaveBeenCalledTimes(1);
 
         document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
         await vi.waitFor(() => expect(byTestId("artifactShareMenu")).toBeNull());
@@ -765,7 +768,8 @@ describe("the artifact window", () => {
             // The bar says so with Publish beside it, and Share explains it
             expect(byTestId("artifactNotPublished")).not.toBeNull();
             await openShareMenu();
-            expect(linkState()).toBe("notPublished");
+            // Nothing opens by the link yet, so the panel does not say it does
+            expect(access()).toBe("chat");
             expect(byTestId("artifactCopyLink")).toBeNull();
             api.publishArtifact.mockResolvedValue({
                 ...sharedAs("link", 3).artifact,
@@ -780,6 +784,44 @@ describe("the artifact window", () => {
             await vi.waitFor(() => expect(byTestId("artifactLinkCopied")).not.toBeNull());
             expect(byTestId("artifactReceipt")).toBeNull();
             expect(byTestId("artifactNotPublished")).toBeNull();
+        });
+
+        it("puts who can open it back when the publish behind that one tap fails, and never says it is open by link", async () => {
+            vi.spyOn(console, "warn").mockImplementation(() => undefined);
+            // The server holds what was last saved, and says so whenever the page is opened again
+            let held = "me";
+            api.shareArtifact.mockImplementation((_id: string, sharing: { openScope: string }) => {
+                held = sharing.openScope;
+                return Promise.resolve({ ...sharedAs(held, 3).artifact, published: null });
+            });
+            api.publishArtifact.mockRejectedValue(new api.ArtifactRequestError(0, "offline"));
+            await mountAs(sharedAs("me", 3));
+            api.fetchArtifact.mockImplementation(() => Promise.resolve(sharedAs(held, 3)));
+            await openShareMenu();
+            await pick("artifactOpenLink");
+            await vi.waitFor(() => expect(api.shareArtifact).toHaveBeenCalledTimes(2));
+            // Kept to its owner again, not left open to its chat by a choice that only meant the link
+            expect(api.shareArtifact).toHaveBeenLastCalledWith(ID, { openScope: "me" }, CHAT);
+            await vi.waitFor(() => expect(byTestId("shareFailed")).not.toBeNull());
+            await vi.waitFor(() => expect(access()).toBe("off"));
+            await openWho();
+            expect(byTestId("artifactOpenMe")?.getAttribute("aria-checked")).toBe("true");
+            expect(byTestId("artifactOpenLink")?.getAttribute("aria-checked")).toBe("false");
+        });
+
+        it("has the floating chat button wait while its Share is on screen, and lets it back when Share or the window goes", async () => {
+            await mountAs(sharedAs("me", 3));
+            expect(get(openHereShareOpenStore)).toBe(0);
+            await openShareMenu();
+            expect(get(openHereShareOpenStore)).toBe(1);
+            byTestId("artifactShare")?.click();
+            await tick();
+            expect(get(openHereShareOpenStore)).toBe(0);
+            await openShareMenu();
+            expect(get(openHereShareOpenStore)).toBe(1);
+            component?.$destroy();
+            component = undefined;
+            expect(get(openHereShareOpenStore)).toBe(0);
         });
 
         it("keeps who can open it as it was while a publish is on its way, and never writes it over with the answer", async () => {
@@ -875,6 +917,11 @@ describe("the artifact window", () => {
             const published = { version: 3, available: true };
             api.fetchArtifact.mockResolvedValueOnce(sharedAs("me", 3, published));
             api.shareArtifact.mockResolvedValueOnce(sharedAs("link", 3, published).artifact);
+            api.publishArtifact.mockReturnValue(
+                new Promise(() => {
+                    // Never answers
+                })
+            );
             mountWindow(3);
             await openShareMenu();
             // Anyone with the link from Just you opens the page again; that answer is slow, and says the published version is gone
@@ -890,11 +937,8 @@ describe("the artifact window", () => {
             await vi.waitFor(() => expect(access()).toBe("link"));
 
             slowOpening(sharedAs("link", 3, { version: 3, available: false }));
-            // A published version that is gone is not published: it can be published again
-            await vi.waitFor(() => expect(linkState()).toBe("notPublished"));
-            // What the owner chose last still stands
-            await openWho();
-            expect(byTestId("artifactOpenLink")?.getAttribute("aria-checked")).toBe("true");
+            // A published version that is gone is not published: nothing says the link opens it
+            await vi.waitFor(() => expect(access()).toBe("chat"));
         });
 
         it("says an older page shows every change right away, and Only publish when I choose publishes what is on show", async () => {
@@ -946,7 +990,7 @@ describe("the artifact window", () => {
                 expect(byTestId("artifactOpenChat")?.getAttribute("aria-checked")).toBe("false");
             });
 
-            it("opens nothing yet when nothing was published, gives no link, and keeps the choice as it is when it is tapped again", async () => {
+            it("opens nothing yet when nothing was published, gives no link, and publishes on one tap without changing the choice", async () => {
                 api.publishArtifact.mockResolvedValue({
                     ...sharedAs("public", 3).artifact,
                     published: { version: 3, at: AT },
@@ -955,14 +999,11 @@ describe("the artifact window", () => {
                 await openShareMenu();
                 expect(byTestId("artifactCopyLink")).toBeNull();
                 await openWho();
-                expect(byTestId("artifactOpenLink")?.getAttribute("aria-checked")).toBe("true");
+                expect(byTestId("artifactOpenLink")?.getAttribute("aria-checked")).toBe("false");
 
-                // Tapping the row that shows as picked must not turn it into a plain link
+                // One tap publishes it, and never turns it into a plain link first
                 await pick("artifactOpenLink");
                 expect(api.shareArtifact).not.toHaveBeenCalled();
-
-                byTestId("artifactPublish")?.click();
-                await tick();
                 expect(api.publishArtifact).toHaveBeenCalledWith(ID, 3, CHAT);
                 await vi.waitFor(() => expect(byTestId("artifactCopyLink")).not.toBeNull());
             });
@@ -1131,10 +1172,10 @@ describe("the artifact window", () => {
             await vi.waitFor(() =>
                 expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v3.html")
             );
-            // The panel is still open, and says it is not published
+            // The panel is still open, and says nothing opens by the link
             await tick();
             expect(byTestId("artifactShareMenu")).not.toBeNull();
-            expect(linkState()).toBe("notPublished");
+            expect(access()).toBe("chat");
         });
 
         // A guard, not the regression test for the followsLatest fix: `followsLatest` shows nowhere in the window once the page is switched
@@ -1544,8 +1585,9 @@ describe("the artifact window", () => {
         });
 
         it("does not bring back a publication that a sharing change cleared when an older answer comes late", async () => {
-            const live = sharedAs("link", 4, { version: 4 });
-            const website = await mountAs(live);
+            // The version on its way is the latest, so that once it is on screen the link can be picked again
+            const live = sharedAs("link", 3, { version: 3 });
+            const website = await mountAs(live, 2);
             await openShareMenu();
             // An opening of another version is on its way (made while the page was published)
             let answer: (value: unknown) => void = () => undefined;
@@ -1587,9 +1629,15 @@ describe("the artifact window", () => {
                 artifact: { ...live.artifact, followsLatest: false, published: null },
                 version: { ...live.version, number: 3, url: "https://artifacts.test/v3.html" },
             });
+            api.publishArtifact.mockReturnValue(
+                new Promise(() => {
+                    // Never answers
+                })
+            );
             await pick("artifactOpenLink");
-            await vi.waitFor(() => expect(api.shareArtifact).toHaveBeenCalledTimes(2));
-            await vi.waitFor(() => expect(linkState()).toBe("notPublished"));
+            await vi.waitFor(() => expect(api.publishArtifact).toHaveBeenCalled());
+            expect(api.shareArtifact).toHaveBeenCalledTimes(2);
+            expect(access()).toBe("chat");
             expect(byTestId("artifactCopyLink")).toBeNull();
         });
 
@@ -2253,11 +2301,10 @@ describe("the artifact window", () => {
             api.shareArtifact.mockResolvedValue({ ...shared("me").artifact });
             mountWindow(3);
             await openWho();
-            expect(byTestId("artifactOpenChat")?.getAttribute("aria-checked")).toBe("false");
-            // What picking it will do is said before the tap
-            await vi.waitFor(() =>
-                expect(byTestId("artifactOpenJustYou")?.textContent).toContain("Nobody else can open it")
-            );
+            // Never published, so the link opens nothing: it reads as the unshared page of this chat does
+            expect(byTestId("artifactOpenChat")?.getAttribute("aria-checked")).toBe("true");
+            expect(byTestId("artifactOpenLink")?.getAttribute("aria-checked")).toBe("false");
+            expect(byTestId("artifactOpenJustYou")?.textContent).not.toContain("Nobody else can open it");
 
             api.fetchArtifact.mockResolvedValue(openedPrivately("PASS1", 600_000));
             await pick("artifactOpenChat");
