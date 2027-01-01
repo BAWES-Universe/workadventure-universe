@@ -2274,12 +2274,20 @@ export class BotApiService {
     }
 
     async slowHeldCheck(brickId: string, itemId: string, waitId: string, minutes: number): Promise<boolean> {
-        const result = (await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}`, {
-            method: "PATCH",
-            body: JSON.stringify({ action: "slowHeld", waitId, minutes }),
-        })) as { item?: { id?: string; heldSince?: string; cadence?: { type?: string; minutes?: number } } };
+        const result = (await this.brickWrite(
+            `/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}`,
+            {
+                method: "PATCH",
+                body: JSON.stringify({ action: "slowHeld", waitId, minutes }),
+            }
+        )) as { item?: { id?: string; heldSince?: string; cadence?: { type?: string; minutes?: number } } };
         const item = result?.item;
-        return item?.id === itemId && item.heldSince === waitId && item.cadence?.type === "every" && item.cadence.minutes === minutes;
+        return (
+            item?.id === itemId &&
+            item.heldSince === waitId &&
+            item.cadence?.type === "every" &&
+            item.cadence.minutes === minutes
+        );
     }
 
     /**
