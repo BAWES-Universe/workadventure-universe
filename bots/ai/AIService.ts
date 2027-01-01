@@ -195,6 +195,8 @@ import { fileJobEntry, fileJobVerdict } from '../mcp/ComputerFileCard';
 import { callKeyApp, loadKeyAppList } from '../mcp/KeyApps';
 import { ASK_FOR_KEY_TOOL, PAYMENT_TOOL, isKeyTool, keyAppsNote, keyToolDefinitions, runKeyTool } from './KeyTools';
 import { OFFER_APP_TOOL, appToolDefinitions, appsNote, isAppTool, offerableApps, runAppTool, type AppsForBrick } from './AppTools';
+import { SHOW_USAGE_TOOL, runUsageTool, usageToolDefinitions } from './UsageTools';
+import { SHOW_JOBS_TOOL, jobsToolDefinitions, showJobs } from './BrickJobs';
 import { REPORT_TOOL, type ReportTurn, type StepSources, newReportTurn, noteWhatRan, reportToolDefinition, runReportTool } from './ReportTools';
 import {
     InstantOffers,
@@ -203,6 +205,7 @@ import {
     instantReceiptTitle,
     instantToolDefinitions,
     instantToolsNote,
+    isResting,
     isInstantTool,
     newInstantTask,
     instantTaskPending,
@@ -352,6 +355,11 @@ interface TurnOptions {
  */
 function sentOnlyTo(options: TurnOptions | undefined, playerId: number | undefined): number | undefined {
     return options?.shared ? undefined : playerId;
+}
+
+/** Pass only the card's fields to chat, keeping its expiry even when no reset time should be shown. */
+function replyLimitCard({ limit, resetsAt, who, noTime }: ReplyLimitReached): ReplyLimitReached {
+    return { limit, resetsAt, who, ...(noTime === true ? { noTime } : {}) };
 }
 
 /** A bot's provider, resolved by bot id (#374): the settings to call, where they came from, or "resting". */
@@ -2157,8 +2165,7 @@ export class AIService {
                     source: resolved.source,
                 });
                 if (allowance && 'limit' in allowance) {
-                    const { limit, resetsAt, who } = allowance;
-                    yield { content: '', done: true, replyLimit: { limit, resetsAt, who }, metadata: { tokensUsed: 0, latency: Date.now() - startTime } };
+                    yield { content: '', done: true, replyLimit: replyLimitCard(allowance), metadata: { tokensUsed: 0, latency: Date.now() - startTime } };
                     return;
                 }
             }
@@ -2536,7 +2543,7 @@ export class AIService {
                       connectable: offerableApps(brickApps?.apps ?? null, brickApps?.declined ?? []),
                       computer: computerOn,
                       reminders: !!taskSettings,
-                      instant: !!instantListing,
+                      instant: !!instantListing && !isResting(instantListing),
                       canOffer: !!brickApps?.apps && this.appToolsOn(botId, botClient, adminApiService),
                   })
                 : '';
@@ -4809,6 +4816,10 @@ ${toolsOffClosing()}`;
 
         // Tool: offer to connect an App from the chat (game #2001). Any of a person's own Bricks, in its owner's direct messages.
         if (channel === 'dm' && this.appToolsOn(botId, botClient, adminApiService)) tools.push(...appToolDefinitions());
+        if (channel === 'dm' && botId && this.appToolsOn(botId, botClient, adminApiService)) {
+            tools.push(...usageToolDefinitions(this.brickOwnerUuids?.get(botId), asking));
+            if (computerOn) tools.push(...jobsToolDefinitions(this.brickOwnerUuids?.get(botId), asking));
+        }
         // Tools: lead the owner to add a key for a service, and make a page take a payment (game #2044). The same Bricks, in the same chats.
         if (channel === 'dm' && this.appToolsOn(botId, botClient, adminApiService)) tools.push(...keyToolDefinitions());
 
@@ -4844,7 +4855,8 @@ ${toolsOffClosing()}`;
                 // for the built-in tool, and an App's own tool called show_cards is a different tool that stays offered and callable beside it.
                 // The same for make_file when it is offered: its arguments are ours, so a tool server's tool of that name is neither offered nor called.
                 // When make_file is not offered here, the tool server's tool is the one, as before
-                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || isShowCardsTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL).map((tool) => tool.function.name));
+                // Keep owner-only card names reserved only where the built-in card is offered.
+                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || isShowCardsTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL || tool.function?.name === SHOW_USAGE_TOOL || tool.function?.name === SHOW_JOBS_TOOL).map((tool) => tool.function.name));
                 const mcpTools = (mcpResult.tools as any[]).filter((tool) => !instantNames.has(tool.function?.name));
                 issues = mcpResult.issues;
 
@@ -6497,7 +6509,7 @@ ${toolsOffClosing()}`;
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isAnswerTool(toolCall.name) && (channel !== 'dm' || !this.appToolsOn(botId, botClient, adminApiService) || !!toolServerMap?.has(toolCall.name))) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isAnswerTool(toolCall.name) && (channel !== 'dm' || !this.appToolsOn(botId, botClient, adminApiService) || !!toolServerMap?.has(toolCall.name))) || ((toolCall.name === SHOW_USAGE_TOOL || toolCall.name === SHOW_JOBS_TOOL) && !!toolServerMap?.has(toolCall.name)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();
@@ -6876,6 +6888,15 @@ ${toolsOffClosing()}`;
                         );
                         break;
 
+                    case SHOW_USAGE_TOOL: {
+                        const memory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+                        result = await runUsageTool(toolCall.name, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments, {
+                            admin: adminApiService ?? this.adminApiService, botId, memory, ownerUuid: botId && this.brickOwnerUuids?.get(botId),
+                            direct: channel === 'dm' && !forOthers && present === undefined && this.appToolsOn(botId, botClient, adminApiService),
+                        });
+                        break;
+                    }
+
                     case OFFER_APP_TOOL:
                         result = await this.runAppToolCall(
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
@@ -6913,7 +6934,11 @@ ${toolsOffClosing()}`;
                         );
                         break;
 
+                    case SHOW_JOBS_TOOL:
+                        result = showJobs(botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined, botId && this.brickOwnerUuids?.get(botId), channel === 'dm' && !forOthers && present === undefined && this.appToolsOn(botId, botClient, adminApiService));
+                        break;
                     case COMPUTER_TOOL:
+                        showJobs(botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined, botId && this.brickOwnerUuids?.get(botId), channel === 'dm' && !forOthers && present === undefined && !botClient);
                         // A yes is scoped to the task Brick actually offered. No model-added instructions, files or retry.
                         // …but the App-first check still needs the routing fields (`app`, `app_steps`, `app_cannot`): without them an offer that an App could do would never get past it
                         result = await this.runComputerToolCall(
@@ -6924,6 +6949,7 @@ ${toolsOffClosing()}`;
                         break;
 
                     case OFFER_FILE_TOOL:
+                        showJobs(botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined, botId && this.brickOwnerUuids?.get(botId), channel === 'dm' && !forOthers && present === undefined && !botClient);
                         result = await this.runOfferFileCall(typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, { adminApiService, botId, playerId });
                         break;
 
@@ -6934,6 +6960,7 @@ ${toolsOffClosing()}`;
                     case CANCEL_JOB_TOOL:
                     case STOP_COMPUTER_TOOL:
                     case TELL_JOB_TOOL:
+                        showJobs(botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined, botId && this.brickOwnerUuids?.get(botId), channel === 'dm' && !forOthers && present === undefined && !botClient);
                         result = await this.runComputerControlCall(toolCall.name, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, { adminApiService, botId, playerId });
                         break;
 
@@ -8794,7 +8821,7 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
         // Narrowed by the field: the compiler here does not narrow on `resting`
         if ('line' in resolved) return { text: resolved.line };
         const allowance = await this.adminApiService.checkReplyAllowance?.(botId, { userId, isGuest: false, source: resolved.source });
-        if (allowance && 'limit' in allowance) return { replyLimit: { limit: allowance.limit, resetsAt: allowance.resetsAt, who: allowance.who } };
+        if (allowance && 'limit' in allowance) return { replyLimit: replyLimitCard(allowance) };
         if (signal.aborted || (input.stillOn && !(await input.stillOn()))) return { failed: true, unasked: true };
 
         const { config } = resolved;

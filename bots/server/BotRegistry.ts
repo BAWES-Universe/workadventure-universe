@@ -9,6 +9,7 @@ import { createClient, type RedisClientType, commandOptions } from 'redis';
 import type { ForgetQueueRedis } from '../memory/ForgetQueue';
 import type { EvidenceRedis } from './ComputerEvidenceStore';
 import { sendGroupOf } from '../matrix/SendGroup';
+import { MemoryCarryStore, type CarryRecord } from '../matrix/CarryRecords';
 
 /** How long a stop waits for Redis to answer before it cuts the connection off. */
 const SHUTDOWN_WAIT_MS = 3_000;
@@ -20,6 +21,9 @@ const BRICK_CHANGED_CHANNEL = 'bots:brick-changed';
 function answeredKey(botId: string, roomId: string, sender: string, group: string): string {
     return `bots:matrix:dm-send-answered:${botId}:${roomId}:${sender}:${sendGroupOf(group) ?? ''}`;
 }
+/** How long the record of where a carried part went is kept. */
+const CARRY_KEPT_MS = 365 * 24 * 60 * 60 * 1000;
+
 /**
  * Whether the connection can take a command now. `isOpen` stays true while node-redis reconnects, and a command sent then waits
  * in its queue (and so does whoever awaits it) until Redis is back, so only a connection that is ready counts as up.
@@ -310,6 +314,83 @@ export class BotRegistry {
             return;
         }
         await this.redis.hDel('bots:matrix:pending-forgets', `${matrixUserId}|${roomId}`);
+    }
+
+    /** Where carried parts go while there is no shared store at all. */
+    private readonly carriedHere = new MemoryCarryStore();
+
+    /**
+     * Which room a part of a carried guest chat goes to, and whether it is known to have got there, so a retry that reaches another bot server,
+     * or one that comes after a restart, finishes in that same room and never writes the part into a chat the person opened since (the rules
+     * are `CarryStore`'s). `open` counts the sends the homeserver may have taken; both changes of it are one script each, so two servers at once
+     * cannot drop a claim the other is sending under. Kept a year: a device keeps an unacknowledged chat that long and longer, and a record
+     * holds only a room id. Strict: throws while a store that was in use is down.
+     */
+    async claimCarry(key: string, roomId: string): Promise<string> {
+        if (!isUp(this.redis)) {
+            if (this.sharedStoreSeen) throw new Error('The shared store is down');
+            return this.carriedHere.claimCarry(key, roomId);
+        }
+        return (await this.redis.eval(
+            "redis.call('HSETNX', KEYS[1], 'room', ARGV[1]) local room = redis.call('HGET', KEYS[1], 'room') if room == ARGV[1] then redis.call('HINCRBY', KEYS[1], 'open', 1) redis.call('HSET', KEYS[1], 'at', ARGV[3]) end redis.call('PEXPIRE', KEYS[1], ARGV[2]) return room",
+            { keys: [`bots:matrix:carried-in:${key}`], arguments: [roomId, String(CARRY_KEPT_MS), String(Date.now())] }
+        )) as string;
+    }
+
+    /** A send counted in by `claimCarry` was certainly not taken. The last one of a part that was never written takes the claim with it. */
+    async releaseCarry(key: string): Promise<void> {
+        if (!isUp(this.redis)) {
+            if (this.sharedStoreSeen) throw new Error('The shared store is down');
+            return this.carriedHere.releaseCarry(key);
+        }
+        await this.redis.eval(
+            "if redis.call('HINCRBY', KEYS[1], 'open', -1) <= 0 and redis.call('HEXISTS', KEYS[1], 'written') == 0 then redis.call('DEL', KEYS[1]) end return 0",
+            { keys: [`bots:matrix:carried-in:${key}`], arguments: [] }
+        );
+    }
+
+    /** When the last send of an unwritten claim started, if that was at least `olderThanMs` ago; otherwise null. */
+    async staleCarry(key: string, olderThanMs: number): Promise<number | null> {
+        if (!isUp(this.redis)) {
+            if (this.sharedStoreSeen) throw new Error('The shared store is down');
+            return this.carriedHere.staleCarry(key, olderThanMs);
+        }
+        const kept = await this.redis.hGetAll(`bots:matrix:carried-in:${key}`);
+        return kept?.at && !kept.written && Date.now() - Number(kept.at) >= olderThanMs ? Number(kept.at) : null;
+    }
+
+    /** Drops that claim, only while it is still unwritten and no send has started since `claimedAt`. */
+    async expireCarry(key: string, claimedAt: number): Promise<boolean> {
+        if (!isUp(this.redis)) {
+            if (this.sharedStoreSeen) throw new Error('The shared store is down');
+            return this.carriedHere.expireCarry(key, claimedAt);
+        }
+        const dropped = await this.redis.eval(
+            "if redis.call('HGET', KEYS[1], 'at') == ARGV[1] and redis.call('HEXISTS', KEYS[1], 'written') == 0 then return redis.call('DEL', KEYS[1]) end return 0",
+            { keys: [`bots:matrix:carried-in:${key}`], arguments: [String(claimedAt)] }
+        );
+        return dropped === 1;
+    }
+
+    /** The part is in the room it was claimed for. */
+    async markCarried(key: string): Promise<void> {
+        if (!isUp(this.redis)) {
+            if (this.sharedStoreSeen) throw new Error('The shared store is down');
+            return this.carriedHere.markCarried(key);
+        }
+        const at = `bots:matrix:carried-in:${key}`;
+        await this.redis.hSet(at, 'written', '1');
+        await this.redis.pExpire(at, CARRY_KEPT_MS);
+    }
+
+    /** The record of a part, or null when nothing is kept. Throws while a store that was in use is down: "none" would be a guess. */
+    async getCarriedIn(key: string): Promise<CarryRecord | null> {
+        if (!isUp(this.redis)) {
+            if (this.sharedStoreSeen) throw new Error('The shared store is down');
+            return this.carriedHere.getCarriedIn(key);
+        }
+        const kept = await this.redis.hGetAll(`bots:matrix:carried-in:${key}`);
+        return kept?.room ? { roomId: kept.room, written: kept.written === '1' } : null;
     }
 
     /**

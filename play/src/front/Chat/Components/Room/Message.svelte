@@ -16,6 +16,7 @@
     import { previewRepeatsACard } from "../../Bots/ReplyCards/replyCardLinks";
     import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
+    import BrickTellCard from "../../Bots/BrickTellCard.svelte";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
     import BotAnswersCard from "../../Bots/BotAnswersCard.svelte";
     import BrickWorkCard from "../../Bricks/BrickWorkCard.svelte";
@@ -511,6 +512,9 @@
                     {/if}
                     {#if message.roomLink && !$isDeleted}
                         <BotRoomCard link={message.roomLink} botName={sender?.username} />
+                    {/if}
+                    {#if message.tellCard && !$isDeleted}
+                        <BrickTellCard card={message.tellCard} />
                     {/if}
                     {#if message.voiceReply && !$isDeleted}
                         <SpokenReplyControl reply={message.voiceReply} />

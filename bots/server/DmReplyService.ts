@@ -32,6 +32,8 @@ import type { BotConfiguration } from './AdminApiService';
 import { BrickLimitReached } from '../ai/BrickLimit';
 import { BRICK_CHAT_LINK } from '../ai/BrickTools';
 import { withJobLines } from '../ai/JobStatusLine';
+import { finishUsageReply } from '../ai/UsageTools';
+import { finishJobsReply } from '../ai/BrickJobs';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
 import { workSentText } from './BrickWorkMessages';
@@ -139,6 +141,8 @@ export interface DmAttachment {
 }
 
 export interface DmReplyHooks {
+    /** The saved first words of this direct chat, read as the Brick from Matrix only if it needs them. */
+    savedHello?: () => Promise<{ words: string | undefined } | { failed: true }>;
     /** A change to how much it says was just saved: its card is written down as owed, and the id it is sent under is given back. */
     answersSaved?: (note: AnswersNote) => Promise<string | undefined>;
     /** Text the bot says before it runs a tool ("Let me look that up"), sent as its own message like a bubble. */
@@ -693,6 +697,27 @@ export class DmReplyService extends BaseBehavior {
         await this.ensureMemoriesLoaded(botId);
         const withUuid = memory as unknown as { setUserUuid?: (b: string, p: number, u: string, l: boolean) => void };
         withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
+        // Opening the chat never calls this service. On the first real turn of a chat, restore the exact saved greeting as
+        // the Brick's own prior message. This also works if another bot server handled the open, or after a restart.
+        // What is read, and what that settles, concerns THIS chat (room) only: a person who closed a chat and opened another with the
+        // Brick keeps their ordinary memory, but the new chat's greeting is its own, and a look at the new one never settles the old one's.
+        // A look-up that failed is not "no greeting": it is asked again on the next turn of that chat until Matrix answers, and the
+        // greeting still goes where it was said (before that chat's first turn, after whatever came before it).
+        const chatId = hooks.roomId;
+        if (config.brick && !person.isGuest && hooks.savedHello && chatId && !memory.openingSettled(botId, playerId, chatId)) {
+            const after = memory.openingAfter(botId, playerId, chatId);
+            const read = await hooks.savedHello();
+            const found = 'failed' in read ? undefined : read.words;
+            // The conversation is counted BEFORE anything about the greeting is written, whatever the look came to: writing makes
+            // the memory (with "last met" now), and a conversation never counted leaves the Brick saying they have never talked.
+            // The turn below then sees a recent chat, so it is counted once.
+            if (Date.now() - (memory.getMemory(botId, playerId)?.relationship?.lastMet ?? 0) > NEW_CONVERSATION_AFTER_MS) {
+                memory.startConversation(botId, playerId);
+            }
+            if (memory.getMemory(botId, playerId)?.userUuid !== person.uuid) withUuid.setUserUuid?.(botId, playerId, person.uuid, true);
+            if (found) memory.restoreOpening(botId, playerId, found, DM_SPACE_NAME, after, chatId);
+            memory.setOpening(botId, playerId, chatId, 'failed' in read ? 'owed' : 'settled', after);
+        }
         // "See what I can do" under a Brick's hello (#1995): fixed words, so no model is asked and nothing is counted. Both
         // lines are remembered like any others, so the bot knows what it offered when the person picks one or asks on.
         if (config.brick && hooks.starter === STARTER_IDEAS && attachments.length === 0) {
@@ -1072,6 +1097,7 @@ export class DmReplyService extends BaseBehavior {
         // Kept only once it was sent: if sending fails the person's message stays the last thing said, so a retry
         // answers it afresh instead of seeing a reply they never got.
         let kept = false;
+        let historyText: string | undefined;
         // The computer jobs this reply names are confirmed to Orbit once it is delivered to the person's chat (the bridge calls `keep` after a send without error), never before. A reply that
         // failed or was not sent never calls it, and a newer message drops them
         const confirmations = memory.getMemory(botId, playerId)?.computerConfirmations;
@@ -1080,7 +1106,8 @@ export class DmReplyService extends BaseBehavior {
             if (replyText.trim()) void confirmations?.deliver(eventId);
             if (kept || !replyText) return;
             kept = true;
-            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
+            // An answer about payments is for this message only: the history keeps that Usage was shown, so later prompts never carry the facts
+            memory.addMessage(botId, playerId, historyText ?? replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
         };
 
         // When a reply made from a review's notes is held back and a fixed line goes instead, that line is what the chat's history keeps: never the held-back words, and no job line they carried is confirmed
@@ -1134,7 +1161,16 @@ export class DmReplyService extends BaseBehavior {
         // Every job this reply names has its fixed status line APPENDED to the reply's own words, built from what Orbit really said of it (started, waiting and not started yet, still going, done,
         // ended), in the SAME text event: that event is the only one that confirms those jobs. The model's own sentence can say anything (or something else: "The clock is ready.")
         const lines = confirmations?.tell() ?? [];
-        replyText = withJobLines(replyText, lines);
+        const usage = await finishUsageReply({
+            admin: this.adminApiService, botId, brick: config.brick, person, roomId: hooks.roomId, bricks,
+            words: replyText, question: text, lines, turn: playerMemory?.pendingBricks,
+        });
+        const jobWords = await finishJobsReply({
+            admin: this.adminApiService, botId, brick: config.brick, person, roomId: hooks.roomId, bricks,
+            confirmations, words: usage.words, lines: usage.lines, question: text,
+        });
+        replyText = withJobLines(jobWords, usage.lines);
+        if (usage.kept) historyText = withJobLines(usage.kept, usage.lines);
         // The cards go with the words only when the words that are sent are the ones they were built with (a status line may follow them)
         const cardsOutcome = cardsForReply(pendingCards, replyText);
         if (cardsOutcome.reason) console.log(`[ReplyCards] card_dropped:${cardsOutcome.reason}`);

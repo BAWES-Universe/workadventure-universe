@@ -6,6 +6,7 @@ const game = vi.hoisted(() => ({
     getMyUsage: vi.fn<() => Promise<unknown>>(),
     askForMoreUsage: vi.fn<(category?: string) => Promise<unknown>>(),
     warn: vi.fn<(message: string) => void>(),
+    tapBrickItem: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
 }));
 // The tests run Svelte's server build, where onMount does nothing; the page reads the usage on mount.
 // eslint-disable-next-line svelte/no-svelte-internal
@@ -14,6 +15,7 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
     botApiService: {
         getMyUsage: game.getMyUsage,
         askForMoreUsage: game.askForMoreUsage,
+        tapBrickItem: game.tapBrickItem,
         onIdentityChange: (listener: () => void) => {
             game.identityChanged.push(listener);
             return () => undefined;
@@ -1561,5 +1563,287 @@ describe("the Usage page (#1999)", () => {
         expect(arrow?.getAttribute("aria-label")).toBe("Back to Bricks");
         arrow?.click();
         expect(back).toHaveBeenCalled();
+    });
+
+    // ---- Goals and tasks (universe-ux #71, step 1) ----
+    const waiting = (over: Record<string, unknown> = {}) => ({
+        itemId: "i1",
+        brickId: "b1",
+        brickName: "Email Brick",
+        kind: "watch",
+        words: "Check my inbox for invoices",
+        reason: "share_full",
+        eligibleAt: new Date(Date.now() + 3_600_000).toISOString(),
+        ...over,
+    });
+    const goals = (over: Record<string, unknown> = {}) => ({
+        state: "share_full",
+        total: 60,
+        percent: 30,
+        share: 18,
+        split: { chat: 16, tasks: 18, inFlight: 0 },
+        resumesAt: new Date(Date.now() + 3_600_000).toISOString(),
+        windowStartedAt: new Date(Date.now() - 3_600_000).toISOString(),
+        replies: { perWindow: 60, exception: false, windowHours: 5 },
+        runsToday: { used: 3, max: 24 },
+        waiting: [waiting()],
+        ownKeyBricks: [],
+        runs: [
+            {
+                id: "r1",
+                brickName: "Email Brick",
+                kind: "watch",
+                at: new Date(Date.now() - 600_000).toISOString(),
+                manual: true,
+                running: false,
+                steps: 5,
+            },
+        ],
+        ...over,
+    });
+    const withGoals = (over: Record<string, unknown> = {}) =>
+        live({ replies: replies({ available: 26, total: 60, inProgress: 0 }) }, { goals: goals(over) });
+
+    it("says which task is held and why, what chat still has, and shows the task's words only when asked", async () => {
+        game.getMyUsage.mockResolvedValue(withGoals());
+        await open();
+        expect(byId("usageWaiting")?.textContent).toContain("Email Brick is waiting to run a check");
+        expect(text()).toContain("Goals and tasks used 18 of 18 AI steps for this window.");
+        expect(text()).toContain("You still have 26 Universe AI replies for chat.");
+        expect(text()).toMatch(/Eligible to check again at .+/);
+        expect(text()).not.toContain("Check my inbox for invoices");
+        byId("usageWaitingSee")?.click();
+        await settle();
+        expect(byId("usageWaitingTask")?.textContent).toBe("Check my inbox for invoices");
+    });
+
+    const forWord = () =>
+        withGoals({
+            waiting: [
+                waiting({ reason: "needs_go_on", eligibleAt: null, goOn: { account: "OpenAI", key: "k2" } }),
+                waiting({ itemId: "i2" }),
+            ],
+        });
+
+    it("says a task waits for your word on your own account, and offers Go on in place of your own key", async () => {
+        game.getMyUsage.mockResolvedValue(forWord());
+        await open();
+        const row = byId("usageWaiting")?.textContent;
+        expect(row).toContain("This Brick is on your OpenAI account now, so this goes on when you say so.");
+        expect(row).toContain("1 more is waiting");
+        expect(byId("usageWaitingKey")).toBeNull();
+        expect(byId("usageWaitingChat")).toBeNull();
+        expect(row).not.toContain("Eligible to check again");
+        expect(text()).not.toContain("Model calls use the API account behind this key");
+    });
+
+    it("offers Go on in Arabic for the account already chosen and does not ask for a new key", async () => {
+        loadLocale("ar-SA");
+        setLocale("ar-SA");
+        try {
+            game.getMyUsage.mockResolvedValue(forWord());
+            game.tapBrickItem.mockRejectedValue(Object.assign(new Error("busy"), { code: "busy" }));
+            await open();
+            expect(byId("usageWaitingGoOn")?.textContent?.trim()).toBe("تابع");
+            expect(byId("usageWaitingKey")).toBeNull();
+            byId("usageWaitingGoOn")?.click();
+            byId("usageWaitingGoOn")?.click();
+            await settle();
+            expect(game.tapBrickItem).toHaveBeenCalledTimes(1);
+            expect(game.tapBrickItem).toHaveBeenCalledWith("b1", "i1", "run", expect.any(String), "k2");
+            expect(byId("usageWaiting")?.querySelector('[role="status"]')?.textContent).toBe("يجري التنفيذ الآن.");
+        } finally {
+            setLocale("en-US");
+        }
+    });
+
+    it("counts the waiting tasks past the ones Orbit listed", async () => {
+        game.getMyUsage.mockResolvedValue(withGoals({ moreWaiting: 3 }));
+        await open();
+        expect(byId("usageWaiting")?.textContent).toContain("3 more are waiting");
+    });
+
+    it("sends Go on for that account and reads the usage again", async () => {
+        game.getMyUsage.mockResolvedValue(forWord());
+        game.tapBrickItem.mockResolvedValue({});
+        await open();
+        game.getMyUsage.mockResolvedValue(withGoals({ state: "ok", waiting: [] }));
+        byId("usageWaitingGoOn")?.click();
+        await settle();
+        expect(game.tapBrickItem).toHaveBeenCalledWith("b1", "i1", "run", expect.any(String), "k2");
+        expect(byId("usageWaiting")).toBeNull();
+    });
+
+    it("says why a Go on did not work and keeps the task there", async () => {
+        game.getMyUsage.mockResolvedValue(forWord());
+        game.tapBrickItem.mockRejectedValue(Object.assign(new Error("no"), { code: "busy" }));
+        await open();
+        byId("usageWaitingGoOn")?.click();
+        await settle();
+        expect(byId("usageWaiting")?.querySelector('[role="status"]')).not.toBeNull();
+        expect(byId("usageWaitingGoOn")?.hasAttribute("disabled")).toBe(false);
+    });
+
+    it("says nothing under another task when the one that was tapped is gone from the list", async () => {
+        game.getMyUsage.mockResolvedValue(forWord());
+        game.tapBrickItem.mockRejectedValue(new Error("the answer was lost"));
+        await open();
+        game.getMyUsage.mockResolvedValue(withGoals({ waiting: [waiting({ itemId: "i2" })] }));
+        byId("usageWaitingGoOn")?.click();
+        await settle();
+        expect(byId("usageWaiting")).not.toBeNull();
+        expect(byId("usageWaiting")?.querySelector('[role="status"]')).toBeNull();
+    });
+
+    it("shows nothing for a wait for your word that says no account", async () => {
+        game.getMyUsage.mockResolvedValue(withGoals({ waiting: [waiting({ reason: "needs_go_on" })] }));
+        await open();
+        expect(byId("usageWaiting")).toBeNull();
+    });
+
+    it("opens that Brick's AI for Use my own AI key", async () => {
+        const onOpenBrick = vi.fn();
+        game.getMyUsage.mockResolvedValue(withGoals());
+        await open({ onOpenBrick });
+        byId("usageWaitingKey")?.click();
+        expect(onOpenBrick).toHaveBeenCalledWith("b1", "mind");
+    });
+
+    it("splits the bar into chat and goals, and shows the share and the window's runs", async () => {
+        game.getMyUsage.mockResolvedValue(withGoals());
+        await open();
+        expect(byId("usageSplitChat")?.getAttribute("style")).toContain("width: 27%");
+        expect(byId("usageSplitGoals")?.getAttribute("style")).toContain("width: 30%");
+        expect(text()).toContain("· the usual amount");
+        expect(byId("usageLegend")?.textContent).toContain("Chat 16");
+        expect(byId("usageLegend")?.textContent).toContain("Goals and tasks 18");
+        expect(byId("usageGoalsBox")?.textContent).toContain("18 of 18 steps · back");
+        expect(byId("usageGoalsBox")?.textContent).toContain("Part of the same 60.");
+        expect(byId("usageRun")?.textContent).toContain("Check · Email Brick");
+        expect(byId("usageRun")?.textContent).toContain("Run now · 5 AI steps · Universe AI");
+        expect(text()).toContain("18 goal steps + 16 chat replies = 34 of 60");
+    });
+
+    it("says what the run list leaves out, so the steps still account for the total", async () => {
+        game.getMyUsage.mockResolvedValue(withGoals({ moreRuns: { runs: 1, steps: 12 }, stepsWithoutRun: 1 }));
+        await open();
+        expect(byId("usageMoreRuns")?.textContent).toContain("Older runs not listed: 1. Their AI steps: 12.");
+        expect(byId("usageStepsApart")?.textContent).toContain("AI steps not tied to a run: 1.");
+    });
+
+    it("says nothing of the sort where every step has its run line", async () => {
+        game.getMyUsage.mockResolvedValue(withGoals());
+        await open();
+        expect(byId("usageMoreRuns")).toBeNull();
+        expect(byId("usageStepsApart")).toBeNull();
+    });
+
+    it("keeps how it is worked out closed until asked", async () => {
+        game.getMyUsage.mockResolvedValue(withGoals({ ownKeyBricks: [{ id: "b2", name: "Own Brick" }] }));
+        await open();
+        expect(byId("usageAdvancedRows")).toBeNull();
+        byId("usageAdvanced")?.click();
+        await settle();
+        const rows = byId("usageAdvancedRows")?.textContent?.replace(/\s+/g, " ");
+        expect(rows).toContain("60 · the usual for everyone");
+        expect(rows).toContain("30% of 60 = 18 steps");
+        expect(rows).toContain("3 of 24");
+        expect(rows).toContain("your own key · not counted");
+    });
+
+    it("counts the same figure as used everywhere, says what runs going now hold, and never calls extra usage the usual", async () => {
+        game.getMyUsage.mockResolvedValue(
+            withGoals({
+                split: { chat: 16, tasks: 17, inFlight: 1 },
+                replies: { perWindow: 120, exception: false, extra: true, windowHours: 5 },
+            })
+        );
+        await open();
+        expect(text()).toContain("Goals and tasks used 17 of 18 AI steps for this window.");
+        expect(byId("usageGoalsBox")?.textContent).toContain("17 of 18 steps · back");
+        expect(byId("usageLegend")?.textContent).toContain("Goals and tasks 17");
+        expect(text()).toContain("Runs going now hold 1 more step.");
+        expect(text()).not.toContain("the usual amount");
+        byId("usageAdvanced")?.click();
+        await settle();
+        expect(byId("usageAdvancedRows")?.textContent).toContain("120 · extra usage running");
+    });
+
+    it("gives no time it comes back while only runs going now are in the way", async () => {
+        game.getMyUsage.mockResolvedValue(
+            withGoals({ state: "ok", waiting: [], split: { chat: 4, tasks: 15, inFlight: 3 } })
+        );
+        await open();
+        expect(byId("usageGoalsBox")?.textContent).toContain("15 of 18 steps");
+        expect(byId("usageGoalsBox")?.textContent).not.toContain("back");
+    });
+
+    it("keeps Use my own AI key when the day's runs are used up and another Brick has a key", async () => {
+        game.getMyUsage.mockResolvedValue(
+            withGoals({
+                waiting: [waiting({ reason: "daily_runs" })],
+                ownKeyBricks: [{ id: "b2", name: "Own Brick" }],
+            })
+        );
+        await open();
+        expect(byId("usageWaitingKey")).not.toBeNull();
+    });
+
+    it("says nothing is waiting by showing no banner", async () => {
+        game.getMyUsage.mockResolvedValue(
+            withGoals({ state: "ok", waiting: [], split: { chat: 4, tasks: 2, inFlight: 0 } })
+        );
+        await open();
+        expect(byId("usageWaiting")).toBeNull();
+        expect(byId("usageGoalsBox")?.textContent).toContain("2 of 18 steps");
+        expect(byId("usageGoalsBox")?.textContent).not.toContain("back");
+    });
+
+    it("says the window is used up, or the day's runs are, without offering chat or steps that aren't there", async () => {
+        game.getMyUsage.mockResolvedValue(withGoals({ waiting: [waiting({ reason: "window_full" })] }));
+        await open();
+        // Chat still has replies of its own (a bigger amount set for them): only goals and tasks are out of room
+        expect(text()).toContain("No room is left for goals and tasks in this window.");
+        expect(text()).toContain("You still have 26 Universe AI replies for chat.");
+        page?.$destroy();
+        forgetMyUsage();
+        game.getMyUsage.mockResolvedValue(
+            live(
+                { replies: replies({ available: 0, total: 60, inProgress: 0 }) },
+                { goals: goals({ waiting: [waiting({ reason: "window_full" })] }) }
+            )
+        );
+        await open();
+        expect(text()).toContain("Your Universe AI replies for this window are used up.");
+        expect(byId("usageWaitingChat")).toBeNull();
+        page?.$destroy();
+        forgetMyUsage();
+        game.getMyUsage.mockResolvedValue(
+            withGoals({
+                runsToday: { used: 24, max: 24 },
+                waiting: [waiting({ reason: "daily_runs" }), waiting({ itemId: "i2" })],
+            })
+        );
+        await open();
+        expect(text()).toContain("Goals and tasks have run 24 of 24 times in the last day.");
+        expect(text()).toContain("1 more is waiting");
+    });
+
+    it("has no goals box for a person with no reply limit, and says so when the figures can't be read", async () => {
+        game.getMyUsage.mockResolvedValue(withGoals({ state: "no_limit", waiting: [], runs: [] }));
+        await open();
+        expect(byId("usageGoalsBox")).toBeNull();
+        expect(byId("usageSplitChat")).toBeNull();
+        // The runs a day and their own keys are still theirs to see
+        byId("usageAdvanced")?.click();
+        await settle();
+        expect(byId("usageAdvancedRows")?.textContent).toContain("3 of 24");
+        page?.$destroy();
+        forgetMyUsage();
+        game.getMyUsage.mockResolvedValue(live({}, { goals: { unavailable: true } }));
+        await open();
+        expect(byId("usageGoalsBox")).toBeNull();
+        expect(text()).toContain("Goals and tasks");
+        expect(text()).toContain("Couldn’t load");
     });
 });

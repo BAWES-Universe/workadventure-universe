@@ -25,6 +25,7 @@ import {
     MatrixEventEvent,
 } from "matrix-js-sdk";
 import { KnownMembership } from "matrix-js-sdk/lib/@types/membership";
+import { tick } from "svelte";
 import type { Readable, Writable } from "svelte/store";
 import { derived, get, readable, writable } from "svelte/store";
 import type { EncryptedFile, MediaEventContent, MediaEventInfo } from "matrix-js-sdk/lib/@types/media";
@@ -43,6 +44,7 @@ import type {
 } from "../ChatConnection";
 import { ChatPermissionLevel, InvitationNoLongerAvailableError } from "../ChatConnection";
 import { isAChatRoomIsVisible, navChat, selectedChatMessageToReply, botsChatIds } from "../../Stores/ChatStore";
+import { beforeMap } from "../../FirstConversation/link";
 import { readBotSteps } from "../../Bots/BotSteps";
 import { brickAnswersChanged, readBotAnswers } from "../../Bots/BotAnswers";
 import { readNoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
@@ -54,6 +56,7 @@ import {
     STARTER_KEY,
     type BrickOffer,
 } from "../../Bricks/Brick";
+import { waitForBrickHello } from "../../Bricks/BrickFirstOpen";
 import { selectedRoomStore } from "../../Stores/SelectRoomStore";
 import { gameManager } from "../../../Phaser/Game/GameManager";
 import { localUserStore } from "../../../Connection/LocalUserStore";
@@ -237,7 +240,7 @@ export class MatrixChatRoom
         private matrixRoom: Room,
         private notifyNewMessage = (message: MatrixChatMessage) => {
             if (!localUserStore.getChatSounds() || get(this.areNotificationsMuted)) return;
-            if (gameManager.getCurrentGameScene().playSound("new-message")) chatSoundPlayed(this.id);
+            if (gameManager.tryGetCurrentGameScene()?.playSound("new-message")) chatSoundPlayed(this.id);
             notificationManager.createNotification(
                 new MessageNotification(
                     message.sender?.username ?? "unknown",
@@ -781,7 +784,8 @@ export class MatrixChatRoom
             ) {
                 this.notifyNewMessage(message);
                 message.notified = true;
-                if (!isAChatRoomIsVisible() && get(selectedRoomStore)?.id !== "proximity") {
+                // The conversation screen before the map shows its own chat: nothing else is selected under it.
+                if (!get(beforeMap) && !isAChatRoomIsVisible() && get(selectedRoomStore)?.id !== "proximity") {
                     selectedRoomStore.set(this);
                     navChat.switchToChat();
                 }
@@ -1070,6 +1074,8 @@ export class MatrixChatRoom
      * starter it was, so the bot server answers that one with its fixed words instead of asking the AI.
      */
     async sendStarter(message: string, starter: string): Promise<void> {
+        const hello = waitForBrickHello(this, message);
+        if (hello) await hello;
         await this.sendOrDrop({
             body: message,
             msgtype: MsgType.Text,
@@ -1120,12 +1126,24 @@ export class MatrixChatRoom
         );
     }
 
+    /**
+     * A Brick's saved first words go in before anything the person sends (a link from "Send to…" included). A deep link can select a
+     * room and send in one turn, so the room's timeline gets one turn to start the opening before this looks for it.
+     */
+    private async waitForBrickOpening(words: string): Promise<void> {
+        if (this.type === "direct") await tick();
+        const hello = waitForBrickHello(this, words);
+        if (hello) await hello;
+    }
+
     sendMessage(message: string) {
+        const hello = waitForBrickHello(this, message);
         const content = this.getMessageContent(message);
         // The reply is this message's from now on. Let go when the server answers, it would stay in the draft of a chat
         // left meanwhile, and the answer would clear a reply picked since in another chat.
         if (content["m.relates_to"]) selectedChatMessageToReply.set(null);
-        this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content).catch((error) => {
+        const send = () => this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content);
+        (hello ? hello.then(send) : send()).catch((error) => {
             console.error(error);
         });
     }
@@ -1150,6 +1168,7 @@ export class MatrixChatRoom
      * chat was still being made, which must go once and in order, and show as sent only when they did.
      */
     async sendMessageConfirmed(message: string, pick?: CardPick): Promise<void> {
+        await this.waitForBrickOpening(message);
         // Plain words: a reply picked in another chat (the composer's reply target is global) is not this message's
         await this.sendOrDrop({
             body: message,
@@ -1209,6 +1228,7 @@ export class MatrixChatRoom
         const onEcho = (event: MatrixEvent) => {
             if (event.getTxnId() === txnId) local = event;
         };
+        await this.waitForBrickOpening(message);
         this.matrixRoom.on(RoomEvent.LocalEchoUpdated, onEcho);
         try {
             // Plain words: a reply picked in another chat (the composer's reply target is global) is not this message's
@@ -1434,6 +1454,8 @@ export class MatrixChatRoom
 
     /** One after the other, in the order given. A refused one is logged and the rest still go. */
     private async sendInOrder(contents: Record<string, unknown>[]): Promise<void> {
+        const hello = waitForBrickHello(this, contents.map((content) => String(content.body)).join("\n"));
+        if (hello) await hello;
         for (const content of contents) {
             try {
                 // The messages must go one after the other, in the order picked
@@ -1614,6 +1636,8 @@ export class MatrixChatRoom
      * before is sent again as it is. The forward says it failed itself, so it is not kept as a not-sent message.
      */
     private async sendForwardEvent(content: RoomMessageEventContent, transactionId: string): Promise<void> {
+        const hello = waitForBrickHello(this, content.body);
+        if (hello) await hello;
         const { client, roomId } = this.matrixRoom;
         this.outbox?.own(transactionId, "keep");
         const earlier = this.matrixRoom.getEventForTxnId(transactionId);
@@ -1658,6 +1682,8 @@ export class MatrixChatRoom
     }
 
     private async postFile(file: File, voice?: VoiceNoteDetails, plain = false) {
+        const hello = waitForBrickHello(this, file.name);
+        if (hello) await hello;
         const content = await this.fileContent(file, voice, undefined, plain);
         const txnId = this.matrixRoom.client.makeTxnId();
         this.outbox?.own(txnId, "drop");

@@ -16,9 +16,11 @@ import {
     type ParsedReply,
 } from "@workadventure/shared-utils/src/ReplyCards";
 import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
+import { readBrickTellCard, type BrickTellCard } from "../../Bots/BrickTellCard";
 import { readCardPictures, readReplyBlocks } from "../../Bots/ReplyBlocks";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
 import { readBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
+import { readBotHeld, type BotHeld } from "../../Bots/BotHeld";
 import { readBotKeyRefused, type BotKeyRefused } from "../../Bots/BotKeyRefused";
 import { readBotToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
 import { readBotGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubAccess";
@@ -37,6 +39,8 @@ import {
     type GuestChatLine,
     type MadeBrick,
 } from "../../Bricks/Brick";
+import { readBrickSummary, type BrickSummary } from "../../Bricks/BrickSummary";
+import { brickHelloSender } from "../../Bricks/BrickFirstOpen";
 import { readBrickReports, readReportUnconfirmed, type BrickReport } from "../../Bricks/BrickReport";
 import { readBrickWorkNote, type BrickWorkNote } from "../../Bricks/BrickWork";
 import { LL } from "../../../../i18n/i18n-svelte";
@@ -245,7 +249,9 @@ export class MatrixChatMessage implements ChatMessage {
     botStatus: BotStatusNote | undefined;
     botStatusAt: number | undefined;
     roomLink: BotRoomLink | undefined;
+    tellCard: BrickTellCard | undefined;
     replyLimit: BotReplyLimit | undefined;
+    held: BotHeld | undefined;
     keyRefused: BotKeyRefused | undefined;
     toolSignIn: BotToolSignIn | undefined;
     githubAccess: BotGitHubAccess | undefined;
@@ -261,12 +267,14 @@ export class MatrixChatMessage implements ChatMessage {
     /** Set for a message that carries the cards field, drawn or not: the only words a link preview may come from. */
     wordsOutsideCards: string | undefined;
     answeredNearby: boolean;
+    brickHelloFrom: string | undefined;
     /** A Brick's fixed "what I can do" answer (#1995): shown in the person's language, with its ideas under it. */
     brickIdeas: boolean;
     /** The Bricks a Brick made while writing this answer (#1996). */
     brickMade: MadeBrick[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"). */
     brickReports: BrickReport[];
+    brickSummary: BrickSummary | undefined;
     /** A note the Brick tried to send and could not confirm. */
     brickReportUnconfirmed: boolean;
     brickWork: BrickWorkNote | undefined;
@@ -316,17 +324,21 @@ export class MatrixChatMessage implements ChatMessage {
         this.botStatus = cards.botStatus;
         this.botStatusAt = cards.botStatusAt;
         this.roomLink = cards.roomLink;
+        this.tellCard = cards.tellCard;
         this.replyCards = cards.replyCards;
         this.wordsOutsideCards = cards.wordsOutsideCards;
         this.replyLimit = cards.replyLimit;
+        this.held = cards.held;
         this.keyRefused = cards.keyRefused;
         this.toolSignIn = cards.toolSignIn;
         this.githubAccess = cards.githubAccess;
         this.artifact = cards.artifact;
         this.answeredNearby = cards.answeredNearby;
+        this.brickHelloFrom = cards.brickHelloFrom;
         this.brickIdeas = cards.brickIdeas;
         this.brickMade = cards.brickMade;
         this.brickReports = cards.brickReports;
+        this.brickSummary = cards.brickSummary;
         this.brickReportUnconfirmed = cards.brickReportUnconfirmed;
         this.brickWork = cards.brickWork;
         this.brickOffer = cards.brickOffer;
@@ -666,17 +678,21 @@ export class MatrixChatMessage implements ChatMessage {
             // The homeserver's clock can differ from ours: the SDK's local timestamp is the send time on our clock.
             botStatusAt: botStatus ? this.event.localTimestamp : undefined,
             roomLink: readBotRoomLink(sender, content, window.location.origin),
+            tellCard: readBrickTellCard(sender, content),
             replyCards: this.readReplyCards(sender, content),
             wordsOutsideCards: this.readWordsOutsideCards(content),
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
+            held: readBotHeld(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             keyRefused: readBotKeyRefused(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             toolSignIn: readBotToolSignIn(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             githubAccess: readBotGitHubAccess(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             artifact: readArtifactField(sender, content),
             answeredNearby: readAnsweredNearby(sender, content),
+            brickHelloFrom: brickHelloSender(sender, content),
             brickIdeas: readBrickIdeas(sender, content),
             brickMade: readBrickMade(sender, content),
             brickReports: readBrickReports(sender, content),
+            brickSummary: this.isDirect ? readBrickSummary(sender, content) : undefined,
             brickReportUnconfirmed: readReportUnconfirmed(sender, content),
             brickWork: readBrickWorkNote(sender, content),
             brickOffer: readBrickOffer(sender, content),
@@ -718,17 +734,21 @@ export class MatrixChatMessage implements ChatMessage {
             botStatus: this.botStatus,
             botStatusAt: this.botStatusAt,
             roomLink: this.roomLink,
+            tellCard: this.tellCard,
             replyCards: this.replyCards,
             wordsOutsideCards: this.wordsOutsideCards,
             replyLimit: this.replyLimit,
+            held: this.held,
             keyRefused: this.keyRefused,
             toolSignIn: this.toolSignIn,
             githubAccess: this.githubAccess,
             artifact: this.artifact,
             answeredNearby: this.answeredNearby,
+            brickHelloFrom: this.brickHelloFrom,
             brickIdeas: this.brickIdeas,
             brickMade: this.brickMade,
             brickReports: this.brickReports,
+            brickSummary: this.brickSummary,
             brickReportUnconfirmed: this.brickReportUnconfirmed,
             brickWork: this.brickWork,
             brickOffer: this.brickOffer,
@@ -848,7 +868,9 @@ export class MatrixChatMessage implements ChatMessage {
         return !(
             this.botStatus ||
             this.replyLimit ||
+            this.held ||
             this.toolSignIn ||
+            this.tellCard ||
             this.brickOffer ||
             this.appOffer ||
             this.newJobOffer ||
