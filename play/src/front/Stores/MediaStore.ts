@@ -22,6 +22,7 @@ import { waitForFirstVideoFrame } from "../WebRtc/BackgroundProcessor/waitForFir
 import { NoiseSuppressionTransformer } from "../WebRtc/NoiseSuppression/NoiseSuppressionTransformer";
 import { retryPlanFor } from "../WebRtc/CameraHelp";
 import { LL } from "../../i18n/i18n-svelte";
+import { onCallLettingGoOfMicrophone } from "../Space/CallMicGate";
 import { MediaStreamConstraintsError } from "./Errors/MediaStreamConstraintsError";
 import { BrowserTooOldError } from "./Errors/BrowserTooOldError";
 import { errorStore, warningMessageStore } from "./ErrorStore";
@@ -1303,6 +1304,16 @@ function isOverConstrainedError(e: unknown): e is OverconstrainedErrorInterface 
 export const obtainedMediaConstraintStore = writable<ObtainedMediaStreamConstraints>({
     audio: false,
     video: false,
+});
+
+// A device error while a call had the microphone leaves nothing to give the people around once it lets go, and nothing
+// would ask the browser again by itself. So ask right then, if the microphone is still wanted. Off and on, as in "Try
+// again": they hear nothing until the browser hands over a working microphone.
+onCallLettingGoOfMicrophone(() => {
+    if (get(requestedMicrophoneState) && get(localStreamStore).type === "error") {
+        requestedMicrophoneState.disableMicrophone();
+        requestedMicrophoneState.enableMicrophone();
+    }
 });
 
 export const localVolumeStore = derived<typeof localStreamStore, number[] | undefined>(
