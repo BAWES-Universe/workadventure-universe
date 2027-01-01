@@ -480,7 +480,7 @@ const appsOf = (entry: ToolServerEntry): ToolServerEntry[] => [entry, ...(entry.
 
 /**
  * One action of a ready-made App's batch, judged on its own, with the App it is sent through. `whole`: its App has no action list
- * yet, so its actions were judged together as that App's one batch call, and they are asked about and counted together as one.
+ * yet, so its actions share the batch verdict and count. Its contents are not individually reviewed reads.
  */
 type AppPart = JudgedPart & { entry: ToolServerEntry; whole?: true };
 
@@ -6992,7 +6992,7 @@ ${toolsOffClosing()}`;
                         if (mcpServerConfig) ranOn.set(toolCall.id, mcpServerConfig.connectionId ?? null);
                         if (mcpServerConfig) {
                             // A ready-made App's batch call: each action inside it is judged on its own (game "Ask, Do, Ignore" for Bricks). What
-                            // runs right away runs now, what asks first goes on one card, what is off is never sent. Someone else keeps today's rules.
+                            // runs right away runs now, only reviewed reads share a card, what is off is never sent. Someone else keeps today's rules.
                             if (botId && !forOthers && (mcpServerConfig.readyMade || mcpServerConfig.otherApps?.length) && isBatchTool(toolCall.name)) {
                                 const split = await this.splitAppBatch(botId, toolCall.name, mcpServerConfig, parsedArgs, playerId, botClient, spaceName);
                                 if (split.kind === 'refuse') {
@@ -7030,6 +7030,19 @@ ${toolsOffClosing()}`;
                                 break;
                             }
                             if (verdict.kind === 'ask' && !forOthers) {
+                                // A ready-made App without individual action settings is judged as a whole.
+                                // Keep its verdict but don't treat a batch-wide permission as evidence of separate reads.
+                                const pending = mcpServerConfig.readyMade && isBatchTool(toolCall.name) ? batchParts(parsedArgs) : null;
+                                if (pending && pending.length > 1) {
+                                    const entry = mcpServerConfig;
+                                    const parts: AppPart[] = pending.map((part) => ({
+                                        ...part, title: actionName(part.slug, entry.serverName), heading: verdict.heading,
+                                        decision: verdict, entry, whole: true,
+                                    }));
+                                    result = await this.runAppBatch({ botId: botId!, callId: toolCall.id, toolName: toolCall.name,
+                                        args: parsedArgs, parts, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds });
+                                    break;
+                                }
                                 // A card in a direct message asks for the OK; the call waits there, not here (#1657)
                                 const asked = await this.askForOk(botId!, toolCall.name, mcpServerConfig, parsedArgs, verdict, playerId, botClient, spaceName);
                                 if (asked.kind === 'result') {
@@ -7367,8 +7380,8 @@ ${toolsOffClosing()}`;
     /**
      * A ready-made App's batch call, judged per action (game "Ask, Do, Ignore" for Bricks). Off parts are never sent and are named
      * in the answer; parts that run right away (or that an "allow more" covers) run now, one batch per App and heading, so a lent
-     * App's check sees every heading that runs; parts that ask first go on one card per App that holds only them (an action alone on
-     * its card can be allowed again, a card of several cannot). The model gets one answer: what ran, what waits for an OK, what is
+     * App's check sees every heading that runs; only reviewed reads of the same App can share an approval. Splitting a batch
+     * does not add a new offer to remember an action. The model gets one answer: what ran, what waits for an OK, what is
      * off. A call where everything runs right away in one App and heading answers exactly as before.
      */
     private async runAppBatch(input: {
@@ -7428,14 +7441,33 @@ ${toolsOffClosing()}`;
                 waiting = asking.filter((_, at) => !covered[at]);
             }
         }
-        // What waits goes on one card per App
-        const waitingByApp = new Map<string, AppPart[]>();
-        for (const part of waiting) waitingByApp.set(part.entry.serverId, [...(waitingByApp.get(part.entry.serverId) ?? []), part]);
+        // Keep each pending change on its own card. Only individually reviewed reads with
+        // the same grant and policy can share one. Preserve first occurrence and tool order.
+        const cards: AppPart[][] = [];
+        const reads = new Map<string, AppPart[]>();
+        const waitingCounts = new Map<string, number>();
+        for (const part of waiting) {
+            const { entry, decision } = part;
+            waitingCounts.set(entry.serverId, (waitingCounts.get(entry.serverId) ?? 0) + 1);
+            if (part.whole || part.heading !== 'looksUp' || decision.kind !== 'ask' || decision.heading !== 'looksUp' ||
+                decision.notReviewed || decision.coversWorkflows || decision.workflowUnchecked) {
+                cards.push([part]);
+                continue;
+            }
+            const key = JSON.stringify([entry.serverId, entry.connectionId, decision.fingerprint, decision.policyRevision]);
+            const group = reads.get(key);
+            if (group) group.push(part);
+            else {
+                const first = [part];
+                reads.set(key, first);
+                cards.push(first);
+            }
+        }
         const asked: Array<{ parts: AppPart[]; result: Record<string, unknown> }> = [];
-        for (const group of waitingByApp.values()) {
+        for (const group of cards) {
             const first = group[0];
             const answer =
-                group.length === 1 && !first.whole
+                waitingCounts.get(first.entry.serverId) === 1 && !first.whole
                     ? await this.askForOk(botId, first.slug, actionEntry(first), first.args, first.decision as Extract<GateDecision, { kind: 'ask' }>, playerId, botClient, spaceName)
                     : await this.askForOk(
                           botId,

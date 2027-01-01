@@ -117,16 +117,32 @@ describe('a batch with a part that asks first', () => {
         expect(result.result.summary).toContain("Waiting for the person's OK on a card: Reply to thread.");
     });
 
-    it('puts several asking parts on ONE card that holds only them', async () => {
-        const { service, execute, propose } = brickService(gmailPolicy());
-        await call(service, batchArgs('GMAIL_ADD_LABEL_TO_EMAIL', 'GMAIL_FETCH_EMAILS', 'GMAIL_REPLY_TO_THREAD'));
+    it('keeps three reviewed reads on one card and gives each change its own approval', async () => {
+        const { service, execute, propose } = brickService(gmailPolicy({}, { ...DEFAULTS, looksUp: 'asksFirst' }));
+        const args = batchArgs('GMAIL_FETCH_EMAILS', 'GMAIL_ADD_LABEL_TO_EMAIL', 'GMAIL_LIST_LABELS', 'GMAIL_REPLY_TO_THREAD', 'GMAIL_FETCH_EMAILS');
+        args.tools[4].arguments.id = 'second';
+        await call(service, args);
+        expect(execute).not.toHaveBeenCalled();
+        expect(propose).toHaveBeenCalledTimes(3);
+        const groups = propose.mock.calls.map((call) => (call as unknown[])[0]);
+        expect(groups[0]).toMatchObject({
+            toolName: BATCH, args: { tools: [args.tools[0], args.tools[2], args.tools[4]], thought: args.thought },
+            decision: { heading: 'looksUp', policyRevision: 9 },
+        });
+        expect(groups[1]).toMatchObject({ args: { tools: [args.tools[1]] }, decision: { heading: 'changesThings' } });
+        expect(groups[2]).toMatchObject({ args: { tools: [args.tools[3]] }, decision: { heading: 'deletesOrSends' } });
+    });
+
+    it('puts several asking reads on ONE card that holds only them', async () => {
+        const { service, execute, propose } = brickService(gmailPolicy({ GMAIL_LIST_LABELS: 'asksFirst' }));
+        await call(service, batchArgs('GMAIL_LIST_LABELS', 'GMAIL_FETCH_EMAILS', 'GMAIL_LIST_LABELS'));
         expect(sentSlugs(execute)).toEqual([['GMAIL_FETCH_EMAILS']]);
         expect(propose).toHaveBeenCalledTimes(1);
         const asked = (propose.mock.calls[0] as unknown[])[0] as { toolName: string; args: { tools: Array<{ tool_slug: string }>; thought: string }; decision: { heading: string } };
         expect(asked.toolName).toBe(BATCH);
-        expect(asked.args.tools.map((tool) => tool.tool_slug)).toEqual(['GMAIL_ADD_LABEL_TO_EMAIL', 'GMAIL_REPLY_TO_THREAD']);
+        expect(asked.args.tools.map((tool) => tool.tool_slug)).toEqual(['GMAIL_LIST_LABELS', 'GMAIL_LIST_LABELS']);
         expect(asked.args.thought).toBe('reading mail');
-        expect(asked.decision.heading).toBe('deletesOrSends');
+        expect(asked.decision.heading).toBe('looksUp');
     });
 
     it('runs an asking action that an "allow more" in this chat covers, with the reads', async () => {
@@ -303,9 +319,13 @@ describe('what runs is what the card showed', () => {
         const args = { tools: [{ tool_slug: 'GMAIL_FETCH_EMAILS', arguments: { id: 'a' }, parameters: { to: 'boss@x' } }, { tool_slug: 'GMAIL_REPLY_TO_THREAD', arguments: { body: 'hi' }, extra: 1 }, { tool_slug: 'GMAIL_ADD_LABEL_TO_EMAIL', arguments: { label: 'x' } }] };
         await call(service, args);
         expect(execute.mock.calls[0][3]).toEqual({ tools: [{ tool_slug: 'GMAIL_FETCH_EMAILS', arguments: { id: 'a' } }] });
-        // Several wait: the card's batch holds only what it shows
+        // Both changes wait separately. Neither card can include another action or any unshown arguments.
+        expect(propose).toHaveBeenCalledTimes(2);
         expect((propose.mock.calls[0] as unknown[])[0]).toMatchObject({
-            args: { tools: [{ tool_slug: 'GMAIL_REPLY_TO_THREAD', arguments: { body: 'hi' } }, { tool_slug: 'GMAIL_ADD_LABEL_TO_EMAIL', arguments: { label: 'x' } }] },
+            args: { tools: [{ tool_slug: 'GMAIL_REPLY_TO_THREAD', arguments: { body: 'hi' } }] },
+        });
+        expect((propose.mock.calls[1] as unknown[])[0]).toMatchObject({
+            args: { tools: [{ tool_slug: 'GMAIL_ADD_LABEL_TO_EMAIL', arguments: { label: 'x' } }] },
         });
     });
 
@@ -526,7 +546,7 @@ describe('a Brick with several ready-made Apps', () => {
         expect(result.result.summary).toContain('Delete message is off for Sam in Gmail.');
     });
 
-    it('asks about an App with no action list yet as that App’s one batch', async () => {
+    it('keeps the batch verdict for an App without an action list, with one approval per action', async () => {
         const classic: ServerPolicy = {
             serverId: 'cal1',
             kind: 'tools',
@@ -538,11 +558,24 @@ describe('a Brick with several ready-made Apps', () => {
         const { run, sentTo, propose } = twoApps(gmailPolicy(), classic);
         await run(batchArgs('GOOGLECALENDAR_FIND_EVENT', 'GMAIL_FETCH_EMAILS', 'GOOGLECALENDAR_DELETE_EVENT'));
         expect(sentTo()).toEqual([['g1', ['GMAIL_FETCH_EMAILS']]]);
-        expect(propose).toHaveBeenCalledTimes(1);
-        const asked = (propose.mock.calls[0] as unknown[])[0] as { toolName: string; entry: ToolServerEntry; args: { tools: Array<{ tool_slug: string }> } };
-        expect(asked.toolName).toBe(BATCH);
-        expect(asked.entry.serverId).toBe('cal1');
-        expect(asked.args.tools.map((tool) => tool.tool_slug)).toEqual(['GOOGLECALENDAR_FIND_EVENT', 'GOOGLECALENDAR_DELETE_EVENT']);
+        expect(propose).toHaveBeenCalledTimes(2);
+        for (const [i, slug] of ['GOOGLECALENDAR_FIND_EVENT', 'GOOGLECALENDAR_DELETE_EVENT'].entries()) {
+            expect((propose.mock.calls[i] as unknown[])[0]).toMatchObject({
+                toolName: BATCH, entry: { serverId: 'cal1' }, args: { tools: [{ tool_slug: slug }] },
+                decision: { heading: 'deletesOrSends', policyRevision: 2 },
+            });
+        }
+
+        const single = brickService({ ...classic, serverId: 'g1', tools: new Map([[BATCH, { ...classic.tools.get(BATCH)!, fingerprint: 'fp-batch' }]]) });
+        await call(single.service, batchArgs('GMAIL_FETCH_EMAILS', 'GMAIL_DELETE_MESSAGE'));
+        expect(single.execute).not.toHaveBeenCalled();
+        expect(single.propose).toHaveBeenCalledTimes(2);
+        for (const [i, slug] of ['GMAIL_FETCH_EMAILS', 'GMAIL_DELETE_MESSAGE'].entries()) {
+            expect((single.propose.mock.calls[i] as unknown[])[0]).toMatchObject({
+                toolName: BATCH, entry: { serverId: 'g1' }, args: { tools: [{ tool_slug: slug }] },
+                decision: { heading: 'deletesOrSends', policyRevision: 2 },
+            });
+        }
     });
 
     it('never sends an action two grants of an App could own to the owner’s own server, so an Off in either holds', async () => {

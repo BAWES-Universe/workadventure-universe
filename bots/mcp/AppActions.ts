@@ -343,13 +343,19 @@ function answerData(answer: unknown): Record<string, unknown> | undefined {
     return undefined;
 }
 
+function reportsFailure(value: Record<string, unknown>): boolean {
+    const error = value.error;
+    return value.successful === false || value.success === false || value.isError === true ||
+        (typeof error === 'string' ? error.trim() !== '' : error != null && error !== false);
+}
+
 /**
  * Each action's own outcome in a batch call that answered (the provider's documented shape: `{ successful, error?, data: {
  * results: [{ index, tool_slug, response?, error? }] } }`, results in the order they were sent). An action whose result carries an
- * error, or that has no result in a list that has some, is not known to be done. An answer whose shape can't be read keeps the
- * call's own outcome for every action, as before. `slugs` are the actions as sent, in order.
+ * error, or that has no result in a list that has some, is not known to be done. `slugs` are the actions as sent, in order. If the tool
+ * returns only an aggregate, chat keeps that answer but a grouped approval needs evidence for every operation.
  */
-export function batchOutcomes(answer: unknown, slugs: readonly string[], whole: PartOutcome): PartOutcome[] {
+export function batchOutcomes(answer: unknown, slugs: readonly string[], whole: PartOutcome, withoutRows: PartOutcome = whole): PartOutcome[] {
     // A tool that answered with an error may have run some of the work before it failed (see `toolErrorMayHaveRun`): no action is known undone
     if (toolErrorMayHaveRun(answer)) return slugs.map(() => 'uncertain');
     if (whole !== 'succeeded') return slugs.map(() => whole);
@@ -358,25 +364,33 @@ export function batchOutcomes(answer: unknown, slugs: readonly string[], whole: 
     const results = inner?.results;
     if (!Array.isArray(results)) {
         // No list to read: an answer that says it was not successful is not known to be done
-        return slugs.map(() => (data?.successful === false ? 'uncertain' : 'succeeded'));
+        return slugs.map(() => (data && reportsFailure(data) ? 'uncertain' : withoutRows));
     }
     const outcomes: PartOutcome[] = slugs.map(() => 'uncertain');
+    // A unique name can identify a row in a partial list. Repeated names need indices or the full ordered list.
+    const names = slugs.map(slugKey);
     const taken = new Set<number>();
     results.forEach((item, position) => {
         if (!isObject(item)) return;
-        const slug = typeof item.tool_slug === 'string' ? slugKey(item.tool_slug) : undefined;
-        const at =
-            typeof item.index === 'number' && Number.isInteger(item.index) && item.index >= 0 && item.index < slugs.length && (!slug || slugKey(slugs[item.index]) === slug)
-                ? item.index
-                : slug
-                ? slugs.findIndex((one, i) => !taken.has(i) && slugKey(one) === slug)
-                : position < slugs.length && !taken.has(position)
-                ? position
-                : -1;
-        if (at < 0 || taken.has(at)) return;
+        const name = typeof item.tool_slug === 'string' ? slugKey(item.tool_slug) : undefined;
+        let at = item.index;
+        // An explicit but invalid index must never fall back to a different invocation.
+        if (at === undefined) {
+            const named = name ? names.indexOf(name) : -1;
+            if (name && named >= 0 && names.lastIndexOf(name) === named) at = named;
+            else if (results.length === slugs.length) at = position;
+        }
+        if (typeof at !== 'number' || !Number.isInteger(at) || at < 0 || at >= slugs.length) return;
+        if (taken.has(at)) {
+            outcomes[at] = 'uncertain';
+            return;
+        }
         taken.add(at);
-        const failed = (typeof item.error === 'string' && item.error.trim() !== '') || item.successful === false;
-        outcomes[at] = failed ? 'uncertain' : 'succeeded';
+        if (item.tool_slug !== undefined && name !== names[at]) return;
+        if (reportsFailure(item) || (isObject(item.response) && reportsFailure(item.response))) return;
+        if (item.response != null || item.successful === true || item.success === true) outcomes[at] = 'succeeded';
     });
+    // A contradictory envelope cannot confirm the group, even with a full set of positive rows.
+    if (data && reportsFailure(data) && outcomes.every((one) => one === 'succeeded')) return slugs.map(() => 'uncertain');
     return outcomes;
 }
