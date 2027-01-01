@@ -13,7 +13,7 @@
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "./artifactChatContext";
     import { refreshLinkedArtifactCard } from "./artifactLinkCard";
     import { openArtifactFromCard } from "./openArtifact";
-    import { picturesForgotten } from "./picturesForgotten";
+    import { newestCards, picturesForgotten, sawCard } from "./cardVersions";
     import Cover from "./Discover/Cover.svelte";
     import { whenLabel } from "./whenLabel";
 
@@ -56,6 +56,9 @@
 
     let updatedAt: string | undefined;
     let newer = false;
+    $: sawCard(shownCard.id, shownCard.version);
+    // Orbit calls only the latest version new. A later card on screen says so sooner than asking again would.
+    $: isNewest = shownCard.version >= ($newestCards.get(shownCard.id) ?? 0);
     $: linkMaker = shownCard.maker ?? makerName;
     $: preview = { subjectId: shownCard.id, version: shownCard.version, asked: $picturesForgotten };
     $: kind = shownCard.kind;
@@ -67,7 +70,7 @@
         fromLink && linkMaker ? { maker: linkMaker, owner: shownCard.owner, yours: shownCard.yours } : undefined,
         updatedAt,
         shownCard.version,
-        newer,
+        newer && isNewest,
         $LL
     );
 
@@ -203,6 +206,10 @@
         overflow: hidden;
         overflow-wrap: anywhere;
         text-align: start;
+    }
+    /* A title in another script stays on the reading side, with its line */
+    :global([dir="rtl"]) .name {
+        text-align: right;
     }
     .sub {
         display: flex;

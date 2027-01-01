@@ -18,26 +18,39 @@
     let shown: Preview = {};
     /** A picture that would not load: not tried, nor its place opened, each time the card is back on screen. */
     let broken: string | undefined;
+    /** The page and version `shown` is about. */
+    let shownFor: string | undefined;
     function watch(node: HTMLElement, initial: PreviewItem) {
         function start(value: PreviewItem) {
             // A chat can render ordinary links without initializing the artifact client.
             // Keep the slot quiet until this specific card is mounted and ready to ask.
             let disposed = false;
             let stopWatching: (() => void) | undefined;
-            shown = {};
-            date = undefined;
-            newer = false;
+            const page = value.subjectId + ":" + value.version;
+            // A chat card asked again about the same page and version keeps its picture, place, date and line meanwhile
+            const kept: Preview | undefined =
+                page === shownFor && !value.pictures && !value.listingId && !value.team
+                    ? { ...shown, createdAt: date, newer }
+                    : undefined;
+            shownFor = page;
+            if (!kept) {
+                shown = {};
+                date = undefined;
+                newer = false;
+            }
             void import("../cardPreview")
                 .then(({ watchPreview }) => {
                     if (disposed) return;
-                    stopWatching = watchPreview(node, value, chat, format === "brick_template", (answer) => {
+                    const show = (answer: Preview) => {
                         shown =
                             answer.card && answer.card === broken
                                 ? { createdAt: answer.createdAt, none: true }
                                 : answer;
                         date = answer.createdAt;
                         newer = answer.newer === true;
-                    });
+                    };
+                    const template = format === "brick_template";
+                    stopWatching = watchPreview(node, value, chat, template, show, kept);
                 })
                 .catch(() => undefined);
             return () => {
