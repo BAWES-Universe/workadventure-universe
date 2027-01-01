@@ -65,7 +65,9 @@ export class ReplyPlaces {
      * it stops counting as a reply on its way. A reply that was asked for looks after itself.
      */
     noReply(botId: string, replyId: string, orbit: Orbit): void {
-        if (this.asked.has(keyOf(botId, replyId))) return;
+        const key = keyOf(botId, replyId);
+        // A place still held is looked after however long ago it was asked for
+        if (this.asked.has(key) || this.held.has(key)) return;
         this.tell(orbit, { ended: [{ botId, replyId }] });
     }
 

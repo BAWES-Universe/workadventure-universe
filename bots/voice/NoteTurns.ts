@@ -237,7 +237,8 @@ export class NoteTurns {
         // No place to read and measure notes is held while it waits
         const giveUpAt = this.now() + (sender.waitSeconds ?? BOT_LIMIT_DEFAULTS.waitSeconds) * 1000;
         while ('reason' in reservation && reservation.reason === 'reply-limit' && reservation.allowance.waiting && this.now() < giveUpAt) {
-            await new Promise((resolve) => setTimeout(resolve, REPLY_ASK_AGAIN_MS));
+            // The last question is put as the wait ends
+            await new Promise((resolve) => setTimeout(resolve, Math.min(REPLY_ASK_AGAIN_MS, giveUpAt - this.now())));
             reservation = await this.options.orbit.reserveVoiceNote(input, this.timeoutMs);
         }
         const refused = refusal(reservation);

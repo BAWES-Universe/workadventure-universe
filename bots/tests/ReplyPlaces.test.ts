@@ -81,6 +81,16 @@ describe("reply places", () => {
         expect(admin.replyPlaces.mock.calls).toEqual([[{ ended: [{ botId: "bot-1", replyId: "$unheard" }] }]]);
     });
 
+    it("never calls a reply still holding its place ended, however many came after it", () => {
+        const places = new ReplyPlaces();
+        const admin = orbit();
+        places.hold("bot-1", "$early", admin);
+        places.reported("bot-1", "$early");
+        for (let index = 0; index < 2_000; index += 1) places.hold("bot-1", `$${index}`, admin);
+        places.noReply("bot-1", "$early", admin);
+        expect(admin.replyPlaces).not.toHaveBeenCalled();
+    });
+
     it("carries on when Orbit can't be told", async () => {
         const places = new ReplyPlaces();
         const admin = { replyPlaces: vi.fn(async () => Promise.reject(new Error("down"))) };

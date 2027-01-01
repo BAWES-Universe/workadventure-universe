@@ -189,6 +189,25 @@ describe("AIService: a reply holds its place while it is being made", () => {
         expect(h.adminApi.trackAIUsage).not.toHaveBeenCalled();
     });
 
+    it("starts no question after its wait is over, and asks a last time as it ends", async () => {
+        const h = await harness({ person: { dmEventId: "$event-10" } });
+        vi.useFakeTimers();
+        const from = Date.now();
+        const askedAt: number[] = [];
+        h.adminApi.checkReplyAllowance.mockImplementation(async () => {
+            askedAt.push(Date.now() - from);
+            await new Promise((resolve) => setTimeout(resolve, 1_500));
+            return WAIT;
+        });
+        const answered = h.reply("dm");
+        await vi.advanceTimersByTimeAsync(80_000);
+        const chunks = await answered;
+        vi.useRealTimers();
+        expect(chunks[0].replyLimit).toBeTruthy();
+        // The first answer came after 1.5 seconds: the wait is the 60 seconds from there
+        expect(askedAt.at(-1)).toBe(61_500);
+    });
+
     it("shows the card at once for something said aloud nearby, signed in or not, and waits for the same line typed", async () => {
         const h = await harness({ allowance: WAIT });
         const service = h.service as any;
@@ -258,6 +277,24 @@ describe("AIService: a reply holds its place while it is being made", () => {
         expect(hoisted.generateStream).not.toHaveBeenCalled();
         expect(h.adminApi.trackAIUsage).not.toHaveBeenCalled();
         expect(h.adminApi.replyPlaces.mock.calls).toEqual([[{ ended: [{ botId: "bot-1", replyId: "$event-9" }] }]]);
+    });
+
+    it("sits out no pause when stopped while it is first asked and told to wait", async () => {
+        const stopped = new AbortController();
+        const h = await harness({ person: { dmEventId: "$event-11" } });
+        h.adminApi.checkReplyAllowance.mockImplementationOnce(async () => {
+            stopped.abort();
+            return WAIT;
+        });
+        vi.useFakeTimers();
+        let chunks: unknown[] | undefined;
+        const answered = h.reply("dm", false, stopped.signal).then((made) => (chunks = made));
+        await vi.advanceTimersByTimeAsync(100);
+        expect(chunks).toEqual([]);
+        await answered;
+        vi.useRealTimers();
+        expect(h.askedWith()).toHaveLength(1);
+        expect(h.adminApi.replyPlaces).not.toHaveBeenCalled();
     });
 
     it("stops waiting when the person stops it", async () => {

@@ -326,6 +326,8 @@ const REPLY_ASK_AGAIN_MS = 3_000;
 /** Waits this long, or less when stopped. */
 function pause(ms: number, signal?: AbortSignal): Promise<void> {
     return new Promise((resolve) => {
+        // A signal that has already fired says nothing to a new listener
+        if (signal?.aborted) return resolve();
         const done = () => {
             clearTimeout(timer);
             signal?.removeEventListener('abort', done);
@@ -2213,7 +2215,8 @@ export class AIService {
                     const { limits } = (resolved as Extract<ResolvedProvider, { resting: false }>).config;
                     const giveUpAt = Date.now() + (limits ?? BOT_LIMIT_DEFAULTS).waitSeconds * 1000;
                     while (allowance && 'limit' in allowance && allowance.waiting && Date.now() < giveUpAt) {
-                        await pause(REPLY_ASK_AGAIN_MS, abortSignal);
+                        // The last question is put as the wait ends. The question keeps its own time limit: cut short, it would let the reply through
+                        await pause(Math.min(REPLY_ASK_AGAIN_MS, giveUpAt - Date.now()), abortSignal);
                         // Stopped while it waited: whoever stopped it says so
                         if (abortSignal?.aborted) return;
                         allowance = await ask();

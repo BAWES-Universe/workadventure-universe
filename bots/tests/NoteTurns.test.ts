@@ -94,11 +94,17 @@ describe('a note while only replies being made are in the way', () => {
 
     it('shows the card once it has waited as long as the bot waits, and at once when nothing is on its way', async () => {
         vi.useFakeTimers();
-        orbit.reserveVoiceNote.mockResolvedValue(WAITING);
+        const from = Date.now();
+        const askedAt: number[] = [];
+        orbit.reserveVoiceNote.mockImplementation(async () => {
+            askedAt.push(Date.now() - from);
+            return WAITING;
+        });
         const waited = turns().hear('bot-1', 'event-1', clip(), { ...SENDER, waitSeconds: 10 });
         await vi.advanceTimersByTimeAsync(20_000);
         expect(await waited).toEqual(CARD);
-        expect(orbit.reserveVoiceNote).toHaveBeenCalledTimes(5);
+        // The last question is put as the wait ends, never after it
+        expect(askedAt).toEqual([0, 3_000, 6_000, 9_000, 10_000]);
         expect(hearer.hear).not.toHaveBeenCalled();
 
         orbit.reserveVoiceNote.mockClear().mockResolvedValue({ ok: false, reason: 'reply-limit', allowance: { allowed: false, limit: 'universe-ai', resetsAt: 'soon', who: 'member' } });
