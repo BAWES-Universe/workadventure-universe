@@ -354,8 +354,8 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             custom: "مخصص", // Custom
             standing: "واقف", // Standing
             collision: "تصادم",
-            wokaAbove: "وكا فوق",
-            wokaBelow: "وكا تحت",
+            wokaAbove: "الصورة الرمزية في الأعلى",
+            wokaBelow: "الصورة الرمزية في الأسفل",
         },
         buttons: {
             editEntity: "تعديل الكائن", // Edit entity
@@ -461,6 +461,25 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
         bots: {
             page: {
+                body: { brief: "صورته الرمزية" },
+                create: { woka: "اختر صورته الرمزية" },
+                say: {
+                    howMuch: "كم يقول {name}؟",
+                    orInChat: "تقدر بعد تقول لـ {name} في المحادثة، في أي وقت.",
+                    answerMatch: "على قدّك",
+                    answerMatchTag: "البريك الجديد يبدأ هنا",
+                    answerMatchHint: "يبدأ باختصار، وبعدين يعرف كم تحب تقرأ.",
+                    answerShort: "باختصار",
+                    answerShortHint: "جملة إلى ثلاث جمل. ويزيد إذا طلبت.",
+                    answerFull: "اشرح كل شيء",
+                    answerFullHint: "الإجابة كاملة، مع الأسباب والخطوات.",
+                    exampleWith: 'مثال مع "{choice}"',
+                    exampleQuestion: "المتحف فاتح يوم الاثنين؟",
+                    exampleMatch: "لا، مسكّر كل اثنين. يفتح الثلاثاء الساعة ١٠ الصبح. تبيني أرتّبها لك ذاك اليوم؟",
+                    exampleShort: "لا، مسكّر كل اثنين. يفتح الثلاثاء الساعة ١٠.",
+                    exampleFull:
+                        "لا، مسكّر كل اثنين لأنهم ينظفون القاعات. يفتح الثلاثاء الساعة ١٠ الصبح ويسكّر ٦ المغرب. عشان تروح: اختر يوم من الثلاثاء إلى الأحد، وصِل قبل الساعة ٤ عشان تشوف كل شيء، وتأكد من دوام الإجازات قبل ما تطلع.",
+                },
                 voice: {
                     title: "الصوت",
                     offDoor: "متوقف · امنح {bot} صوتًا",

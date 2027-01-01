@@ -9,6 +9,7 @@ const camera: DeepPartial<Translation["camera"]> = {
     disabled: "معطل",
     notRecommended: "غير موصى به",
     enable: {
+        cameraOffHint: "يرى الآخرون صورتك الرمزية بدلاً من ذلك.",
         title: "يرجى تشغيل الكاميرا والميكروفون.", // Please turn on your camera and microphone.
         start: "لنبدأ!", // Let's start!
         howToAllow: "كيفية السماح", // How to allow

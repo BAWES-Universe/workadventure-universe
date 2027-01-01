@@ -28,8 +28,18 @@ import locate from "./locate";
 import broadcast from "./broadcast";
 import install from "./install";
 import you from "./you";
+import dailyPublishing from "./dailyPublishing";
+import discover from "./discover";
+import discoverShare from "./discoverShare";
+import savedGallery from "./savedGallery";
+import slides from "./slides";
 
 const en_US: BaseTranslation = {
+    savedGallery,
+    slides,
+    discoverShare,
+    discover,
+    dailyPublishing,
     area,
     audio,
     camera,

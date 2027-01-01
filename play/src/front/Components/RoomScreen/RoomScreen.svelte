@@ -71,4 +71,13 @@
     .room-screen :global(.companion-backdrop) {
         display: none;
     }
+    /* Both pickers reserve the inline end of their heading for Close. In Arabic that is the left edge. */
+    :global([dir="rtl"]) .room-screen :global(.selectCharacterSceneClose),
+    :global([dir="rtl"]) .room-screen :global(.selectCompanionSceneClose) {
+        right: auto !important;
+        left: 0.75rem;
+        @media (min-width: 768px) {
+            left: 1rem;
+        }
+    }
 </style>

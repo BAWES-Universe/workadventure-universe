@@ -358,8 +358,8 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             custom: "Personnalisé",
             standing: "Debout",
             collision: "Collision",
-            wokaAbove: "Avatar devant",
-            wokaBelow: "Avatar derrière",
+            wokaAbove: "Woka devant",
+            wokaBelow: "Woka derrière",
         },
         buttons: {
             editEntity: "Editer",
