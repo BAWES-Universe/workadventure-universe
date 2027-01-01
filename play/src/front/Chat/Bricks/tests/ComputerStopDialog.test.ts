@@ -59,6 +59,7 @@ const closeAllModals = () => {
 
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
+import arabic from "../../../../i18n/ar-SA/chat";
 import BrickScreen from "../Computer/BrickScreen.svelte";
 import BrickScreenHost from "../Computer/BrickScreenHost.svelte";
 import { brickScreenStore, closeBrickScreen, openBrickScreen } from "../Computer/BrickScreenStore";
@@ -713,6 +714,146 @@ describe("Stop inside the Watch dialog (#2252)", () => {
         });
     });
 
+    describe("Watch on a phone fills the window, with Expand and Restore (#2172)", () => {
+        it("has Arabic words for Expand and Restore", () => {
+            const ar = (arabic as unknown as { brick: { computer: Record<string, string> } }).brick.computer;
+            for (const key of ["screenExpand", "screenRestore"])
+                expect([key, /[\u0600-\u06FF]/.test(ar[key] ?? "")]).toEqual([key, true]);
+        });
+
+        let chat: HTMLElement;
+        const width = (px: number) => {
+            Object.defineProperty(document.documentElement, "clientWidth", { value: px, configurable: true });
+            window.dispatchEvent(new Event("resize"));
+        };
+        const frame = () =>
+            new Promise<void>((resolve) => {
+                setTimeout(resolve, 40);
+            });
+        const host = () => document.querySelector<HTMLElement>('[data-testid="brickScreenHost"]');
+        const toggle = () => document.querySelector<HTMLElement>('[data-testid="brickScreenExpand"]');
+        const chatBox = (w: number) =>
+            vi.spyOn(chat, "getBoundingClientRect").mockReturnValue({
+                width: w,
+                left: 0,
+                right: w,
+                top: 0,
+                bottom: 600,
+                height: 600,
+                x: 0,
+                y: 0,
+                toJSON: () => ({}),
+            } as DOMRect);
+        async function openAt(px: number, chatWidth: number) {
+            game.getBrickComputer.mockResolvedValue(working);
+            await loadBrickComputer(BRICK);
+            chatBox(chatWidth);
+            width(px);
+            piece = new BrickScreenHost({ target });
+            await settle();
+            openBrickScreen(brick);
+            await frame();
+            await settle();
+        }
+        beforeEach(() => {
+            chat = document.createElement("section");
+            chat.id = "chat";
+            document.body.appendChild(chat);
+            chat.appendChild(target);
+        });
+        afterEach(() => {
+            chat.remove();
+            Reflect.deleteProperty(document.documentElement, "clientWidth");
+        });
+
+        it("opens at the page's top level, covering the whole window, however narrow the chat panel is", async () => {
+            // 390 wide phone, chat panel two thirds of it (the picture on #2172)
+            await openAt(390, 260);
+            expect(host()?.parentElement).toBe(document.body);
+            expect(host()?.classList.contains("full")).toBe(true);
+            expect(host()?.classList.contains("over")).toBe(false);
+            expect(words(toggle())).toBe("");
+            expect(toggle()?.getAttribute("aria-label")).toBe("Restore");
+        });
+
+        it("Restore draws the same Watch inside the chat panel again, Expand fills the window again, and the keyboard stays on the button", async () => {
+            await openAt(390, 260);
+            const before = host();
+            toggle()?.focus();
+            toggle()?.click();
+            await settle();
+            expect(host()).toBe(before);
+            expect(host()?.classList.contains("over")).toBe(true);
+            expect(host()?.classList.contains("full")).toBe(false);
+            expect(chat.contains(host())).toBe(true);
+            expect(toggle()?.getAttribute("aria-label")).toBe("Expand");
+            expect(document.activeElement).toBe(toggle());
+            toggle()?.click();
+            await settle();
+            expect(host()).toBe(before);
+            expect(host()?.classList.contains("full")).toBe(true);
+            expect(host()?.parentElement).toBe(document.body);
+            expect(toggle()?.getAttribute("aria-label")).toBe("Restore");
+            expect(document.querySelectorAll('[data-testid="brickScreenHost"]')).toHaveLength(1);
+        });
+
+        it("a Watch opened after Restore fills the window again, and Restore sends no request to the computer", async () => {
+            await openAt(390, 260);
+            toggle()?.click();
+            await settle();
+            expect(game.brickComputerAction).not.toHaveBeenCalled();
+            closeBrickScreen();
+            await settle();
+            openBrickScreen(brick);
+            await settle();
+            expect(host()?.classList.contains("full")).toBe(true);
+        });
+
+        it("a stop that is on its way is not lost by Restore", async () => {
+            await openAt(390, 260);
+            const slow = held();
+            game.brickComputerAction.mockReturnValue(slow.promise);
+            document.querySelector<HTMLElement>('[data-testid="brickScreenStop"]')?.click();
+            await settle();
+            toggle()?.click();
+            await settle();
+            slow.answer(resting);
+            await settle();
+            expect(stopRequests()).toHaveLength(1);
+            expect(get(brickScreenStore)).toBeUndefined();
+        });
+
+        it("has no Expand or Restore beside the chat on a wide window, nor over a chat that takes a wide window", async () => {
+            await openAt(1400, 360);
+            expect(host()?.classList.contains("beside")).toBe(true);
+            expect(toggle()).toBeNull();
+            closeBrickScreen();
+            await settle();
+            chatBox(1000);
+            window.dispatchEvent(new Event("resize"));
+            await frame();
+            openBrickScreen(brick);
+            await settle();
+            expect(host()?.classList.contains("over")).toBe(true);
+            expect(toggle()).toBeNull();
+        });
+
+        it("follows a turn of the phone: a wide window puts it beside the chat, and back full width", async () => {
+            await openAt(390, 260);
+            const before = host();
+            width(1200);
+            await frame();
+            await settle();
+            expect(host()?.classList.contains("beside")).toBe(true);
+            expect(toggle()).toBeNull();
+            width(390);
+            await frame();
+            await settle();
+            expect(host()).toBe(before);
+            expect(host()?.classList.contains("full")).toBe(true);
+        });
+    });
+
     describe("the keyboard goes back to the chat when the dialog closes", () => {
         let chat: HTMLElement;
         let opener: HTMLButtonElement;
@@ -863,7 +1004,7 @@ describe("Stop inside the Watch dialog (#2252)", () => {
             it("keeps the same Watch, so the answer still closes it, with one request and the keyboard back in the chat", async () => {
                 const slow = await startSlowStop();
                 const before = document.querySelector('[data-testid="brickScreenHost"]');
-                expect(before?.classList.contains("over")).toBe(true);
+                expect(before?.classList.contains("full")).toBe(true);
                 width(1400);
                 await frame();
                 await settle();
