@@ -4,6 +4,7 @@ import type { MapStore } from "@workadventure/store-utils";
 import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import type { WakeOffer, WakeStart } from "@workadventure/shared-utils/src/WakeOffer";
+import type { AnswersCard } from "@workadventure/shared-utils/src/AnswerSetting";
 import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
 import type { WakeCaption } from "../Bots/BotWake";
@@ -276,6 +277,8 @@ export interface ChatMessage {
     brickMade?: MadeBrick[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"): "Sent to the Universe team" under it. */
     brickReports?: BrickReport[];
+    /** A Brick tried to send a note to the Universe team and never heard back: the line under its answer says so. */
+    brickReportUnconfirmed?: boolean;
     /** A Brick's job with another Brick that this message made ("start": the card) or ended ("end": the link). */
     brickWork?: BrickWorkNote;
     /**
@@ -312,6 +315,10 @@ export interface ChatMessage {
     wakeOffer?: Readable<WakeOffer | undefined>;
     /** Set when a bot's notice is the steps line of its reply (#1545): drawn as a quiet line that updates in place. */
     steps?: Readable<BotSteps | undefined>;
+    /** Set when a bot's notice is the card of a change to how much it says: drawn as a slim card with Undo. */
+    answers?: Readable<AnswersCard | undefined>;
+    /** "Undo" on that card. */
+    undoAnswers?: () => Promise<void>;
     /** Set when a bot's notice only carries what it heard in a voice note: never drawn, its words show in the note's bubble. */
     transcriptNotice?: boolean;
     /**
@@ -361,6 +368,11 @@ export type ChatMessageType =
     | "video"
     | "gallery";
 export type ChatMessageContent = {
+    thumbnail?: string;
+    fileSize?: number;
+    /** Oversized attachments are held back until the person asks for the file. */
+    loadFile?: () => void;
+    requestedFile?: boolean;
     /**
      * The body can contain HTML. It will be run against DOMPurify before being outputted to the user.
      */
@@ -397,6 +409,8 @@ export type ChatMessageContent = {
      * What each file of a gallery is, in the order of `url` then `urls`, when its address cannot tell (a file kept by
      * the chat server has none). Without it the gallery reads the kind from the end of each address.
      */
+    deferredFiles?: ChatMessageContent[];
+    itemMedia?: Array<Pick<ChatMessageContent, "thumbnail" | "fileSize" | "requestedFile">>;
     itemTypes?: Array<"image" | "video" | "audio" | "file">;
 };
 export const historyVisibilityOptions = ["joined", "invited", "world_readable"] as const;

@@ -3,6 +3,7 @@
  */
 
 import { BotClient } from '../client/BotClient';
+import { typedLanguages } from '../voice/NoteWords';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
 import type { SpaceUser } from '@workadventure/messages';
 import { PositionMessage_Direction } from '@workadventure/messages';
@@ -234,6 +235,13 @@ export abstract class BaseBehavior {
         const identifier = this.userIdToUuid.get(userId) ?? null;
         return { signedIn: !!identifier && this.userIdToIsLogged.get(userId) === true, identifier };
     }
+
+    /** The languages a person in this bubble writes to the bot in: what their voice notes are expected in. */
+    typedLanguagesOf(playerId: number): string[] {
+        const botId = this.bot?.getBotId?.();
+        return typedLanguages((botId && this.conversationMemory?.getMemory?.(botId, playerId)?.conversationHistory) || []);
+    }
+
     /**
      * Who a player is, as Orbit counts people against the Universe AI allowance (#1669): their id as the game gave it and whether
      * they are a guest. Null while the id isn't known (there is nobody to count).
@@ -2664,6 +2672,8 @@ export abstract class BaseBehavior {
                     maxTextChars,
                     ...(where.others?.length ? { others: where.others } : {}),
                     ...(!textual ? {} : readAgain ? { readAgain: { mimeType: file.parsed!.mimeType } } : { text: keptTextOf(file.parsed) }),
+                    // The note says so, and the Brick can tell them what happened when the file comes up
+                    onFull: () => nameNote?.(file.note, `[file · "${file.upload.name.replace(/[[\]\n\r"]/g, ' ')}" · not kept: their Drive is full]`),
                     onRef: (ref) => nameNote?.(file.note, fileNote({ ref, name: file.upload.name, kind: file.kind, pages: file.pages, lengthSeconds: file.upload.lengthSeconds })),
                 };
             });
@@ -2770,7 +2780,7 @@ export abstract class BaseBehavior {
                 fileMime = (await FileParser.sniffContentType(fileUrl)) || mimeType || 'application/octet-stream';
             }
             // A reply someone is waiting for: it goes before the files being kept for later, and each bot holds only so many reads at once
-            return FileParser.parseFile(fileUrl, fileMime, readChars, { owner: botId ?? this.bot?.getBotId() ?? 'shared', priority: 'interactive' });
+            return FileParser.parseFile(fileUrl, fileMime, readChars, { owner: botId ?? this.bot?.getBotId() ?? 'shared', priority: 'interactive', botId: botId ?? this.bot?.getBotId() });
         }));
 
         // Sanitize extracted text to neutralize embedded boundary markers

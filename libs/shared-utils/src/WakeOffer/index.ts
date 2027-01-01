@@ -98,7 +98,7 @@ export interface WakeOffer {
     when: string;
     then: string;
     state: WakeOfferState;
-    /** Absent on a card made before the Brick picked the pace: that one asks the person for a number or a time. */
+    /** Absent on a card made before the Brick picked the pace: preview before starting. */
     pick?: WakePick;
 }
 
@@ -176,7 +176,7 @@ export function parseWakeOffer(value: unknown): WakeOffer | undefined {
     };
 }
 
-/** What the person starts with: the pace on the card, or (on an older card) the most times a day or when to look. */
+/** What the person starts with: the pace on the card, or the maximum or time from an older client. */
 export interface WakeStart {
     cardEventId: string;
     timeZone: string;
@@ -184,6 +184,8 @@ export interface WakeStart {
     /** "HH:MM": once a day. */
     time?: string;
     pace?: WakePace;
+    /** An old offer needs the recommended pace before it can be accepted. Never sets up a watch. */
+    preview?: true;
 }
 
 export interface WakeStartContent {
@@ -193,6 +195,7 @@ export interface WakeStartContent {
     max_per_day?: number;
     time?: string;
     pace?: number;
+    preview?: true;
 }
 
 export function wakeStartContent(start: WakeStart): WakeStartContent {
@@ -202,6 +205,7 @@ export function wakeStartContent(start: WakeStart): WakeStartContent {
         time_zone: start.timeZone,
         ...(start.maxPerDay !== undefined ? { max_per_day: start.maxPerDay } : {}),
         ...(start.time !== undefined ? { time: start.time } : {}),
+        ...(start.preview ? { preview: true as const } : {}),
         ...(start.pace !== undefined ? { pace: start.pace } : {}),
     };
 }
@@ -213,6 +217,12 @@ export function parseWakeStart(value: unknown): WakeStart | undefined {
     const cardEventId = relation?.rel_type === "m.reference" ? text(relation.event_id, 255) : undefined;
     const timeZone = text(content.time_zone, 64);
     if (!cardEventId || !timeZone) return undefined;
+    if (content.preview !== undefined) {
+        if (content.preview !== true || "max_per_day" in content || "time" in content || "pace" in content) {
+            return undefined;
+        }
+        return { cardEventId, timeZone, preview: true };
+    }
     const max = content.max_per_day;
     const maxPerDay =
         typeof max === "number" && Number.isInteger(max) && max >= 1 && max <= 2147483647 ? max : undefined;

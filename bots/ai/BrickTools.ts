@@ -10,6 +10,7 @@
 import type { AdminApiService } from '../server/AdminApiService';
 import { BrickLimitReached } from './BrickLimit';
 import type { WakeOfferNote } from './WakeTools';
+import type { AnswersNote } from './AnswerTools';
 
 export const MAKE_BRICK_TOOL = 'make_brick';
 export const SUGGEST_BRICK_TOOL = 'suggest_brick';
@@ -93,7 +94,15 @@ export interface ReportSentNote {
     sentAt: number;
 }
 
-export type BrickNote = MadeBrickNote | BrickOfferNote | AppOfferNote | ReportSentNote | WakeOfferNote;
+/**
+ * A note to the Universe team that may not have gone: Orbit's answer was lost twice. The game says so under the answer, and never
+ * "sent" (mock 2, "If it may not have gone"). No number and no key: nothing is known to be kept.
+ */
+export interface ReportUnconfirmedNote {
+    kind: 'report_unconfirmed';
+}
+
+export type BrickNote = WakeOfferNote | MadeBrickNote | BrickOfferNote | AppOfferNote | ReportSentNote | ReportUnconfirmedNote | AnswersNote;
 
 const NAME_MAX = 40;
 const LINE_MAX = 120;

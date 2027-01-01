@@ -1,7 +1,7 @@
 /** "An App can wake your Brick", asked for in chat: the card under the answer, and what "Start watching" on it does. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixDmBridge } from '../matrix/MatrixDmBridge';
-import { WAKE_OFFER_FIELD, WAKE_START_EVENT, wakeStartContent, type WakeOffer } from '../../libs/shared-utils/src/WakeOffer';
+import { WAKE_OFFER_FIELD, WAKE_START_EVENT, parseWakeStart, wakeStartContent, type WakeOffer } from '../../libs/shared-utils/src/WakeOffer';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 
 const config = { homeserverUrl: 'http://hs', domain: 'matrix.test', asToken: 'as-secret', hsToken: 'hs-secret' };
@@ -93,6 +93,42 @@ describe('the card of what would wake a Brick', () => {
         expect(stores.deps.startWake).toHaveBeenCalledWith(BOT, 'uuid-alice', offer, { cardEventId: '$card', timeZone: 'Asia/Kuwait', maxPerDay: 3 });
         expect(sent()[0]['m.relates_to']).toEqual({ rel_type: 'm.replace', event_id: '$card' });
         expect(sent()[0]['m.new_content'][WAKE_OFFER_FIELD]).toMatchObject({ state: 'watching' });
+    });
+
+    const preview = (): MatrixEvent => ({ ...tap(), content: wakeStartContent({ cardEventId: '$card', timeZone: 'Asia/Kuwait', preview: true }) });
+    const pick = { pace: 120, paces: [{ pace: 120, use: 'quarter' }], lastWeek: null, more: false };
+
+    it('previews an older card without starting, even when a maximum, time or pace is also sent', async () => {
+        stores.deps.previewWake = vi.fn(async () => pick);
+        for (const field of [{ pace: 120 }, { max_per_day: 2 }, { time: '09:10' }]) {
+            expect(parseWakeStart({ ...preview().content, ...field })).toBeUndefined();
+        }
+        await bridge.onEvent(preview());
+        await settled();
+        expect(stores.deps.previewWake).toHaveBeenCalledWith(BOT, 'uuid-alice', offer);
+        expect(stores.deps.startWake).not.toHaveBeenCalled();
+        const updated = sent()[0]['m.new_content'];
+        expect(updated[WAKE_OFFER_FIELD]).toEqual({ ...offer, pick });
+        client.getEvent.mockResolvedValue(card({ unsigned: { 'm.relations': { 'm.replace': { content: { 'm.new_content': updated } } } } }));
+        await bridge.onEvent(preview());
+        await settled();
+        expect(stores.deps.startWake).not.toHaveBeenCalled();
+        const start = { cardEventId: '$card', timeZone: 'Asia/Kuwait', pace: 120 as const };
+        await bridge.onEvent({ ...tap(), content: wakeStartContent(start) });
+        await settled();
+        expect(stores.deps.startWake).toHaveBeenCalledWith(BOT, 'uuid-alice', { ...offer, pick }, start);
+    });
+
+    it('does not restore an offer replaced during its preview', async () => {
+        stores.deps.previewWake = vi.fn(async () => {
+            client.getEvent.mockResolvedValue(card({ content: { [WAKE_OFFER_FIELD]: { ...offer, state: 'replaced' } } }));
+            return pick;
+        });
+        await bridge.onEvent(preview());
+        await settled();
+        expect(stores.deps.previewWake).toHaveBeenCalledTimes(1);
+        expect(stores.deps.startWake).not.toHaveBeenCalled();
+        expect(sent()).toHaveLength(0);
     });
 
     it('does nothing for a card someone else wrote, one already watching, or a person who may not chat', async () => {

@@ -31,11 +31,12 @@
     import { botPermissionsStore } from "../stores/BotPermissionsStore";
     import { isOpenToEveryone } from "../accessModel";
     import { botTelemetryStore, loadBotTelemetry, setBotTelemetry } from "../stores/BotTelemetryStore";
+    import { brickAnswersChanged } from "../../../Chat/Bots/BotAnswers";
     import { botUsageStore } from "../stores/BotUsageStore";
     import { UNIVERSE_AI_REF } from "../mindModel";
     import type { UsageScreen } from "../usageModel";
     import type { ToolsScreen } from "../toolsModel";
-    import BrickFilesGroup from "../../../Chat/Bricks/BrickFilesGroup.svelte";
+    import { openDrive } from "../../../Chat/Bricks/Drive/openDrive";
     import BrickGoalsGroup from "../../../Chat/Bricks/BrickGoalsGroup.svelte";
     import BrickMemoryGroup from "../../../Chat/Bricks/BrickMemoryGroup.svelte";
     import BrickAppsRow from "../../../Chat/Bricks/Apps/BrickAppsRow.svelte";
@@ -79,7 +80,7 @@
         type BrickSaved,
     } from "./brickSaves";
     import { templateSync } from "./templateSync";
-    import { IconAdjustmentsHorizontal, IconCurrentLocation, IconPaw, IconPencil } from "@wa-icons";
+    import { IconAdjustmentsHorizontal, IconCurrentLocation, IconPaw, IconPencil, IconFolder } from "@wa-icons";
 
     export let bot: BotData | null = null;
     export let onSave: () => void;
@@ -164,7 +165,45 @@
     function toggleGroup(id: string) {
         openGroup = openGroup === id ? undefined : id;
         lastOpenGroup = openGroup;
+        if (openGroup === "say") void readAnswers();
     }
+
+    /**
+     * How much a Brick says can also be changed in its chat ("Undo" too), so the page reads it again when its group opens and
+     * when a change arrives in a chat. A choice made here that is still on its way is left as it is.
+     */
+    async function readAnswers() {
+        const id = currentBot?.id;
+        if (!brick || !id || !botApiService.isInitialized()) return;
+        // While a save is queued or on its way, what the page shows may match what was saved and still be a newer choice
+        // waiting its turn: the read waits until the queue is done
+        if (brickFlushes > 0) {
+            readAgain = true;
+            return;
+        }
+        const read = ++answersRead;
+        try {
+            const fresh = await botApiService.getBot(id);
+            // A later read, a choice made here or another Brick's page has taken its place
+            if (read !== answersRead || !currentBot || currentBot.id !== id || !brickSaved) return;
+            if (brickFlushes > 0) {
+                readAgain = true;
+                return;
+            }
+            if (currentBot.behaviorConfig?.answerLength !== brickSaved.behavior.answerLength) return;
+            const answerLength = fresh.behaviorConfig?.answerLength;
+            currentBot = { ...currentBot, behaviorConfig: { ...currentBot.behaviorConfig, answerLength } };
+            brickSaved = { ...brickSaved, behavior: { ...brickSaved.behavior, answerLength } };
+        } catch (error) {
+            console.warn("[BotDetailView] Could not read how much the Brick says:", error);
+        }
+    }
+
+    /** Only the newest read of how much the Brick says is applied: whatever is newer than one still out moves this on */
+    let answersRead = 0;
+    /** Field saves asked for and not finished, and whether a read of how much it says is waiting for them */
+    let brickFlushes = 0;
+    let readAgain = false;
 
     function handleTextureKeydown(e: KeyboardEvent) {
         if (e.key === "Escape") {
@@ -324,6 +363,7 @@
             // Reset last saved name when bot changes
             lastSavedName = bot.name || null;
             brickSaved = brickSavedOf(bot);
+            answersRead++;
             brickUnsaved.clear();
             templateParts.clear();
         }
@@ -396,7 +436,8 @@
         const botId = currentBot.id;
         // One save at a time: each one works out what changed when its turn comes, after the one before it has landed, so
         // a late answer never undoes what the person did while it was on its way
-        brickQueue = brickQueue.then(async () => {
+        brickFlushes++;
+        const flushed = brickQueue.then(async () => {
             if (!currentBot || currentBot.id !== botId) return;
             // Taken template parts this page has not read yet: saving the line or the Personality now would put the old
             // text back over them, so it waits until they are read
@@ -413,6 +454,8 @@
             const saved = read ? await saveBrick(change) : false;
             if (!read) noteBrickSave(change, false);
             if (currentBot?.id !== botId) return;
+            // A read sent while this save was on its way may answer with what was there before it
+            if (change.behaviorConfig && "answerLength" in change.behaviorConfig) answersRead++;
             if (saved) {
                 brickSaved = brickSavedAfter(brickSaved, now, change);
             } else {
@@ -423,6 +466,11 @@
                 delete rest.chatInstructions;
                 currentBot = brickPutBack(currentBot, brickSaved, rest, now);
             }
+        });
+        brickQueue = flushed.finally(() => {
+            if (--brickFlushes > 0 || !readAgain) return;
+            readAgain = false;
+            if (openGroup === "say") void readAnswers();
         });
     }
     /** The Brick's field saves, in the order they were asked for */
@@ -716,6 +764,9 @@
         ? companionBrief(currentBot.companionTextureId, $botCompanionCatalogStore, page.companion)
         : "";
 
+    // The count only matters when it moves: each move is one change that arrived in a chat
+    $: if ($brickAnswersChanged > 0) void readAnswers();
+
     onMount(() => {
         void ensureBotWokaCatalog();
         void ensureBotCompanionCatalog();
@@ -723,6 +774,7 @@
 
     /** A change from a group: switches and choices save right away, typing once it stops. */
     function apply(next: BotData, typing = false) {
+        if (next.behaviorConfig?.answerLength !== currentBot?.behaviorConfig?.answerLength) answersRead++;
         currentBot = next;
         if (typing) {
             autoSave();
@@ -1017,7 +1069,7 @@
                     onToggle={toggleGroup}
                     onChange={(next) => apply(next)}
                 />
-                <SayGroup bot={currentBot} open={openGroup === "say"} onToggle={toggleGroup} onChange={apply} />
+                <SayGroup bot={currentBot} open={openGroup === "say"} onToggle={toggleGroup} onChange={apply} brick />
                 <VoiceGroup bot={currentBot} open={openGroup === "voice"} onToggle={toggleGroup} brick />
                 <BehaviorGroup
                     bot={currentBot}
@@ -1060,11 +1112,13 @@
                     />
                 {/key}
                 {#key currentBot.id}
-                    <BrickFilesGroup
-                        brickId={currentBot.id}
-                        name={currentBot.name || "Brick"}
-                        open={openGroup === "files"}
-                        onToggle={toggleGroup}
+                    <PageGroup
+                        id="files"
+                        icon={IconFolder}
+                        title={$LL.chat.brick.files.title()}
+                        brief={$LL.chat.drive.inDrive()}
+                        link
+                        onToggle={() => openDrive(currentBot?.id)}
                     />
                 {/key}
                 <PermissionsGroup

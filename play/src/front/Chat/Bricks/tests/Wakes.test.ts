@@ -142,13 +142,6 @@ describe("the page and the row", () => {
         all(id)[nth].click();
         await settle();
     }
-    async function type(id: string, value: string) {
-        const field = all(id)[0] as HTMLInputElement;
-        field.value = value;
-        field.dispatchEvent(new Event("input", { bubbles: true }));
-        await settle();
-    }
-
     const watch = (id: string, state: string, more: Record<string, unknown> = {}) => ({
         id,
         brickId: BOT,
@@ -254,7 +247,7 @@ describe("the page and the row", () => {
         expect(all("wakeSuggestion")).toHaveLength(0);
     });
 
-    it("shows a wake in the list with its most a day, changes it, and disconnects it in one tap", async () => {
+    it("shows a legacy maximum, opens pace choices from the old link and disconnects in one tap", async () => {
         game.getBrickItems.mockResolvedValue({
             items: [
                 {
@@ -276,7 +269,14 @@ describe("the page and the row", () => {
                 },
             ],
         });
-        game.setBrickWakeMax.mockResolvedValue({ item: {} });
+        game.getBrickWakePaces.mockResolvedValue({
+            pace: 120,
+            paces: [
+                { pace: 0, use: "more_than_tasks" },
+                { pace: 120, use: "quarter" },
+            ],
+        });
+        game.setBrickWakePace.mockResolvedValue({ item: {} });
         const opened = vi.fn();
         part = new BrickGoalsGroup({
             target,
@@ -288,13 +288,16 @@ describe("the page and the row", () => {
         expect(text(all("goalsWake")[0])).toBe("What wakes Atlas");
         await press("goalsWake");
         expect(opened).toHaveBeenCalled();
-        // "Change the most" under the Brick's line opens the same number, with what it is now
         askWakeMax("w1");
         await settle();
-        expect((all("wakeNewMax")[0] as HTMLInputElement).value).toBe("20");
-        await type("wakeNewMax", "5");
-        await press("wakeSaveMax");
-        expect(game.setBrickWakeMax).toHaveBeenCalledWith(BOT, "w1", 5);
+        expect(all("wakeNewMax")).toHaveLength(0);
+        expect(game.getBrickWakePaces).toHaveBeenCalledWith(BOT, "w1");
+        const choices = target.querySelectorAll<HTMLInputElement>('[data-testid="wakePaces"] input');
+        expect(choices).toHaveLength(2);
+        choices[1].click();
+        await settle();
+        expect(game.setBrickWakePace).toHaveBeenCalledWith(BOT, "w1", 120);
+        expect(game.setBrickWakeMax).not.toHaveBeenCalled();
         await press("wakeDisconnect");
         expect(game.tapBrickItem).toHaveBeenCalledWith(BOT, "w1", "delete");
     });
@@ -411,26 +414,31 @@ describe("the card in chat and the draft card", () => {
         expect(readWakeOffer(bot, { ...content, msgtype: "m.text" })).toBeUndefined();
     });
 
-    it("starts only once the person has said how often, with nothing filled in for them", async () => {
+    it.each(["mail.new", null])("previews a legacy offer for %s before a separate start", async (event) => {
         const onStart = vi.fn(() => Promise.resolve());
+        const offerStore = writable<WakeOffer>({ ...offered, event });
         part = new BotWakeOfferCard({
             target,
-            props: { offerStore: writable(offered), cardEventId: "$card", botName: "Atlas", onStart },
+            props: { offerStore, cardEventId: "$card", botName: "Atlas", onStart },
         });
         await settle();
+        one("wakeOfferStart")?.click();
+        await settle();
         expect(one("wakeOfferMax")).toBeNull();
-        one("wakeOfferStart")?.click();
-        await settle();
-        expect(onStart).not.toHaveBeenCalled();
-        const field = one("wakeOfferMax") as HTMLInputElement;
-        expect(field.value).toBe("");
+        expect(one("wakeOfferTime")).toBeNull();
+        expect(onStart).toHaveBeenCalledWith({ cardEventId: "$card", timeZone: expect.any(String), preview: true });
         expect((one("wakeOfferStart") as HTMLButtonElement).disabled).toBe(true);
-        field.value = "5";
-        field.dispatchEvent(new Event("input", { bubbles: true }));
+        offerStore.set({
+            ...offered,
+            event,
+            pick: { pace: 120, paces: [{ pace: 120, use: "quarter" }], lastWeek: null, more: false },
+        });
         await settle();
+        expect(one("wakeOfferPace")).not.toBeNull();
+        expect(onStart).toHaveBeenCalledTimes(1);
         one("wakeOfferStart")?.click();
         await settle();
-        expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ cardEventId: "$card", maxPerDay: 5 }));
+        expect(onStart).toHaveBeenLastCalledWith({ cardEventId: "$card", timeZone: expect.any(String), pace: 120 });
     });
 
     it("says what it looks for and how often the Brick picked, starts with nothing typed, and lets them pick another", async () => {

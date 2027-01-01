@@ -55,6 +55,8 @@ export interface ConversationMessage {
     mimeType?: string;
     /** Where it was said and who else was there (#1993). None: from before this was kept, so private. */
     heard?: Heard;
+    /** Said out loud and transcribed, not typed: it does not show which language the person writes in. */
+    spoken?: true;
     /** A reply of the bot made from a file review's notes (the person's own file material): a later reply that reads this line is made from them too, and is held back from a room someone joined. */
     fromReview?: boolean;
     /** The chat event of something the bot posted on its own: a run tried again, also after a restart, keeps it once. */
@@ -111,11 +113,16 @@ export interface PersonalInfo {
     drawnFrom?: Record<string, number>;
 }
 
+/** How many requests to another Brick a chat's memory remembers it has written down: far more than can be open at once. */
+export const KEPT_WORK_MAX = 100;
+
 export interface RelationshipContext {
     firstMet: number;           // Timestamp of first conversation
     lastMet: number;            // Timestamp of last conversation
     totalConversations: number; // Number of conversations
     totalMessages: number;      // Total messages exchanged
+    /** The latest requests to another Brick whose outcome is already in the history (game #2277): offered again, it is not added again, however far the history has moved on. */
+    keptWork?: string[];
     importantEvents: Array<{    // Significant events in relationship
         event: string;
         timestamp: number;
@@ -207,12 +214,20 @@ export interface BotPlayerMemory {
     dmRoomId?: string;
     /** The Matrix event of the message this turn answers (the start of a computer job is keyed by it). Runtime only. */
     dmEventId?: string;
+    /** What the owner just wrote in this chat and the files sent with it: all a request to another Brick may be made from (game #2277). This turn only. */
+    workRequest?: { instruction: string; files: import('../ai/BrickTasks').WorkTurn['files'] };
+    /** The request tools' view of this reply (who asks, from which message, on which route). This turn only. */
+    workTurn?: import('../ai/BrickTasks').WorkTurn;
+    /** The id of the request this reply made: the reply carries it, so the game draws the job card. */
+    pendingWork?: string;
     /** When that message was written (its `origin_server_ts`). Runtime only. */
     dmEventTs?: number;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
     /** This direct-message reply has read words from outside the chat: no watch is offered for the rest of it (WakeTools.ts). */
     outsideRead?: boolean;
+    /** Writes the card of a saved change to how much it says down as owed, and gives the id it is sent under. Runtime only. */
+    answersSaved?: (note: import('../ai/AnswerTools').AnswersNote) => Promise<string | undefined>;
     /**
      * Orbit refused to carry a job on in this turn and a new job is a sensible next step (GPT's sixth answer, finding 6): the reply carries a separate "Start a new job" button for
      * the job of this title. Nothing is started by it. Runtime only.
@@ -504,6 +519,16 @@ export class ConversationMemory {
     /**
      * Add a message to conversation history
      */
+    /** The person's newest line was said out loud. */
+    markSpoken(botId: string, playerId: number): void {
+        const history = this.getMemory(botId, playerId)?.conversationHistory ?? [];
+        for (let i = history.length - 1; i >= 0; i--) {
+            if (history[i].sender !== 'person') continue;
+            history[i].spoken = true;
+            return;
+        }
+    }
+
     addMessage(
         botId: string,
         playerId: number,

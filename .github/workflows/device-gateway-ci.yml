@@ -1,0 +1,54 @@
+# The device gateway's typecheck and tests. Its own workflow so that it runs only when the gateway changes.
+
+name: "Continuous Integration Device Gateway"
+
+on:
+  push:
+    branches:
+      - master
+      - develop
+      - universe-develop
+    paths:
+      - "device-gateway/**"
+      - ".github/workflows/device-gateway-ci.yml"
+  pull_request:
+    paths:
+      - "device-gateway/**"
+      - ".github/workflows/device-gateway-ci.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  continuous-integration-device-gateway:
+    name: "Continuous Integration Device Gateway"
+
+    runs-on: "ubuntu-latest"
+    timeout-minutes: 10
+
+    steps:
+      - name: "Checkout"
+        uses: "actions/checkout@v5"
+
+      - name: "Setup NodeJS"
+        uses: actions/setup-node@v3
+        with:
+          node-version: 22
+          cache: "npm"
+          cache-dependency-path: device-gateway/package-lock.json
+
+      - name: "Install dependencies"
+        run: npm ci
+        working-directory: "device-gateway"
+
+      - name: "Typecheck"
+        run: npm run typecheck
+        working-directory: "device-gateway"
+
+      - name: "Vitest"
+        run: npm test
+        working-directory: "device-gateway"

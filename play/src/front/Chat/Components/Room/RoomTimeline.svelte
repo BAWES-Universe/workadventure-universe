@@ -150,6 +150,7 @@
         loadMyBricksAfterPending,
         myBricksByChatId,
         myBricksStore,
+        withMyBrickNames,
         withMyBricks,
     } from "../../Bricks/MyBricksStore";
     import { openDirectChatRoom } from "../../Utils";
@@ -203,9 +204,11 @@
     if (!hasContext(NAME_BY_CHAT_ID_CONTEXT)) {
         setContext(
             NAME_BY_CHAT_ID_CONTEXT,
-            createNameByChatIdStore(
-                gameManager.getCurrentGameScene().userProviderMerger,
-                withMyBricks(currentChatPeople()?.store)
+            withMyBrickNames(
+                createNameByChatIdStore(
+                    gameManager.getCurrentGameScene().userProviderMerger,
+                    withMyBricks(currentChatPeople()?.store)
+                )
             )
         );
     }
@@ -537,6 +540,14 @@
     $: isLoadingMessages = room?.isLoadingMessages ?? readable(false);
     $: firstFillPending = !proximityRoom && !initialLoadDone;
     $: showLoading = !proximityRoom && (!initialLoadDone || ($isLoadingMessages && $messages.length === 0));
+
+    function saySignInBlocked() {
+        warningMessageStore.addWarningMessage($LL.warning.card.signInBlockedDetail(), {
+            title: $LL.warning.card.signInBlocked(),
+            icon: "signIn",
+            stays: true,
+        });
+    }
 
     // A direct chat with a bot shows the bot's state under its name and in the message box. The state comes from the bot
     // server. The bot's account being out of the room does not mean it was deleted: it also leaves when it declines an
@@ -902,21 +913,36 @@
                 if (result === "connected") closeBrickCard(tappedKey);
                 // Connected and let use it, but the Brick could not be told to carry on: said, and only that is left to ask
                 else if (result === "not_resumed") {
-                    warningMessageStore.addWarningMessage(text.couldNotResume({ name: offer.name }));
+                    warningMessageStore.addWarningMessage($LL.warning.card.appResumeDetail(), {
+                        title: $LL.warning.card.appConnected({ name: offer.name }),
+                        icon: "app",
+                        stays: true,
+                    });
                     closeBrickCard(tappedKey);
                 } else if (result === "stopped")
                     warningMessageStore.addWarningMessage(text.signInStopped({ name: offer.name }));
                 else if (result === "unchecked")
                     warningMessageStore.addWarningMessage(text.signInUnchecked({ name: offer.name }));
-                else if (result === "blocked") warningMessageStore.addWarningMessage(text.signInBlocked());
-                else warningMessageStore.addWarningMessage(text.couldNotLet({ name: offer.name }));
+                else if (result === "blocked") saySignInBlocked();
+                else {
+                    warningMessageStore.addWarningMessage($LL.warning.card.appNotLetDetail(), {
+                        title: $LL.warning.card.appConnected({ name: offer.name }),
+                        icon: "app",
+                        // Straight to the App the card names, where the person finishes
+                        action: {
+                            label: $LL.warning.card.openApps(),
+                            run: () => openAppsPage({ search: offer.name }),
+                        },
+                        stays: true,
+                    });
+                }
                 // Connected but not let: the card goes, the Apps page is where to finish
                 if (result === "not_let") closeBrickCard(tappedKey);
                 return true;
             })
             .catch((error: unknown) => {
                 console.error("Could not connect an App from a card", error);
-                warningMessageStore.addWarningMessage(text.signInBlocked());
+                saySignInBlocked();
                 return true;
             })
             .finally(() => {
@@ -1874,9 +1900,11 @@
                             {#if entry.message.brickMade?.length}
                                 <BrickMadeLinks made={entry.message.brickMade} content={entry.message.content} />
                             {/if}
-                            {#if entry.message.brickReports?.length}
+                            {#if entry.message.brickReports?.length || entry.message.brickReportUnconfirmed}
                                 <BrickReportLine
                                     reports={entry.message.brickReports}
+                                    unconfirmed={entry.message.brickReportUnconfirmed}
+                                    deleted={entry.message.isDeleted}
                                     messageAt={entry.message.date?.getTime() ?? null}
                                 />
                             {/if}

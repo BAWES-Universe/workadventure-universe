@@ -1,21 +1,13 @@
 <script lang="ts">
     import { readable, type Readable } from "svelte/store";
-    import { tick } from "svelte";
     import type { WakeOffer, WakePace, WakeStart } from "@workadventure/shared-utils/src/WakeOffer";
     import LL, { locale } from "../../../i18n/i18n-svelte";
-    import { requestChatComposerFocus } from "../../Stores/ChatStore";
     import AppLogo from "../Bricks/Apps/AppLogo.svelte";
     import TopRowAvatar from "../Components/TopRow/TopRowAvatar.svelte";
     import { lastWeekWords, paceWords, useShort, useWords, watchLine } from "../Bricks/WakePace";
     import { IconCheck, IconMessageCircle2 } from "@wa-icons";
 
-    /**
-     * What a Brick would do when something arrives in an App, asked for in chat (approved 25 Dec 2026): three steps, and it
-     * starts only on "Start watching", once the person has said how often it may be woken (or when it is to look).
-     *
-     * A card with a pick (approved 26 Dec 2026) says what it looks for and how often the Brick picked to look, with what that
-     * takes of their usage: nothing to type, "Start" starts it and "Change" picks another pace.
-     */
+    /** Show the recommended pace and usage before accepting a watch, including on older offers. */
     export let offerStore: Readable<WakeOffer | undefined>;
     /** The message of this card: what the tap names. */
     export let cardEventId: string;
@@ -23,12 +15,8 @@
     export let botPicture: (Readable<string | undefined> & { loading?: Readable<boolean> }) | undefined = undefined;
     export let onStart: (start: WakeStart) => Promise<void>;
 
-    let asking = false;
-    let max = "";
-    let time = "";
     let sending = false;
     let failed = false;
-    let field: HTMLInputElement | undefined;
     let seen: WakeOffer | undefined;
     // The pace picked on the card, over the Brick's own pick; and whether the choices are open
     let chosen: WakePace | undefined;
@@ -47,24 +35,11 @@
     $: pick = offer?.pick;
     $: pace = chosen !== undefined && pick?.paces.some((one) => one.pace === chosen) ? chosen : pick?.pace;
     $: use = pick?.paces.find((one) => one.pace === pace)?.use;
-    // An App that tells us at once takes a most a day; one that is looked at takes a time of day
     $: atOnce = offer?.event !== null;
-    $: perDay = /^\s*[1-9]\d{0,8}\s*$/.test(max) ? Number(max) : undefined;
-    $: ready = atOnce ? perDay !== undefined : /^([01]\d|2[0-3]):[0-5]\d$/.test(time);
     $: over = offer?.state === "watching" || offer?.state === "unavailable" || offer?.state === "replaced";
 
     async function start() {
         if (!offer || sending) return;
-        if (!offer.pick && !asking) {
-            asking = true;
-            await tick();
-            field?.focus();
-            return;
-        }
-        if (!offer.pick && !ready) {
-            field?.focus();
-            return;
-        }
         sending = true;
         failed = false;
         const tapped = offer;
@@ -76,7 +51,7 @@
             await onStart({
                 cardEventId,
                 timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-                ...(offer.pick ? { pace } : atOnce ? { maxPerDay: perDay } : { time }),
+                ...(offer.pick ? { pace } : { preview: true as const }),
             });
             // The answer is the card itself, edited: none in this long means it did not happen
             setTimeout(() => {
@@ -224,32 +199,11 @@
                 <IconCheck font-size={16} />{$LL.chat.brick.wake.cardWatching()}
             </p>
         {:else if !over && !choosing}
-            {#if asking && !pick}
-                <label class="wo-limit">
-                    {#if atOnce}
-                        <span>{$LL.chat.brick.wake.atMost()}</span>
-                        <input
-                            bind:this={field}
-                            bind:value={max}
-                            type="text"
-                            inputmode="numeric"
-                            autocomplete="off"
-                            aria-label={$LL.chat.brick.wake.maxLabel()}
-                            data-testid="wakeOfferMax"
-                            on:keydown={(event) => event.key === "Enter" && start()}
-                        />
-                        <span>{$LL.chat.brick.wake.timesADay()}</span>
-                    {:else}
-                        <span>{$LL.chat.brick.wake.everyDayAt()}</span>
-                        <input bind:this={field} bind:value={time} type="time" data-testid="wakeOfferTime" />
-                    {/if}
-                </label>
-            {/if}
             <div class="wo-actions">
                 <button
                     type="button"
                     class="u-cta wo-start"
-                    disabled={sending || (asking && !ready)}
+                    disabled={sending}
                     data-testid="wakeOfferStart"
                     on:click={start}>{pick ? $LL.chat.brick.wake.startShort() : $LL.chat.brick.wake.start()}</button
                 >
@@ -258,7 +212,7 @@
                     class="u-cta-secondary wo-change"
                     disabled={sending}
                     data-testid="wakeOfferChange"
-                    on:click={() => (pick ? (choosing = true) : requestChatComposerFocus())}
+                    on:click={() => (pick ? (choosing = true) : start())}
                     >{$LL.chat.brick.wake.change()}</button
                 >
             </div>
@@ -412,30 +366,6 @@
         height: 38px;
         border-radius: 50%;
         background: rgba(134, 41, 252, 0.3);
-    }
-    .wo-limit {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 8px;
-        margin: 14px 0 0;
-        font-size: 14px;
-    }
-    .wo-limit input {
-        width: 5.5rem;
-        min-height: 36px;
-        box-sizing: border-box;
-        margin: 0;
-        padding: 0 10px;
-        border-radius: 10px;
-        border: 1px solid rgba(255, 255, 255, 0.2);
-        background: rgba(0, 0, 0, 0.25);
-        color: inherit;
-        font-size: 16px;
-        text-align: center;
-    }
-    .wo-limit input[type="time"] {
-        width: 8.5rem;
     }
     .wo-actions {
         display: flex;

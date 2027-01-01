@@ -357,7 +357,13 @@
                             data-option={option.id}
                             on:click={() => tap({ action: "decide", option: option.id })}
                         >
-                            {option.label}
+                            {#if draft && option.id === "approve"}
+                                {$LL.chat.botAsk.send()}
+                            {:else if draft && option.id === "decline"}
+                                {$LL.chat.botAsk.skip()}
+                            {:else}
+                                {option.label}
+                            {/if}
                         </button>
                     {/each}
                 </div>

@@ -6,29 +6,22 @@
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import type { GoalItem } from "./BrickGoals";
     import { takeWakeMaxRequest, wakeMaxRequest } from "./WakeMaxRequest";
-    import { wholeNumber } from "./BrickWake";
     import { paceWords, useShort } from "./WakePace";
 
-    /**
-     * A watch on an App, in its row (approved item 44): Disconnect in one tap, and the most times a day, changed in place.
-     * A watch with a pace (approved 26 Dec 2026) changes how often it looks in place of that.
-     */
+    /** Both old and new watches change pace in place. */
     export let item: GoalItem;
     export let busy = false;
     export let onDisconnect: () => void;
-    /** Called once a new most a day is kept, so the list reads again. */
+    /** Called once a new pace is kept, so the list reads again. */
     export let onChanged: () => void;
 
-    let editing = false;
-    let typed = "";
     let saving = false;
-    /** Opened by a link in the chat: the number is brought into view, ready to type. */
+    /** Opened by a link in the chat: bring the pace choices into view. */
     let linked = false;
 
     /** The paces to pick from, while they are open. */
     let paces: WakePick["paces"] | undefined;
     let loading = false;
-    $: paced = item.wake?.pace !== undefined;
 
     function problem(what: string, error: unknown) {
         console.warn(what, error);
@@ -62,40 +55,25 @@
             .finally(() => (saving = false));
     }
 
-    $: if ($wakeMaxRequest === item.id && item.wake?.atOnce && !paced) {
-        typed = String(item.wake.maxPerDay ?? "");
+    $: if ($wakeMaxRequest === item.id && item.wake) {
         linked = true;
-        editing = true;
         takeWakeMaxRequest();
+        choose();
     }
 
-    function reveal(node: HTMLInputElement) {
+    function reveal(node: HTMLFieldSetElement) {
         if (!linked) return;
         linked = false;
         // After the page has laid itself out
         requestAnimationFrame(() => {
             node.scrollIntoView?.({ block: "center" });
-            node.focus();
+            node.querySelector<HTMLInputElement>("input:checked, input")?.focus();
         });
-    }
-
-    function save() {
-        const max = wholeNumber(typed);
-        if (max === null || saving) return;
-        saving = true;
-        botApiService
-            .setBrickWakeMax(item.brickId, item.id, max)
-            .then(() => {
-                editing = false;
-                onChanged();
-            })
-            .catch((error) => problem("Could not change the most a day", error))
-            .finally(() => (saving = false));
     }
 </script>
 
 {#if paces}
-    <fieldset class="wc-paces" data-testid="wakePaces" disabled={saving}>
+    <fieldset use:reveal class="wc-paces" data-testid="wakePaces" disabled={saving}>
         <legend>{$LL.chat.brick.wake.howOften()}</legend>
         {#each paces as one (one.pace)}
             <label class:on={one.pace === item.wake?.pace}>
@@ -113,35 +91,9 @@
         {/each}
         <p>{$LL.chat.brick.wake.orTell()}</p>
     </fieldset>
-{:else if paced}
+{:else}
     <PageButton testId="wakeChangePace" disabled={loading} on:click={choose}
         >{$LL.chat.brick.wake.howOftenChange()}</PageButton
-    >
-{:else if editing}
-    <form class="wc" on:submit|preventDefault={save}>
-        <input
-            use:reveal
-            class="wc-num"
-            type="number"
-            min="1"
-            step="1"
-            inputmode="numeric"
-            aria-label={$LL.chat.brick.wake.maxLabel()}
-            data-testid="wakeNewMax"
-            value={typed}
-            on:input={(event) => (typed = event.currentTarget.value)}
-        />
-        <PageButton testId="wakeSaveMax" disabled={saving || wholeNumber(typed) === null} on:click={save}
-            >{$LL.chat.brick.wake.save()}</PageButton
-        >
-    </form>
-{:else if item.wake?.atOnce}
-    <PageButton
-        testId="wakeChangeMax"
-        on:click={() => {
-            typed = String(item.wake?.maxPerDay ?? "");
-            editing = true;
-        }}>{$LL.chat.brick.wake.changeMax()}</PageButton
     >
 {/if}
 <PageButton disabled={busy} testId="wakeDisconnect" on:click={onDisconnect}
@@ -199,24 +151,5 @@
         font-size: 12px;
         font-style: normal;
         color: rgba(255, 255, 255, 0.6);
-    }
-    .wc {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        margin: 0;
-    }
-    .wc-num {
-        box-sizing: border-box;
-        width: 72px;
-        height: 32px;
-        margin: 0;
-        padding: 0 8px;
-        border: 1px solid rgba(255, 255, 255, 0.16);
-        border-radius: 10px;
-        background: rgba(255, 255, 255, 0.05);
-        color: #fff;
-        font: inherit;
-        font-size: 16px;
     }
 </style>

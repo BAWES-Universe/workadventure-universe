@@ -103,6 +103,20 @@ describe('which Apps a run may use', () => {
 });
 
 describe('what a run does with an App', () => {
+    it('reports a lookup that never got through as a passing fault, and never one that changes things', async () => {
+        const lost = async () => ({ error: 'MCP tool error: timed out' });
+        const looked = (await setUp({ search: RUN('looksUp') }, { call: lost }).apps.open(run()))!;
+        await looked.call('search', { q: 'visa' });
+        expect(looked.fault()).toBe('unsure');
+        const changed = (await setUp({ update: RUN('changesThings') }, { call: lost }).apps.open(run()))!;
+        await changed.call('update', { id: '1' });
+        expect(changed.fault()).toBeNull();
+        // The App's own answer is not a fault
+        const refused = (await setUp({ search: RUN('looksUp') }, { call: async () => ({ error: 'No such project' }) }).apps.open(run()))!;
+        await refused.call('search', { q: 'visa' });
+        expect(refused.fault()).toBeNull();
+    });
+
     it('runs a step that only looks up, or changes a thing set to right away, once, with an id that is the same when the run is tried again', async () => {
         const { apps, call, propose } = setUp({ search: RUN('looksUp'), update: RUN('changesThings') });
         const session = (await apps.open(run()))!;

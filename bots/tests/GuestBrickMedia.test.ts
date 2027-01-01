@@ -22,6 +22,7 @@ import { checkReceipt, readReceiptFile, signReceipt, uploaderPathOf } from '../s
 import { FileParser } from '../services/FileParser';
 import { DmReplyService } from '../server/DmReplyService';
 import type { GuestBrickAllowance, GuestBrickSetup } from '../server/AdminApiService';
+import { setZipSizeLimits, zipSizeLimits } from '../services/filereading/limits';
 
 const SECRET = 'test-secret';
 const GUEST = '5d0a1c3e-1111-4222-8333-944455556666';
@@ -230,6 +231,27 @@ describe('The Brick for guests reads what a guest sends', () => {
         expect(generate.mock.calls[0][5]).toEqual(['https://cdn.test/r1.png', 'https://cdn.test/r2.png']);
         expect(String(generate.mock.calls[0][1])).toContain('[User also sent an image: https://cdn.test/r1.png]');
         expect(admin.finishGuestBrickReply).toHaveBeenCalledWith('turn-1', expect.objectContaining({ tokensUsed: 120 }));
+    });
+
+    it('has Orbit’s ZIP sizes before the guest’s files are read', async () => {
+        setZipSizeLimits({});
+        SETUP.credentials.limits = { ...SETUP.credentials.limits, zipTotalBytes: 3 * 1024 * 1024, zipFileBytes: 1024 * 1024 } as never;
+        const { media, service } = makeService();
+        let atRead = {};
+        media.readFiles.mockImplementationOnce(async (text: string) => ((atRead = zipSizeLimits()), { text, images: [] }));
+        await service.reply(ask({ files: ['r1'] }));
+        expect(atRead).toEqual({ maxTotalBytes: 3 * 1024 * 1024, maxMemberBytes: 1024 * 1024 });
+        setZipSizeLimits({});
+    });
+
+    it('leaves a newer answer standing over the sizes that came with the guest’s setup', async () => {
+        SETUP.credentials.limits = { ...SETUP.credentials.limits, zipTotalBytes: 30 * 1024 * 1024 } as never;
+        const { admin, service } = makeService();
+        // Another bot asks Orbit and is answered while the guest's setup is still on its way
+        admin.getGuestBrick.mockImplementationOnce(async () => (setZipSizeLimits({ zipTotalBytes: 2 * 1024 * 1024 }), SETUP));
+        await service.reply(ask({ files: ['r1'] }));
+        expect(zipSizeLimits()).toEqual({ maxTotalBytes: 2 * 1024 * 1024 });
+        setZipSizeLimits({});
     });
 
     it("refuses a file that is not the guest's, or gone, before anything is counted; an expired receipt is renewed by the device", async () => {
