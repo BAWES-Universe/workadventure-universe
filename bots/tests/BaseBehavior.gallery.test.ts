@@ -14,6 +14,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('../services/FileParser', () => ({
     FileParser: {
         parseFile: vi.fn(),
+        drawPdfPages: vi.fn(async () => ({ pages: [], total: 0 })),
     },
 }));
 

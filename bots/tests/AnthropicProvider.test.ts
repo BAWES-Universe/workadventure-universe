@@ -179,6 +179,11 @@ describe("AnthropicProvider", () => {
             ]);
         });
 
+        it("sends a picture held in the request (a PDF's page) as its bytes", async () => {
+            await drain(new AnthropicProvider().generateStream("s", "what is this?", config(), undefined, undefined, ["data:image/jpeg;base64,UEFHRQ=="]));
+            expect(sentBody(fetchMock).messages[0].content[0]).toEqual({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: "UEFHRQ==" } });
+        });
+
         it("keeps a plain string for a model forced to text-only, and when there are no images", async () => {
             await drain(new AnthropicProvider().generateStream("s", "hi", config({ supportsVision: false }), undefined, undefined, ["https://x.test/a.png"]));
             expect(sentBody(fetchMock).messages[0].content).toBe("hi");

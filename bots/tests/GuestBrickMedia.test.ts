@@ -23,6 +23,7 @@ import { FileParser } from '../services/FileParser';
 import { DmReplyService } from '../server/DmReplyService';
 import type { GuestBrickAllowance, GuestBrickSetup } from '../server/AdminApiService';
 import { setZipSizeLimits, zipSizeLimits } from '../services/filereading/limits';
+import { markedAsPage } from '../services/filereading/pageStore';
 
 const SECRET = 'test-secret';
 const GUEST = '5d0a1c3e-1111-4222-8333-944455556666';
@@ -231,6 +232,69 @@ describe('The Brick for guests reads what a guest sends', () => {
         expect(generate.mock.calls[0][5]).toEqual(['https://cdn.test/r1.png', 'https://cdn.test/r2.png']);
         expect(String(generate.mock.calls[0][1])).toContain('[User also sent an image: https://cdn.test/r1.png]');
         expect(admin.finishGuestBrickReply).toHaveBeenCalledWith('turn-1', expect.objectContaining({ tokensUsed: 120 }));
+    });
+
+    it('leaves a PDF’s page pictures out for a model that refuses them or takes none, and answers from the words', async () => {
+        const page = `data:image/jpeg;base64,${markedAsPage(Buffer.from('??a page')).toString('base64')}`;
+        for (const sees of [true, false]) {
+            const { admin, generate, media, service } = makeService();
+            media.readFiles.mockResolvedValueOnce({ text: 'words', images: ['https://cdn.test/photo.png', page] });
+            const supportsVision = vi.fn(() => sees);
+            Object.assign(service, { providers: { getOrCreateProvider: () => ({ isReady: () => true, generate, supportsVision }) } });
+            // What the refused call says it used is counted with the answer's
+            if (sees) generate.mockResolvedValueOnce({ content: '', error: true, tokensUsed: 30, usage: { promptTokens: 30, completionTokens: 0 } } as never);
+
+            const answer = await service.reply(ask({ message: 'look', files: ['r1'] }));
+
+            expect(answer).toMatchObject({ kind: 'reply' });
+            const last = generate.mock.calls.at(-1)!;
+            expect(last[5]).toEqual(['https://cdn.test/photo.png']);
+            expect(String(last[1])).toContain('could not be looked at');
+            expect(generate).toHaveBeenCalledTimes(sees ? 2 : 1);
+            expect(admin.finishGuestBrickReply).toHaveBeenCalledWith('turn-1', expect.objectContaining({ tokensUsed: sees ? 150 : 120 }));
+        }
+    });
+
+    it('asks a guest’s refused pages again only within the same deadline', async () => {
+        const page = `data:image/jpeg;base64,${markedAsPage(Buffer.from('??a page')).toString('base64')}`;
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+            for (const [took, calls] of [[2_000, 2], [6_000, 1]]) {
+                const { generate, media, service } = makeService();
+                media.readFiles.mockResolvedValueOnce({ text: 'words', images: [page] });
+                Object.assign(service, { providers: { getOrCreateProvider: () => ({ isReady: () => true, generate, supportsVision: () => true }) } });
+                generate.mockImplementationOnce(async () => {
+                    vi.setSystemTime(Date.now() + took);
+                    return { content: '', error: true } as never;
+                });
+
+                await service.reply(ask({ message: 'look', files: ['r1'] }));
+
+                expect(generate).toHaveBeenCalledTimes(calls);
+                const first = generate.mock.calls[0];
+                if (calls === 2) {
+                    const again = generate.mock.calls[1];
+                    expect((again[2] as { settings: { timeout: number } }).settings.timeout).toBe((first[2] as { settings: { timeout: number } }).settings.timeout - took);
+                    expect(again[4]).toBe(first[4]);
+                }
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('takes a wait that is not a whole number of milliseconds', async () => {
+        const page = `data:image/jpeg;base64,${markedAsPage(Buffer.from('??a page')).toString('base64')}`;
+        const before = SETUP.credentials.limits;
+        SETUP.credentials.limits = { ...before, waitSeconds: 1.001 } as never;
+        try {
+            const { generate, media, service } = makeService();
+            media.readFiles.mockResolvedValueOnce({ text: 'words', images: [page] });
+            Object.assign(service, { providers: { getOrCreateProvider: () => ({ isReady: () => true, generate, supportsVision: () => true }) } });
+            expect(await service.reply(ask({ message: 'look', files: ['r1'] }))).toMatchObject({ kind: 'reply' });
+        } finally {
+            SETUP.credentials.limits = before;
+        }
     });
 
     it('has Orbit’s ZIP sizes before the guest’s files are read', async () => {

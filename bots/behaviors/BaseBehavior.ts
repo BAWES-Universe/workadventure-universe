@@ -22,6 +22,8 @@ import { universeArtifactIdOf } from '../ai/ArtifactReferences';
 import { artifactsEnabled } from '../ai/ArtifactTools';
 import type { BotMetricsCollector } from '../metrics/BotMetricsCollector';
 import { BotBusyError } from '../utils/summonErrors';
+import { READ_LIMITS } from '../services/filereading/limits';
+import { keepPagePictures, pagePicturesOf, pagesNamed, pictureNote, turnKey } from '../services/filereading/pageStore';
 import type { ParsedFile } from '../services/FileParser';
 import type { ArtifactCall } from '../server/AdminApiService';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
@@ -2237,7 +2239,7 @@ export abstract class BaseBehavior {
             // main model supports vision, described via the fallback model otherwise.
             // Inside the try so any throw still reaches the finally that calls
             // finishGeneration (a stuck isGenerating would wedge this player's queue).
-            const imageUrls = await this.collectImageUrls(url, mediaType, mimeType, galleryUrls);
+            const imageUrls = await this.collectImageUrls(url, mediaType, mimeType, galleryUrls, augmentedMessage);
             // What this answer's analysis finds (a wound) is heard where the answered line was, not where a later one is (#1993)
             this.conversationMemory?.turnAnswers?.(botId, senderId, heard);
             await generator(abortSignal, imageUrls);
@@ -2574,7 +2576,9 @@ export abstract class BaseBehavior {
         url: string | undefined,
         mediaType: string | undefined,
         mimeType: string | undefined,
-        galleryUrls: string[] | undefined
+        galleryUrls: string[] | undefined,
+        /** The message as formatParsedAttachment gave it back: its PDFs' pages are found by it */
+        message?: string
     ): Promise<string[]> {
         // Single hoisted import — every URL handed to the vision provider (as
         // image_url blocks) must first pass the same SSRF-safe destination
@@ -2617,10 +2621,13 @@ export abstract class BaseBehavior {
             candidates.push({ u: g, m: galleryResults[i].mime, primary: false, safe: galleryResults[i].safe });
         });
         const seen = new Set<string>();
-        return candidates
+        const photos = candidates
             .filter((c) => c.safe && ((c.primary && mediaType === 'image') || (c.m && c.m.startsWith('image/'))))
             .filter((c) => (seen.has(c.u) ? false : (seen.add(c.u), true)))
             .map((c) => c.u);
+        // Then the pages of its PDFs, drawn when their words were read (formatParsedAttachment)
+        const pages = message === undefined ? [] : pagePicturesOf(turnKey([url, ...(galleryUrls || [])], message));
+        return [...photos, ...pages];
     }
 
     /**
@@ -2791,6 +2798,33 @@ export abstract class BaseBehavior {
         // A summary (a web page's title) stays on its line, so it can't start one that reads as an attachment (#1510)
         const oneLine = (text: string) => text.replace(/\s*[\r\n]+\s*/g, ' ');
 
+        // Each PDF's pages as pictures beside its words, so what the words leave out is seen (screens, charts, scans). One reply is given
+        // so many pictures across its files; collectImageUrls hands them to the model along with the photos
+        const pdfs = allUrls.flatMap((fileUrl, i) => {
+            const settled = results[i];
+            const read = settled.status === 'fulfilled' ? settled.value : null;
+            return read?.type === 'document' && !read.outcome && read.mimeType?.toLowerCase() === 'application/pdf' ? [{ fileUrl, i }] : [];
+        });
+        const pictureNotes = new Map<number, string>();
+        const pagePictures: string[] = [];
+        let picturesLeft = READ_LIMITS.pages.perReply;
+        // One deadline for all of them: a file that is slow to draw takes its time from the others, never from the answer
+        const drawUntil = Date.now() + READ_LIMITS.pages.drawMs;
+        for (const [n, { fileUrl, i }] of pdfs.entries()) {
+            const heading = pdfs.length > 1 ? `File ${n + 1} page` : 'PDF page';
+            const withinMs = drawUntil - Date.now();
+            const drawn = picturesLeft > 0 && withinMs > 0
+                ? await FileParser.drawPdfPages(
+                      fileUrl,
+                      { max: picturesLeft, named: pagesNamed(message), heading, withinMs },
+                      { owner: botId ?? this.bot?.getBotId() ?? 'shared', priority: 'interactive', signal: AbortSignal.timeout(withinMs) }
+                  )
+                : { pages: [], total: 0 };
+            picturesLeft -= drawn.pages.length;
+            pagePictures.push(...drawn.pages.map((page) => `data:image/jpeg;base64,${page.data}`));
+            pictureNotes.set(i, pictureNote(drawn.pages.map((page) => page.page), drawn.total, heading, drawn.pages.map((page) => page.data)));
+        }
+
         for (let i = 0; i < allUrls.length; i++) {
             const fileUrl = allUrls[i];
             const settled = results[i];
@@ -2829,7 +2863,11 @@ export abstract class BaseBehavior {
                     augmentedMessage = `${augmentedMessage}\n[User sent a file (${parsed.mimeType || 'unknown'}) — content not extracted]`;
                     break;
             }
+            const note = pictureNotes.get(i);
+            if (note) augmentedMessage = `${augmentedMessage}\n${note}`;
         }
+        // Kept as this message's own, for collectImageUrls: a message that waits in line is shown what was picked for it
+        keepPagePictures(turnKey(linked, augmentedMessage), pagePictures);
         return augmentedMessage;
     }
 }

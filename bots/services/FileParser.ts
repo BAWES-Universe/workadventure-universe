@@ -31,7 +31,7 @@ import { extractWebContent } from './WebPageExtractor';
 import { isZipType, zipReadingOn, zipSizesForRead } from './filereading/limits';
 import type { ZipSizeLimits } from './filereading/types';
 import { DOWNLOAD_CAP_BYTES, ParserPool, PoolRefusal, type Priority, type Ticket } from './filereading/ParserPool';
-import { READER_LABEL, ReadRefusal, type ReadOutcome, type ReaderKind } from './filereading/types';
+import { READER_LABEL, ReadRefusal, type PagePicture, type PagesWanted, type ReadOutcome, type ReaderKind } from './filereading/types';
 
 /** How much of a file or page is read when the caller does not say: the recommended "Reads from a page or file" (Orbit #666). */
 const MAX_FILE_CHARS = 50_000;
@@ -202,6 +202,33 @@ export class FileParser {
             type: 'unknown',
             summary: `File type ${mimeType} — content not extracted`,
         };
+    }
+
+    /**
+     * A PDF's pages as pictures, drawn in a parser process of their own, so the words read for the reply stand whatever happens here:
+     * a file that can't be drawn just gives none. `total` is how many pages the file has, 0 when that isn't known.
+     */
+    static async drawPdfPages(url: string, wanted: PagesWanted, options: ParseOptions = {}): Promise<{ pages: PagePicture[]; total: number }> {
+        const pool = ParserPool.shared();
+        let ticket: Ticket | null = null;
+        try {
+            if (options.signal?.aborted) return { pages: [], total: 0 };
+            await FileParser.validateUrl(url);
+            ticket = pool.admit({ owner: options.owner ?? 'shared', priority: options.priority ?? 'interactive' });
+            const buffer = await FileParser.fetchBuffer(url, undefined, options.signal, (arrived) => ticket?.setBytes(arrived));
+            ticket.setBytes(buffer.byteLength);
+            const output = await ticket.run(
+                { kind: 'pdf', mimeType: 'application/pdf', maxChars: 0, timeLimitMs: Math.min(Math.floor(pool.config.timeoutMs * 0.8), wanted.withinMs ?? Infinity), draw: wanted },
+                new Uint8Array(buffer),
+                options.signal
+            );
+            return { pages: output.drawn ?? [], total: output.metadata?.pageCount ?? 0 };
+        } catch (error) {
+            console.warn('[FileParser] A PDF\'s pages could not be drawn:', error instanceof PoolRefusal || error instanceof ReadRefusal ? error.outcome : 'error');
+            return { pages: [], total: 0 };
+        } finally {
+            ticket?.release();
+        }
     }
 
     /**
