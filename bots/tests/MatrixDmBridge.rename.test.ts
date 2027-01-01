@@ -4,6 +4,7 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import { MatrixDmBridge } from '../matrix/MatrixDmBridge';
+import { DmReplyService } from '../server/DmReplyService';
 
 const BOT = 'bot-1';
 
@@ -21,7 +22,78 @@ function setup(brick: { name: string; ownerId?: string; deleted?: boolean }) {
 /** What a message does before it is answered. */
 const ensureAccount = (bridge: MatrixDmBridge) => (bridge as unknown as { ensureBotAccount(botId: string): Promise<void> }).ensureBotAccount(BOT);
 
+function onMap(location: 'home' | 'visiting') {
+    const live = { botId: BOT, name: 'Before', behaviorConfig: {}, brick: { ownerId: 'owner', [location]: { ownerUuid: 'person' } } };
+    const saved = { botId: BOT, name: 'Before', brick: { ownerId: 'owner', deleted: false } };
+    const admin = { isConfigured: () => true, getBotConfiguration: vi.fn(async () => ({ ...saved, brick: { ...saved.brick } })) };
+    const service = Object.create(DmReplyService.prototype) as DmReplyService;
+    Object.assign(service, {
+        botManager: { getBot: () => ({ getFullConfig: () => live }), getAdminApiService: () => admin },
+        configCache: new Map(),
+        missingCache: new Map(),
+    });
+    const client = { ensureRegistered: vi.fn(), setDisplayName: vi.fn<(user: string, name: string) => Promise<void>>().mockResolvedValue(undefined) };
+    const bridge = new MatrixDmBridge({ domain: 'matrix.test' } as never, client as never, {
+        getBotConfig: (id: string, fresh?: boolean) => service.getBotConfig(id, fresh),
+        getChatProfile: (id: string, fresh?: boolean) => service.getChatProfile(id, fresh),
+    } as never);
+    return { bridge, service, live, saved, admin, names: () => client.setDisplayName.mock.calls.map(([, name]) => name) };
+}
+
 describe('MatrixDmBridge: a renamed Brick', () => {
+    it.each(['home', 'visiting'] as const)('keeps the saved chat name while the map still has its old one (%s)', async (place) => {
+        const { bridge, service, live, saved, names } = onMap(place);
+        await ensureAccount(bridge);
+        saved.name = 'Midas';
+        expect(service.forgetBrickOf(BOT, 'owner')).toBe(true);
+        await bridge.refreshProfile(BOT, 'owner');
+        await ensureAccount(bridge);
+        expect(names()).toEqual(['Before', 'Midas']);
+        // The map still needs its original configuration to detect the rename and reconnect.
+        expect(await service.getBotConfig(BOT)).toBe(live);
+        expect(live.name).toBe('Before');
+        // A second rename reaches this server via the shared change notification.
+        saved.name = 'ميداس';
+        service.forgetBrickOf(BOT, 'owner');
+        await ensureAccount(bridge);
+        expect(names()).toEqual(['Before', 'Midas', 'ميداس']);
+    });
+
+    it('leaves the chat profile alone when the saved Brick cannot be read, was deleted or belongs to someone else', async () => {
+        const { bridge, service, saved, admin, names } = onMap('home');
+        saved.name = 'Midas';
+        admin.getBotConfiguration.mockRejectedValueOnce(new Error('Unavailable'));
+        await ensureAccount(bridge);
+        expect(names()).toEqual([]);
+        await ensureAccount(bridge);
+        expect(names()).toEqual(['Midas']);
+        saved.name = 'Other';
+        saved.brick.deleted = true;
+        service.forgetBrickOf(BOT, 'owner');
+        await ensureAccount(bridge);
+        saved.brick.deleted = false;
+        saved.brick.ownerId = 'other';
+        service.forgetBrickOf(BOT, 'owner');
+        await ensureAccount(bridge);
+        expect(names()).toEqual(['Midas']);
+    });
+
+    it('discards a profile read that was in flight when another server announced the rename', async () => {
+        const { bridge, service, saved, admin, names } = onMap('visiting');
+        const before = { ...saved };
+        let finish = () => {};
+        admin.getBotConfiguration.mockImplementationOnce(() => new Promise((resolve) => (finish = () => resolve(before))));
+        const writing = ensureAccount(bridge);
+        await vi.waitFor(() => expect(admin.getBotConfiguration).toHaveBeenCalledOnce());
+        saved.name = 'Midas';
+        service.forgetBrickOf(BOT, 'owner');
+        finish();
+        await writing;
+        expect(names()).toEqual([]);
+        await ensureAccount(bridge);
+        expect(names()).toEqual(['Midas']);
+    });
+
     it("takes its new name in chat as soon as the owner's change arrives", async () => {
         const { bridge, client, config, getBotConfig } = setup({ name: 'Tech Bro' });
         await bridge.refreshProfile(BOT, 'owner');
