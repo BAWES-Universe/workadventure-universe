@@ -68,6 +68,7 @@ import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
 import type { MatrixMediaHold } from "./MatrixMedia";
 import { holdMatrixMedia, matrixPreview } from "./MatrixMedia";
+import { mentionsOfContent, mentionsUser, orderedByPills, PILL_PREFIX } from "./MatrixMentions";
 import { readMediaGroup, type MediaGroupTag } from "./MatrixMediaGroup";
 import { currentDeleteState, deleteStateOf, setDeleteState } from "./MatrixDeleteState";
 
@@ -369,8 +370,8 @@ export class MatrixChatMessage implements ChatMessage {
         this.date = event.getDate();
         this.sender = this.getSender();
         this.isMyMessage = this.room.client.getUserId() === event.getSender();
-        this.content = this.initMessageContent();
         this.isQuotedMessage = isQuotedMessage;
+        this.content = this.initMessageContent();
         this.isDeleted = writable(this.getIsDeleted());
         this.deleteState = deleteStateOf(this.id);
         this.isModified = writable(this.getIsModified());
@@ -869,7 +870,22 @@ export class MatrixChatMessage implements ChatMessage {
         if (this.event.getUnsigned()["m.relations"]?.["m.replace"] || this.event.isDecryptionFailure()) return content;
         const original = this.event.getOriginalContent();
         const forwarded = readForwarded(original);
-        if (!forwarded) return content;
+        if (!forwarded) {
+            if (this.isDirect || this.isQuotedMessage || this.type !== "text" || original.msgtype !== "m.text") return content;
+            // Only the event's own list can highlight a row. Never infer a mention from the message body.
+            const me = this.room.client.getUserId() ?? undefined;
+            if (!this.isMyMessage && mentionsUser(original, me)) content.mentionsMe = true;
+            if (typeof content.body !== "string" || !content.body.includes("@")) return content;
+            const mentions = mentionsOfContent(original, (id) => this.room.getMember(id)?.name, me);
+            if (!mentions.length) return content;
+            // Use the pills only to tell same-named or renamed people apart. Keep the original plain body.
+            const html: unknown = original.formatted_body;
+            content.mentions =
+                typeof html === "string" && original.format === "org.matrix.custom.html" && html.includes(PILL_PREFIX)
+                    ? orderedByPills(html, mentions)
+                    : mentions;
+            return content;
+        }
         // The plain words an app that does not know the field shows must be the same words the field says: another app can write a field that says
         // something else, and then two people (one here, one in another app) would read different words from one event. Then only the plain words are shown.
         if (this.type === "text") {

@@ -37,6 +37,21 @@ describe("a message's text", () => {
         expect(body()?.innerHTML).toContain("<strong>there</strong>");
     });
 
+    it("shows Matrix mention chips in Arabic without carrying over message-supplied classes", async () => {
+        const message = writable<ChatMessageContent>({
+            ...content('مرحبا @سارة، <span class="mention-chip-me">@Omar</span>'),
+            mentions: [{ id: "@sara:matrix.test", name: "سارة", me: true }],
+        });
+        shown = new MessageText({ target, props: { content: message, hasDepth: false } });
+        const chip = body()?.querySelector(".mention-chip-me");
+        expect(chip?.textContent).toBe("@سارة");
+        expect(chip?.getAttribute("dir")).toBe("ltr");
+        expect(body()?.querySelectorAll(".mention-chip-me")).toHaveLength(1);
+        message.set(content("مرحبا @سارة"));
+        await tick();
+        expect(body()?.querySelector(".mention-chip")).toBeNull();
+    });
+
     it("shows a new body at once when the message changes", async () => {
         const store = writable(content("first"));
         shown = new MessageText({ target, props: { content: store, hasDepth: false } });

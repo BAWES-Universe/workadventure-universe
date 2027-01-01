@@ -168,6 +168,20 @@ const chat: DeepPartial<Translation["chat"]> = {
     rankDown: "تخفيض",
     reinit: "إعادة التهيئة",
     enterText: "أدخل رسالة ...",
+    // @ mentions (bots and people, in bubbles and group chats)
+    mentions: {
+        botTip: "لتتحدث إلى {bot}، ابدأ بـ \u200E@{bot} أو ردّ على رسالته.",
+        listHeading: "في فقاعتك",
+        listLabel: "الأشخاص الذين يمكنك ذكرهم",
+        botSubline: "يسمعك عندما تذكره بـ \u200E@",
+        personSubline: "قريب منك",
+        notRead: "لم يقرأ {bot} هذه الرسالة. ابدأ بـ \u200E@{bot} لتسأله.",
+        ask: "اسأل {bot}",
+        gotIt: "حسنًا",
+        alert: "أشار إليك {name}",
+        notTheBot: "ليس بريك",
+        unreadMention: "تمت الإشارة إليك",
+    },
     timeLine: {
         title: "الخط الزمني الخاص بك",
         open: "افتح سجل الخط الزمني الخاص بك!",
@@ -1043,6 +1057,9 @@ const chat: DeepPartial<Translation["chat"]> = {
                 start_expired: "انتهت مهلة بدء المهمة",
             },
             update: "التحقّق من المستجدات",
+            checking: "جارٍ التحقّق…",
+            noNews: "لا جديد حتى الآن",
+            checkFailed: "تعذّر التحقّق. حاول مرة أخرى.",
             progress: {
                 new: "تم الاستلام",
                 working: "قيد العمل",

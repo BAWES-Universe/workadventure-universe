@@ -221,6 +221,12 @@
     }
 
     // An encrypted Matrix message only learns whether it is an image, a file… once decrypted, which updates its content.
+    $: mentionedHere =
+        ($content?.mentionsMe === true || message.mentionsMe === true) &&
+        replyDepth === 0 &&
+        !isQuotedMessage &&
+        !$isDeleted &&
+        !$isModified;
     $: contentType = $content ? message.type : type;
     // A gallery in a chat that keeps one message per file (direct, group, Brick chats) is kept about one picture wide, so a send of
     // several files is not a block as wide as the chat; nearby chat's gallery keeps the width of its bubble.
@@ -349,6 +355,8 @@
     class:menu-open={menuOpen}
     class:bar-open={barOpen}
     class:top-level={replyDepth === 0}
+    class:mentions-me={mentionedHere}
+    data-testid={mentionedHere ? "mentionedRow" : undefined}
     bind:this={messageRef}
     on:mouseenter={placeBar}
     on:focusin={placeBar}
@@ -683,6 +691,12 @@
 
     #message.menu-open {
         z-index: 60;
+    }
+
+    /* A message that mentions this person: its row is lit for them alone (the chip inside it is gold). */
+    #message.mentions-me {
+        background: rgba(242, 182, 50, 0.1);
+        border-radius: 12px;
     }
 
     /*

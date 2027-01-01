@@ -4,6 +4,7 @@
     import { getContext, hasContext, onDestroy, onMount, createEventDispatcher } from "svelte";
     import remend from "remend";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
+    import { chipsInHtml, protectMentionNames, type ShownMention } from "../../../Mentions/Mentions";
     import { linkifyBareDomains } from "../../../LinkPreview/ChatLinks";
     import { classifyChatLink } from "../../../LinkPreview/ChatLinkKind";
     import { isPlainClick, opensHere } from "../../../LinkPreview/EmbeddableLinks";
@@ -76,9 +77,9 @@
     // A message without code is written out at once, so it has its full height the first time it is drawn: older
     // messages added above the reader land at their size in one go, and nothing grows after (see RoomTimeline).
     // Code waits for its highlighter.
-    function render(body: string) {
+    function render(body: string, mentions: ShownMention[] | undefined) {
         const renderId = ++latestRender;
-        const healed = remend(body);
+        const healed = remend(protectMentionNames(body, mentions));
         if (!healed.includes("```")) {
             try {
                 html = linkifyBareDomains(configured(new Marked()).parse(healed) as string);
@@ -107,7 +108,7 @@
     // The message reads in the direction of its own words. One with no letters (an emoji, a number) follows the game's.
     $: textDirection = /\p{L}/u.test($content.body) ? ("auto" as const) : undefined;
 
-    const unsubscriber: Unsubscriber = content.subscribe((value) => render(value.body));
+    const unsubscriber: Unsubscriber = content.subscribe((value) => render(value.body, value.mentions));
 
     onMount(() => {
         mounted = true;
@@ -144,7 +145,7 @@
     bind:this={bubble}
 >
     <!-- One box around the text, so its first and last block can drop the browser's outer margins. -->
-    <div class="message-body" dir={textDirection}>{@html sanitizeHTML(brick ? sanitizeBrickHTML(html) : html)}</div>
+    <div class="message-body" dir={textDirection}>{@html chipsInHtml(sanitizeHTML(brick ? sanitizeBrickHTML(html) : html), $content.mentions)}</div>
     <style>
         /* A message of several paragraphs (or one starting with a list) kept 14px above its first line. */
         .message-body > :first-child {
