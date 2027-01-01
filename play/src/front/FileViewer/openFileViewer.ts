@@ -1,6 +1,5 @@
 import { derived, get, type Readable } from "svelte/store";
-import { coWebsites, openedByPersonCoWebsite, openedFromChat } from "../Stores/CoWebsiteStore";
-import type { CoWebsite } from "../WebRtc/CoWebsite/CoWebsite";
+import { coWebsites, openedByPersonCoWebsite } from "../Stores/CoWebsiteStore";
 import { lowerChatSheet } from "../Chat/ChatSheetStore";
 import { bringOpenHereInFront } from "../Stores/SideWindowInFrontStore";
 import {
@@ -106,7 +105,7 @@ export interface ChatFileToOpen {
  * a song asked to play (from its chat card): that one opens afresh, so it plays from where it was asked. On a phone
  * the chat sheet drops to its lowest height either way, so the file shows above it.
  */
-export function openChatFileInViewer(file: ChatFileToOpen): CoWebsite {
+export function openChatFileInViewer(file: ChatFileToOpen): void {
     const key = `chat:${file.url}`;
     lowerChatSheet();
     const existing = get(coWebsites).find(
@@ -120,7 +119,7 @@ export function openChatFileInViewer(file: ChatFileToOpen): CoWebsite {
         }
         // Tapped again with Orbit in front of the window: the window comes forward with the file.
         bringOpenHereInFront();
-        return existing;
+        return;
     }
     const isAudio = fileKindOf(file.name) === "audio";
     // Only one audio plays at a time, so the window holds one song: another takes its place.
@@ -140,8 +139,7 @@ export function openChatFileInViewer(file: ChatFileToOpen): CoWebsite {
                   inChat: file.inChat,
                   startPlaying: file.startPlaying,
                   startAt: file.startAt,
-                  // Only the chat's own songs are listed beside the player, so the next one is from the chat too.
-                  openOther: (other) => openedFromChat(openChatFileInViewer(other)),
+                  openOther: openChatFileInViewer,
               }
             : undefined,
         load: async (signal) => readBytes(await fetchStoredFile(file.url, { signal })),
@@ -153,9 +151,7 @@ export function openChatFileInViewer(file: ChatFileToOpen): CoWebsite {
             if (bytes) openBytesInNewTab(file.name, bytes);
         },
     };
-    const viewer = openedByPersonCoWebsite(new FileViewerCoWebsite(source));
-    coWebsites.add(viewer);
-    return viewer;
+    coWebsites.add(openedByPersonCoWebsite(new FileViewerCoWebsite(source)));
 }
 
 export interface MapFileToOpen {

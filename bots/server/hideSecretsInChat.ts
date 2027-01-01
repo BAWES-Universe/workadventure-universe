@@ -1724,6 +1724,11 @@ export class StreamHider {
         return hideSecrets(this.raw);
     }
 
+    /** What has been let out so far: all a reply keeps when it is stopped, since what is still held may be the start of a secret that does not look like one yet. */
+    get shown(): string {
+        return this.out;
+    }
+
     /** Whether any text came in. */
     get started(): boolean {
         return this.raw.length > 0;

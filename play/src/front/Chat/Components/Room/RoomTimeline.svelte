@@ -84,6 +84,7 @@
     import { isTouchScreen, SETTLE_CHECKS_MS } from "../../../Utils/ViewportGuard";
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "../../../Artifacts/artifactChatContext";
     import { REPLY_CARDS_CONTEXT, type ReplyCardsActions } from "../../Bots/ReplyCards/replyCardsContext";
+    import { BOT_REPLY_CONTEXT, type BotReplyActions } from "../../Bots/botReply";
     import PrivateReplyNote from "../../Bots/PrivateReplyNote.svelte";
     import { STARTER_IDEAS, brickChatId } from "../../Bricks/Brick";
     import {
@@ -133,6 +134,8 @@
     import { bringGuestChatInto, guestBrickShownAt } from "../../Bricks/GuestBrickStore";
     import { brickChatLinks } from "../../Bricks/BrickChatLink";
     import KeySheetHost from "../../Bricks/Apps/KeySheetHost.svelte";
+    import { liveLabels, observeLiveWords, type LiveState } from "../../LiveWords/liveWords";
+    import LiveBubble from "../../LiveWords/LiveBubble.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
     import { brickHelloMessage } from "../../Bricks/BrickHelloMessage";
     import {
@@ -224,6 +227,30 @@
             return ref ? { kind: "nearby", ref } : undefined;
         }
         return room instanceof MatrixChatRoom && room.type === "direct" ? { kind: "dm", ref: room.id } : undefined;
+    });
+
+    // Stop and "Finish it" on a bot's steps line (#2346): a bubble sends both as the person's own words (the bot reads
+    // "Stop" there, and stops by the mark on it), a direct chat stops with an event of its own.
+    const composerStops = writable<string | undefined>(undefined);
+    setContext<BotReplyActions>(BOT_REPLY_CONTEXT, {
+        composerStops,
+        isMine: (askedBy) => {
+            if (room instanceof ProximityChatRoom)
+                return askedBy !== undefined && askedBy === gameManager.getCurrentGameScene().connection?.getUserId();
+            return (
+                room instanceof MatrixChatRoom &&
+                room.type === "direct" &&
+                (askedBy === undefined || askedBy === room.accountId())
+            );
+        },
+        stop: (replyId) => {
+            if (room instanceof ProximityChatRoom) return room.sendBotStop(get(LL).chat.botSteps.stop(), replyId);
+            return room instanceof MatrixChatRoom ? room.stopBotReply(replyId) : Promise.reject(new Error("no chat"));
+        },
+        say: (words) => room.sendMessageTracked?.(words) ?? Promise.reject(new Error("no chat")),
+        get named() {
+            return room instanceof ProximityChatRoom;
+        },
     });
 
     // The cards of a Brick's reply act in this chat only: a direct chat, for the account it is open for, while that account is in it. A tap
@@ -555,6 +582,29 @@
     $: members = "members" in room ? (room as ChatRoom & ChatRoomMembershipManagement).members : readable([]);
     $: partner = room.type === "direct" ? $members.find((member) => member.id !== myChatID) : undefined;
     $: partnerBotId = botIdFromChatId(partner?.id);
+    function observeReply(here: MatrixChatRoom, brick: string): Readable<LiveState> {
+        return observeLiveWords(
+            here.messages,
+            (signal) => botApiService.liveWords(brick, here.id, signal),
+            (replyId) => here.stopBotReply(replyId)
+        );
+    }
+    $: live =
+        matrixRoom && partnerBotId && $members.length === 2
+            ? observeReply(matrixRoom, partnerBotId)
+            : readable<LiveState>({});
+    // Nearby, the bot says when it is writing to this person, and Stop goes as their own line, marked with the reply.
+    $: nearbyReply = room instanceof ProximityChatRoom ? room.replyToStop : readable(undefined);
+    $: stopNearby = stopFor(room, $nearbyReply);
+    function stopFor(here: typeof room, replyId: string | undefined): (() => void) | undefined {
+        if (!replyId || !(here instanceof ProximityChatRoom)) return undefined;
+        return () => {
+            here.sendBotStop(get(LL).chat.botSteps.stop(), replyId).catch((error) => {
+                console.warn("Could not send Stop to the bot", error);
+            });
+        };
+    }
+    $: composerStops.set($nearbyReply ?? ($live.stop ? $live.draft?.replyId : undefined));
     $: partnerMembership = partner?.membership ?? readable(undefined);
     $: botLeft = partnerBotId !== undefined && $partnerMembership === "leave";
     $: botAvailability = partnerBotId ? botStatusCache.store(partnerBotId) : readable(undefined);
@@ -1094,7 +1144,8 @@
         if (autoScroll || isNewNotSent || (isNewMessage && newest?.isMyMessage === true)) {
             // Only a new message slides in. Anything else (older messages coming in above, the list drawn again)
             // keeps the newest message in place before the screen is drawn, so nothing is seen moving.
-            scrollToMessageListBottom(isNewMessage || isNewNotSent);
+            const replacesPreview = newest && "liveReplyId" in newest && typeof newest.liveReplyId === "string";
+            scrollToMessageListBottom((isNewMessage && !replacesPreview) || isNewNotSent);
         } else {
             holdPlaceAfterUpdate();
         }
@@ -1922,6 +1973,18 @@
                         {/if}
                     </li>
                 {/each}
+                {#if $live.draft?.body}
+                    {#key $live.draft.replyId}
+                        <li class="run-start last:pb-3">
+                            <LiveBubble draft={$live.draft} name={$roomName} picture={roomPicture} locale={$locale} />
+                        </li>
+                    {/key}
+                {/if}
+                {#if $live.interrupted || $live.stopFailed}
+                    <li role="status" class="px-4 pb-2 text-xs text-white/80">
+                        {$live.stopFailed ? liveLabels($locale).stopFailed : liveLabels($locale).interrupted}
+                    </li>
+                {/if}
                 {#if botLeftLine}
                     <li class="last:pb-3" data-testid="botLeftLine"><MessageSystem message={botLeftLine} /></li>
                 {/if}
@@ -2040,6 +2103,8 @@
                         {room}
                         partner={$directPartner}
                         inputHint={botPlaceholder}
+                        stopWriting={stopNearby ?? $live.stop}
+                        hasLiveWords={!!$live.draft?.body && $live.draft.state !== "stopped"}
                         allowVoiceNotes={pendingRoom
                             ? false
                             : guestRoom

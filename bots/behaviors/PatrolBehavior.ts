@@ -1976,6 +1976,8 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
                     // No need to record separately here - prevents duplicate metrics
 
                     // Send processed message via stream final chunk
+                    // Stopped while its words were checked: the bubble keeps what was shown, and no more of it is said or kept
+                    if (abortSignal?.aborted) break;
                     if (processedMessage.trim()) {
                         // Send the final chunk with the complete cleaned message
                         this.bot?.sendStreamMessage(spaceName, responseId, '', true, processedMessage, false, undefined, false, undefined, moodOf(parsedResponse.emotions));

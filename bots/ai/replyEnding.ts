@@ -1,0 +1,51 @@
+/**
+ * Whether a reply's tool calls are whole enough to write a file from (#2346). A file is written only from a reply the provider ended the
+ * ordinary way and from arguments that were complete as they came: half a file that was closed by repair is never saved.
+ */
+
+/** The ways a provider says the model finished what it was saying. Anything else, or nothing at all, is not a finish. */
+const WHOLE_ENDINGS = new Set(['stop', 'tool_calls', 'function_call', 'end_turn', 'tool_use', 'stop_sequence', 'eos', 'eos_token']);
+
+export function endedWhole(reason: string | null | undefined): boolean {
+    return WHOLE_ENDINGS.has((reason ?? '').toLowerCase());
+}
+
+/**
+ * True when a call's arguments are complete JSON just as they came. The start of a JSON object is never one itself, so this alone shows
+ * nothing is missing: what is asked of a reply whose provider closed the stream without ever saying why.
+ */
+export function readsAsItCame(raw: unknown): boolean {
+    if (typeof raw !== 'string') return true;
+    try {
+        JSON.parse(raw);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * True when a call's arguments stop inside a string or before their last closing bracket, so that only a repair would make them readable.
+ * Other small faults a repair mends (a raw new line in a string, a trailing comma, code fences) are not this: nothing is missing from them.
+ */
+export function neededClosing(raw: unknown): boolean {
+    if (typeof raw !== 'string' || !raw.trim()) return false;
+    try {
+        JSON.parse(raw);
+        return false;
+    } catch {
+        // Not valid as it came: see whether anything was left open
+    }
+    let depth = 0;
+    let inString = false;
+    for (let i = 0; i < raw.length; i++) {
+        const ch = raw[i];
+        if (inString) {
+            if (ch === '\\') i++;
+            else if (ch === '"') inString = false;
+        } else if (ch === '"') inString = true;
+        else if (ch === '{' || ch === '[') depth++;
+        else if (ch === '}' || ch === ']') depth--;
+    }
+    return inString || depth > 0;
+}

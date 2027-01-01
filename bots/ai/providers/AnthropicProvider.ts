@@ -25,6 +25,7 @@ import { tooLongOf, withStepsAsText, type ReplySteps } from '../replySteps';
 import { resolveVisionSupport } from './visionModels';
 import * as Sentry from '@sentry/node';
 import { providerFailureLine } from '../../utils/sanitizedError';
+import { endedWhole } from '../replyEnding';
 
 const ANTHROPIC_VERSION = '2023-06-01';
 
@@ -49,12 +50,6 @@ const CACHE_MIN_TOKENS: Record<string, number> = {
 
 function cacheMinimumTokens(model: string): number | undefined {
     return CACHE_MIN_TOKENS[(model || '').toLowerCase().replace(/-(?:\d{8}|latest)$/, '')];
-}
-
-/** A picture put inside the request (a PDF's page) goes as its bytes; Claude takes a link only for one on the web. */
-function imageSource(url: string): { type: 'url'; url: string } | { type: 'base64'; media_type: string; data: string } {
-    const inline = /^data:(image\/[a-z+.-]+);base64,(.*)$/s.exec(url);
-    return inline ? { type: 'base64', media_type: inline[1], data: inline[2] } : { type: 'url', url };
 }
 
 /** Tokens in a piece of text, counted low on purpose (4 characters each; prompts run nearer 3), so a marker is only sent when the part really is big enough. */
@@ -316,7 +311,7 @@ export class AnthropicProvider implements AIProvider {
         // puts the image URLs in the message text instead.
         if (images && images.length > 0 && this.supportsVision(config)) {
             body.messages[0].content = [
-                ...images.map((url) => ({ type: 'image', source: imageSource(url) })),
+                ...images.map((url) => ({ type: 'image', source: { type: 'url', url } })),
                 { type: 'text', text: userMessage },
             ];
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -501,6 +496,8 @@ export class AnthropicProvider implements AIProvider {
                             break;
                         case 'content_block_start': {
                             const block: ClaudeContentBlock | undefined = event.content_block;
+                            // The chat shows that the model is thinking, never what it thinks (#2346)
+                            if (block?.type === 'thinking' || block?.type === 'redacted_thinking') yield { content: '', done: false, thinking: true };
                             if (block?.type === 'tool_use') {
                                 toolBlocks.set(event.index, { id: block.id || '', name: block.name || '', json: '' });
                                 // The call has begun though its arguments are not written yet (a whole page can take a minute): say
@@ -575,6 +572,7 @@ export class AnthropicProvider implements AIProvider {
                     // A refusal is Claude's answer to one message, not a problem with the key, so it is a 400 (not counted against the key)
                     ...(refused ? { errorStatus: 400 } : {}),
                     truncated: stopReason === 'max_tokens',
+                    whole: streamEnded && endedWhole(stopReason),
                 },
             };
         } catch (error: any) {

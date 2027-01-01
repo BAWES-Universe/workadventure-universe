@@ -29,6 +29,7 @@ import {
 } from '@workadventure/messages';
 import type { PositionInterface, ViewportInterface } from '../../play/src/front/Connection/ConnexionModels';
 import { BotState } from './BotState';
+import { BOT_STOP_ID_PREFIX } from '../ai/ToolSteps';
 import type { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotPathfindingManager } from '../utils/BotPathfindingManager';
 import { PathSmoother } from '../utils/PathSmoother';
@@ -2306,6 +2307,8 @@ export class BotClient {
     private streamHiders?: Map<string, StreamHider>;
     /** Replies whose filter was let go of: nothing more of them is said until they end or start over. */
     private letGoStreams?: Set<string>;
+    /** Replies the person stopped, by space and id: nothing more is said under one. */
+    private stoppedStreams?: Set<string>;
 
 
     /**
@@ -2323,11 +2326,20 @@ export class BotClient {
         errorMessage?: string,
         reset?: boolean,
         steps?: string,
-        mood?: string
-    ): void {
+        mood?: string,
+        /** With isFinal: the person stopped this reply. Its words so far stay, and nothing more is said under this id */
+        stopped?: boolean
+    ): string | undefined {
         const spaceUserId = this.spaces.get(spaceName);
         if (!spaceUserId) {
             return;
+        }
+        // Finished or stopped is decided once: a stream that was stopped and ends afterwards changes nothing
+        const ended = (this.stoppedStreams ??= new Set<string>());
+        if (ended.has(`${spaceName}:${responseId}`)) return;
+        if (stopped) {
+            ended.add(`${spaceName}:${responseId}`);
+            while (ended.size > MAX_STREAM_HIDERS) ended.delete(ended.values().next().value as string);
         }
 
         // No part of a key, token, password or login code is said on the map either (mock "tell once" 6 Dec, frame 1). A streamed reply is read as one text, so a key
@@ -2369,7 +2381,8 @@ export class BotClient {
             }
             // The end of the reply is its whole text, replacing what was streamed: held words and anything the pieces could not hide come with it. A final text that is
             // empty on purpose stays empty (the words went into cards)
-            if (isFinal && finalContent === undefined && hider?.started) finalContent = hider.all();
+            // A reply the person stopped keeps only the words already shown: read whole, half a password or key does not look like one yet
+            if (isFinal && finalContent === undefined && hider?.started) finalContent = stopped ? hider.shown : hider.all();
             if (isFinal || isError) hiders.delete(key);
             if (finalContent) finalContent = hideSecrets(finalContent);
             if (errorMessage) errorMessage = hideSecrets(errorMessage);
@@ -2405,6 +2418,7 @@ export class BotClient {
                                 ...(steps !== undefined ? { steps } : {}),
                                 ...(mood ? { mood } : {}),
                                 ...(onlyFor ? { onlyFor } : {}),
+                                ...(stopped ? { stopped } : {}),
                             },
                         },
                     },
@@ -2421,7 +2435,8 @@ export class BotClient {
         // the voice is handed their name with it, and does not say it at all when it cannot keep it to them (#1993)
         if (this.speech && steps === undefined && !isError) {
             if (isFinal) {
-                if (finalContent) {
+                // Stopped words are not read out
+                if (finalContent && !stopped) {
                     if (onlyFor === undefined) this.speech.final(spaceName, responseId, finalContent);
                     else this.speech.final(spaceName, responseId, finalContent, onlyFor);
                 }
@@ -2429,6 +2444,34 @@ export class BotClient {
                 this.speech.begin(responseId);
             }
         }
+        if (stopped) return finalContent;
+    }
+
+    /** Says that a reply to this person is being written, or is over (`playerId` left out): their message box offers Stop meanwhile. */
+    sendWriting(spaceName: string, replyId: string, playerId?: number): void {
+        if (!this.spaces.get(spaceName)) return;
+        this.send({
+            message: {
+                $case: 'publicEvent',
+                publicEvent: {
+                    spaceName,
+                    spaceEvent: {
+                        event: {
+                            $case: 'spaceStreamMessage',
+                            spaceStreamMessage: {
+                                responseId: `bot-writing-${replyId}`,
+                                token: '',
+                                isFinal: false,
+                                isError: false,
+                                reset: false,
+                                writingId: replyId,
+                                ...(playerId !== undefined ? { writingFor: playerId } : {}),
+                            },
+                        },
+                    },
+                },
+            },
+        });
     }
 
     /**
@@ -2745,26 +2788,6 @@ export class BotClient {
             Sentry.captureException(sanitizedError(error, `onChatMessage failed for a card answer (${error?.name ?? 'Error'})`));
         });
         return true;
-    }
-
-    /**
-     * An action this person approved on their card in the bubble ended (#1658): the bot carries on from how it ended, as a
-     * direct message's bot does. `note` is the system's line about it, never the person's words. False when the person is
-     * no longer in the bubble or may no longer chat with the bot: nothing more is said then.
-     */
-    async carryOnAfterApproval(spaceName: string, playerId: number, note: string): Promise<boolean> {
-        if (!this.behavior || !this.spaces.has(spaceName) || !this.inBubble(playerId)) return false;
-        if (this.isMeetingSpace(spaceName)) return false;
-        // The owner may have limited who can chat with the bot since the card was shown
-        if (this.accessGate && !(await this.chatAllowed(this.accessGate, spaceName, playerId))) return false;
-        // Asked again after the wait: they may have left meanwhile
-        if (!this.inBubble(playerId)) return false;
-        return this.behavior.carryOnAfterApproval(spaceName, playerId, note);
-    }
-
-    /** Whether the turn the bot is writing for this person now answers the system's note about an action they approved (#1658). */
-    answeringApprovalNote(playerId: number): boolean {
-        return this.behavior?.answeringApprovalNote(playerId) ?? false;
     }
 
     /** Whether this person is in a bubble the bot sees: a card is for people in one, and nobody else. */
@@ -4094,6 +4117,12 @@ export class BotClient {
                     if (senderId > 0 && !BotClient.isBot(senderId)) {
                         if (!this.behavior) {
                             console.warn(`[Bot ${this.config.botId}] Behavior is null, cannot handle chat message`);
+                            break;
+                        }
+                        // The Stop button on the steps line (#2346): ends this person's own reply at once. It is never read, saved, judged, queued or
+                        // answered, and it needs no permission to chat: stopping costs nothing. The id names the reply it is for
+                        if (spaceMessage.id?.startsWith(BOT_STOP_ID_PREFIX)) {
+                            this.behavior.stopReply(spaceName, senderId, spaceMessage.id.slice(BOT_STOP_ID_PREFIX.length).split('~')[0]);
                             break;
                         }
                         // A line made from what someone said to a voice bot is for that bot alone: any other bot in

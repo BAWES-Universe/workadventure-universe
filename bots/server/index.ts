@@ -31,7 +31,7 @@ import { readWebPageForTool } from '../ai/AIService';
 import { botMatrixId, matrixIntentionallyOff, readMatrixConfig } from '../matrix/MatrixConfig';
 import { OrbitActions } from '../mcp/OrbitActions';
 import { askOrbitAboutAppUse, sayOwnerNote, settleWithOrbit } from '../mcp/AppUse';
-import { carryOnNearby, ToolApprovals, type CardSurface } from '../mcp/ToolApprovals';
+import { ToolApprovals, type CardSurface } from '../mcp/ToolApprovals';
 import { NearbyAsks } from '../mcp/NearbyAsks';
 import { QuestionCards } from '../mcp/QuestionCards';
 import { verifyMatrixRegistration } from '../matrix/verifyMatrixRegistration';
@@ -44,6 +44,8 @@ import { RedisEvidenceStore, RedisSharedCalls } from './ComputerEvidenceStore';
 import { wireComputerStartKeys } from './ComputerStartKeys';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { RedisToolCallsSettingStore, type ToolCallsRedis } from './ToolCallsSettingStore';
+import { RedisDraftStore } from '../ai/ArtifactDrafts';
+import { createMemoryReplyRecords, createSharedReplyRecords } from './ReplyRecords';
 import { createComputerRunner, probeRelay, relayUrlFromEnv, runnerOrbitFor, type ComputerRunner } from './ComputerRunner';
 import { createScreenGateway, screenOrbitFor, type ScreenGateway } from './ComputerScreenGateway';
 import { stopInOrder } from './stopInOrder';
@@ -113,6 +115,8 @@ let dmCards: CardSurface | undefined;
 const aiService = botManager.getAIService();
 // The key of a computer job's start waits in the shared store while its outcome is open, so a restart between a start and its answer never makes a second job (a second charge)
 wireComputerStartKeys(aiService, () => botRegistry.evidenceClient(), () => botRegistry.sharedStoreExpected());
+// A file written in parts that is not finished yet waits in the shared store, so "Finish it" still finds it after a release (#2346)
+aiService.setArtifactDraftStore(new RedisDraftStore(() => botRegistry.evidenceClient()));
 // A bot whose owner turned "Show app use" off stays off through a restart of this server while Orbit does not answer (game #2173)
 BaseBehavior.setToolCallsSettingStore(new RedisToolCallsSettingStore(() => botRegistry.evidenceClient() as unknown as ToolCallsRedis | null));
 // The address a Brick's computer calls for its AI (OpenAI format, /v1): Orbit checks the key and the room, the provider's key stays here
@@ -234,8 +238,6 @@ const approvals = new ToolApprovals({
         clear: (actionId) => botRegistry.clearTaskCardUnshown(actionId),
     },
     followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(),
-    // In a bubble the bot carries on too, for the person who tapped (#1658): without it the tool ran and its answer went nowhere
-    nearbyFollowUp: (outcome) => carryOnNearby(botManager.getBot(outcome.botId), outcome),
     // GitHub said no to a call the owner approved: their card, where the card that asked was
     gitHubCard: async ({ botId, roomId, person, nearby }, card) => {
         if (nearby) return nearbyAsks.gitHub(botId, roomId, person, card);
@@ -340,6 +342,12 @@ async function setupMatrix(): Promise<void> {
     };
     matrixBridge = new MatrixDmBridge(matrixConfig, matrixClient, {
         approvals,
+        // One record for each reply being written, so Stop means that reply on whichever bot server it lands (#2346)
+        replies: botRegistry.sharedStoreExpected()
+            ? createSharedReplyRecords({
+                  eval: (script, options) => botRegistry.evidenceClient()?.eval(script, options) ?? Promise.reject(new Error('The shared store is not connected')),
+              })
+            : createMemoryReplyRecords(),
         getBotConfig: (botId, fresh) => dmReplyService.getBotConfig(botId, fresh),
         checkAccess: (botId, chatId) => adminApiService.checkDmAccess(botId, chatId),
         appConnected: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).some((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected),
@@ -349,6 +357,8 @@ async function setupMatrix(): Promise<void> {
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
         reply: (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks),
+        classify: (botId, person, task, words) => dmReplyService.weighMidReply(botId, person, task, words),
+        noteExchange: (botId, person, asked, said) => dmReplyService.noteExchange(botId, person, asked, said),
         keepPosted: (botId, person, words, at, eventId, posted) => dmReplyService.keepPosted(botId, person, words, at, eventId, posted),
         forgetMark: (botId) => dmReplyService.forgetMark(botId),
         rooms: botRegistry,
@@ -576,7 +586,10 @@ async function start() {
         const replies = dmReplies;
         if (replies) {
             // The stop is kept before the first try ends, so a shutdown meanwhile ends the retries too
-            const listening = listenForBrickChanges(botRegistry, (botId, ownerId) => void replies.forgetBrickOf(botId, ownerId));
+            const listening = listenForBrickChanges(botRegistry, (botId, ownerId) => void replies.forgetBrickOf(botId, ownerId), {
+                // A reply another bot server marked stopped ends here at once (#2346)
+                stopped: (replyId) => matrixBridge?.stoppedElsewhere(replyId),
+            });
             stopBrickListening = listening.stop;
             await listening.firstTry;
         }

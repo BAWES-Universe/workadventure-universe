@@ -292,6 +292,18 @@ export class MatrixChatMessage implements ChatMessage {
     groupTag: MediaGroupTag | undefined;
     /** The Matrix id of the sender, which only the same sender's messages can join a send with. */
     readonly senderId: string | undefined;
+
+    /** Only an original Brick answer in a direct chat can take over a local preview. */
+    get liveReplyId(): string | undefined {
+        if (!this.isDirect || this.isMyMessage || !botIdFromChatId(this.senderId)) return undefined;
+        const id: unknown = this.event.getOriginalContent()["universe.live_reply"];
+        return typeof id === "string" ? id : undefined;
+    }
+
+    /** The words of a Brick's reply the person stopped: marked "Stopped". */
+    get stopped(): boolean {
+        return !!this.liveReplyId && this.event.getOriginalContent()["universe.stopped"] === true;
+    }
     /** The messages of the gallery this one opens, this one first (set once it is the gallery of its send). */
     private groupMembers: Writable<MatrixChatMessage[]> | undefined;
     /** This message as the single file it is, inside its gallery: its own type and its own content (the gallery's are the whole send's). */
