@@ -24,6 +24,8 @@ export interface BotHeld {
     kind: HeldKind;
     resumesAt: string;
     noUsage?: true;
+    /** The time the card first named passed and it still waits: the same card, with the next time */
+    again?: true;
     waitId?: string;
     words: string;
     /** Which task it is, so the card can ask whether it waits for its owner's word */
@@ -45,16 +47,22 @@ const MORE_MAX = 50;
 
 const isId = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 200;
 
-/** A task that waits for its owner's word: the account of theirs the Brick is on, by name, and what "Go on" sends back. */
+/**
+ * A task that waits for its owner's word: the account of theirs the Brick is on, by name, and what their tap sends back. `once`
+ * marks a task that runs only one time: any other keeps running on that account after their word, and its button says so.
+ */
 export interface WaitsForWord {
     account: string;
     key: string;
+    once?: true;
 }
 
 /** Orbit's `goOn` on a task, when it can be shown and sent back. */
 export function readGoOn(value: unknown): WaitsForWord | undefined {
-    const { account, key } = (value ?? {}) as { account?: unknown; key?: unknown };
-    return typeof account === "string" && isId(key) ? { account: account.slice(0, NAME_MAX), key } : undefined;
+    const { account, key, once } = (value ?? {}) as { account?: unknown; key?: unknown; once?: unknown };
+    return typeof account === "string" && isId(key)
+        ? { account: account.slice(0, NAME_MAX), key, ...(once === true ? { once: true } : {}) }
+        : undefined;
 }
 
 /** A tap's own key: the same tap sent twice is one run. */
@@ -92,6 +100,7 @@ export function readBotHeld(
         words,
         itemId,
         noUsage,
+        again,
         waitId,
         more,
         moreIds,
@@ -120,6 +129,7 @@ export function readBotHeld(
         resumesAt,
         words: words.slice(0, WORDS_MAX),
         ...(noUsage === true ? { noUsage: true as const } : {}),
+        ...(again === true ? { again: true as const } : {}),
         ...(isId(waitId) ? { waitId } : {}),
         ...(isId(itemId) ? { itemId } : {}),
         ...(typeof status === "string" && status.trim() ? { status: status.trim().slice(0, STATUS_MAX) } : {}),

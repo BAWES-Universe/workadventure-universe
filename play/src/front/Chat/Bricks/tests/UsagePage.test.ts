@@ -1625,11 +1625,14 @@ describe("the Usage page (#1999)", () => {
             ],
         });
 
-    it("says a task waits for your word on your own account, and offers Go on in place of your own key", async () => {
+    it("says a repeating task can run on your own account, and that a yes keeps it there", async () => {
         game.getMyUsage.mockResolvedValue(forWord());
         await open();
         const row = byId("usageWaiting")?.textContent;
-        expect(row).toContain("This Brick is on your OpenAI account now, so this goes on when you say so.");
+        expect(row).toContain(
+            "This check can run on your OpenAI account now. If you say yes, it uses that account every time from now on."
+        );
+        expect(byId("usageWaitingGoOn")?.textContent?.trim()).toBe("Use my account from now on");
         expect(row).toContain("1 more is waiting");
         expect(byId("usageWaitingKey")).toBeNull();
         expect(byId("usageWaitingChat")).toBeNull();
@@ -1637,14 +1640,24 @@ describe("the Usage page (#1999)", () => {
         expect(text()).not.toContain("Model calls use the API account behind this key");
     });
 
-    it("offers Go on in Arabic for the account already chosen and does not ask for a new key", async () => {
+    it("offers to resume a task that runs only once", async () => {
+        const once = { account: "OpenAI", key: "k2", once: true };
+        game.getMyUsage.mockResolvedValue(
+            withGoals({ waiting: [waiting({ reason: "needs_go_on", eligibleAt: null, goOn: once })] })
+        );
+        await open();
+        expect(byId("usageWaiting")?.textContent).toContain("This task can finish on your OpenAI account now.");
+        expect(byId("usageWaitingGoOn")?.textContent?.trim()).toBe("Resume this task");
+    });
+
+    it("offers it in Arabic for the account already chosen and does not ask for a new key", async () => {
         loadLocale("ar-SA");
         setLocale("ar-SA");
         try {
             game.getMyUsage.mockResolvedValue(forWord());
             game.tapBrickItem.mockRejectedValue(Object.assign(new Error("busy"), { code: "busy" }));
             await open();
-            expect(byId("usageWaitingGoOn")?.textContent?.trim()).toBe("تابع");
+            expect(byId("usageWaitingGoOn")?.textContent?.trim()).toBe("استخدم حسابي من الآن");
             expect(byId("usageWaitingKey")).toBeNull();
             byId("usageWaitingGoOn")?.click();
             byId("usageWaitingGoOn")?.click();

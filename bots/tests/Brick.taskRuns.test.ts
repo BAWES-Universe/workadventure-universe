@@ -532,6 +532,9 @@ describe('what waits for usage is said once', () => {
     it('says once more that it still waits, and counts the ones that began together', () => {
         const now = new Date('2026-11-15T05:00:00.000Z');
         expect(heldText(heldNotice({ facts: shared, again: 'message' }), now)).toBe("Still waiting until 11:20 AM. Nothing is lost. I'll try again then.");
+        // A changed card says so itself; one with no usage at all keeps saying that
+        expect(heldFieldOf(heldNotice({ again: 'card', eventId: '$first' }))).toMatchObject({ again: true });
+        expect(heldFieldOf(heldNotice())).not.toHaveProperty('again');
         expect(heldText([heldNotice(), heldNotice({ itemId: 'item-10', words: 'Watch the flight' })], now)).toBe('2 tasks wait until 11:20 AM. Nothing is lost.');
     });
 

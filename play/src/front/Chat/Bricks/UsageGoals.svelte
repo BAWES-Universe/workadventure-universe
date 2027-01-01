@@ -71,7 +71,11 @@
     <div class="wait" data-testid="usageWaiting">
         <div class="wt">{waitingTitle(first.kind, first.brickName, text)}</div>
         {#if first.goOn}
-            <div class="wm">{text.whyGoOn({ account: first.goOn.account })}</div>
+            <div class="wm">
+                {first.goOn.once
+                    ? text.whyResume({ account: first.goOn.account })
+                    : text.whyUseAccount({ account: first.goOn.account })}
+            </div>
         {:else}
             <div class="wm">{why(first.reason, goals, chatLeft, text)}</div>
             {#if first.reason !== "daily_runs" && goals.split.inFlight > 0}
@@ -96,7 +100,7 @@
                     disabled={going !== undefined}
                     on:click={() => goOn(first)}
                 >
-                    {text.goOn()}
+                    {first.goOn.once ? text.resumeTask() : text.useMyAccount()}
                 </PageButton>
             {:else}
                 <PageButton tall go testId="usageWaitingKey" on:click={() => onOpenBrick(first.brickId, "mind")}>

@@ -242,14 +242,14 @@ describe("the card for a check that waits for usage", () => {
         items: ids.map((id) => ({ id, goOn: { account: "OpenAI", key: "key-1" } })),
     });
 
-    it("waits for their word on their own account, and offers Go on even after its time", async () => {
+    it("waits for their word on their own account, and offers it by name even after its time", async () => {
         api.getBrickItems.mockResolvedValue(waits("i1"));
         show({ itemId: "i1", status: "Found two hotels", resumesAt: new Date(Date.now() - 1000).toISOString() });
         await vi.waitFor(() => expect(byId("botHeldGoOn")).not.toBeNull());
         const said = target.textContent?.replace(/\s+/g, " ");
-        expect(said).toContain("cardWaitingForYou");
         expect(said).toContain("Found two hotels. ");
-        expect(said).toContain('cardOnYourAccount{"account":"OpenAI"}');
+        expect(said).toContain('cardKeepsAccount{"account":"OpenAI"}');
+        expect(byId("botHeldGoOn")?.textContent).toContain("useMyAccount");
         expect(said).not.toContain("waited");
         expect(byId("usedUpAsk")).toBeNull();
         byId("botHeldGoOn")?.click();
@@ -259,7 +259,25 @@ describe("the card for a check that waits for usage", () => {
         expect(api.tapBrickItem).toHaveBeenCalledWith("b1", "i1", "run", expect.any(String), "key-1");
     });
 
-    it("gives each of two waiting tasks its own Go on, and only to one that waits for their word", async () => {
+    it("says a task that runs once can finish there, and offers to resume that one", async () => {
+        api.getBrickItems.mockResolvedValue({
+            items: [{ id: "i1", goOn: { account: "OpenAI", key: "key-1", once: true } }],
+        });
+        show({ itemId: "i1" });
+        await vi.waitFor(() => expect(byId("botHeldGoOn")).not.toBeNull());
+        expect(target.textContent).toContain('cardFinishOnAccount{"account":"OpenAI"}');
+        expect(byId("botHeldGoOn")?.textContent).toContain("resumeTask");
+        expect(target.textContent).not.toContain("useMyAccount");
+    });
+
+    it("says on the same card that it still waits, with the next time", async () => {
+        show({ again: true, itemId: "i1" });
+        await tick();
+        expect(target.textContent).toContain("cardStillWaiting");
+        expect(target.textContent).not.toContain("cardNext");
+    });
+
+    it("gives each of two waiting tasks its own button, and only to one that waits for their word", async () => {
         api.getBrickItems.mockResolvedValue(waits("i2"));
         show({ itemId: "i1", more: ["Watch the flight"], moreIds: ["i2"] });
         await vi.waitFor(() => expect(byId("botHeldGoOn")).not.toBeNull());
@@ -275,7 +293,7 @@ describe("the card for a check that waits for usage", () => {
         api.getBrickItems.mockResolvedValue({ items: [{ id: "i1", goOn: { account: "Claude", key: "key-2" } }] });
         api.tapBrickItem.mockRejectedValueOnce(Object.assign(new Error("moved"), { code: "account_changed" }));
         byId("botHeldGoOn")?.click();
-        await vi.waitFor(() => expect(target.textContent).toContain('cardOnYourAccount{"account":"Claude"}'));
+        await vi.waitFor(() => expect(target.textContent).toContain('cardKeepsAccount{"account":"Claude"}'));
         expect(target.textContent).not.toContain("tapFailed");
         expect((byId("botHeldGoOn") as HTMLButtonElement).disabled).toBe(false);
     });

@@ -161,6 +161,7 @@ export function heldFieldOf(notices: HeldNotice | HeldNotice[]): Record<string, 
         // Which tasks these are, so the card can ask Orbit whether one waits for its owner's word and take that word for it
         itemId: first.itemId,
         ...(first.noUsage ? { noUsage: true } : {}),
+        ...(first.again === 'card' && !first.noUsage ? { again: true } : {}),
         ...(all.length === 1 && first.kind === 'watch' && !first.noUsage ? { waitId: first.waitId } : {}),
         ...(all.length > 1 ? { more: all.slice(1).map(clean), moreIds: all.slice(1).map((one) => one.itemId) } : {}),
         // How far one goal got is said of that goal only, so a card of several has none

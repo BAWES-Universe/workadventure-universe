@@ -12,8 +12,9 @@
     /**
      * The card for a goal or task that waits for usage (words and look approved 27 Dec 2026): its name, which opens it on its
      * Brick's page, one line on why, how far it got and when it goes on, then "Ask for more" and "Use my own AI account".
-     * One whose Brick has moved to an AI account of its owner's waits for their word: it says so and offers "Go on", for as
-     * long as it waits. Only its owner is in this chat.
+     * One whose Brick has moved to an AI account of its owner's waits for their word (words and look approved 1 Jan 2027):
+     * each such task has its own line and its own button, which says what a tap does, for as long as it waits. Past the first
+     * time it named, the same card says it still waits and when it tries next. Only its owner is in this chat.
      */
     export let held: BotHeld;
     /** A deleted notice shows nothing of the task, as any deleted message */
@@ -50,7 +51,8 @@
 
     // Which of its tasks wait for their word, read from Orbit: a tap here, or elsewhere, ends that
     let forWord: Record<string, WaitsForWord> = {};
-    let account = "";
+    // What each was last asked, so one started here keeps its line and button
+    let asked: Record<string, WaitsForWord> = {};
     let going: Record<string, boolean> = {};
     let started: Record<string, boolean> = {};
     let problem = "";
@@ -81,8 +83,7 @@
             .then((value) => {
                 forWord = readWaitsForWord(value);
                 choices = slowerChoices(held, value);
-                const first = tasks.find((task) => task.itemId && forWord[task.itemId])?.itemId;
-                if (first) account = forWord[first].account;
+                asked = { ...asked, ...forWord };
             })
             .catch((e) => console.warn("Could not read whether a task waits for your word", e));
     }
@@ -170,7 +171,8 @@
             <b class="title" dir="auto">{text.waited({ brick: held.botName })}</b>
         {/if}
         {#each tasks as { words, itemId }, index (index)}
-            <div class="named">
+            {@const word = itemId && (forWord[itemId] || started[itemId]) ? asked[itemId] : undefined}
+            <div class="named" class:next={yours && index > 0}>
                 <button
                     class="task"
                     type="button"
@@ -180,37 +182,30 @@
                     <span dir="auto">{words}</span>
                     <IconChevronRight class="rtl:-scale-x-100" aria-hidden="true" />
                 </button>
-                <!-- With two or more, each has its own -->
-                {#if tasks.length > 1 && itemId && (forWord[itemId] || started[itemId])}
-                    <button
-                        class="go small"
-                        type="button"
-                        data-testid="botHeldGoOn"
-                        disabled={going[itemId] || started[itemId]}
-                        on:click={() => goOn(itemId)}
-                    >
-                        {started[itemId] ? $LL.chat.brick.goals.runStarted() : text.goOn()}
-                    </button>
-                {/if}
             </div>
-        {/each}
-        {#if yours}
-            <p class="line" dir="auto">
-                {text.cardWaitingForYou()}
-                {#if held.status}<bdi>{sentence(held.status)}</bdi>{/if}
-                {text.cardOnYourAccount({ account })}
-            </p>
-            {#if tasks.length === 1 && held.itemId}
+            {#if word && itemId}
+                <p class="line" dir="auto">
+                    {#if held.status}<bdi>{sentence(held.status)}</bdi>{/if}
+                    {word.once
+                        ? text.cardFinishOnAccount({ account: word.account })
+                        : text.cardKeepsAccount({ account: word.account })}
+                </p>
                 <button
                     class="go"
                     type="button"
                     data-testid="botHeldGoOn"
-                    disabled={going[held.itemId] || started[held.itemId]}
-                    on:click={() => held.itemId && goOn(held.itemId)}
+                    disabled={going[itemId] || started[itemId]}
+                    on:click={() => goOn(itemId)}
                 >
-                    {started[held.itemId] ? $LL.chat.brick.goals.runStarted() : text.goOn()}
+                    {#if started[itemId]}
+                        {$LL.chat.brick.goals.runStarted()}
+                    {:else}
+                        {word.once ? text.resumeTask() : text.useMyAccount()}
+                    {/if}
                 </button>
             {/if}
+        {/each}
+        {#if yours}
             {#if problem}<p class="line" role="status">{problem}</p>{/if}
         {:else if held.noUsage}
             <p class="line" dir="auto">{$LL.chat.replyLimit.titleUniverseAiNoTime()}</p>
@@ -226,9 +221,13 @@
             {/if}
         {:else if ahead}
             <p class="line" dir="auto">
-                {text.cardWaiting({ why: why(held.figures, text) })}
-                {#if held.status}<bdi>{sentence(held.status)}</bdi>{/if}
-                {#if !ownAccount}{text.cardNext({ when: replyLimitTime(held.resumesAt, $locale) })}{/if}
+                {#if held.again && !ownAccount}
+                    {text.cardStillWaiting({ when: replyLimitTime(held.resumesAt, $locale) })}
+                {:else}
+                    {text.cardWaiting({ why: why(held.figures, text) })}
+                    {#if held.status}<bdi>{sentence(held.status)}</bdi>{/if}
+                    {#if !ownAccount}{text.cardNext({ when: replyLimitTime(held.resumesAt, $locale) })}{/if}
+                {/if}
             </p>
             {#if changed}
                 <p class="line" role="status">{text.checkChanged()}</p>
@@ -309,6 +308,10 @@
         align-items: center;
         gap: 8px;
     }
+    .named.next {
+        padding-top: 8px;
+        border-top: 1px solid rgba(255, 255, 255, 0.12);
+    }
     .go {
         width: 100%;
         min-height: 44px;
@@ -324,11 +327,6 @@
     .go:disabled {
         cursor: default;
         opacity: 0.7;
-    }
-    .go.small {
-        flex: none;
-        width: auto;
-        min-height: 36px;
     }
     .task {
         display: flex;
