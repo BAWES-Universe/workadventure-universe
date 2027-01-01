@@ -48,6 +48,10 @@ export interface MakeAsksDeps {
     live(turnId: string): Promise<boolean | null>;
     /** Their yes on the chat card: make it in their chat. */
     fromCard(ask: MakeAsk, person: Asker): Promise<void>;
+    /** Their yes on the card made nothing: the line in their chat that says so. */
+    notMade(ask: MakeAsk): Promise<void>;
+    /** The waits before asking again whether the link stands, when Orbit can't be asked. */
+    askAgainMs?: number[];
     now?: () => number;
 }
 
@@ -169,8 +173,23 @@ export class MakeAsks {
         if (!yes) return this.no(id, 'card');
         const ask = this.yes(id, 'card');
         if (!ask) return;
-        // Disconnected, or the Brick changed, since it asked: nothing is made
-        if ((await this.deps.live(ask.turnId).catch(() => null)) !== true) return;
-        await this.deps.fromCard(ask, person).catch(() => console.warn('[MakeAsks] Could not make what they said yes to'));
+        // Disconnected, or the Brick changed, since it asked, or it can't be told: nothing is made, and their chat says so
+        if ((await this.linked(ask.turnId)) === true) {
+            try {
+                return await this.deps.fromCard(ask, person);
+            } catch {
+                console.warn('[MakeAsks] Could not make what they said yes to');
+            }
+        }
+        await this.deps.notMade(ask).catch(() => console.warn('[MakeAsks] Could not say that nothing was made'));
+    }
+
+    private async linked(turnId: string): Promise<boolean | null> {
+        const waits = this.deps.askAgainMs ?? [500, 1500];
+        for (let attempt = 0; ; attempt++) {
+            const live = await this.deps.live(turnId).catch(() => null);
+            if (live !== null || waits[attempt] === undefined) return live;
+            await new Promise<void>((resolve) => setTimeout(resolve, waits[attempt]).unref?.());
+        }
     }
 }

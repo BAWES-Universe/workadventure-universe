@@ -71,6 +71,7 @@ import { VoiceLoadWatch, readWorkerLoad, voiceLoadSettings, workerStatsUrl } fro
 import { voiceWorkerSettings } from '../voice/settings';
 import type { DeviceTurns } from '../devices/DeviceTurns';
 import { buildDeviceTurns } from '../devices/DeviceTurnsWiring';
+import { notMadeLine } from '../devices/DeviceTurns';
 import { createDeviceTurnRoutes } from '../devices/deviceRoutes';
 import { sharedNoteHearing, type NoteHearingService } from '../voice/NoteHearingWiring';
 import { buildReplyListen } from '../voice/ReplyListenWiring';
@@ -275,8 +276,10 @@ const makes = new MakeAsks({
     live: (turnId) => adminApiService.deviceTurnLive(turnId, 5000),
     fromCard: async (ask, person) => {
         const grant = { kind: ask.kind, title: ask.title, ...(ask.artifactId ? { artifactId: ask.artifactId } : {}) };
-        await matrixBridge?.makeFromCard(ask.roomId, person, ask.id, ask.words, grant);
+        if (!matrixBridge) throw new Error('Direct messages are off');
+        await matrixBridge.makeFromCard(ask.roomId, person, ask.id, ask.words, grant);
     },
+    notMade: (ask) => cardSurface.say(ask.botId, ask.roomId, notMadeLine(ask.words)),
 });
 approvals.useMakes(makes);
 aiService.setMakes(makes);

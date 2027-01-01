@@ -927,7 +927,7 @@ export class ToolApprovals {
      * `again`: the words to say back instead, the question once more or that they should tap. `newJob`: the "Start a new job?" card
      * to send after those words. `newJobAgain`: that card, to send after the answer their line gets. Never throws.
      */
-    async spokenAnswer(botId: string, roomId: string, person: Asker, words: string, heard: Heard): Promise<SpokenVerdict['kind'] | { again: string; newJob?: NewJobCard } | { newJobAgain: NewJobCard } | { computer: ComputerYes }> {
+    async spokenAnswer(botId: string, roomId: string, person: Asker, words: string, heard: Heard): Promise<SpokenVerdict['kind'] | { again: string; newJob?: NewJobCard; make?: string } | { newJobAgain: NewJobCard } | { computer: ComputerYes }> {
         const key = SpokenAsks.key(botId, roomId, person.uuid);
         const asked = this.spokenAsks.get(key);
         if (!asked) return 'none';
@@ -973,7 +973,7 @@ export class ToolApprovals {
                 return 'none';
             }
             const job = this.jobCards.get(key);
-            if (!job?.offer || job.cardId !== asked.cardId) return { again: verdict.question };
+            if (!job?.offer || job.cardId !== asked.cardId) return { again: verdict.question, ...(verdict.make ? { make: verdict.make } : {}) };
             // The game shows the new job card only while it is the newest message, so it goes out again after the words, and the
             // one before stops saying that a yes starts it
             this.jobCards.delete(key);

@@ -13,7 +13,7 @@ export interface BotView {
         more?: unknown;
         made?: unknown;
         needsOk?: unknown;
-        ask?: { title?: unknown } | null;
+        ask?: { title?: unknown; place?: unknown } | null;
         tap?: unknown;
     };
     sound?: { bytes: number; sha256: string };

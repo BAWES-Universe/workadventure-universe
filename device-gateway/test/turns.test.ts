@@ -630,6 +630,16 @@ describe("a turn that asks before something is made", () => {
         expect(bot.submitted.length).toBe(1);
     });
 
+    it("says it failed, and sends no recording again, when the bot server was restarted after a yes", async () => {
+        const who = await asked();
+        bot.move({ state: "working", answer: undefined, sound: undefined });
+        who.send({ t: "turn_say", turn: TURN, say: "yes" });
+        expect(await who.next("turn_state")).toEqual({ t: "turn_state", turn: TURN, state: "working" });
+        bot.forget();
+        expect(await who.next("turn_no")).toMatchObject({ turn: TURN, reason: "failed" });
+        expect(bot.submitted.length).toBe(1);
+    });
+
     it("asks no question that was answered before the board saw it", async () => {
         const who = await linked();
         await spoken(who);

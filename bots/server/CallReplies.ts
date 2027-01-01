@@ -77,7 +77,8 @@ export async function takeSpokenLine(asks: CallAsks, botId: string, roomId: stri
     const verdict = await asks.spokenAnswer(botId, roomId, person, words, heard);
     if (verdict === 'yes') return 'yes';
     if (typeof verdict === 'object') {
-        if ('again' in verdict) line.askedAgain = { text: verdict.again, media: [], ...(verdict.newJob ? { newJob: verdict.newJob } : {}) };
+        // `make`: the question about making something once more, so that the device shows its buttons again
+        if ('again' in verdict) line.askedAgain = { text: verdict.again, media: [], ...(verdict.newJob ? { newJob: verdict.newJob } : {}), ...(verdict.make ? { makeAsk: verdict.make } : {}) };
         else if ('newJobAgain' in verdict) {
             line.offeredAgain = verdict.newJobAgain;
             line.carried = { cardAfter: true };

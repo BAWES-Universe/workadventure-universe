@@ -498,7 +498,8 @@ export class Turns {
                 // A question does not outlive the server that asked it
                 if (found.kind === "gone" && asking) return this.askOver(turn, port);
                 // Restarted, and the sound is still here: hand it over once more. Orbit counts the turn once
-                if (found.kind === "gone" && !turn.resubmitted) {
+                // After a yes it is not: they would be asked the same again, with buttons that do nothing
+                if (found.kind === "gone" && !turn.resubmitted && !turn.said) {
                     turn.resubmitted = true;
                     turn.ticket = "";
                     turn.state = "sending";
@@ -570,7 +571,7 @@ export class Turns {
             more: answer.more === true,
             ...(typeof answer.made === "string" && MADE.has(answer.made) ? { made: answer.made } : {}),
             ...(needsOk ? { needsOk: true } : {}),
-            ...(title ? { ask: { title, place: "universe" } } : {}),
+            ...(title ? { ask: { title, place: answer.ask?.place === "here" ? "here" : "universe" } } : {}),
             ...(tap ? { tap } : {}),
         });
         if (!view.sound) return;

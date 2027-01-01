@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AIService } from "../ai/AIService";
+import { nothingMade } from "../ai/nothingMade";
 import {
   DEFAULT_LIMITS,
   DeviceTurns,
@@ -14,8 +15,9 @@ import {
 } from "../devices/DeviceTurns";
 import { MAKE_ASK_LIFE_MS, MakeAsks, type MakeAsk } from "../mcp/MakeAsks";
 import { QuestionCards } from "../mcp/QuestionCards";
-import { parseSpokenAnswer } from "../mcp/SpokenAsk";
+import { parseSpokenAnswer, SpokenAsks } from "../mcp/SpokenAsk";
 import type { Asker } from "../mcp/ToolApprovals";
+import { takeSpokenLine } from "../server/CallReplies";
 import type { DmReply } from "../server/DmReplyService";
 
 vi.mock("../client/BotClient", () => ({ BotClient: vi.fn() }));
@@ -58,11 +60,14 @@ function asksWorld() {
   const spoken = { ask: vi.fn(() => true), drop: vi.fn() };
   const live = vi.fn(async (): Promise<boolean | null> => true);
   const fromCard = vi.fn(async (_ask: MakeAsk, _person: Asker) => undefined);
+  const notMade = vi.fn(async (_ask: MakeAsk) => undefined);
   const makes = new MakeAsks({
     cards,
     spoken,
     live,
     fromCard,
+    notMade,
+    askAgainMs: [0, 0],
     now: () => clock.now,
   });
   /** A tap on the latest version of the card whose question was first sent as message `n`. */
@@ -75,7 +80,7 @@ function asksWorld() {
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
   };
-  return { clock, sent, cards, spoken, live, fromCard, makes, tap };
+  return { clock, sent, cards, spoken, live, fromCard, notMade, makes, tap };
 }
 
 describe("the question before something is made", () => {
@@ -111,6 +116,67 @@ describe("the question before something is made", () => {
     w.live.mockResolvedValue(false);
     await w.tap("c1");
     expect(w.fromCard).not.toHaveBeenCalled();
+  });
+
+  it("says in the chat that nothing was made where a yes on the card could make nothing", async () => {
+    for (const broken of ["unknown", "fails"] as const) {
+      const w = asksWorld();
+      if (broken === "unknown") w.live.mockResolvedValue(null);
+      else w.fromCard.mockRejectedValue(new Error("down"));
+      await w.makes.open(asking());
+      await w.tap("c1");
+      await vi.waitFor(() => expect(w.notMade).toHaveBeenCalledTimes(1));
+      expect(w.live).toHaveBeenCalledTimes(broken === "unknown" ? 3 : 1);
+      expect(w.fromCard).toHaveBeenCalledTimes(broken === "unknown" ? 0 : 1);
+    }
+  });
+
+  it("asks Orbit again after a yes on the card, and makes it once it answers", async () => {
+    const w = asksWorld();
+    w.live.mockResolvedValueOnce(null);
+    await w.makes.open(asking());
+    await w.tap("c1");
+    await vi.waitFor(() => expect(w.fromCard).toHaveBeenCalledTimes(1));
+    expect(w.notMade).not.toHaveBeenCalled();
+  });
+
+  // 1. A spoken yes that does not count
+  it.each([
+    ["was begun before the question was heard whole", { startedAt: 900 }],
+    ["came late", { startedAt: 90_000 }],
+    ["had no speech in it", { startedAt: 1_100, speechReported: true, speech: "none" }],
+    ["could not be checked for speech", { startedAt: 1_100, speechReported: true }],
+    ["has no time", { untimed: true }],
+  ])("brings the question back with its buttons for a yes that %s", (_why, heard) => {
+    let now = 1_000;
+    const spoken = new SpokenAsks(() => now);
+    const key = SpokenAsks.key(BOT, ROOM, SARA.uuid);
+    spoken.prepare(key, {
+      cardId: "computer:1",
+      revision: 0,
+      sends: false,
+      question: QUESTION,
+      then: { kind: "make", id: "mk-1" },
+      verbs: ["make"],
+      via: "d1:1",
+    });
+    spoken.heardWhole(key, QUESTION);
+    const again = { kind: "again", question: QUESTION, make: "mk-1" };
+    // As often as it is said: the bare yes never goes on to the model
+    for (let i = 0; i < 3; i++) {
+      now = 100_000;
+      expect(spoken.answer(key, "yes", { ...heard, via: "d1:1" }, 20_000)).toEqual(again);
+      spoken.heardWhole(key, QUESTION);
+    }
+    expect(spoken.answer(key, "yes", { startedAt: now + 10, via: "d1:1" }, 20_000)).toMatchObject({ kind: "yes" });
+  });
+
+  it("puts the ask on the words said back, so the device shows its buttons", async () => {
+    const asks = {
+      spokenAnswer: vi.fn().mockResolvedValue({ again: QUESTION, make: "mk-1" }),
+    };
+    const line = await takeSpokenLine(asks as never, BOT, ROOM, SARA as never, "yes", {});
+    expect(line).toMatchObject({ askedAgain: { text: QUESTION, makeAsk: "mk-1" } });
   });
 
   it("is closed by a no, by running out, and by another thing to make", async () => {
@@ -290,6 +356,9 @@ describe("a turn from a device", () => {
     ["everyone", { openScope: "public" }],
     ["followers", { followsLatest: true }],
     ["a nearby chat", { openScope: "chat", chatKind: "nearby" }],
+    ["a chat of unknown kind", { openScope: "chat" }],
+    ["who knows whom", { openScope: "team" }],
+    ["nothing said about who", {}],
   ])(
     "never changes a page shared with %s: it takes a tap in Universe",
     async (_name, shared) => {
@@ -304,7 +373,7 @@ describe("a turn from a device", () => {
   );
 
   it("asks once before it changes something older of theirs", async () => {
-    const w = gateWorld(onDevice());
+    const w = gateWorld(onDevice(), { openScope: "chat", chatKind: "dm" });
     expect(await w.call("change_artifact", { id: "art-1" })).toMatchObject({
       result: { success: true },
     });
@@ -315,6 +384,75 @@ describe("a turn from a device", () => {
         title: "Change Menu",
       })
     );
+  });
+});
+
+type World = ReturnType<typeof gateWorld>;
+const ran = (w: World, name: string, result: Record<string, unknown>) => {
+  const results = [{ name, result }];
+  w.ai["noteMade"](results, BOT, 7, undefined, APPS);
+  return results[0].result;
+};
+
+describe("one yes", () => {
+  it.each([
+    ["a failed change after the page was made", "change_artifact", { error: "no" }],
+    ["a making call that timed out", "make_artifact", { error: "timed out" }],
+    ["an App that did not answer", "CANVA_GENERATE_IMAGE", { success: false, outcome: "unknown" }],
+  ])("makes one thing, also after %s", async (_why, name, result) => {
+    const w = gateWorld(onDevice({ dmMake: GRANT }));
+    await w.call("make_artifact", { title: "x" });
+    ran(w, name, result);
+    expect(await w.call("make_artifact", { title: "y" })).toMatchObject({
+      result: { outcome: "not_sent" },
+    });
+  });
+
+  it("says it can't be confirmed where a making may have happened", async () => {
+    const w = gateWorld(onDevice({ dmMake: GRANT }));
+    await w.call("make_artifact", { title: "x" });
+    expect(ran(w, "make_artifact", { error: "timed out" })).toMatchObject({
+      note: expect.stringContaining("can't be confirmed"),
+    });
+    expect(await w.call("make_artifact", { title: "y" })).toMatchObject({
+      result: { note: expect.stringContaining("can't be confirmed") },
+    });
+  });
+
+  it.each([
+    ["was never sent", { success: false, outcome: "not_sent" }],
+    ["was turned down before it was made", nothingMade({ error: "bad kind" })],
+  ])("can be used again where the making %s", async (_why, result) => {
+    const w = gateWorld(onDevice({ dmMake: GRANT }));
+    await w.call("make_artifact", { title: "x" });
+    ran(w, "make_artifact", result);
+    expect(await w.call("make_artifact", { title: "y" })).toHaveProperty("args");
+  });
+
+  it("is not given back by the gate's own refusal of a second call", async () => {
+    const w = gateWorld(onDevice({ dmMake: GRANT }));
+    await w.call("make_artifact", { title: "x" });
+    const refused = (await w.call("make_artifact", { title: "y" })) as {
+      result: Record<string, unknown>;
+    };
+    ran(w, "make_artifact", refused.result);
+    expect(await w.call("make_artifact", { title: "z" })).toHaveProperty("result");
+  });
+
+  it("changes what was made there within the hour, and asks about it after", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    try {
+      const memory: Record<string, unknown> = onDevice();
+      const w = gateWorld(memory, { openScope: "chat", chatKind: "dm" });
+      ran(w, "make_artifact", { success: true, id: "ART-1" });
+      clock.mockReturnValue(1_000_000 + 59 * 60_000);
+      expect(await w.call("change_artifact", { id: "art-1" })).toBeUndefined();
+      clock.mockReturnValue(1_000_000 + 61 * 60_000);
+      expect(await w.call("change_artifact", { id: "art-1" })).toHaveProperty("result");
+      expect(w.open).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
 

@@ -619,7 +619,7 @@ export type SpokenVerdict =
     /** Refused or changed: the ask is gone. */
     | { kind: 'no' }
     /** Nothing runs: the question is asked once more. */
-    | { kind: 'again'; question: string }
+    | { kind: 'again'; question: string; make?: string }
     /** Nothing runs: only a tap does this, or whether a voice said the yes can't be told. */
     | { kind: 'tap'; line: string }
     /** Nothing runs: the line is answered as any other, and the card stays to tap. */
@@ -699,6 +699,21 @@ export class SpokenAsks {
         }
         // After the question by the earliest it can have begun, and soon enough by the latest
         const inTime = ask.heardAt !== undefined && heard.startedAt !== undefined && heard.startedAt >= ask.heardAt && (heard.latestAt ?? heard.startedAt) - ask.heardAt <= waitMs;
+        if (ask.then?.kind === 'make') {
+            // A line about something else is answered as usual: the card waits in the chat, no longer open aloud
+            if (answer !== 'yes') {
+                this.asks.delete(key);
+                return { kind: 'dropped' };
+            }
+            if (inTime && !heard.untimed && (!heard.speechReported || heard.speech === 'heard')) {
+                this.asks.delete(key);
+                return { kind: 'yes', ask };
+            }
+            // A yes that does not count brings the same question back, with its buttons, as often as it is said. A bare yes
+            // never reaches the model, which could take it for the words to make something from
+            ask.heardAt = undefined;
+            return { kind: 'again', question: ask.question, make: ask.then.id };
+        }
         // Asking again would bring no better clip from the same game, or take the others away: the card is tapped
         if (answer === 'yes' && (heard.untimed || (heard.company && !ask.then && !ask.ofJob))) {
             this.asks.delete(key);
@@ -718,11 +733,6 @@ export class SpokenAsks {
                 // Only the new job has a card to tap. The others are answered as any line, and can be typed
                 return ask.then && ask.then.kind !== 'newJob' ? { kind: 'dropped' } : { kind: 'tap', line: cannotSayLine(ask.arabic === true) };
             }
-        }
-        // A line about something else is answered as usual, not asked again: the card waits in the chat, no longer open aloud
-        if (ask.then?.kind === 'make' && answer === 'unclear') {
-            this.asks.delete(key);
-            return { kind: 'dropped' };
         }
         if (ask.askedAgain) {
             this.asks.delete(key);

@@ -1299,7 +1299,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
      */
     async makeFromCard(roomId: string, person: Asker, id: string, words: string, grant: MakeGrant): Promise<void> {
         const eventId = `$make-${id}`;
-        if (!person.matrixUserId || this.makeLines.has(eventId)) return;
+        if (!person.matrixUserId) throw new Error('No chat account to make it for');
+        if (this.makeLines.has(eventId)) return;
         this.makeLines.set(eventId, grant);
         try {
             await this.onMessage({

@@ -974,6 +974,7 @@ export class DmReplyService extends BaseBehavior {
             delete turnMemory.madeKind;
             delete turnMemory.madeId;
             delete turnMemory.makingDone;
+            delete turnMemory.makingUnsure;
             delete turnMemory.tapWaits;
             delete turnMemory.makeable;
             turnMemory.dmTapJobs = hooks.device?.heard.tapJobs;

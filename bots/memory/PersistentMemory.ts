@@ -2713,6 +2713,7 @@ export class PersistentMemory extends ConversationMemory {
             makeLimit: undefined,
             madeKind: undefined,
             makingDone: undefined,
+            makingUnsure: undefined,
             tapWaits: undefined,
             makeable: undefined,
             dmTapJobs: undefined,

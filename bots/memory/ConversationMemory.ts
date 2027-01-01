@@ -253,6 +253,8 @@ export interface BotPlayerMemory {
     madeKind?: import('../ai/MakeAskTool').Made;
     /** The one making call of this turn is on its way or done: a second is refused. Runtime only. */
     makingDone?: true;
+    /** That making may or may not have happened. */
+    makingUnsure?: true;
     /** What this turn could not do without a tap in Universe, in a few words. Runtime only. */
     tapWaits?: string;
     /** The kinds this turn could ask to make. Runtime only. */

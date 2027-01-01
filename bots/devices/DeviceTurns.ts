@@ -126,8 +126,8 @@ export interface SpokenAnswer {
     more: boolean;
     /** Something waits for their tap in Universe. */
     needsOk?: boolean;
-    /** The question before something new is made. Always with `needsOk`, so that an older board says so. */
-    ask?: { title: string; place: 'universe' };
+    /** The question before something new is made. Always with `needsOk`, so that an older board says so. `here`: it would run on the device. */
+    ask?: { title: string; place: 'universe' | 'here' };
     /** What waits for their tap, in a few words. Only with `needsOk`. */
     tap?: string;
     /** What was just made. */
@@ -239,6 +239,15 @@ function tapWords(line: string | undefined): string | undefined {
     const title = line?.split(' · ')[0].replace(/\s+/g, ' ').trim().replace(/\s*[?؟]+$/, '');
     if (!title || hideSecrets(title) !== title) return undefined;
     return cutAtWord(title, TAP_MAX);
+}
+
+/** The line for a yes on the card that made nothing. */
+export const notMadeLine = (words: string): string => ENDED[detectLanguage(words)].failed;
+
+/** The answer as the board reads it: built here alone, for a turn's first answer and for the one after a yes. */
+function answerFor(said: { caption: string; more: boolean }, extra: Omit<SpokenAnswer, 'caption' | 'more'>): SpokenAnswer {
+    const { needsOk, ask, tap, made } = extra;
+    return { caption: said.caption, more: said.more, ...(needsOk ? { needsOk } : {}), ...(ask ? { ask } : {}), ...(tap ? { tap } : {}), ...(made ? { made } : {}) };
 }
 
 const digestOf = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex');
@@ -530,8 +539,7 @@ export class DeviceTurns {
                     .deliverSpokenReply(botId, room.roomId, chatId, config, { text }, linked)
                     .catch((error: unknown) => this.log(`could not put a spoken answer in the chat (${error instanceof Error ? error.name : 'unknown'})`));
             }
-            const first = spokenFrom(text);
-            this.set(turn, { state: 'done', answer: { caption: first.caption, more: first.more, ...extra } });
+            this.set(turn, { state: 'done', answer: answerFor(spokenFrom(text), extra) });
         };
         const late = setTimeout(() => void show(ON_IT[language], false), this.limits.deadlineMs);
         late.unref?.();
@@ -927,14 +935,7 @@ export class DeviceTurns {
         if (open) turn.ask = { ...open, forget: () => undefined };
         this.set(turn, {
             state: 'done',
-            answer: {
-                caption: spoken.caption,
-                more: spoken.more,
-                ...(extra.needsOk ? { needsOk: true } : {}),
-                ...(extra.ask ? { ask: extra.ask } : {}),
-                ...(extra.tap ? { tap: extra.tap } : {}),
-                ...(extra.made ? { made: extra.made } : {}),
-            },
+            answer: answerFor(spoken, extra),
             ...(turn.sound ? { sound: { bytes: turn.sound.byteLength, sha256: digestOf(turn.sound) } } : {}),
         });
         // Told at once when it was answered while the sound was made
