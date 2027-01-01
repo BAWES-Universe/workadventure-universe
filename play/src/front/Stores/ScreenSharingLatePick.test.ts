@@ -60,7 +60,10 @@ function installFakePicker(picks: Pick[]) {
     });
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const settle = () =>
+    new Promise((resolve) => {
+        setTimeout(resolve, 0);
+    });
 
 describe("a screen pick that answers late", { timeout: 60_000 }, () => {
     let picks: Pick[];
