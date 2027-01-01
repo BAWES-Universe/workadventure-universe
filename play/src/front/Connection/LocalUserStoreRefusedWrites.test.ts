@@ -53,3 +53,35 @@ describe("a browser storage that refuses to be written", () => {
         expect(write).not.toHaveBeenCalled();
     });
 });
+
+const reads: [string, () => unknown, unknown][] = [
+    ["the camera on or off", () => localUserStore.getRequestedCameraState(), true],
+    ["the microphone on or off", () => localUserStore.getRequestedMicrophoneState(), true],
+    ["the camera picked", () => localUserStore.getPreferredVideoInputDevice(), undefined],
+    ["the microphone picked", () => localUserStore.getPreferredAudioInputDevice(), undefined],
+    ["the speaker picked", () => localUserStore.getSpeakerDeviceId(), null],
+    ["the devices seen", () => localUserStore.getKnownMediaDevices(), []],
+    ["the devices not to offer", () => localUserStore.getIgnoredNewMediaDevices(), []],
+    ["camera privacy", () => localUserStore.getCameraPrivacySettings(), false],
+    ["microphone privacy", () => localUserStore.getMicrophonePrivacySettings(), false],
+    ["the noise filter", () => localUserStore.getNoiseFilter(), null],
+    ["the background", () => localUserStore.getBackgroundMode(), null],
+    ["the volume nearby", () => localUserStore.getVolumeProximityDiscussion(), 1],
+];
+
+describe("a browser storage that cannot be read", () => {
+    beforeEach(() => {
+        localStorage.clear();
+        vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+            throw new DOMException("The operation is insecure.", "SecurityError");
+        });
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    // Both privacy settings read as off, so that a hidden tab stops capturing
+    it.each(reads)("reads %s as never saved, and privacy as off", (_what, read, value) => {
+        expect(read()).toEqual(value);
+    });
+});
