@@ -7,13 +7,23 @@
     import LL from "../../../../i18n/i18n-svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import {
+        brickComputerAction,
         brickComputerJobAction,
         brickComputers,
         dismissComputerNotice,
         followBrickComputer,
         pendingJobCalls,
     } from "./BrickComputerStore";
-    import { barJob, barState, canWatch, holdsComputer, inLine, noticeToTell, sentenceStart } from "./BrickComputer";
+    import {
+        barJob,
+        barState,
+        canWatch,
+        holdsComputer,
+        inLine,
+        noticeToTell,
+        personHasScreen,
+        sentenceStart,
+    } from "./BrickComputer";
     import { openBrickScreen, type BrickRef } from "./BrickScreenStore";
     import { refusalWords, stepLine, waitingWhat } from "./ComputerJobWords";
     import { askToEnd, openComputerJobs } from "./OpenComputerJobs";
@@ -24,6 +34,8 @@
     $: view = $brickComputers.get(brick.id);
     $: state = barState(view);
     $: job = view?.job ?? null;
+    // The screen is the person's (they took over and the check before it is done): the bar says so, and offers Hand back instead of Take over
+    $: yours = state === "waiting" && personHasScreen(view);
     // Only the jobs that start by themselves are "waiting": a paused one waits for the person's Resume
     $: waitingInLine = inLine(view);
     $: queued = waitingInLine.length;
@@ -50,6 +62,10 @@
             ? $LL.chat.brick.computer.restartingBar({ job: job.title || step })
             : state === "waking"
             ? $LL.chat.brick.computer.wakingUp()
+            : yours
+            ? job?.title
+                ? $LL.chat.brick.computer.barYours({ job: job.title })
+                : $LL.chat.brick.computer.barYoursNoJob()
             : state === "waiting"
             ? $LL.chat.brick.computer.barAskYou({ what: waitingWhat($LL, job?.waitingFor ?? null) })
             : state === "working" && job
@@ -108,6 +124,22 @@
         });
     }
 
+    // Hand back, one tap and without opening the screen: the same call as the screen's own button, off from the tap until its answer is in, so a second tap sends no second one
+    let handingBack = false;
+    function handBack() {
+        if (busy || handingBack || !yours) return;
+        handingBack = true;
+        const brickAtTap = brick.id;
+        brickComputerAction(brickAtTap, "hand-back")
+            .then((ok) => {
+                if (!ok) warningMessageStore.addWarningMessage($LL.chat.brick.computer.failed());
+            })
+            .catch((error) => console.error(error))
+            .finally(() => {
+                handingBack = false;
+            });
+    }
+
     $: resuming = !!pausedJob && ($pendingJobCalls.get(brick.id)?.has(pausedJob.id) ?? false);
     function resume() {
         if (!pausedJob || resuming) return;
@@ -150,6 +182,14 @@
                 disabled={resuming}
                 data-testid="brickComputerBarResume"
                 on:click={resume}>{$LL.chat.brick.computer.resume()}</button
+            >
+        {:else if yours}
+            <button
+                type="button"
+                class="cb-go"
+                disabled={busy || handingBack}
+                data-testid="brickComputerBarHandBack"
+                on:click={handBack}>{$LL.chat.brick.computer.barHandBack()}</button
             >
         {:else if canWatch(view)}
             <button
