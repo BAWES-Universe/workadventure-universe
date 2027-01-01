@@ -9,6 +9,7 @@
         type ArtifactChat,
         type ArtifactVersionInfo,
     } from "../ArtifactApi";
+    import { brickCalled } from "../artifactCredit";
     import { codeOf, openItem, updateCopy, type LibraryOpened } from "./api";
     import { libraryChanged } from "./state";
     import { whenWords } from "./when";
@@ -124,7 +125,8 @@
                             fill(words.version, { number: change.number.toLocaleString($locale) })}</span
                     >
                     {#if change.askedByName}
-                        <span class="quiet">{fill(words.changeBy, { maker: makerName, name: change.askedByName })}</span
+                        <span class="quiet"
+                            >{fill(words.changeBy, { maker: brickCalled(makerName), name: change.askedByName })}</span
                         >
                     {/if}
                 {/each}
@@ -175,7 +177,7 @@
                     title={team.version.title}
                     frameTitle={$LL.chat.artifacts.frameTitle({
                         title: team.version.title,
-                        by: $LL.chat.artifacts.by({ maker: makerName }),
+                        by: $LL.chat.artifacts.by({ maker: brickCalled(makerName) }),
                     })}
                 />
             {:else if side === "mine" && mine}
@@ -186,7 +188,7 @@
                     {title}
                     frameTitle={$LL.chat.artifacts.frameTitle({
                         title,
-                        by: $LL.chat.artifacts.by({ maker: makerName }),
+                        by: $LL.chat.artifacts.by({ maker: brickCalled(makerName) }),
                     })}
                 />
             {/if}

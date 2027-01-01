@@ -434,6 +434,9 @@ const chat: DeepPartial<Translation["chat"]> = {
                 start_expired: "Nadawk jo pśedłujko na start cakał",
             },
             update: "Za nowosćami glědaś",
+            checking: "Pśeglědujo se…",
+            noNews: "Hyšći nic nowego",
+            checkFailed: "Njejsmy mógli pśeglědaś. Wopytaj hyšći raz.",
             progress: {
                 new: "Dostany",
                 working: "Wobźěłujo se",

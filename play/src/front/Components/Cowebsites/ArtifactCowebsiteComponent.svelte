@@ -19,7 +19,7 @@
     import { observeArtifactRender } from "../../Artifacts/artifactRender";
     import { artifactBadge } from "../../Artifacts/artifactBadge";
     import type { ChangeTarget } from "../../Artifacts/askToChange";
-    import { artifactCredit, personNameToShow } from "../../Artifacts/artifactCredit";
+    import { artifactCredit, brickCalled, personNameToShow } from "../../Artifacts/artifactCredit";
     import {
         ARTIFACT_LEFT,
         ARTIFACT_RELOADED,
@@ -2102,10 +2102,10 @@
                                     >{change.summary ?? $LL.chat.artifacts.changeNoSummary()}<small
                                         >{change.askedByName
                                             ? $LL.chat.artifacts.changeMadeAsked({
-                                                  maker: makerName,
+                                                  maker: brickCalled(makerName),
                                                   name: change.askedByName,
                                               })
-                                            : $LL.chat.artifacts.changeMade({ maker: makerName })}</small
+                                            : $LL.chat.artifacts.changeMade({ maker: brickCalled(makerName) })}</small
                                     ></span
                                 >
                             </div>

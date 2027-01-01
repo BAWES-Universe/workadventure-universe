@@ -751,6 +751,9 @@ const chat: DeepPartial<Translation["chat"]> = {
                 start_expired: "작업이 시작을 너무 오래 기다렸어요",
             },
             update: "새 소식 확인",
+            checking: "확인 중…",
+            noNews: "아직 변화가 없어요",
+            checkFailed: "확인할 수 없었어요. 다시 시도해 주세요.",
             progress: {
                 new: "접수됨",
                 working: "처리 중",

@@ -576,6 +576,9 @@ const chat: DeepPartial<Translation["chat"]> = {
                 start_expired: "ジョブの開始待ちが長すぎました",
             },
             update: "最新の状況を確認",
+            checking: "確認中…",
+            noNews: "まだ変化はありません",
+            checkFailed: "確認できませんでした。もう一度お試しください。",
             progress: {
                 new: "受付済み",
                 working: "対応中",
