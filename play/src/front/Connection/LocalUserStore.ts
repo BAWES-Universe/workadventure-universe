@@ -27,6 +27,7 @@ const guestNameKey = "guestTypedPlayerNameBackup";
 const guestTypedNameKey = "guestTypedPlayerName";
 const playerNameIsAccountsKey = "playerNameIsAccounts";
 const companionKey = "companion";
+const guestCompanionKey = "guestCompanion";
 const audioPlayerVolumeKey = "audioVolume";
 const audioPlayerMuteKey = "audioMute";
 const helpCameraSettingsShown = "helpCameraSettingsShown";
@@ -237,6 +238,22 @@ class LocalUserStore {
     getCharacterTextures(): string[] | null {
         const value = JSON.parse(localStorage.getItem(characterTexturesKey) || "null");
         return areCharacterTexturesValid(value) ? value : null;
+    }
+
+    /** Keeps a guest's companion aside before signing in, to give it back at sign-out (as with the name and avatar). */
+    backupGuestCompanion(): void {
+        if (this.isLogged() || this.storedTokenIsAccounts()) return;
+        localStorage.setItem(guestCompanionKey, JSON.stringify(this.getCompanionTextureId()));
+    }
+
+    /**
+     * On signing out: the device goes back to the guest's own companion, or to none. The account keeps its own, and the
+     * next person here does not walk off with it.
+     */
+    restoreGuestCompanion(): void {
+        const backup: unknown = JSON.parse(localStorage.getItem(guestCompanionKey) || "null");
+        this.setCompanionTextureId(typeof backup === "string" ? backup : null);
+        localStorage.removeItem(guestCompanionKey);
     }
 
     /**

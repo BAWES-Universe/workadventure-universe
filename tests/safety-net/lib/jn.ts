@@ -18,11 +18,11 @@ export async function openWokaPicker(page: Page, url: string, name = "Alice"): P
     await openNameScreen(page, url);
     await nameInput(page).fill(name);
     await continueButton(page).click();
-    await expect(page.getByRole("heading", { name: "Pick your WOKA" }).first()).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Pick your avatar" }).first()).toBeVisible();
     await expect(wokaTiles(page).first()).toBeVisible();
 }
 
-/** From a fresh browser to Build your WOKA, with its tiles loaded. */
+/** From a fresh browser to Build your avatar, with its tiles loaded. */
 export async function openWokaBuilder(page: Page, url: string): Promise<void> {
     await openWokaPicker(page, url);
     await page.locator("button.wokaBuildButton").click();
@@ -42,7 +42,7 @@ export async function canvasPicture(canvas: Locator): Promise<string> {
     return canvas.evaluate((node) => (node as HTMLCanvasElement).toDataURL());
 }
 
-/** The id of the checked tile in each Build your WOKA part, by part name. */
+/** The id of the checked tile in each Build your avatar part, by part name. */
 export async function builderSelection(page: Page): Promise<Record<string, string>> {
     const result: Record<string, string> = {};
     const tabs = page.getByRole("tab");

@@ -354,8 +354,8 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             custom: "مخصص", // Custom
             standing: "واقف", // Standing
             collision: "تصادم",
-            wokaAbove: "وكا فوق",
-            wokaBelow: "وكا تحت",
+            wokaAbove: "الصورة الرمزية في الأعلى",
+            wokaBelow: "الصورة الرمزية في الأسفل",
         },
         buttons: {
             editEntity: "تعديل الكائن", // Edit entity
@@ -461,6 +461,8 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
         bots: {
             page: {
+                body: { brief: "صورته الرمزية" },
+                create: { woka: "اختر صورته الرمزية" },
                 say: {
                     howMuch: "كم يقول {name}؟",
                     orInChat: "تقدر بعد تقول لـ {name} في المحادثة، في أي وقت.",

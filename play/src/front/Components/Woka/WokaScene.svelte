@@ -10,15 +10,20 @@
     import { refusedPickerStore, wokaRefusedStore } from "../../Stores/WokaRefusedStore";
     import { EnableCameraSceneName } from "../../Phaser/Login/EnableCameraScene";
     import { LL } from "../../../i18n/i18n-svelte";
+    import { roomScreenStore } from "../../Stores/RoomScreenStore";
+    import { changeAvatar } from "../You/saveChange";
     import WokaSelectScene from "./WokaSelectScene.svelte";
     import WokaCustomizeScene from "./WokaCustomizeScene.svelte";
+
+    /** Opened on top of the running room (from the menu): saving or closing goes straight back to it. */
+    export let inRoom = false;
 
     let buildOwnWoka = false;
     let error: string | null = null;
     // Opened from the menu, the room is waiting: the round close leads back into it with the WOKA unchanged.
     // Opened from the "can't be worn here" popup: it leads back to the popup, because there is no room to return to yet.
     const fromRefusal = get(refusedPickerStore) === "woka";
-    const canGoBack = gameManager.canResumeGame || fromRefusal;
+    const canGoBack = inRoom || gameManager.canResumeGame || fromRefusal;
     let saving = false;
 
     function setSaving(value: boolean) {
@@ -26,6 +31,10 @@
     }
 
     function close() {
+        if (inRoom) {
+            roomScreenStore.set(undefined);
+            return;
+        }
         if (fromRefusal) {
             refusedPickerStore.set(undefined);
             selectCharacterSceneVisibleStore.set(false);
@@ -56,10 +65,20 @@
             }
 
             analyticsClient.validationWoka("SelectWoka");
-            const result = await connectionManager.saveTextures(texturesId);
+            // In the room, the change is also shown to the others there, without rejoining.
+            const result = inRoom ? await changeAvatar(texturesId) : await connectionManager.saveTextures(texturesId);
+            if (result === "notShown") {
+                error = $LL.you.notShown();
+                return;
+            }
             if (result !== "saved") {
                 error =
                     result === "notAllowed" ? $LL.woka.selectWoka.saveNotAllowed() : $LL.woka.selectWoka.saveFailed();
+                return;
+            }
+            if (inRoom) {
+                // Closed while it was saving: the screen open now, if any, is not this one's to close
+                if (mounted) close();
                 return;
             }
             gameManager.setCharacterTextureIds(texturesId);

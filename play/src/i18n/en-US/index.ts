@@ -27,6 +27,7 @@ import messageScreen from "./messageScreen";
 import locate from "./locate";
 import broadcast from "./broadcast";
 import install from "./install";
+import you from "./you";
 import dailyPublishing from "./dailyPublishing";
 import discover from "./discover";
 import discoverShare from "./discoverShare";
@@ -66,6 +67,7 @@ const en_US: BaseTranslation = {
     messageScreen,
     locate,
     broadcast,
+    you,
     install,
     // The installed computer app's own title bar (TitleBar.svelte).
     titleBar: {

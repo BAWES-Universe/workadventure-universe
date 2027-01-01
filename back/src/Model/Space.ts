@@ -137,6 +137,10 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
 
             const updateValues = applyFieldMask(spaceUser, updateMask);
             merge(user, updateValues);
+            // Lodash `merge` combines arrays by position, which would leave layers of the old avatar in place.
+            if (updateMask.includes("characterTextures")) {
+                user.characterTextures = spaceUser.characterTextures;
+            }
 
             const newFilter = this.isListed(user);
             const newStreaming = this.filterOneUser(user);

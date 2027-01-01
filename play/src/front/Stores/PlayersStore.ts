@@ -38,6 +38,38 @@ function createPlayersStore() {
                     return users;
                 });
             });
+            // A player who changes their name, avatar or companion in the room.
+            //eslint-disable-next-line rxjs/no-ignored-subscription, svelte/no-ignored-unsubscribe
+            roomConnection.playerDetailsUpdatedMessageStream.subscribe(({ userId, details }) => {
+                const player = players.get(userId);
+                if (
+                    !player ||
+                    !details ||
+                    !(
+                        details.name ||
+                        details.characterTextures.length > 0 ||
+                        details.companionTexture ||
+                        details.removeCompanion
+                    )
+                ) {
+                    return;
+                }
+                update((users) => {
+                    users.set(userId, {
+                        ...player,
+                        name: details.name || player.name,
+                        color: details.name ? Color.getColorByString(details.name) : player.color,
+                        characterTextures:
+                            details.characterTextures.length > 0
+                                ? details.characterTextures.map(({ id, url }) => ({ id, url }))
+                                : player.characterTextures,
+                        companionTexture: details.removeCompanion
+                            ? undefined
+                            : details.companionTexture ?? player.companionTexture,
+                    });
+                    return users;
+                });
+            });
             //eslint-disable-next-line rxjs/no-ignored-subscription, svelte/no-ignored-unsubscribe
             roomConnection.userLeftMessageStream.subscribe((message) => {
                 update((users) => {

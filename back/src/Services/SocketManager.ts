@@ -768,6 +768,7 @@ export class SocketManager {
                     break;
                 }
                 case "iceServersQuery":
+                case "changeAppearanceQuery":
                 case "embeddableWebsiteQuery":
                 case "roomTagsQuery":
                 case "roomsFromSameWorldQuery":

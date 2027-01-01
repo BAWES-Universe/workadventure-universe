@@ -22,6 +22,7 @@ vi.mock("../../../Phaser/Game/GameManager", () => ({
         tryResumingGame: mocks.tryResumingGame,
     },
 }));
+vi.mock("../../You/saveChange", () => ({ changeAvatar: vi.fn() }));
 vi.mock("../../../Connection/ConnectionManager", () => ({
     connectionManager: { saveTextures: mocks.saveTextures },
 }));

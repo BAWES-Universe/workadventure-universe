@@ -34,7 +34,7 @@ const follow: BaseTranslation = {
     },
     question: {
         title: "{leader} wants you to follow",
-        desc: "Your Woka walks behind {leader} until you stop",
+        desc: "Your avatar walks behind {leader} until you stop",
         notNow: "Not now",
         follow: "Follow",
     },
