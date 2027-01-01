@@ -126,6 +126,24 @@ describe("Forward into a Matrix chat", () => {
         expect(content).not.toHaveProperty("m.relates_to");
     });
 
+    it("uses the request's own file reader after the timeline has gone", async () => {
+        const makeFile = vi.fn(() =>
+            Promise.resolve(new File(["tour"], "tour.html", { type: "application/octet-stream" }))
+        );
+        const { room, sendMessage, uploadContent } = roomSending();
+        await room.sendForwardOrThrow(
+            {
+                kind: "files",
+                words: "",
+                files: [{ url: "later-file:$tour", name: "tour.html", makeFile }],
+            },
+            ""
+        );
+        expect(makeFile).toHaveBeenCalledTimes(1);
+        expect(uploadContent).toHaveBeenCalledTimes(1);
+        expect(sendMessage).toHaveBeenCalledTimes(1);
+    });
+
     it("carries on from where a several-file forward stopped when tried again: nothing is sent twice, the send group is the same", async () => {
         stubFiles();
         vi.spyOn(console, "warn").mockImplementation(() => undefined);

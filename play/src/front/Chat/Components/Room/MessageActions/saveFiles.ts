@@ -9,8 +9,15 @@ export type SaveResult = "shared" | "downloaded" | "partial" | "cancelled" | "fa
 
 const prepared = new Map<string, Promise<File | undefined>>();
 
+const preparedKey = (file: SaveableFile) => `${file.url}\n${file.name}`;
+
+/** A temporary viewer address will not be used again after the download. */
+export function forgetPreparedFile(file: SaveableFile): void {
+    prepared.delete(preparedKey(file));
+}
+
 function fetchAsFile(file: SaveableFile): Promise<File | undefined> {
-    const key = `${file.url}\n${file.name}`;
+    const key = preparedKey(file);
     let pending = prepared.get(key);
     if (!pending) {
         pending = resolveFileAddress(file.url)

@@ -162,11 +162,15 @@
     async function readForCard(address: string): Promise<void> {
         if (reading === address) return;
         reading = address;
+        abort?.abort();
+        const stop = new AbortController();
+        abort = stop;
         try {
             // Nearby chat's files are on a server: one that is not ours, or a big one, is left there until the tap.
             if (theirs?.nearby && !(await isOurFile(address))) return;
-            const stop = new AbortController();
+            if (stop.signal.aborted) return;
             const response = await fetchStoredFile(address, { signal: stop.signal });
+            if (stop.signal.aborted) return;
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const announced = Number(response.headers.get("content-length") ?? Number.NaN);
             if (announced > PAGE_AUTO_BYTES) {
@@ -175,15 +179,18 @@
                 return;
             }
             const blob = await response.blob();
+            if (stop.signal.aborted) return;
             size = blob.size;
             if (blob.size > PAGE_AUTO_BYTES) return;
             const bytes = new Uint8Array(await blob.arrayBuffer());
+            if (stop.signal.aborted) return;
             if (!bytesMatchKind("code", name, bytes)) {
                 plain = true;
                 return;
             }
             pageTitle = titleOfPage(decodeText(bytes, bytes.byteLength).text);
         } catch (error) {
+            if (stop.signal.aborted) return;
             // The card still opens the file, and the window says so if it cannot be read.
             console.warn("Could not read a web page file", error);
         }

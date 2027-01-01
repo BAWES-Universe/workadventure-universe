@@ -52,8 +52,30 @@ describe("which web page files wait for a tap", () => {
 
         (await start()).runningPage("tour.html|50");
         show("hidden");
-        later();
+        // A live background window is still running its timers.
+        await vi.advanceTimersByTimeAsync(60_000);
         expect((await start()).isPageHeld("tour.html|50")).toBe(false);
+    });
+
+    it("waits for a tap if the game froze while a hidden frame was still running", async () => {
+        (await start()).runningPage("$tour", "sara");
+        show("hidden");
+        later();
+        const next = await start();
+        expect(next.isPageHeld("$tour")).toBe(true);
+        expect(next.isPageHeld("$other", "sara")).toBe(true);
+        next.releasePage("$tour", "sara");
+        expect(next.isPageHeld("$tour", "sara")).toBe(false);
+    });
+
+    it("keeps a manual stop when a hidden page is released and the chat reopens", async () => {
+        const first = await start();
+        const done = first.runningPage("$tour");
+        show("hidden");
+        first.holdPage("$tour");
+        done();
+        show("visible");
+        expect((await start()).isPageHeld("$tour")).toBe(true);
     });
 
     it("forgets a page that is let go", async () => {

@@ -23,10 +23,17 @@ export function isLaterAddress(address: string): boolean {
     return address.startsWith(PREFIX);
 }
 
-/** The address a file can be read from: any other address is its own. */
-export async function resolveFileAddress(address: string): Promise<string> {
-    if (!isLaterAddress(address)) return address;
-    const resolved = await waiting.get(address)?.();
-    if (resolved === undefined) throw new Error("The file could not be fetched");
-    return resolved;
+/** Only the open sheet holds this reference if the timeline is rebuilt. No read until the person sends. */
+export function captureFileAddress(address: string): () => Promise<string> {
+    if (!isLaterAddress(address)) return () => Promise.resolve(address);
+    const fetchAddress = waiting.get(address);
+    return async () => {
+        const resolved = await fetchAddress?.();
+        if (resolved === undefined) throw new Error("The file could not be fetched");
+        return resolved;
+    };
+}
+
+export function resolveFileAddress(address: string): Promise<string> {
+    return captureFileAddress(address)();
 }

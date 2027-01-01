@@ -4,7 +4,7 @@
  * and it would happen again each time its chat was opened.
  *
  * Each window of the game keeps its own note of what runs in it, with the time, refreshed while it is alive. A window
- * that is hidden or closed takes its note away; one that froze cannot. A note that nobody refreshes any more is from
+ * that closes takes its note away. A hidden window keeps its note while its frames can still run. A note that nobody refreshes any more is from
  * a game that did not end normally: its pages, and every page from their senders, wait for a tap, as does a page the
  * person stopped.
  */
@@ -54,9 +54,9 @@ function forgetNote(): void {
     write(note, undefined);
 }
 
-/** Writes this window's note, or takes it away when there is nothing running or nobody looking. */
+/** A hidden tab may still run a page. Keep the heartbeat until the frame is gone, even in the background. */
 function keepNote(): void {
-    if (mine.length === 0 || document.visibilityState === "hidden") {
+    if (mine.length === 0) {
         forgetNote();
         return;
     }

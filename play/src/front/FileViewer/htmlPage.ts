@@ -147,7 +147,10 @@ export function isPageFile(name: string | undefined): boolean {
 
 /** The name a page gives itself, read without running it or loading anything it names. */
 export function titleOfPage(html: string): string | undefined {
-    const title = new DOMParser().parseFromString(html, "text/html").title.trim();
+    // Template contents have an inert owner document. Never insert the attachment into the live document.
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const title = template.content.querySelector("title")?.textContent?.replace(/\s+/g, " ").trim();
     return title ? title.slice(0, 120) : undefined;
 }
 

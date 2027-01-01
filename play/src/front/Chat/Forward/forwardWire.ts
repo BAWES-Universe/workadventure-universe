@@ -67,7 +67,7 @@ export interface ForwardMaterial {
     /** The words that go along: the text, a caption, or a document's link. */
     words: string;
     /** The files, forwarded as fresh files (a copy, never a link back to the original). */
-    files: SaveableFile[];
+    files: Array<SaveableFile & { makeFile?: () => Promise<File> }>;
     /** A voice message keeps its length and shape so it still plays as a voice message. */
     voice?: { duration: number; waveform: number[] | undefined };
     document?: ForwardDocument;

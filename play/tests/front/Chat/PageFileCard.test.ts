@@ -39,6 +39,7 @@ vi.mock("../../../src/i18n/i18n-svelte", () => {
     return { default: readable(deep()), locale: readable("en-US") };
 });
 
+import { isOurFile } from "../../../src/front/FileViewer/ownFiles";
 import { openFileViewerKeys as viewerKeys } from "../../../src/front/FileViewer/openFileViewer";
 import PageFileCard from "../../../src/front/Chat/Components/Room/Message/PageFileCard.svelte";
 import {
@@ -242,6 +243,55 @@ describe("when a web page file in the chat waits instead", () => {
             })
         );
         expect(frames()).toBe(0);
+    });
+
+    it("stops before fetching if the card closes while checking a nearby file", async () => {
+        answer("<title>Tour</title>");
+        let finish!: (ours: boolean) => void;
+        vi.mocked(isOurFile).mockReturnValueOnce(
+            new Promise<boolean>((resolve) => {
+                finish = resolve;
+            })
+        );
+        mount({ messageId: "$near", brick: true, nearby: true });
+        await vi.waitFor(() => expect(isOurFile).toHaveBeenCalled());
+        cards.pop()?.$destroy();
+        finish(true);
+        await tick();
+        expect(global.fetch).not.toHaveBeenCalled();
+    });
+
+    it("aborts the title read when the card closes, even if the server delivers the body later", async () => {
+        let finish!: (response: Response) => void;
+        const pending = new Promise<Response>((resolve) => {
+            finish = resolve;
+        });
+        const fetch = vi.fn((_url: string, _options?: RequestInit) => pending);
+        vi.stubGlobal("fetch", fetch);
+        mount({ messageId: "$late", brick: true });
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+        const signal = fetch.mock.calls[0][1]?.signal;
+        expect(signal?.aborted).toBe(false);
+        cards.pop()?.$destroy();
+        expect(signal?.aborted).toBe(true);
+        const blob = vi.fn();
+        finish({ ok: true, headers: new Headers(), blob } as unknown as Response);
+        await tick();
+        await tick();
+        expect(blob).not.toHaveBeenCalled();
+    });
+
+    it("reads only the title from inert markup without parsing a separate page", async () => {
+        const parse = vi.spyOn(DOMParser.prototype, "parseFromString");
+        try {
+            answer('<title>News &amp; notes</title><img src="/unused"><iframe src="/unused"></iframe>');
+            mount({ messageId: "$inert", brick: true });
+            await vi.waitFor(() => expect(find("brickPageOpen")?.textContent).toContain("News & notes"));
+            expect(parse).not.toHaveBeenCalled();
+            expect(target.querySelector("img, iframe")).toBeNull();
+        } finally {
+            parse.mockRestore();
+        }
     });
 
     it("shows the same card for a Brick's page in a group or nearby, and runs nothing", async () => {

@@ -10,6 +10,7 @@ vi.hoisted(() => {
 const api = vi.hoisted(() => ({
     fetchArtifact: vi.fn(),
     shareArtifact: vi.fn(),
+    fetchArtifactVersions: vi.fn(() => Promise.resolve([] as unknown[])),
 }));
 vi.mock("../../Artifacts/ArtifactApi", () => {
     class ArtifactRequestError extends Error {
@@ -22,7 +23,7 @@ vi.mock("../../Artifacts/ArtifactApi", () => {
         artifactLink: (id: string) => `https://orbit.test/a/${id}`,
         fetchArtifact: api.fetchArtifact,
         fetchArtifactCode: vi.fn(() => Promise.resolve({ version: { number: 2 }, content: "# Trip\n" })),
-        fetchArtifactVersions: vi.fn(() => Promise.resolve([])),
+        fetchArtifactVersions: api.fetchArtifactVersions,
         restoreArtifactVersion: vi.fn(),
         shareArtifact: api.shareArtifact,
         payOnArtifact: vi.fn(),
@@ -116,6 +117,23 @@ describe("whose page it is, in the artifact window (game #1816)", () => {
         const theirs = await open({}, false);
         expect(words(theirs.target.querySelector(".open-here-row small"))).toContain("By AH(Melon) with Brick");
         theirs.view.$destroy();
+    });
+
+    it('says "Brick" after the Brick\'s name beside each change not published yet', async () => {
+        const change = { summary: null, sizeBytes: 10, createdAt: "2026-11-21T10:00:00.000Z", url: null };
+        api.fetchArtifactVersions.mockResolvedValue([
+            { ...change, number: 1, askedByName: "Sara" },
+            { ...change, number: 2, askedByName: null },
+        ]);
+        const { target, view } = await open({
+            makerName: "Midas",
+            published: { version: 0, at: "2026-11-20T09:12:00.000Z" },
+        });
+        byId(target, "artifactPublishBar")?.click();
+        await settle();
+        const rows = [...target.querySelectorAll('[data-testid="artifactChangeRow"] small')].map(words);
+        expect(rows).toEqual(["Midas Brick made it when Sara asked", "Midas Brick made it"]);
+        view.$destroy();
     });
 
     it("asks nothing about names in Share: that is one setting on Orbit's Sharing page", async () => {

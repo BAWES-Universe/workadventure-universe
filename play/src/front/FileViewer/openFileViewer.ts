@@ -8,6 +8,7 @@ import {
     type FileViewerSource,
 } from "../WebRtc/CoWebsite/FileViewerCoWebsite";
 import { openSendTo } from "../Artifacts/sendToStore";
+import { forgetPreparedFile } from "../Chat/Components/Room/MessageActions/saveFiles";
 import { saveMessageFiles, sendFileTo } from "../Chat/Components/Room/MessageActions/availableActions";
 import { extensionOf, fileKindOf, fileKindOfLink, MAP_VIEWER_KINDS, textEncodingOf } from "./fileKinds";
 import { isLaterAddress, resolveFileAddress } from "./laterFiles";
@@ -78,9 +79,11 @@ function openBytesInNewTab(name: string, bytes: ArrayBuffer, tab: Window | null 
 /** Saves bytes the window already holds the way a chat file is saved: the share sheet on phones. */
 async function saveReadFile(name: string, bytes: ArrayBuffer): Promise<void> {
     const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+    const file = { url, name };
     try {
-        await saveMessageFiles([{ url, name }]);
+        await saveMessageFiles([file]);
     } finally {
+        forgetPreparedFile(file);
         URL.revokeObjectURL(url);
     }
 }
