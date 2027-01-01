@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { localUserStore } from "./LocalUserStore";
+import type * as LocalUserStoreModule from "./LocalUserStore";
+
+// A fresh store for each test: what the page keeps for itself must not carry over
+let localUserStore: typeof LocalUserStoreModule.localUserStore;
 
 vi.hoisted(() => {
     // The game reads its settings from window.env when it is loaded.
@@ -9,6 +12,11 @@ vi.hoisted(() => {
         PUBLIC_MAP_STORAGE_URL: "http://map-storage.example.com",
     };
 });
+
+beforeEach(async () => {
+    vi.resetModules();
+    ({ localUserStore } = await import("./LocalUserStore"));
+}, 60_000);
 
 const changes: [string, () => void][] = [
     ["the camera on or off", () => localUserStore.setRequestedCameraState(false)],
@@ -89,6 +97,8 @@ const reads: [string, () => unknown, unknown][] = [
     ["the noise filter", () => localUserStore.getNoiseFilter(), null],
     ["the background", () => localUserStore.getBackgroundMode(), null],
     ["the volume nearby", () => localUserStore.getVolumeProximityDiscussion(), 1],
+    ["who the guest is", () => localUserStore.guestId(), null],
+    ["the guest's chat", () => localUserStore.getGuestBrickChat(), null],
     // Read inside stores on every player or stream change, so they must not throw either
     ["who is here", () => localUserStore.getLocalUser(), null],
     ["the chat id", () => localUserStore.getChatId(), null],
@@ -109,5 +119,46 @@ describe("a browser storage that cannot be read", () => {
     // Devices and privacy read as off: nothing comes on, and a hidden tab stops capturing
     it.each(reads)("reads %s without throwing, and devices and privacy as off", (_what, read, value) => {
         expect(read()).toEqual(value);
+    });
+});
+
+describe("a saved list that could not be read just now", () => {
+    beforeEach(() => {
+        localStorage.clear();
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    const denyOneRead = () =>
+        vi.spyOn(Storage.prototype, "getItem").mockImplementationOnce(() => {
+            throw new DOMException("The operation is insecure.", "SecurityError");
+        });
+
+    it("keeps the folders left open", () => {
+        localUserStore.addFolderOpened("one");
+        denyOneRead();
+        localUserStore.addFolderOpened("two");
+        expect(localUserStore.hasFolderOpened("one")).toBe(true);
+    });
+
+    it.each([
+        {
+            list: "the devices seen",
+            add: (key: string) => localUserStore.setKnownMediaDevices([...localUserStore.getKnownMediaDevices(), key]),
+            read: () => localUserStore.getKnownMediaDevices(),
+        },
+        {
+            list: "the devices not to offer",
+            add: (key: string) => localUserStore.addIgnoredNewMediaDevices([key]),
+            read: () => localUserStore.getIgnoredNewMediaDevices(),
+        },
+    ])("keeps $list", ({ add, read }) => {
+        add("one");
+        denyOneRead();
+        add("two");
+        expect(read()).toContain("one");
+        add("three");
+        expect(read()).toEqual(["one", "three"]);
     });
 });

@@ -71,6 +71,17 @@ describe("a guest's chat with the Brick for guests (#1997)", () => {
         expect(asked).toEqual([]);
     });
 
+    it("opens with nothing when the kept chat cannot be read, and leaves it on the device", () => {
+        const drop = vi.fn();
+        const readSaved = () => {
+            throw new DOMException("The operation is insecure.", "SecurityError");
+        };
+        const { room } = setup({ readSaved, drop });
+        expect(() => room.refresh()).not.toThrow();
+        expect(get(room.messages)).toEqual([]);
+        expect(drop).not.toHaveBeenCalled();
+    });
+
     it("tells what is kept outside it whether the chat is still the same one", async () => {
         let guest = GUEST;
         const { room, device, settle } = setup({ guestId: () => guest });

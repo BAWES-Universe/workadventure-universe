@@ -193,7 +193,13 @@ export class GuestBrickChatRoom implements ChatRoom {
         // Files still going up for a chat that is gone take no more words: what is typed now goes on its own
         if (this.pendingUpload && !this.stillOwns(this.pendingUpload.owner)) this.pendingUpload = undefined;
         if (!this.chat && guestId !== null) {
-            const raw = this.deps.readSaved();
+            let raw: string | null = null;
+            try {
+                raw = this.deps.readSaved();
+            } catch (e) {
+                // Nothing is shown, and what is on the device stays there
+                console.warn("Could not read the chat kept here", e);
+            }
             this.chat = parseGuestChat(raw, guestId, now, this.deps.keepMs);
             if (this.chat) this.savedStartedAt = this.chat.startedAt;
             // Kept for someone else, or too old: it does not stay on the device

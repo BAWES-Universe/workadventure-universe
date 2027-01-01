@@ -111,6 +111,8 @@ interface PlayerVariable {
 
 /** What the storage refused to take, so that the choice still holds for as long as the page is open. */
 const unsaved = new Map<string, string>();
+/** What could not be read just now: nothing built on it is saved, as it would take the place of what is there. */
+const unread = new Set<string>();
 
 /**
  * Saves a setting for next time. A storage that refuses the write (full, or blocked by the browser) costs only that:
@@ -135,8 +137,11 @@ function recall(key: string): string | null {
     const kept = unsaved.get(key);
     if (kept !== undefined) return kept;
     try {
-        return localStorage.getItem(key);
+        const value = localStorage.getItem(key);
+        unread.delete(key);
+        return value;
     } catch (e) {
+        unread.add(key);
         console.warn("Could not read a setting", key, e);
         return null;
     }
@@ -638,8 +643,8 @@ class LocalUserStore {
     }
 
     dropGuestBrickChat(): void {
-        localStorage.removeItem(guestBrickChatKey);
-        localStorage.removeItem(guestBrickChatTakenKey);
+        forget(guestBrickChatKey);
+        forget(guestBrickChatTakenKey);
     }
 
     isLogged(): boolean {
@@ -736,13 +741,14 @@ class LocalUserStore {
             return parsed ?? new Set<string>();
         } catch (e) {
             console.warn("Error parsing folders opened from localStorage:", e);
-            localStorage.removeItem(foldersOpened);
+            forget(foldersOpened);
             return new Set<string>();
         }
     }
 
     private setFoldersOpened(folders: Set<string>) {
-        localStorage.setItem(foldersOpened, JSON.stringify(Array.from(folders)));
+        if (unread.has(foldersOpened)) return;
+        remember(foldersOpened, JSON.stringify(Array.from(folders)));
     }
 
     hasFolderOpened(folderId: string): boolean {
@@ -779,6 +785,7 @@ class LocalUserStore {
     }
 
     setKnownMediaDevices(keys: string[]) {
+        if (unread.has(knownMediaDevices)) return;
         try {
             remember(knownMediaDevices, JSON.stringify(keys));
         } catch (e) {
@@ -807,6 +814,7 @@ class LocalUserStore {
     addIgnoredNewMediaDevices(keys: string[]) {
         // Most recent last, and bounded like the known devices.
         const kept = this.getIgnoredNewMediaDevices().filter((key) => !keys.includes(key));
+        if (unread.has(ignoredNewMediaDevices)) return;
         try {
             remember(ignoredNewMediaDevices, JSON.stringify([...kept, ...keys].slice(-100)));
         } catch (e) {
