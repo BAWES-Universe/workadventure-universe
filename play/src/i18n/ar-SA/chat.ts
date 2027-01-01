@@ -683,6 +683,22 @@ const chat: DeepPartial<Translation["chat"]> = {
     voiceNote: {
         notClear: "ما انسمع زين",
     },
+    botAsk: {
+        needsAnswer: "يحتاج {name} إلى إجابتك",
+        usesAccount: "يستخدم حساب {account}",
+        asksEveryTime: "يسأل في كل مرة",
+        closeCard: "إغلاق دون تنفيذ أي شيء",
+        onlyYouSeeCard: "أنت وحدك ترى هذه البطاقة",
+        picked: "اخترت «{label}»",
+        allow: "السماح",
+        dontAllow: "عدم السماح",
+        allowSimilar: "اسمح بهذا وبما يشبهه في هذه المحادثة",
+        allowWith: "اسمح بهذا وبالمزيد مع {phrase} في هذه المحادثة",
+        worked: "نجحت العملية.",
+        failed: "لم تنجح العملية.",
+        notSent: "لم تنجح العملية، لذلك لم يُنفَّذ شيء.",
+        ownChat: "نجحت العملية. اطلب من {name} قراءة الإجابة في محادثتك الخاصة معه.",
+    },
     brick: {
         computerFiles: {
             title: "حاسوب {name}",
@@ -824,6 +840,20 @@ const chat: DeepPartial<Translation["chat"]> = {
             notNowLine: "لن يبدأ شيء جديد",
         },
         apps: {
+            backToApps: "العودة إلى Apps",
+            loading: "جارٍ تحميل Apps الخاصة بك…",
+            loadFailed: "تعذّر تحميل Apps الخاصة بك.",
+            workFailed: "لم تنجح المحاولة. لم يتغيّر شيء.",
+            addedByYouCard: "أضفته بنفسك",
+            since: "منذ {day}",
+            changeWhatItMay: "تغيير ما يمكن لـ {name} فعله باستخدام {app}",
+            otherPeople: "أشخاص آخرون",
+            onlyForYou: "لك وحدك",
+            onlyForYouLine:
+                "سجّلت الدخول إلى {app} بحسابك. لا يمكن مشاركة محتواه مع الآخرين بأمان، لذلك لن يُعار لأي عالم، ولن يستخدمه أي Brick لصالح شخص آخر.",
+            disconnect: "قطع الاتصال بـ {app}",
+            disconnectLine: "ستتوقّف كل Bricks عن استخدامه فورًا. لن يُحذف شيء من {app}.",
+            cancel: "إلغاء",
             addOwn: {
                 title: "إضافة App مخصّص",
                 sub: "اربط App له خادم MCP خاص به. يستخدم مساعدو الذكاء الاصطناعي، مثل Bricks الخاصة بك، بروتوكول MCP للاتصال بـ Apps.",
@@ -1020,6 +1050,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 addBrickTitle: "إضافة Brick إلى {app}",
                 addBrickSub: "اختر Brick يمكنها استخدام {app}.",
                 addBrickNone: "كل Bricks الخاصة بك تستخدم {app} بالفعل.",
+                roomBrickApps: "أما الـ Brick الموجود في غرفة فيحصل على تطبيقاته من صفحته الخاصة.",
                 removeBrick: "منع {brick} من استخدام {app}",
                 brickCard: "{brick} مع {app}",
                 oneByOne: "اضبط كل إجراء على حدة",
@@ -1036,6 +1067,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                 keepIt: "الاحتفاظ به",
             },
             control: {
+                noneYet: "لم يحدّد {app} ما يمكنه فعله بعد. حاول مرة أخرى بعد قليل.",
+                cardLink: "ما يمكن لـ {brick} فعله باستخدام {app}",
                 choices: {
                     rightAway: "تنفيذ",
                     asksFirst: "سؤال",

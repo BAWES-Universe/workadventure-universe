@@ -13,13 +13,16 @@
     import {
         APP_SETTINGS,
         HEADINGS,
+        SETTINGS,
         toolsUnder,
+        usedHeadings,
         type Heading,
         type Setting,
     } from "../../../external-modules/bots/toolsModel";
 
     /**
-     * What one Brick may do with the App, for each kind of action: Ask, Do or Ignore. The same choice the Brick's own screen and
+     * What one Brick may do with the App, for each kind of action: Ask, Do or Ignore (an App added by its link keeps the words
+     * its own screen has, and shows the kinds it has). The same choice the Brick's own screen and
      * its page make (the bot tools store), so a change here is the same change there; "Set each action one by one" opens that
      * screen. Nothing here has a default of its own: what is shown is what Orbit holds.
      */
@@ -34,6 +37,10 @@
     $: held = $botToolsStore && $botToolsStore.botId === botId ? $botToolsStore : undefined;
     $: data = held?.tools[serverId];
     $: tools = data?.tools ?? [];
+    $: actions = data?.kind === "appActions";
+    $: server = $LL.mapEditor.edit.bots.page.tools;
+    // A kind with no choice of its own (tools not sorted yet) is left to the one-by-one screen
+    $: shown = actions ? HEADINGS : HEADINGS.filter((heading) => usedHeadings(tools).includes(heading));
     let failed = false;
     let saveFailed = false;
     // The card is gone (another Brick was picked): what it was still waiting for must not claim the store for its Brick again
@@ -82,21 +89,22 @@
         <p class="bc-bad" data-testid="appBrickCardFailed">{$LL.chat.brick.apps.loadFailed()}</p>
     {:else if !data}
         <p class="bc-m">{$LL.chat.brick.apps.loading()}</p>
-    {:else if data.kind !== "appActions"}
+    {:else if !actions && tools.length === 0}
         <p class="bc-m">{control.noneYet({ app: appName })}</p>
     {:else}
-        {#each HEADINGS as heading (heading)}
+        {#each shown as heading (heading)}
             {@const count = toolsUnder(tools, heading).length}
+            {@const title = actions ? TITLES[heading]() : server.headings[heading].title()}
             <div class="bc-row" data-testid="appBrickCardRow" data-heading={heading}>
-                <span class="bc-t">{TITLES[heading]()} <span class="bc-n">({count})</span></span>
+                <span class="bc-t">{title} <span class="bc-n">({count})</span></span>
                 {#if count > 0}
                     <div class="bc-seg">
                         <PageSegment
-                            label={TITLES[heading]()}
+                            label={title}
                             value={data.settings[heading]}
-                            options={APP_SETTINGS.map((setting) => ({
+                            options={(actions ? APP_SETTINGS : SETTINGS).map((setting) => ({
                                 value: setting,
-                                label: control.choices[setting](),
+                                label: actions ? control.choices[setting]() : server.choices[setting](),
                                 testId: `appBrickCard-${heading}-${setting}`,
                             }))}
                             onPick={(value) => void pick(heading, value)}

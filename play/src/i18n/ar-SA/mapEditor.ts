@@ -461,6 +461,19 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
         bots: {
             page: {
+                tools: {
+                    headings: {
+                        looksUp: { title: "يبحث عن المعلومات" },
+                        makesNew: { title: "ينشئ أشياء جديدة" },
+                        changesThings: { title: "يعدّل الأشياء" },
+                        deletesOrSends: { title: "يحذف أو يرسل" },
+                    },
+                    choices: {
+                        rightAway: "فورًا",
+                        asksFirst: "يسأل أولًا",
+                        off: "متوقّف",
+                    },
+                },
                 say: {
                     howMuch: "كم يقول {name}؟",
                     orInChat: "تقدر بعد تقول لـ {name} في المحادثة، في أي وقت.",

@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildSystemPrompt, ROOM_CARD_MARK } from '../ai/systemPrompt';
 import { BRICK_CLOSING_REMINDER, BRICK_WORK_RULES, brickFollowUpRules } from '../ai/brickRules';
-import { brickAbilitiesNote } from '../ai/BrickYou';
+import { brickAbilitiesNote, roomAppsNote } from '../ai/BrickYou';
 import { appToolDefinitions, offerableApps, topicOf } from '../ai/AppTools';
 import { instantToolsNote } from '../ai/InstantTools';
 
@@ -173,6 +173,16 @@ describe('What a Brick is told it has', () => {
         expect(note).not.toContain('reminders');
         expect(brickAbilitiesNote(base)).toContain("that is in none of your lists, say in one short line that you can't reach it from here yet");
         expect(brickAbilitiesNote(base)).not.toContain('not available to connect yet');
+    });
+
+    it('says how an App in none of its lists is added, only where it may connect Apps', () => {
+        expect(brickAbilitiesNote(base)).toContain('their Apps page has "Add a custom App", which takes the App\'s own link');
+        expect(brickAbilitiesNote({ ...base, connectable: [{ key: 'notion', name: 'Notion' }] })).toContain('"Add a custom App"');
+        expect(brickAbilitiesNote({ ...base, canOffer: false })).not.toContain('Add a custom App');
+    });
+
+    it('never has a room bot ask for a key, whoever writes', () => {
+        for (const manages of [true, false]) expect(roomAppsNote(manages)).toContain('Never ask for a key or a password in this chat.');
     });
 
     it('says nothing of the Apps it has when Orbit could not say, rather than that it has none', () => {
