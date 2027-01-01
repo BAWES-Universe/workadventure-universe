@@ -67,6 +67,8 @@ export interface ConversationState {
     request?: number;
     /** The next reply is the present one changed, not a new request */
     changing?: boolean;
+    /** For a line that took its place before its file was read: the request being answered when it was sent */
+    sentDuring?: Map<number, number | undefined>;
     /** LLM-generated answers for 'answer' classifications, drained after stream finishes */
     pendingAnswers: Array<{ words: string; arrived: number }>;
     /** LLM-generated acknowledgment for 'update', sent before new generation starts */
@@ -2403,7 +2405,10 @@ export abstract class BaseBehavior {
      */
     protected placeInLine(senderId: number): number | undefined {
         const state = this.activeConversations?.get(senderId);
-        return state?.isGenerating ? (state.arrivals = (state.arrivals ?? 0) + 1) : undefined;
+        if (!state?.isGenerating) return undefined;
+        const place = (state.arrivals = (state.arrivals ?? 0) + 1);
+        (state.sentDuring ??= new Map()).set(place, state.request);
+        return place;
     }
 
     /**
@@ -2439,7 +2444,9 @@ export abstract class BaseBehavior {
         }
 
         const interruptedGen = state.generation;
-        const interruptedRequest = state.request;
+        // The request they were reading when they sent it: a file's read may have let another begin since
+        const interruptedRequest = place !== undefined && state.sentDuring?.has(place) ? state.sentDuring.get(place) : state.request;
+        if (place !== undefined) state.sentDuring?.delete(place);
         // Stopped after it was sent, or gone: it goes with whatever else was waiting, and starts no new reply
         const dropped = () => !!state.left || arrived < (state.stoppedBefore ?? 0);
         const currentTask = state.currentTask || originalMessage;
@@ -2474,17 +2481,15 @@ export abstract class BaseBehavior {
         }
 
         // Guard against the generation advancing during the classifyInterruption await
-        if (currentState.generation !== interruptedGen) {
-            if (result.action !== 'cancel') {
-                await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard, arrived);
-                return 'queued';
-            }
-            // A Stop meant for a reply that has finished since: they are told so, and the one being written now is left alone.
-            // One only changed meanwhile is still the one they meant
-            if (currentState.request !== interruptedRequest) {
-                this.sendStatusAck(currentState.spaceName, senderId, ALREADY_FINISHED_LINE);
-                return 'cancelled';
-            }
+        // A Stop meant for a reply that has finished since: they are told so, and the one being written now is left alone.
+        // One only changed meanwhile is still the one they meant
+        if (result.action === 'cancel' && currentState.request !== interruptedRequest) {
+            this.sendStatusAck(currentState.spaceName, senderId, ALREADY_FINISHED_LINE);
+            return 'cancelled';
+        }
+        if (currentState.generation !== interruptedGen && result.action !== 'cancel') {
+            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard, arrived);
+            return 'queued';
         }
 
         switch (result.action) {
