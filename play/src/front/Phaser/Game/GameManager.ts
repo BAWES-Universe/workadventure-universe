@@ -33,8 +33,16 @@ import { loginTokenErrorStore, isMatrixChatEnabledStore } from "../../Stores/Cha
 import { initializeChatVisibilitySubscription } from "../../Chat/Stores/ChatStore";
 import { keepOnlyProximityHistory } from "../../Chat/Stores/ProximitySessionStore";
 import { softReconnect } from "../../Connection/SoftReconnect";
+import { OptionalSignIn } from "../../Url/deviceLink";
 import { launchContact, rememberContact, waitForMapTap } from "../../Chat/FirstConversation/link";
 import { GameScene } from "./GameScene";
+
+function reloadIfRestored(event: PageTransitionEvent): void {
+    if (!event.persisted) return;
+    window.removeEventListener("pageshow", reloadIfRestored);
+    window.location.reload();
+}
+
 /**
  * This class should be responsible for any scene starting/stopping
  */
@@ -81,6 +89,13 @@ export class GameManager {
             url.searchParams.has("token") || !!document.querySelector<HTMLInputElement>("#authToken")?.value;
         const contact = launchContact(url, returning);
         const result = await connectionManager.initGameConnexion(!!contact);
+        if (result instanceof OptionalSignIn) {
+            if (contact) rememberContact(contact);
+            // Kept in the history, unlike below. A browser that brings this page back as it was left loads it again.
+            window.addEventListener("pageshow", reloadIfRestored);
+            window.location.assign(result.toString());
+            return EmptySceneName;
+        }
         if (result instanceof URL) {
             if (contact) rememberContact(contact);
             // replace, not assign: this page (/login, or a room that needs sign-in) only forwards to the sign-in page,

@@ -13,6 +13,10 @@ vi.mock("../AxiosUtils", () => ({
     axiosToPusher: {},
     axiosWithRetry: { post: mocks.anonymLogin },
 }));
+// Room selection needs no menus, overlay components or media devices.
+vi.mock("../../Stores/MenuStore", () => ({ userIsConnected: { set: vi.fn() }, warningBannerStore: {} }));
+vi.mock("../../Stores/ModalStore", () => ({ showLimitRoomModalStore: { set: vi.fn() } }));
+vi.mock("../../Stores/GameStore", () => ({ limitMapStore: { set: vi.fn() } }));
 vi.mock("../Capabilities", () => ({ hasCapability: () => true }));
 vi.mock("../../Phaser/Game/GameManager", () => ({
     gameManager: { setCharacterTextureIds: vi.fn(), setPlayerName: vi.fn() },

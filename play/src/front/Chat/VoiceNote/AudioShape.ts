@@ -1,3 +1,4 @@
+import { fetchStoredFile } from "../../FileViewer/storedFile";
 import { VOICE_NOTE_BARS, waveformOf } from "./VoiceNote";
 
 /** A file bigger than this is not read for its shape: it is a long recording or a song, not a message. */
@@ -85,7 +86,7 @@ async function fetchCapped(url: string): Promise<ArrayBuffer | undefined> {
     const abort = new AbortController();
     const timeout = setTimeout(() => abort.abort(), FETCH_TIMEOUT_MS);
     try {
-        const response = await fetch(url, { signal: abort.signal });
+        const response = await fetchStoredFile(url, { signal: abort.signal });
         if (!response.ok) throw new Error(`Audio answered ${response.status}`);
         return await readCapped(response);
     } finally {
