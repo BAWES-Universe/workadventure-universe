@@ -11,6 +11,7 @@
  *  - flushMessageQueue: does not drop a message when a generation is active
  *  - abortCurrentStream: finalizes the active bubble id, not a phantom one
  */
+import { playerOfReply } from '../client/ReplyReaders';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import { ALREADY_FINISHED_LINE, BaseBehavior, BUSY_LINE } from '../behaviors/BaseBehavior';
@@ -343,6 +344,26 @@ describe('BaseBehavior interruption routing', () => {
         // No phantom bubble with an 'abort-' prefixed id
         const phantom = bot.sendStreamMessage.mock.calls.find((c: any[]) => typeof c[1] === 'string' && c[1].includes('-abort-'));
         expect(phantom).toBeFalsy();
+    });
+
+    it('abortCurrentStream: sends nothing before the reply has a bubble, and never touches the last one', () => {
+        behavior.testStartGeneration(SENDER, SPACE);
+        behavior.testTrackActiveResponseId(SENDER, 'resp-1');
+        behavior.testStartGeneration(SENDER, SPACE);
+        bot.sendStreamMessage.mockClear();
+
+        behavior.testAbortCurrentStream(SENDER, '');
+
+        expect(bot.sendStreamMessage).not.toHaveBeenCalled();
+    });
+
+    it('a line about the reply being written carries the person it is for, so it goes to those the reply goes to (#1993)', async () => {
+        behavior.testStartGeneration(SENDER, SPACE);
+        ai.quickClassify.mockResolvedValueOnce({ action: 'cancel', message: 'Okay, stopped.' });
+        await behavior.testHandleInterruption(SENDER, 'stop that', 'stop that');
+
+        const said = bot.sendStreamMessage.mock.calls.find((c: any[]) => c[4] === 'Okay, stopped.');
+        expect(playerOfReply(said[1])).toBe(SENDER);
     });
 
     it.each(['stopped', 'left'])('a message still being checked when the person has %s starts no new reply', async (how) => {

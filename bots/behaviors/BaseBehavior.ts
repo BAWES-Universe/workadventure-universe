@@ -1846,6 +1846,8 @@ export abstract class BaseBehavior {
         state.currentTask = currentTask || state.currentTask;
         state.generation = (state.generation || 0) + 1;
         state.replyId = crypto.randomUUID();
+        // This reply has no bubble yet: a Stop before it begins one must not touch the last reply's
+        state.activeResponseId = undefined;
         state.abortController = new AbortController();
     }
 
@@ -2242,7 +2244,7 @@ export abstract class BaseBehavior {
         // Send update acknowledgment before starting new generation
         const convState = this.activeConversations.get(senderId);
         if (convState?.pendingUpdateMessage) {
-            this.sendStatusAck(spaceName, convState.pendingUpdateMessage);
+            this.sendStatusAck(spaceName, senderId, convState.pendingUpdateMessage);
             convState.pendingUpdateMessage = undefined;
         }
 
@@ -2322,13 +2324,10 @@ export abstract class BaseBehavior {
         if (state.abortController) {
             state.abortController.abort();
         }
-        if (this.bot && state.spaceName) {
-            const botId = this.bot.getBotId();
-            // Finalize the bubble the in-flight stream writes into so the player
-            // doesn't get a phantom empty bubble plus a stuck partial one.
-            // Falls back to a fresh id if no stream id was tracked yet.
-            const finalizeId = state.activeResponseId || `bot-${botId}-player-${senderId}-abort-${crypto.randomUUID()}`;
-            this.bot.sendStreamMessage(state.spaceName, finalizeId, '', true, finalContent || '');
+        // Finalize the bubble the in-flight stream writes into, so it doesn't stay half-written. Only that one: it goes to those the reply
+        // went to, and a new id would have its readers decided afresh. With none begun there is nothing to finalize.
+        if (this.bot && state.spaceName && state.activeResponseId) {
+            this.bot.sendStreamMessage(state.spaceName, state.activeResponseId, '', true, finalContent || '');
         }
     }
 
@@ -2457,11 +2456,11 @@ export abstract class BaseBehavior {
         // stopping "the reply" would blank one already read. So each outcome does what it means after a finished reply
         if (!currentState || !currentState.isGenerating) {
             if (result.action === 'cancel') {
-                if (currentState) this.sendStatusAck(currentState.spaceName, ALREADY_FINISHED_LINE);
+                if (currentState) this.sendStatusAck(currentState.spaceName, senderId, ALREADY_FINISHED_LINE);
                 return 'cancelled';
             }
             if (result.action === 'answer' && result.message && currentState) {
-                this.sendStatusAck(currentState.spaceName, result.message);
+                this.sendStatusAck(currentState.spaceName, senderId, result.message);
                 return 'queued';
             }
             return 'proceed';
@@ -2477,7 +2476,7 @@ export abstract class BaseBehavior {
             case 'cancel': {
                 this.cancelReply(senderId, interruptedGen, arrived);
                 if (result.message) {
-                    this.sendStatusAck(currentState.spaceName, result.message);
+                    this.sendStatusAck(currentState.spaceName, senderId, result.message);
                 }
                 this.answerWhatCameAfter(senderId, currentState);
                 return 'cancelled';
@@ -2516,7 +2515,7 @@ export abstract class BaseBehavior {
             default: {
                 // Send the LLM-generated acknowledgment immediately
                 if (result.message) {
-                    this.sendStatusAck(currentState.spaceName, result.message);
+                    this.sendStatusAck(currentState.spaceName, senderId, result.message);
                 }
                 await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'queue', false, heardAt, heard, arrived);
                 return 'queued';
@@ -2562,7 +2561,7 @@ export abstract class BaseBehavior {
         if (!state) return;
 
         // The line is fixed text, never an AI call (#1159)
-        if (state.messageQueue.length === BUSY_AFTER_WAITING && !quiet) this.sendStatusAck(state.spaceName, BUSY_LINE);
+        if (state.messageQueue.length === BUSY_AFTER_WAITING && !quiet) this.sendStatusAck(state.spaceName, senderId, BUSY_LINE);
 
         state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard, inTurn: this.turnOf(senderId), arrived });
     }
@@ -2619,10 +2618,11 @@ export abstract class BaseBehavior {
         this.bot?.sendReplyLimitCard(spaceName, playerId, limit);
     }
 
-    private sendStatusAck(spaceName: string, text: string): void {
+    /** A line about the reply being written for this person. It carries their id, so it goes to those that reply goes to (#1993). */
+    private sendStatusAck(spaceName: string, senderId: number, text: string): void {
         if (!this.bot) return;
         const botId = this.bot.getBotId();
-        const statusId = `bot-${botId}-status-${crypto.randomUUID()}`;
+        const statusId = `bot-${botId}-player-${senderId}-status-${crypto.randomUUID()}`;
         this.bot.sendStreamMessage(spaceName, statusId, '', true, text);
     }
 
