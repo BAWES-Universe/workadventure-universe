@@ -4,8 +4,8 @@
     import { getContext, hasContext, onDestroy, onMount, createEventDispatcher } from "svelte";
     import remend from "remend";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
-    import { linkifyBareDomains } from "../../../LinkPreview/ChatLinks";
     import { chipsInHtml, protectMentionNames, type ShownMention } from "../../../Mentions/Mentions";
+    import { linkifyBareDomains } from "../../../LinkPreview/ChatLinks";
     import { classifyChatLink } from "../../../LinkPreview/ChatLinkKind";
     import { isPlainClick, opensHere } from "../../../LinkPreview/EmbeddableLinks";
     import { openChatLinkHere } from "../../../LinkPreview/openChatLinkHere";
@@ -79,12 +79,10 @@
     // Code waits for its highlighter.
     function render(body: string, mentions: ShownMention[] | undefined) {
         const renderId = ++latestRender;
-        // A mentioned name with Markdown in it (**Sara**) stays as written, so its chip can find it
         const healed = remend(protectMentionNames(body, mentions));
         if (!healed.includes("```")) {
             try {
-                // The people it mentions are drawn as chips (their ids came with the message, so only they are)
-                html = chipsInHtml(linkifyBareDomains(configured(new Marked()).parse(healed) as string), mentions);
+                html = linkifyBareDomains(configured(new Marked()).parse(healed) as string);
             } catch (error) {
                 console.error("Failed to parse markdown content", error);
                 html = body;
@@ -95,7 +93,7 @@
         getHighlightingMarked()
             .then((marked) => marked.parse(healed))
             .then((result) => {
-                if (renderId === latestRender) html = chipsInHtml(linkifyBareDomains(result), mentions);
+                if (renderId === latestRender) html = linkifyBareDomains(result);
             })
             .catch((error) => {
                 console.error("Failed to parse markdown content", error);
@@ -147,7 +145,7 @@
     bind:this={bubble}
 >
     <!-- One box around the text, so its first and last block can drop the browser's outer margins. -->
-    <div class="message-body" dir={textDirection}>{@html sanitizeHTML(brick ? sanitizeBrickHTML(html) : html)}</div>
+    <div class="message-body" dir={textDirection}>{@html chipsInHtml(sanitizeHTML(brick ? sanitizeBrickHTML(html) : html), $content.mentions)}</div>
     <style>
         /* A message of several paragraphs (or one starting with a list) kept 14px above its first line. */
         .message-body > :first-child {

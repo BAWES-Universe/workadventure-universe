@@ -9,7 +9,7 @@
     import LL from "../../../../i18n/i18n-svelte";
     import { keepFocusInside } from "../keepFocusInside";
     import { brickComputers, followBrickComputer } from "./BrickComputerStore";
-    import { allJobs, endQuestion, type ComputerJob } from "./BrickComputer";
+    import { allJobs, endQuestion, type ComputerJob, type EndWhat } from "./BrickComputer";
     import { endAtOnce } from "./EndComputerJobs";
     import ComputerJobRows from "./ComputerJobRows.svelte";
     import ComputerJobActivity from "./ComputerJobActivity.svelte";
@@ -20,10 +20,9 @@
     export let isOpen: boolean;
     export let brick: BrickRef;
     /** Where the sheet opens: the list (default), one job's Activity, or straight at the question. */
-    export let start:
-        | { face: "list" }
-        | { face: "activity"; job: ComputerJob }
-        | { face: "ask"; what: { stop: true } | { cancel: string } } = { face: "list" };
+    export let start: { face: "list" } | { face: "activity"; job: ComputerJob } | { face: "ask"; what: EndWhat } = {
+        face: "list",
+    };
     /** Heard when Stop or Cancel ended something, so a host such as the Watch screen can close. */
     export let onEnded: (() => void) | undefined = undefined;
     /** Closes the sheet; svelte-modals by default. */
@@ -32,7 +31,7 @@
     type Face =
         | { face: "list" }
         | { face: "activity"; job: ComputerJob }
-        | { face: "ask"; what: { stop: true } | { cancel: string }; back: Face | null };
+        | { face: "ask"; what: EndWhat; back: Face | null };
     let face: Face = start.face === "ask" ? { ...start, back: null } : start;
 
     const stopFollowing = followBrickComputer(brick.id);

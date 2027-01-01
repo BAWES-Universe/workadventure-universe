@@ -9,10 +9,11 @@
     import type { ArtifactChat } from "./ArtifactApi";
     import { artifactKindName } from "./artifactBadge";
     import type { ArtifactCard } from "./artifactCard";
+    import { artifactCredit, type ArtifactMakers } from "./artifactCredit";
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "./artifactChatContext";
     import { refreshLinkedArtifactCard } from "./artifactLinkCard";
     import { openArtifactFromCard } from "./openArtifact";
-    import { versionPicture } from "./versionPicture";
+    import Cover from "./Discover/Cover.svelte";
     import { whenLabel } from "./whenLabel";
 
     /** A bot's artifact as a card in the chat: tap it to open the artifact in the window. A card shows with no tap, so
@@ -52,66 +53,30 @@
         return uuid !== undefined && blackListManager.isBlackListed(uuid);
     }
 
-    /* Its picture and date are asked only while the card is on screen or near it. */
-    let near = false;
-    let answer: { id: string; version: number; date: string | undefined; picture: string | undefined } | undefined;
-    /** A picture that would not load, so it is not tried again. */
-    let broken: string | undefined;
-    let observer: IntersectionObserver | undefined;
-
-    function watch(node: HTMLElement) {
-        // A browser that cannot say what is on screen asks at once: the picture's place is not held for nothing
-        if (typeof IntersectionObserver === "undefined") {
-            near = true;
-            return;
-        }
-        observer = new IntersectionObserver(
-            (entries) => {
-                near = entries[entries.length - 1]?.isIntersecting ?? near;
-            },
-            { rootMargin: "200px" }
-        );
-        observer.observe(node);
-        return { destroy: () => observer?.disconnect() };
-    }
-
-    let asked = 0;
-    async function ask(id: string, version: number) {
-        const turn = ++asked;
-        const found = await versionPicture(id, version, chatOf?.());
-        // The card has moved on to another version since: an answer that comes late says nothing about that one
-        if (turn !== asked) return;
-        const picture = found?.picture && /^https?:\/\//i.test(found.picture) ? found.picture : undefined;
-        answer = { id, version, date: found?.createdAt, picture };
-    }
-
+    let updatedAt: string | undefined;
     $: linkMaker = shownCard.maker ?? makerName;
-    /* A document has no picture, and a pasted link's card names its maker, so that one has nothing to ask. */
-    $: pictured = !blocked && (shownCard.kind === "page" || shownCard.kind === "app" || shownCard.kind === "svg");
-    $: if (near && (pictured || !(fromLink && linkMaker))) {
-        ask(card.id, shownCard.version).catch((error) => console.error(error));
-    }
-
+    $: preview = { subjectId: shownCard.id, version: shownCard.version };
     $: kind = shownCard.kind;
     $: kindName = artifactKindName(kind, $LL);
     $: KindIcon =
         kind === "markdown" ? IconFileText : kind === "svg" ? IconPhoto : kind === "app" ? IconApps : IconWorld;
-    $: current = answer?.id === card.id && answer.version === shownCard.version ? answer : undefined;
-    $: updatedAt = current?.date;
-    $: picture = pictured && current?.picture !== broken ? current?.picture : undefined;
-    /* The picture's place is held from the start, so the chat doesn't jump when it arrives. */
-    $: hasPicture = pictured && (current === undefined || picture !== undefined);
-    $: sub = line(kindName, fromLink ? linkMaker : undefined, updatedAt, shownCard.version, $LL);
+    $: sub = line(
+        kindName,
+        fromLink && linkMaker ? { maker: linkMaker, owner: shownCard.owner, yours: shownCard.yours } : undefined,
+        updatedAt,
+        shownCard.version,
+        $LL
+    );
 
     function line(
         kind: string,
-        maker: string | undefined,
+        linked: ArtifactMakers | undefined,
         updatedAt: string | undefined,
         version: number,
         texts: typeof $LL
     ): string {
         const words = texts.chat.artifacts;
-        if (maker) return words.cardBy({ kind, maker });
+        if (linked) return words.cardBy({ kind, by: artifactCredit(linked, words) });
         const when = updatedAt ? whenLabel(updatedAt) : "";
         if (!updatedAt || !when) return words.cardVersion({ kind, version });
         if (Date.now() - Date.parse(updatedAt) < 2 * 60_000) return words.cardUpdatedNow({ kind });
@@ -133,20 +98,8 @@
     }
 </script>
 
-<div class="artifact-card" class:open={isOpen} class:mine use:watch>
-    {#if hasPicture}
-        <div class="picture">
-            {#if picture}
-                <img
-                    src={picture}
-                    alt=""
-                    draggable="false"
-                    data-testid="artifactCardPicture"
-                    on:error={() => (broken = picture)}
-                />
-            {/if}
-        </div>
-    {/if}
+<div class="artifact-card" class:open={isOpen} class:mine>
+    <Cover item={preview} format={kind ?? "page"} chatCard {blocked} chat={chatOf?.()} bind:date={updatedAt} />
     <!-- Its hit area covers the whole card, the picture too -->
     <button
         type="button"
@@ -159,8 +112,8 @@
         <span class="text">
             <span class="name" dir="auto">{shownCard.title}</span>
             <span class="sub">
-                <span class="kind" aria-hidden="true"><svelte:component this={KindIcon} font-size="15" /></span>
-                <span>{sub}</span>
+                <span class="kind" aria-hidden="true"><svelte:component this={KindIcon} font-size="1em" /></span>
+                <span class="line">{sub}</span>
             </span>
         </span>
         <span class="cta">{$LL.chat.artifacts.cardOpen()}</span>
@@ -194,19 +147,6 @@
     .artifact-card:focus-within {
         outline: 2px solid #c4b5fd;
         outline-offset: 2px;
-    }
-    /* One shape whatever the card's width, as Orbit takes it */
-    .picture {
-        aspect-ratio: 370 / 221;
-        overflow: hidden;
-        background: linear-gradient(150deg, #2f2845, #1d1a2a);
-    }
-    .picture img {
-        display: block;
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-        object-position: top;
     }
     .foot {
         display: flex;
@@ -262,8 +202,14 @@
     }
     .kind {
         flex: none;
+        font-size: 15px;
         display: grid;
         place-items: center;
+    }
+    /* A long name with no spaces breaks rather than running under Open. */
+    .line {
+        min-width: 0;
+        overflow-wrap: anywhere;
     }
     .cta {
         flex: none;
@@ -278,7 +224,13 @@
         font-weight: 700;
         white-space: nowrap;
     }
-    /* A computer's chat leaves the card less room: tighter, so the line under the title stays on one line. */
+    @media (pointer: fine) {
+        .cta {
+            height: 32px;
+            padding: 0 14px;
+        }
+    }
+    /* A narrow chat leaves the card less room: tighter, so the line under the title stays on one line. */
     @container (max-width: 279px) {
         .foot {
             gap: 8px;
@@ -293,6 +245,19 @@
         }
         .cta {
             padding: 0 11px;
+        }
+    }
+    /* On a computer the chat's own text is 14px: the title is no larger than that at any width, and the rest is smaller. */
+    @media (pointer: fine) {
+        .name {
+            font-size: 14px;
+        }
+        .sub,
+        .cta {
+            font-size: 12px;
+        }
+        .kind {
+            font-size: 13px;
         }
     }
 </style>

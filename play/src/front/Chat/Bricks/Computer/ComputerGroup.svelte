@@ -8,16 +8,19 @@
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import { shortDay } from "../Brick";
+    import { fileSize } from "../fileSize";
     import {
         brickComputerAction,
         brickComputers,
         dismissComputerNotice,
         followBrickComputer,
     } from "./BrickComputerStore";
-    import { canWatch, fileSize, holdsComputer, inLine, monthWord, noticeToTell, pausedJobs } from "./BrickComputer";
+    import { canWatch, holdsComputer, inLine, monthWord, noticeToTell, pausedJobs } from "./BrickComputer";
     import { openBrickScreen, type BrickRef } from "./BrickScreenStore";
+    import ComputerDownloadButton from "./ComputerDownloadButton.svelte";
     import ComputerJobRows from "./ComputerJobRows.svelte";
     import { askToEnd, openComputerJobs } from "./OpenComputerJobs";
+    import { dismissStopped, stoppedJobsStore, stoppedLine } from "./StoppedJobs";
     import {
         IconDeviceDesktop,
         IconFileSpreadsheet,
@@ -53,9 +56,7 @@
         : job?.status === "waiting"
         ? $LL.chat.brick.computer.briefWaiting()
         : active
-        ? active.title
-            ? $LL.chat.brick.computer.briefWorking({ job: active.title })
-            : $LL.chat.brick.computer.briefWorkingNoJob()
+        ? $LL.chat.brick.computer.briefWorkingNoJob()
         : $LL.chat.brick.computer.briefResting();
     $: month = view?.month ?? null;
     $: monthText = !month
@@ -71,15 +72,17 @@
     $: filesLine = !view
         ? ""
         : view.files.savedAt
-        ? $LL.chat.brick.computer.filesLine({ size: fileSize(view.files.bytes) })
+        ? // The same units as the files on the page below, so one computer never shows two sizes
+          $LL.chat.brick.computer.filesLine({ size: fileSize(view.files.bytes, $locale) })
         : $LL.chat.brick.computer.filesNone();
     // The line says which step it is on, not what the step is: the bar above the chat says that. It keeps this card to two lines.
     $: stepLine = !active
         ? ""
         : active.stepTotal
         ? $LL.chat.brick.computer.stepOf({ done: active.stepDone, total: active.stepTotal })
-        : active.stepLabel ?? $LL.chat.brick.computer.gettingReady();
+        : $LL.chat.brickJob.working();
 
+    $: stopped = stoppedLine($LL, $locale, $stoppedJobsStore.get(brick.id), view, true);
     $: notice = noticeToTell(view);
     $: noticeLine = !notice
         ? ""
@@ -215,6 +218,16 @@
                         >
                     </div>
                 {/if}
+                {#if stopped?.kind === "stopped"}
+                    <div class="bp-model" role="status" data-testid="brickComputerStopped">
+                        <div class="bp-mtx">
+                            <span class="bp-cn bp-ask">{stopped.line}</span>
+                        </div>
+                        <PageButton tall testId="brickComputerStoppedDismiss" on:click={() => dismissStopped(brick.id)}
+                            >{$LL.chat.brickJob.dismiss()}</PageButton
+                        >
+                    </div>
+                {/if}
                 <div class="bp-model" data-testid="brickComputerState">
                     <div class="bp-mtx">
                         <span class="bp-cap">{$LL.chat.brick.computer.machine({ name })}</span>
@@ -226,10 +239,10 @@
                                 : $LL.chat.brick.computer.resting()}</span
                         >
                         <span class="bp-cn"
-                            >{working
-                                ? job?.title
-                                    ? `${job.title} · ${stepLine}`
-                                    : stepLine
+                            >{stopped?.kind === "partly"
+                                ? stopped.line
+                                : working
+                                ? stepLine
                                 : $LL.chat.brick.computer.restingLine()}</span
                         >
                     </div>
@@ -286,13 +299,24 @@
                     </svelte:element>
                 {/if}
 
-                <div class="vg-tap">
+                <div class="vg-tap" data-testid="brickComputerFiles">
                     <span class="vg-ico"><IconFolder font-size="20" /></span>
                     <span class="bp-mtx"
                         ><span class="vg-t">{$LL.chat.brick.computer.itsFiles()}</span><span class="bp-cn"
                             >{filesLine}</span
                         ></span
                     >
+                    {#if view.files.savedAt}
+                        <ComputerDownloadButton
+                            brickId={brick.id}
+                            kind="folder"
+                            label={$LL.chat.brick.computerFiles.download()}
+                            ariaLabel={$LL.chat.brick.computerFiles.downloadName({
+                                name: $LL.chat.brick.computer.itsFiles(),
+                            })}
+                            testId="brickComputerFilesDownload"
+                        />
+                    {/if}
                 </div>
                 <div class="vg-tap">
                     <span class="vg-ico"><IconEye font-size="20" /></span>

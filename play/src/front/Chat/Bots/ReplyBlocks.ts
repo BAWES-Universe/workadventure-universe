@@ -54,7 +54,7 @@ export function readReplyBlocks(
  * The pictures of a Brick's reply. After its reply went out with letter tiles (the words never wait for pictures), the Brick sends ONE event of its own
  * that points at the words and carries only picture references: it has no words, so the reply is never edited and nothing shows as changed. The
  * pictures count only when that event comes from the very sender of the words, the words are a Brick's own direct reply that is still as it was sent
- * (not edited, not removed), and `applyCardPictures` (the rule the bot server applies too) accepts them: only pictures added to shortlist items that
+ * (not edited, not removed), and `applyCardPictures` (the rule the bot server applies too) accepts them: only pictures added to shortlist items or compare columns that
  * had none. Anything else is ignored and the tiles stay.
  *
  * Returns the cards of the reply with the pictures, or undefined when the update is not exactly that.

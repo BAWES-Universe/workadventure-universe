@@ -5,6 +5,7 @@
  */
 import { CHANGE_ARTIFACT_TOOL, CUT_OFF_STEP_NOTE, LIST_ARTIFACTS_TOOL, MAKE_ARTIFACT_TOOL, cutOffStepDone } from './ArtifactTools';
 import { MAKE_BRICK_TOOL } from './BrickTools';
+import { CHANGE_MYSELF_TOOL } from './BrickSelf';
 import { MAKE_FILE_TOOL } from './MakeFileTool';
 import { REPORT_TOOL } from './ReportTools';
 import { FORGET_MEMORY_TOOL } from './MemoryTools';
@@ -63,6 +64,8 @@ export interface ToolStepResult {
     noChange?: boolean;
     /** What the step says once it has ended, when "Forgot" or "Read a page" would be untrue ("Didn't forget anything"). */
     done?: string;
+    /** In a direct message: what the files this call handed over are known by (a link, `artifact:<id>`). Never shown. */
+    files?: string[];
 }
 
 /** unknown: the call went out and no answer came back, so it may have run (#1692). waiting: a card waits for the person's OK (#2061). */
@@ -84,6 +87,8 @@ export interface ShownStep {
     ms?: number;
     /** What it sent and got back (#2061). */
     shows?: StepLine[];
+    /** The chat message of the file this step made: tapping the step goes to it. */
+    open?: string;
 }
 
 /** What the `universe.steps` field carries. */
@@ -132,6 +137,7 @@ const OWN_STEPS: Record<string, (args: Record<string, unknown>) => Omit<ToolStep
     },
     // A note to the Universe team (mock "Brick reports inbox"): "Sent to the Universe team", with its title under it
     [REPORT_TOOL]: () => ({ doing: 'Sending to the Universe team', done: 'Sent to the Universe team', group: 'send_to_universe_team', kind: 'write' }),
+    [CHANGE_MYSELF_TOOL]: () => ({ doing: 'Changing myself', done: 'Changed myself', group: CHANGE_MYSELF_TOOL, kind: 'write' }),
     // Forgetting something about the person (game #2003): "Forgot", with their own words under it
     [FORGET_MEMORY_TOOL]: (args) => ({ doing: 'Forgetting', done: 'Forgot', detail: shown(args.about), group: 'forget_memory', kind: 'write' }),
     // A job on the Brick's own computer (game #2000)
@@ -278,7 +284,7 @@ export function resultOf(id: string, result: unknown, name?: string): ToolStepRe
  * result only changes the step it belongs to.
  */
 export class ReplySteps {
-    private steps: Array<ToolStep & { state: StepState; again?: boolean; note?: string; began: number; ms?: number; shows?: StepLine[] }> = [];
+    private steps: Array<ToolStep & { state: StepState; again?: boolean; note?: string; began: number; ms?: number; shows?: StepLine[]; files?: string[]; open?: string }> = [];
     private state: StepsField['state'] = 'working';
     private endedAt: number | undefined;
     readonly startedAt: number;
@@ -323,9 +329,22 @@ export class ReplySteps {
             if (result.shows?.length) step.shows = result.shows;
             if (result.note) step.note = result.note;
             if (result.done) step.done = result.done;
+            if (result.ok && result.files?.length) step.files = result.files;
             changed = true;
         }
         return changed;
+    }
+
+    /**
+     * A file reached the chat as `eventId`: the step that made it opens to it. The first file of a step is the one it opens to.
+     * True when a step changed, so the line is sent again.
+     */
+    link(keys: string[], eventId: string): boolean {
+        // The first step still waiting: the same file or artifact can have been handed over by more than one call
+        const step = this.steps.find((s) => !s.open && s.files?.some((key) => keys.includes(key)));
+        if (!step) return false;
+        step.open = eventId;
+        return true;
     }
 
     /** The answer came: anything still running counts as done, since its result was used. */
@@ -359,7 +378,7 @@ export class ReplySteps {
             ...(this.endedAt !== undefined && this.state !== 'working' ? { tookMs: msBetween(this.startedAt, this.endedAt) } : {}),
             // Every word a step carries is read through the secret hider once more here, where the field is made: a detail or a line that came from a tool's
             // answer or arguments by any route never shows part of a key, token or login code
-            steps: this.steps.map(({ doing, done, detail, state, again, note, kind, ms, shows }) => ({
+            steps: this.steps.map(({ doing, done, detail, state, again, note, kind, ms, shows, open }) => ({
                 doing: hideSecrets(doing),
                 done: hideSecrets(done),
                 ...(detail ? { detail: hideSecrets(detail) } : {}),
@@ -368,6 +387,7 @@ export class ReplySteps {
                 ...(note ? { note: hideSecrets(note) } : {}),
                 ...(kind ? { kind } : {}),
                 ...(ms !== undefined ? { ms } : {}),
+                ...(open ? { open } : {}),
                 ...(shows ? { shows: shows.map((line) => ({ ...line, text: hideSecrets(line.text), ...(line.label ? { label: hideSecrets(line.label) } : {}) })) } : {}),
             })),
         };

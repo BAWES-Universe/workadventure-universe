@@ -51,6 +51,8 @@ export interface ScreenSessionDeps {
 export interface ScreenSession {
     /** What the screen should be showing now: nothing (""), watching, or the person at the keyboard. Changing it reconnects. */
     want(mode: ScreenMode | ""): void;
+    /** The viewer that is open now, for the phone's own touch and keyboard (it refuses input by itself while it only watches). */
+    viewer(): RfbConnection | undefined;
     destroy(): void;
 }
 
@@ -228,6 +230,7 @@ export function createScreenSession(
             failures = 0;
             if (mode && !hidden) void start(mode);
         },
+        viewer: () => connection,
         destroy() {
             wanted = "";
             intent += 1;

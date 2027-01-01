@@ -1757,7 +1757,9 @@ describe.skipIf(!REAL_REDIS)('one open start per Brick and person, on a real Red
             const source = readFileSync(join(__dirname, '..', 'server', 'index.ts'), 'utf8');
             expect(source).toMatch(/import \{ createEventInbox, RECOVER_EVERY_MS \} from '\.\.\/matrix\/MatrixEventInbox';/);
             expect(source).toMatch(/createMatrixAppServiceRouter\(matrixConfig, matrixBridge, \{ inbox: createEventInbox\(\(\) => botRegistry\.evidenceClient\(\), \{ expected: \(\) => botRegistry\.sharedStoreExpected\(\) \}\) \}\)/);
-            expect(source).toMatch(/matrixRecoverInterval = setInterval\(\(\) => void matrixRouter\?\.recover\(\), RECOVER_EVERY_MS\)/);
+            // The same half-minute tick also hands the owner's waiting reports to their chat (A8); the recovery stays first and unchanged
+            expect(source).toMatch(/matrixRecoverInterval = setInterval\(\(\) => \{\s*void matrixRouter\?\.recover\(\);\s*void deliverReports\(/);
+            expect(source).toMatch(/\}, RECOVER_EVERY_MS\);\s*matrixRecoverInterval\.unref\?\.\(\);/);
             expect(source).toMatch(/if \(matrixRecoverInterval\) clearInterval\(matrixRecoverInterval\)/);
         });
 

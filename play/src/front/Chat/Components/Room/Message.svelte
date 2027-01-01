@@ -16,6 +16,8 @@
     import { previewRepeatsACard } from "../../Bots/ReplyCards/replyCardLinks";
     import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
+    import BrickTellCard from "../../Bots/BrickTellCard.svelte";
+    import CheckMessageItems from "../../Bricks/CheckMessageItems.svelte";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
     import BotAnswersCard from "../../Bots/BotAnswersCard.svelte";
     import BrickWorkCard from "../../Bricks/BrickWorkCard.svelte";
@@ -23,7 +25,8 @@
     import ArtifactCardView from "../../../Artifacts/ArtifactCardView.svelte";
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
-    import { bodyShownWithCard } from "../../LinkPreview/ChatLinkKind";
+    import { bodyShownWithCard, previewedLinkOf } from "../../LinkPreview/ChatLinkKind";
+    import { roomLinkOfChat } from "../../LinkPreview/roomLinkOfChat";
     import MessageOptions from "./MessageOptions.svelte";
     import MessageImage from "./Message/MessageImage.svelte";
     import MessageText from "./Message/MessageText.svelte";
@@ -60,6 +63,8 @@
     export let runStart = true;
     /** Words the game shows itself (a Brick's hello, #1995): drawn as a message, with nothing to do to it. */
     export let plain = false;
+    export let checkSender: string | undefined = undefined;
+    export let computerRenewsAt: string | undefined = undefined;
 
     let messageRef: HTMLDivElement | undefined;
     let bubbleRef: HTMLDivElement | undefined;
@@ -216,6 +221,7 @@
     }
 
     // An encrypted Matrix message only learns whether it is an image, a file… once decrypted, which updates its content.
+    $: mentionedHere = $content?.mentionsMe === true && replyDepth === 0 && !isQuotedMessage && !$isDeleted && !$isModified;
     $: contentType = $content ? message.type : type;
     // A gallery in a chat that keeps one message per file (direct, group, Brick chats) is kept about one picture wide, so a send of
     // several files is not a block as wide as the chat; nearby chat's gallery keeps the width of its bubble.
@@ -268,7 +274,62 @@
             ? { ...value, body: bodyShownWithCard(value.body) }
             : value
     );
+    // Show the same renewal words as Usage only while the event's allowance period is current.
+    function renewalDate(at: string | undefined): Readable<Date | undefined> {
+        const now = new Date();
+        const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+        if (at !== next.toISOString()) return readable(undefined);
+        return readable<Date | undefined>(next, (set) => {
+            let timer: ReturnType<typeof setTimeout>;
+            const refresh = () => {
+                const remaining = next.getTime() - Date.now();
+                if (remaining <= 0) set(undefined);
+                else timer = setTimeout(refresh, Math.min(remaining, 2 ** 31 - 1));
+            };
+            refresh();
+            return () => clearTimeout(timer);
+        });
+    }
+    const noRenewal = readable<Date | undefined>(undefined);
+    $: renewal = computerRenewsAt ? renewalDate(computerRenewsAt) : noRenewal;
+    $: renewalText =
+        $renewal && !$isDeleted && !$isModified && !$content?.forwarded && !isMyMessage && !plain
+            ? $LL.chat.brick.usage.renews({
+                  day: $renewal.toLocaleDateString($locale.startsWith("en") ? "en-GB" : $locale, {
+                      day: "numeric",
+                      month: "short",
+                      calendar: "gregory",
+                      timeZone: "UTC",
+                  }),
+                  time: $renewal.toLocaleTimeString($locale, {
+                      hour: "numeric",
+                      minute: "2-digit",
+                      timeZone: "UTC",
+                      timeZoneName: "short",
+                  }),
+              })
+            : undefined;
     $: shownBody = typeof $shownContent?.body === "string" ? $shownContent.body.trim() : "";
+
+    // A room link that is the whole message is its card, with no bubble behind it, as an artifact is. Under a quote or a
+    // "forwarded" line, and while its words are edited or did not go out, it stays in the bubble those need.
+    $: bareRoomCard =
+        hasLinkCard &&
+        shownBody === "" &&
+        !artifactCard &&
+        !cardsDrawn &&
+        roomLinkOfChat(previewedLinkOf(previewBody ?? "") ?? "") !== undefined &&
+        !message.roomLink &&
+        !message.voiceReply &&
+        !message.brickWork &&
+        !quotedMessage &&
+        !$content?.forwarded &&
+        !$isDeleted &&
+        !deleting &&
+        !deleteFailed &&
+        !notSent &&
+        !showNotSentLine &&
+        $selectedChatMessageToEdit?.id !== id;
 
     const reactionsWithUsers = derived(
         [reactions, ...Array.from(reactions.values()).map((reaction) => reaction.users)],
@@ -289,8 +350,8 @@
     class:menu-open={menuOpen}
     class:bar-open={barOpen}
     class:top-level={replyDepth === 0}
-    class:mentions-me={message.mentionsMe === true && replyDepth === 0}
-    data-testid={message.mentionsMe === true && replyDepth === 0 ? "mentionedRow" : undefined}
+    class:mentions-me={mentionedHere}
+    data-testid={mentionedHere ? "mentionedRow" : undefined}
     bind:this={messageRef}
     on:mouseenter={placeBar}
     on:focusin={placeBar}
@@ -366,10 +427,17 @@
             !isSteps &&
             !isAnswers &&
             !artifactCard &&
+            !bareRoomCard &&
             replyDepth === 0
                 ? 'bg-contrast'
                 : ''}
-                    {isMyMessage && !messageFromSystem && !$isDeleted && !artifactCard && replyDepth === 0 && !notSent
+                    {isMyMessage &&
+            !messageFromSystem &&
+            !$isDeleted &&
+            !artifactCard &&
+            !bareRoomCard &&
+            replyDepth === 0 &&
+            !notSent
                 ? 'u-bubble-mine'
                 : ''}
                     {notSent ? 'message-not-sent bg-white/5 border border-dashed border-white/20' : ''}
@@ -447,6 +515,8 @@
                                 cardedRoomUrl={message.roomLink?.url}
                             />
                         {/if}
+                    {:else if $content.loadFile}
+                        <MessageFile {content} />
                     {:else if !hasLinkCard}
                         <svelte:component
                             this={messageType[contentType]}
@@ -456,16 +526,21 @@
                         />
                     {:else}
                         {#if shownBody !== ""}
-                            <svelte:component
-                                this={messageType[contentType]}
-                                on:updateMessageBody={updateMessageBody}
-                                content={shownContent}
-                            />
+                            {#key renewalText}
+                                <svelte:component
+                                    this={messageType[contentType]}
+                                    on:updateMessageBody={updateMessageBody}
+                                    content={renewalText
+                                        ? readable({ ...$shownContent, body: `${shownBody} ${renewalText}.` })
+                                        : shownContent}
+                                />
+                            {/key}
                         {/if}
                         <LinkPreview
                             body={previewBody}
                             mine={isMyMessage}
                             alone={shownBody === ""}
+                            bare={bareRoomCard}
                             brick={message.brickDirect === true}
                             senderUuid={sender?.uuid}
                             cardedRoomUrl={message.roomLink?.url}
@@ -480,8 +555,11 @@
                     {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
                         <MessageForwarded forwarded={$content.forwarded} part="body" />
                     {/if}
-                    {#if message.roomLink && !$isDeleted}
-                        <BotRoomCard link={message.roomLink} botName={sender?.username} />
+                    {#if message.tellCard && !$isDeleted}
+                        <BrickTellCard card={message.tellCard} />
+                    {/if}
+                    {#if message.check && checkSender && sender?.chatId === checkSender && !isMyMessage && !isQuotedMessage && replyDepth === 0 && !plain && !$isDeleted && !$isModified && !$content.forwarded}
+                        <CheckMessageItems check={message.check} eventId={id} />
                     {/if}
                     {#if message.voiceReply && !$isDeleted}
                         <SpokenReplyControl reply={message.voiceReply} />
@@ -572,6 +650,12 @@
                 {/if}
             {/if}
         </div>
+        <!-- A Brick's room card stands on its own under its words -->
+        {#if message.roomLink && !$isDeleted && !$isModified && !$content?.forwarded && !isQuotedMessage && replyDepth === 0 && !notSent && $selectedChatMessageToEdit?.id !== id}
+            <div class="room-card-holder">
+                <BotRoomCard link={message.roomLink} botName={sender?.username} />
+            </div>
+        {/if}
         {#if actionable && !menuOpen}
             <div
                 bind:this={barRef}
@@ -737,7 +821,7 @@
      */
     .container-grid:not(.grid-container-inverted) {
         grid-template-columns: auto auto 1fr;
-        grid-template-areas: "avatar label label" "avatar message ." ". response .";
+        grid-template-areas: "avatar label label" "avatar message ." ". card card" ". response .";
     }
 
     /* Outside the bubble. The name is a little smaller than the text but heavier, so it reads as a label. */
@@ -799,6 +883,15 @@
 
     /* A bot's steps line is as wide as its words */
     .message.steps-line {
+        min-width: 0;
+    }
+
+    /*
+     * Under the bubble, from its left edge. Spanning the spare column too keeps the card from widening the bubble's: a
+     * short message keeps a short bubble.
+     */
+    .room-card-holder {
+        grid-area: card;
         min-width: 0;
     }
 

@@ -37,6 +37,8 @@ import {
     type TaskToolContext,
 } from '../ai/BrickTasks';
 
+import { withCheckReply } from '../ai/BrickCheckChat';
+
 const BRICK = '0b7c1d2e-1111-4222-8333-944455556666';
 const SARA = 'sara-uuid';
 // Thursday 12 Nov 2026, 9:00 in Kuwait (UTC+3)
@@ -956,5 +958,59 @@ describe('what the chat shows for them', () => {
         expect(describeStep({ id: '5', name: SET_WATCH_TOOL, arguments: { text: 'the flight' } })).toMatchObject({ done: 'Set a watch', detail: 'the flight' });
         expect(describeStep({ id: '6', name: SET_GOAL_TOOL, arguments: { text: 'my visa' } })).toMatchObject({ done: 'Set a goal', detail: 'my visa' });
         for (const name of [SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL]) expect(showsAsStep(name, false)).toBe(true);
+    });
+});
+
+describe('a direct reply to a delivered check', () => {
+    const eventId = '$check';
+    const runId = '09922331-2222-4ede-b235-147833324361';
+    const itemId = '32d07724-7701-4a50-922e-915237756af1';
+    const message = {
+        itemId, runId, words: 'Look for updates', deliveredEventId: eventId, deliveredAt: new Date(NOW).toISOString(),
+        current: true, pendingApproval: false, result: null, raisedCount: 1, records: [],
+    };
+    function fixture() {
+        const { admin, context } = setUp();
+        const delivered = vi.fn(async () => ({ ok: true as const, messages: [message] }));
+        context.admin.deliveredCheck = delivered;
+        const event = {
+            type: 'm.room.message', event_id: eventId, sender: '@brick:test', room_id: '!one:test',
+            content: { msgtype: 'm.text', body: 'The report arrived', 'universe.check': { v: 1, itemId, runId, items: [{ name: 'Report' }] } },
+        };
+        const reply = {
+            userId: SARA, botId: BRICK, roomId: event.room_id, botUserId: event.sender, replyTo: eventId,
+            stillTheirs: () => true, read: vi.fn(async () => event),
+        };
+        const read = () => runTaskTool(MY_TASKS_TOOL, { read_check: true }, context);
+        return { admin, delivered, reply, read, event };
+    }
+
+    it('uses the event the owner replied to and does not turn an answer into a change', async () => {
+        const { admin, delivered, reply, read } = fixture();
+        expect(await withCheckReply(reply, read)).toMatchObject({ run_id: runId, message: 'The report arrived' });
+        expect(delivered).toHaveBeenCalledExactlyOnceWith(BRICK, SARA, eventId);
+        expect(admin.changeBrickItem).not.toHaveBeenCalled();
+        expect(admin.setBrickItem).not.toHaveBeenCalled();
+        expect(await read()).toHaveProperty('error');
+    });
+
+    it('does not guess the most recent delivery when no check is selected', async () => {
+        const { delivered, reply, read } = fixture();
+        expect(await withCheckReply({ ...reply, replyTo: undefined }, read)).toHaveProperty('error');
+        expect(await withCheckReply({ ...reply, userId: 'another' }, read)).toHaveProperty('error');
+        expect(delivered).not.toHaveBeenCalled();
+    });
+
+    it('declines a mismatched run, a removed event or a room that changed while reading', async () => {
+        const { reply, read, event } = fixture();
+        event.content['universe.check'].runId = itemId;
+        expect(await withCheckReply(reply, read)).toHaveProperty('error');
+        event.content['universe.check'].runId = runId;
+        expect(await withCheckReply({ ...reply, read: async () => null }, read)).toHaveProperty('error');
+        let alone = true;
+        expect(await withCheckReply({ ...reply, stillTheirs: () => alone, read: async () => {
+            alone = false;
+            return event;
+        } }, read)).toHaveProperty('error');
     });
 });

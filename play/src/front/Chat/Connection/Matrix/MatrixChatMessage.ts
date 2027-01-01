@@ -16,9 +16,11 @@ import {
     type ParsedReply,
 } from "@workadventure/shared-utils/src/ReplyCards";
 import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
+import { readBrickTellCard, type BrickTellCard } from "../../Bots/BrickTellCard";
 import { readCardPictures, readReplyBlocks } from "../../Bots/ReplyBlocks";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
 import { readBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
+import { readBotHeld, type BotHeld } from "../../Bots/BotHeld";
 import { readBotKeyRefused, type BotKeyRefused } from "../../Bots/BotKeyRefused";
 import { readBotToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
 import { readBotGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubAccess";
@@ -28,6 +30,7 @@ import { readAnsweredNearby } from "../../Bots/PrivateAnswer";
 import {
     readAppOffer,
     readBrickIdeas,
+    readBrickChanged,
     readBrickMade,
     readBrickOffer,
     readNewJobOffer,
@@ -35,13 +38,17 @@ import {
     type AppOffer,
     type BrickOffer,
     type GuestChatLine,
+    type BrickChanged,
     type MadeBrick,
 } from "../../Bricks/Brick";
+import { readBrickSummary, type BrickSummary } from "../../Bricks/BrickSummary";
+import { brickHelloSender } from "../../Bricks/BrickFirstOpen";
 import { readBrickReports, readReportUnconfirmed, type BrickReport } from "../../Bricks/BrickReport";
 import { readBrickWorkNote, type BrickWorkNote } from "../../Bricks/BrickWork";
 import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
 import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
+import { readBotCheck, type BotCheck } from "../../Bots/BotCheck";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
 import { readBotAnswers } from "../../Bots/BotAnswers";
 import { readNoteTranscript, type NoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
@@ -53,13 +60,14 @@ import type {
     DeleteState,
     SharedFileInfo,
 } from "../ChatConnection";
+import { byteLimit } from "../../../FileViewer/preview/preview";
 import { canRenderAttachmentInline } from "../../../Utils/InlineMimeType";
 import { fromMatrixWaveform, secondsFromMatrixDuration } from "../../VoiceNote/VoiceNote";
 import { chatUserFactory } from "./MatrixChatUser";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
 import type { MatrixMediaHold } from "./MatrixMedia";
-import { holdMatrixMedia } from "./MatrixMedia";
+import { holdMatrixMedia, matrixPreview } from "./MatrixMedia";
 import { mentionsOfContent, mentionsUser, orderedByPills, PILL_PREFIX } from "./MatrixMentions";
 import { readMediaGroup, type MediaGroupTag } from "./MatrixMediaGroup";
 import { currentDeleteState, deleteStateOf, setDeleteState } from "./MatrixDeleteState";
@@ -151,9 +159,23 @@ function withoutReplyFallback(body: unknown, quotedBodies: unknown[] = []): stri
 function galleryContent(kinds: ChatMessageType[], contents: ChatMessageContent[]): ChatMessageContent {
     const items = kinds.map((type, i) => ({ type, content: contents[i] }));
     const ready = items.filter((item) => item.content.url !== undefined);
+    const waiting = contents.filter((content) => content.loadFile);
+    const deferredFiles = waiting.length ? waiting : undefined;
     const loading = items.some(
-        (item) => item.content.url === undefined && !item.content.mediaFailed && !item.content.mediaGone
+        (item) =>
+            item.content.url === undefined &&
+            !item.content.loadFile &&
+            !item.content.mediaFailed &&
+            !item.content.mediaGone
     );
+    // A file that could not be fetched, beside files that could or that wait for a tap: it stays in the gallery as a line that says so
+    const missing = items
+        .filter((item) => item.content.url === undefined && !item.content.loadFile)
+        .map((item) => ({
+            name: item.content.filename ?? item.content.body ?? "",
+            gone: item.content.mediaGone === true,
+        }));
+    const unavailable = missing.length > 0 ? missing : undefined;
     const first = contents[0];
     // The words of a Matrix file are its body when that is not its name (MSC2530).
     const body = first.body?.trim() && first.body.trim() !== first.filename?.trim() ? first.body : "";
@@ -166,28 +188,29 @@ function galleryContent(kinds: ChatMessageType[], contents: ChatMessageContent[]
             // What the gallery holds is known before its addresses are: a notification or a list line can say it.
             fileNames: items.map((item) => item.content.filename ?? item.content.body ?? ""),
             itemTypes: items.map((item) => galleryItemType(item.type)),
-            mediaFailed: !loading && ready.length === 0 ? true : undefined,
+            deferredFiles,
+            unavailable: !loading && deferredFiles ? unavailable : undefined,
+            mediaFailed: !loading && !deferredFiles && ready.length === 0 ? true : undefined,
             mediaGone:
                 !loading && ready.length === 0 && items.every((item) => item.content.mediaGone) ? true : undefined,
             // The send was a forward: its label and note are drawn over the gallery as over any forwarded message.
             forwarded: first.forwarded,
         };
     }
-    // A file that could not be fetched, beside files that could: it stays in the gallery as a line that says so
-    const unavailable = items
-        .filter((item) => item.content.url === undefined)
-        .map((item) => ({
-            name: item.content.filename ?? item.content.body ?? "",
-            gone: item.content.mediaGone === true,
-        }));
     return {
         body,
         url: ready[0].content.url,
         urls: ready.slice(1).map((item) => item.content.url as string),
         filename: undefined,
         fileNames: ready.map((item) => item.content.filename ?? item.content.body ?? ""),
+        deferredFiles,
+        itemMedia: ready.map(({ content: { thumbnail, fileSize, requestedFile } }) => ({
+            thumbnail,
+            fileSize,
+            requestedFile,
+        })),
         itemTypes: ready.map((item) => galleryItemType(item.type)),
-        unavailable: unavailable.length > 0 ? unavailable : undefined,
+        unavailable,
         forwarded: first.forwarded,
     };
 }
@@ -216,8 +239,6 @@ export class MatrixChatMessage implements ChatMessage {
     content: Writable<ChatMessageContent>;
     sender: ChatUser | undefined;
     isMyMessage: boolean;
-    /** Set when the message mentions this person (by the event's own list): its row is lit for them alone. */
-    mentionsMe: boolean;
     date: Date | null;
     isQuotedMessage: boolean | undefined;
     quotedMessage: ChatMessage | undefined;
@@ -232,7 +253,15 @@ export class MatrixChatMessage implements ChatMessage {
     botStatus: BotStatusNote | undefined;
     botStatusAt: number | undefined;
     roomLink: BotRoomLink | undefined;
+    tellCard: BrickTellCard | undefined;
     replyLimit: BotReplyLimit | undefined;
+    get isTaskUpdate(): boolean {
+        const content = this.event.getOriginalContent();
+        const task = content["universe.task"];
+        return task === "ar" || task === "en" || !!content["universe.held"];
+    }
+
+    held: BotHeld | undefined;
     keyRefused: BotKeyRefused | undefined;
     toolSignIn: BotToolSignIn | undefined;
     githubAccess: BotGitHubAccess | undefined;
@@ -247,13 +276,19 @@ export class MatrixChatMessage implements ChatMessage {
     replyCards: ParsedReply | undefined;
     /** Set for a message that carries the cards field, drawn or not: the only words a link preview may come from. */
     wordsOutsideCards: string | undefined;
+    check: BotCheck | undefined;
     answeredNearby: boolean;
+    brickHelloFrom: string | undefined;
     /** A Brick's fixed "what I can do" answer (#1995): shown in the person's language, with its ideas under it. */
     brickIdeas: boolean;
     /** The Bricks a Brick made while writing this answer (#1996). */
     brickMade: MadeBrick[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"). */
     brickReports: BrickReport[];
+    brickSummary: BrickSummary | undefined;
+    computerRenewal?: { from: string; at: string };
+    /** What a Brick changed about itself with this answer. */
+    brickChanged: BrickChanged | undefined;
     /** A note the Brick tried to send and could not confirm. */
     brickReportUnconfirmed: boolean;
     brickWork: BrickWorkNote | undefined;
@@ -286,6 +321,7 @@ export class MatrixChatMessage implements ChatMessage {
     readonly canReact = writable(true);
     readonly canReply = writable(true);
     private isShown = false;
+    private previewLoad: AbortController | undefined;
     private mediaHold: MatrixMediaHold | undefined;
     private myReactions = new Map<string, MyReaction>();
     /** The pictures events of a Brick's card reply that were told to this message as they came (the room timeline's own are read when the cards are). */
@@ -302,24 +338,31 @@ export class MatrixChatMessage implements ChatMessage {
         this.botStatus = cards.botStatus;
         this.botStatusAt = cards.botStatusAt;
         this.roomLink = cards.roomLink;
+        this.tellCard = cards.tellCard;
         this.replyCards = cards.replyCards;
         this.wordsOutsideCards = cards.wordsOutsideCards;
         this.replyLimit = cards.replyLimit;
+        this.held = cards.held;
         this.keyRefused = cards.keyRefused;
         this.toolSignIn = cards.toolSignIn;
         this.githubAccess = cards.githubAccess;
         this.artifact = cards.artifact;
+        this.check = cards.check;
         this.answeredNearby = cards.answeredNearby;
+        this.brickHelloFrom = cards.brickHelloFrom;
         this.brickIdeas = cards.brickIdeas;
         this.brickMade = cards.brickMade;
         this.brickReports = cards.brickReports;
+        this.brickSummary = cards.brickSummary;
+        this.computerRenewal = cards.computerRenewal;
+        this.brickChanged = cards.brickChanged;
         this.brickReportUnconfirmed = cards.brickReportUnconfirmed;
         this.brickWork = cards.brickWork;
         this.brickOffer = cards.brickOffer;
         this.appOffer = cards.appOffer;
         this.newJobOffer = cards.newJobOffer;
         this.guestChat = cards.guestChat;
-        this.steps = writable(readBotSteps(event.getSender(), this.stepsContent()));
+        this.steps = writable(readBotSteps(event.getSender(), this.stepsContent(), this.isDirect));
         this.answers = writable(readBotAnswers(event.getSender(), this.stepsContent()));
         this.transcriptOf = readNoteTranscript(event.getSender(), this.stepsContent());
         this.transcriptNotice = this.transcriptOf !== undefined;
@@ -327,9 +370,8 @@ export class MatrixChatMessage implements ChatMessage {
         this.date = event.getDate();
         this.sender = this.getSender();
         this.isMyMessage = this.room.client.getUserId() === event.getSender();
-        this.mentionsMe = this.readMentionsMe();
-        this.content = this.initMessageContent();
         this.isQuotedMessage = isQuotedMessage;
+        this.content = this.initMessageContent();
         this.isDeleted = writable(this.getIsDeleted());
         this.deleteState = deleteStateOf(this.id);
         this.isModified = writable(this.getIsModified());
@@ -648,22 +690,38 @@ export class MatrixChatMessage implements ChatMessage {
         const sender = this.event.getSender();
         const content = this.event.getOriginalContent();
         const botStatus = readBotStatusNote(sender, content);
+        const renewal = content["universe.computerRenewsAt"];
         return {
             botStatus,
             // The homeserver's clock can differ from ours: the SDK's local timestamp is the send time on our clock.
             botStatusAt: botStatus ? this.event.localTimestamp : undefined,
-            roomLink: readBotRoomLink(sender, content, window.location.origin),
+            roomLink: this.isDirect ? readBotRoomLink(sender, content, window.location.origin) : undefined,
+            tellCard: readBrickTellCard(sender, content),
             replyCards: this.readReplyCards(sender, content),
             wordsOutsideCards: this.readWordsOutsideCards(content),
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
+            held: readBotHeld(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             keyRefused: readBotKeyRefused(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             toolSignIn: readBotToolSignIn(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             githubAccess: readBotGitHubAccess(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             artifact: readArtifactField(sender, content),
+            check: readBotCheck(sender, content, this.isDirect),
             answeredNearby: readAnsweredNearby(sender, content),
+            brickHelloFrom: brickHelloSender(sender, content),
             brickIdeas: readBrickIdeas(sender, content),
             brickMade: readBrickMade(sender, content),
             brickReports: readBrickReports(sender, content),
+            brickSummary: this.isDirect ? readBrickSummary(sender, content) : undefined,
+            computerRenewal:
+                this.isDirect &&
+                sender &&
+                botIdFromChatId(sender) !== undefined &&
+                content.msgtype === "m.text" &&
+                content["net.bawes.universe.alone"] === true &&
+                typeof renewal === "string"
+                    ? { from: sender, at: renewal }
+                    : undefined,
+            brickChanged: this.isDirect ? readBrickChanged(sender, content) : undefined,
             brickReportUnconfirmed: readReportUnconfirmed(sender, content),
             brickWork: readBrickWorkNote(sender, content),
             brickOffer: readBrickOffer(sender, content),
@@ -680,13 +738,6 @@ export class MatrixChatMessage implements ChatMessage {
      */
     onCardsChanged: (() => void) | undefined;
 
-    /** Whether the event's own list of mentions names this person (never what the words say). */
-    private readMentionsMe(): boolean {
-        return (
-            !this.isMyMessage &&
-            mentionsUser(this.event.getOriginalContent(), this.room.client.getUserId() ?? undefined)
-        );
-    }
     /** Told when a late decryption shows that this file is one of a send: the room puts it with the rest of its send. */
     onTagged: (() => void) | undefined;
 
@@ -694,12 +745,9 @@ export class MatrixChatMessage implements ChatMessage {
         // Until it is decrypted, the event's type is m.room.encrypted: an image or file only shows as one now.
         if (this.groupMembers === undefined) this.type = this.mapMatrixMessageTypeToChatMessage();
         const cards = this.readCards();
-        // The list of mentions is inside the cipher too: a message that mentions this person lights its row once it is read
-        const mentioned = this.readMentionsMe();
         // The mark of a tap's words is in the content, which an encrypted message shows only once decrypted
         this.brickDirect = this.drawsQuietly();
-        const changed = JSON.stringify(cards) !== JSON.stringify(this.currentCards()) || mentioned !== this.mentionsMe;
-        this.mentionsMe = mentioned;
+        const changed = JSON.stringify(cards) !== JSON.stringify(this.currentCards());
         Object.assign(this, cards);
         this.content.set(this.getMessageContent());
         this.loadMediaUrl();
@@ -715,17 +763,24 @@ export class MatrixChatMessage implements ChatMessage {
             botStatus: this.botStatus,
             botStatusAt: this.botStatusAt,
             roomLink: this.roomLink,
+            tellCard: this.tellCard,
             replyCards: this.replyCards,
             wordsOutsideCards: this.wordsOutsideCards,
             replyLimit: this.replyLimit,
+            held: this.held,
             keyRefused: this.keyRefused,
             toolSignIn: this.toolSignIn,
             githubAccess: this.githubAccess,
             artifact: this.artifact,
+            check: this.check,
             answeredNearby: this.answeredNearby,
+            brickHelloFrom: this.brickHelloFrom,
             brickIdeas: this.brickIdeas,
             brickMade: this.brickMade,
             brickReports: this.brickReports,
+            brickSummary: this.brickSummary,
+            computerRenewal: this.computerRenewal,
+            brickChanged: this.brickChanged,
             brickReportUnconfirmed: this.brickReportUnconfirmed,
             brickWork: this.brickWork,
             brickOffer: this.brickOffer,
@@ -736,7 +791,7 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     /** Files need the access token to download (authenticated media): the URL arrives once fetched. */
-    private loadMediaUrl() {
+    private loadMediaUrl(requested = false) {
         this.releaseMedia();
         if (!this.isShown || this.type === "text" || this.event.isDecryptionFailure()) return;
         const content = this.event.getOriginalContent();
@@ -745,6 +800,38 @@ export class MatrixChatMessage implements ChatMessage {
         let mimetype =
             typeof info === "object" && info !== null ? (info as Record<string, unknown>).mimetype : undefined;
         const filename = content.filename ?? content.body;
+        if (info && typeof info === "object" && this.type !== "audio" && !/\.html?$/i.test(String(filename))) {
+            const hint = info as Record<string, unknown>;
+            const source =
+                hint.thumbnail_file ?? (content.file || this.event.isEncrypted?.() ? undefined : hint.thumbnail_url);
+            if (source) {
+                const controller = new AbortController();
+                this.previewLoad = controller;
+                matrixPreview(this.room.client, source, controller.signal)
+                    .then((thumbnail) => {
+                        if (thumbnail && !controller.signal.aborted)
+                            this.content.update((value) => ({ ...value, thumbnail }));
+                    })
+                    .catch(() => undefined);
+            }
+        }
+        if (
+            !requested &&
+            !/\.html?$/i.test(String(filename)) &&
+            info &&
+            typeof info === "object" &&
+            "size" in info &&
+            typeof info.size === "number" &&
+            info.size > byteLimit()
+        ) {
+            const loadFile = () => {
+                if (!this.isShown || this.mediaHold) return;
+                this.content.update((value) => ({ ...value, loadFile: undefined, requestedFile: true }));
+                this.loadMediaUrl(true);
+            };
+            this.content.update((value) => ({ ...value, loadFile, requestedFile: false }));
+            return;
+        }
         if (mimetype === undefined && typeof filename === "string" && /\.svg$/i.test(filename)) {
             mimetype = "image/svg+xml";
         }
@@ -768,39 +855,37 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     private releaseMedia() {
+        this.previewLoad?.abort();
+        this.previewLoad = undefined;
         this.mediaHold?.release();
         this.mediaHold = undefined;
     }
 
-    /** The message's content, with the people it mentions (by the event's own list) so they are drawn as chips. */
     private getMessageContent(): ChatMessageContent {
-        const content = this.getMessageContentWithoutMentions();
-        // A forward draws its words from its own field (the body holds none), so there is nothing for a chip to stand in
-        if (this.type !== "text" || this.event.isDecryptionFailure() || content.forwarded) return content;
-        const original = this.event.getOriginalContent();
-        const mentions = mentionsOfContent(
-            original,
-            (userId) => this.room.getMember(userId)?.name,
-            this.room.client.getUserId() ?? undefined
-        );
-        if (mentions.length === 0) return content;
-        // Two people with one name are told apart by the pills of the HTML form (they stand in the order of the "@Name" in the words).
-        // The words stay the plain ones: their line breaks and code are what Markdown needs, and what a notification shows.
-        const html: unknown = original.formatted_body;
-        if (typeof html === "string" && original.format === "org.matrix.custom.html" && html.includes(PILL_PREFIX)) {
-            return { ...content, mentions: orderedByPills(html, mentions) };
-        }
-        return { ...content, mentions };
-    }
-
-    /** The words and files a message shows, a forward drawn from its own field. */
-    private getMessageContentWithoutMentions(): ChatMessageContent {
         const content = this.readMessageContent();
+        const info: unknown = this.event.getOriginalContent().info;
+        if (this.type !== "text" && info && typeof info === "object" && "size" in info && typeof info.size === "number")
+            content.fileSize = info.size;
         // Edited since: the edit's words are what it says now, and nothing of the forward is drawn over them
         if (this.event.getUnsigned()["m.relations"]?.["m.replace"] || this.event.isDecryptionFailure()) return content;
         const original = this.event.getOriginalContent();
         const forwarded = readForwarded(original);
-        if (!forwarded) return content;
+        if (!forwarded) {
+            if (this.isDirect || this.isQuotedMessage || this.type !== "text" || original.msgtype !== "m.text") return content;
+            // Only the event's own list can highlight a row. Never infer a mention from the message body.
+            const me = this.room.client.getUserId() ?? undefined;
+            if (!this.isMyMessage && mentionsUser(original, me)) content.mentionsMe = true;
+            if (typeof content.body !== "string" || !content.body.includes("@")) return content;
+            const mentions = mentionsOfContent(original, (id) => this.room.getMember(id)?.name, me);
+            if (!mentions.length) return content;
+            // Use the pills only to tell same-named or renamed people apart. Keep the original plain body.
+            const html: unknown = original.formatted_body;
+            content.mentions =
+                typeof html === "string" && original.format === "org.matrix.custom.html" && html.includes(PILL_PREFIX)
+                    ? orderedByPills(html, mentions)
+                    : mentions;
+            return content;
+        }
         // The plain words an app that does not know the field shows must be the same words the field says: another app can write a field that says
         // something else, and then two people (one here, one in another app) would read different words from one event. Then only the plain words are shown.
         if (this.type === "text") {
@@ -830,7 +915,9 @@ export class MatrixChatMessage implements ChatMessage {
         return !(
             this.botStatus ||
             this.replyLimit ||
+            this.held ||
             this.toolSignIn ||
+            this.tellCard ||
             this.brickOffer ||
             this.appOffer ||
             this.newJobOffer ||
@@ -1212,7 +1299,7 @@ export class MatrixChatMessage implements ChatMessage {
     /** An update of a bot's steps line: only its own sender can change it. */
     public modifySteps(sender: string | undefined, newContent: Record<string, unknown> | undefined) {
         if (!sender || sender !== this.event.getSender()) return;
-        const steps = readBotSteps(sender, newContent);
+        const steps = readBotSteps(sender, newContent, this.isDirect);
         if (steps) this.steps.set(steps);
     }
 

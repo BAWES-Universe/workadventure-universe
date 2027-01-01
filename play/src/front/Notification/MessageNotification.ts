@@ -11,8 +11,6 @@ export class MessageNotification implements NotificationWA {
         private message: string,
         private chatRoomId: string,
         private chatRoomName: string,
-        /** Set on a message that mentions this person: said in the notification instead of "{name} sent a message". */
-        private mentionAlert?: string,
         private options = defaultOptions
     ) {}
 
@@ -24,9 +22,7 @@ export class MessageNotification implements NotificationWA {
             // A notification shows the words as they are: a link sent as <link> goes without its brackets
             const message = unwrapLinks(this.message);
             const messageToDisplay = message.length > numberOfChar ? message.slice(0, numberOfChar) + "..." : message;
-            const body = `${
-                this.mentionAlert ?? get(LL).notification.message({ name: this.userName })
-            }: ${messageToDisplay}`;
+            const body = `${get(LL).notification.message({ name: this.userName })}: ${messageToDisplay}`;
 
             const data = {
                 chatRoomId: this.chatRoomId,

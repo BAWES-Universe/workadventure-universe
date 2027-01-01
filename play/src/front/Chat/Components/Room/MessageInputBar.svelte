@@ -76,6 +76,7 @@
     import LazyEmote, { warmEmojiPicker } from "../../../Components/EmoteMenu/LazyEmote.svelte";
     import type { PickedEmoji } from "../../../Components/EmojiPicker/emojiData";
     import { composerDraftStore } from "../../Stores/ComposerDraftStore";
+    import { leaveAttachments, takeAttachments } from "../../Stores/CarriedAttachments";
     import { draftMessageService } from "../../Services/DraftMessageService";
     import { GUEST_BRICK_ID } from "../../Bricks/GuestBrick";
     import { localUserStore } from "../../../Connection/LocalUserStore";
@@ -87,19 +88,6 @@
     import { isVoiceNoteFileName, type VoiceNoteDetails } from "../../VoiceNote/VoiceNote";
     import { askForNotifications, replyMoment } from "../../../Notification/Push/NotificationAsk";
     import { typingExceptWorkingBots, workingBotIds } from "../../Bots/BotTyping";
-    import MentionList from "../../Mentions/MentionList.svelte";
-    import {
-        activeMention,
-        filterCandidates,
-        insertMention,
-        mentionLimitReached,
-        mentionKeyAction,
-        readComposer,
-        withMentionAdded,
-        type ActiveMention,
-        type MentionCandidate,
-        type MentionedPerson,
-    } from "../../Mentions/Mentions";
     import { holdsKeys, uploadAvailability } from "./ComposerRules";
     import { appendEmoji } from "./AppendEmoji";
     import { cursorToKeep, insertAtCaret } from "./InsertAtCaret";
@@ -156,98 +144,6 @@
     let closedLinkPreviews: string[] = [];
     let messageInput: HTMLDivElement;
     let messageBarRef: HTMLDivElement;
-
-    // The @ list (bots and people in this chat). Opens when an @ is typed at the start of a word, narrows as the name is typed, and
-    // the keys (arrows, Enter or Tab, Esc) are the box's own.
-    $: mentionables = room.mentionables ?? readable<MentionCandidate[]>([]);
-    let typedMention: ActiveMention | undefined;
-    let mentionActiveRow = 0;
-    // Closed with Esc: stays closed for that @ until another is typed
-    let dismissedMention: { node: Node; offset: number } | undefined;
-    $: shownMentionCandidates = typedMention ? filterCandidates($mentionables, typedMention.query) : [];
-    $: if (mentionActiveRow >= shownMentionCandidates.length) mentionActiveRow = 0;
-    $: mentionListOpen = shownMentionCandidates.length > 0;
-
-    function refreshMention() {
-        if (!messageInput || document.activeElement !== messageInput || $mentionables.length === 0) {
-            typedMention = undefined;
-            return;
-        }
-        const found = activeMention(messageInput);
-        if (!found) {
-            dismissedMention = undefined;
-            typedMention = undefined;
-            return;
-        }
-        if (
-            dismissedMention &&
-            dismissedMention.node === found.range.startContainer &&
-            dismissedMention.offset === found.range.startOffset
-        ) {
-            typedMention = undefined;
-            return;
-        }
-        if (found.query !== typedMention?.query) mentionActiveRow = 0;
-        typedMention = found;
-    }
-
-    function pickMention(candidate: MentionCandidate | undefined) {
-        if (!candidate || !messageInput || !typedMention) return;
-        // A message mentions only so many people: nothing is touched and what was typed stays (no new wording for it)
-        if (insertMention(messageInput, typedMention, { id: candidate.id, name: candidate.name }) === "limit") {
-            closeMentionList();
-            return;
-        }
-        // The box holds the chip now: what is sent is read from it
-        message = messageInput.innerHTML;
-        typedMention = undefined;
-        onInputHandler();
-        messageInput.focus();
-    }
-
-    /** Closes the list for this @ (as Esc does): it stays closed until another @ is typed. */
-    function closeMentionList() {
-        if (typedMention) {
-            dismissedMention = {
-                node: typedMention.range.startContainer,
-                offset: typedMention.range.startOffset,
-            };
-        }
-        typedMention = undefined;
-    }
-
-    /** The keys of the @ list while it is open. True when the key was the list's. */
-    function mentionListKey(event: KeyboardEvent): boolean {
-        if (!mentionListOpen) return false;
-        const action = mentionKeyAction(event.key, {
-            count: shownMentionCandidates.length,
-            active: mentionActiveRow,
-            shift: event.shiftKey,
-            composing: event.isComposing,
-        });
-        if (!action) return false;
-        if (action.kind === "move") {
-            mentionActiveRow = action.active;
-        } else if (action.kind === "pick") {
-            // What was typed a moment ago may not have reached the list yet (fast typing): the box itself is read again
-            refreshMention();
-            const rows = typedMention ? filterCandidates($mentionables, typedMention.query) : [];
-            // Nothing matches any more: the key is the box's own (Enter sends)
-            if (rows.length === 0) return false;
-            // Nobody more can be added: the list closes and the key is the box's own (Enter sends the words as typed)
-            const row = rows[Math.min(mentionActiveRow, rows.length - 1)];
-            if (mentionLimitReached(messageInput, row.id)) {
-                closeMentionList();
-                return false;
-            }
-            pickMention(row);
-        } else {
-            closeMentionList();
-        }
-        event.preventDefault();
-        event.stopPropagation();
-        return true;
-    }
     let fileInputElement: HTMLInputElement | undefined;
     let files: { id: string; file: File }[] = [];
     let filesPreview: { id: string; size: number; name: string; type: string; url: FileReader["result"] }[] = [];
@@ -273,6 +169,8 @@
     let fileAttachementEnabled = false;
     let voiceUploadEnabled = false;
     let isUploading = false;
+    // The files being sent right now: never offered again by the next box of this chat.
+    let sendingFiles: { id: string; file: File }[] = [];
     let uploadError: string | null = null;
     // The files an upload failed for, each with why, so the line can be rebuilt when one of them is removed.
     let failedFiles: Map<string, UploadFailure> = new Map();
@@ -491,8 +389,6 @@
     }
 
     function sendMessageOrEscapeLine(keyDownEvent: KeyboardEvent) {
-        // While the @ list is open it takes the arrows, Enter, Tab and Esc
-        if (mentionListKey(keyDownEvent)) return;
         if (keyDownEvent.key === "Enter" && keyDownEvent.shiftKey) {
             return;
         }
@@ -523,11 +419,8 @@
         if (keyHeld) return;
         // Every send path (Enter, the Send button, files) ends the typing status.
         stopTypingNow();
-        // The chips (@ mentions) become "@Name" in the words, and the people picked travel beside them
-        const composed = readComposer(typedMessage);
-        const mentions: MentionedPerson[] = composed.mentions;
         let messageToSend = withoutBlankEdges(
-            closedLinkPreviews.length > 0 ? withoutPreview(composed.words, closedLinkPreviews) : composed.words
+            closedLinkPreviews.length > 0 ? withoutPreview(typedMessage, closedLinkPreviews) : typedMessage
         );
 
         // Where this message is meant to go, captured now: an upload may finish after the bubble has changed.
@@ -642,8 +535,7 @@
                             undefined,
                             undefined,
                             undefined,
-                            [first.receipt],
-                            mentions
+                            [first.receipt]
                         );
                         messageToSend = "";
                         clearComposerIfUnchanged(submittedDraft);
@@ -681,8 +573,7 @@
                             allNames,
                             undefined,
                             undefined,
-                            succeeded.map((f) => f.receipt),
-                            mentions
+                            succeeded.map((f) => f.receipt)
                         );
                         messageToSend = "";
                         clearComposerIfUnchanged(submittedDraft);
@@ -736,6 +627,7 @@
                 const sentFiles = files;
                 clearUploadError();
                 isUploading = true;
+                sendingFiles = sentFiles;
                 if (destination.room instanceof MatrixChatRoom && messageToSend.trim().length !== 0) {
                     // Files with words in a chat room (a Brick's chat too): ONE message, the words as the first file's caption.
                     // Sent apart, the Brick would answer the file alone before it ever read the question.
@@ -769,6 +661,7 @@
                         reportUploadFailure(failures, sentFiles.length);
                     } finally {
                         isUploading = false;
+                        sendingFiles = [];
                     }
                     // The words went with the file, or stay in the box: either way none is sent on their own below.
                     return;
@@ -798,6 +691,7 @@
                     })
                     .finally(() => {
                         isUploading = false;
+                        sendingFiles = [];
                     });
             }
         }
@@ -811,17 +705,10 @@
                 }
             } else {
                 const target = destination.room;
-                const send = () => {
-                    if (mentions.length > 0 && target.sendMentioning) {
-                        target.sendMentioning(messageToSend, mentions);
-                    } else {
-                        target.sendMessage(messageToSend);
-                    }
-                };
                 if (target instanceof ProximityChatRoom && takenReply) {
-                    target.quoting(takenReply.reply, send);
+                    target.quoting(takenReply.reply, () => target.sendMessage(messageToSend));
                 } else {
-                    send();
+                    target.sendMessage(messageToSend);
                 }
                 const moment = partner ? replyMoment(partner, get(destination.room.name)) : undefined;
                 if (moment) askForNotifications(moment);
@@ -962,7 +849,7 @@
     let checkedTextOnly: boolean | undefined;
     async function checkUploads(textOnlyNow: boolean): Promise<void> {
         const ask = ++uploadCheck;
-        const roomUploads = gameManager.getCurrentGameScene().room.isChatUploadEnabled;
+        const roomUploads = gameManager.currentMapRoom.isChatUploadEnabled;
         let uploaderConfigured = true;
         // Check CDN config for proximity chat before enabling the button
         // The nearby chat and the Brick for guests send files through the uploader: only when its bucket is set up
@@ -991,11 +878,13 @@
     }
 
     onMount(async () => {
-        // Where the caret is decides whether the @ list is open (typing, arrows, a tap in the box)
-        document.addEventListener("selectionchange", refreshMention);
         warmEmojiPicker();
         // A request made before this box existed: the subscription ran before the input did.
         focusOnRequest(get(chatComposerFocusRequestStore));
+        // Attached on the conversation screen before the map, and not sent yet
+        const carried = takeAttachments(room.id).map((file) => ({ id: uuid(), file }));
+        files = [...files, ...carried];
+        addToPreviews(carried);
         checkedTextOnly = textOnly;
         // Taken before anything is waited for: the field takes typing from the start
         const typedBeforeRead = message;
@@ -1051,7 +940,7 @@
                 spaceGeneration: spaceGenerationOf(room),
             });
         } else if (keepsDraft) {
-            draftMessageService.saveDraft({
+            void draftMessageService.saveDraft({
                 id: draftId,
                 roomId: room.id,
                 userId: localUserStore.getChatId(),
@@ -1064,7 +953,10 @@
     $: if (keyHeld && draftLoaded) forgetSavedDraft();
 
     onDestroy(() => {
-        document.removeEventListener("selectionchange", refreshMention);
+        leaveAttachments(
+            room.id,
+            files.filter((one) => !sendingFiles.includes(one)).map(({ file }) => file)
+        );
         unsubscribeComposerFocusRequest();
         // Leaving the conversation ends the typing status there.
         typingSignal.stop();
@@ -1133,7 +1025,7 @@
                 draftMessageService
                     .updateDraft(draftId, (saved) => ({ ...where, ...over(saved) }))
                     .catch((error) => console.error("Could not save the draft:", error));
-            } else draftMessageService.saveDraft({ ...where, ...over(undefined) });
+            } else void draftMessageService.saveDraft({ ...where, ...over(undefined) });
         }
         hideGifPicker();
         if (emojiPickerOpen) emoteMenuStore.closeEmoteMenu();
@@ -1294,14 +1186,6 @@
         message = withWordsAdded(message, words);
         await tick();
         focusMessageInputAtEnd();
-    }
-
-    /** A person's chip into the box, after what is typed (the tip under "{bot} joined" has a button for it). */
-    export async function putMention(person: MentionedPerson) {
-        message = withMentionAdded(message, person);
-        await tick();
-        focusMessageInputAtEnd();
-        onInputHandler();
     }
 
     export function handleFiles(event: CustomEvent<FileList>) {
@@ -1713,17 +1597,6 @@
             <ComposerLinkPreview {message} bind:closedLinks={closedLinkPreviews} />
         {/if}
     </div>
-    <!-- Who can be mentioned, above the box while an @ is being typed -->
-    {#if mentionListOpen && !voiceActive}
-        <MentionList
-            candidates={shownMentionCandidates}
-            active={mentionActiveRow}
-            heading={room instanceof ProximityChatRoom ? $LL.chat.mentions.listHeading() : undefined}
-            personSubline={room instanceof ProximityChatRoom ? $LL.chat.mentions.personSubline() : undefined}
-            onPick={pickMention}
-            onHover={(index) => (mentionActiveRow = index)}
-        />
-    {/if}
     <!-- The field and its buttons give way to the recorder while a voice note is being made. -->
     <div class="contents" class:voice-hidden={voiceActive}>
         <MessageInput

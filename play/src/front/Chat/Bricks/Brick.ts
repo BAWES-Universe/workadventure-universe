@@ -367,6 +367,8 @@ export interface MadeBrick {
 }
 
 const MADE_MAX = 5;
+// Values must fit the same fields when the owner puts them back.
+const PERSONALITY_MAX = 4_000;
 const text = (value: unknown, max: number): string =>
     typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
 
@@ -389,6 +391,62 @@ export function readBrickMade(sender: string | null | undefined, content: Record
         });
     }
     return made;
+}
+
+/** On a Brick's answer: what it changed about itself because its owner asked in the chat, for the card with Undo. */
+export const BRICK_CHANGED_KEY = "universe.brick_changed";
+
+/** One part of a Brick as it was and as it is now. */
+export interface ChangedPart {
+    before: string | null;
+    after: string;
+}
+
+export interface BrickChanged {
+    botId: string;
+    name?: ChangedPart;
+    look?: ChangedPart;
+    /** `long`: it changed, but the words are too long to carry in a message, so the card cannot put them back. */
+    personality?: ChangedPart | { long: true };
+}
+
+function changedPart(value: unknown, max: number): ChangedPart | undefined {
+    if (!value || typeof value !== "object") return undefined;
+    const { before, after } = value as Record<string, unknown>;
+    if (typeof after !== "string" || !after || after.length > max || after !== after.trim()) return undefined;
+    if (before !== null && (typeof before !== "string" || before.length > max || before !== before.trim()))
+        return undefined;
+    return { before: typeof before === "string" ? before : null, after };
+}
+
+/** What a bot's message says it changed about itself; nothing for anyone else's message or anything malformed. */
+export function readBrickChanged(
+    sender: string | null | undefined,
+    content: Record<string, unknown>
+): BrickChanged | undefined {
+    const botId = botIdFromChatId(sender);
+    const value = content[BRICK_CHANGED_KEY];
+    if (botId === undefined || content.msgtype !== "m.text" || !value || typeof value !== "object") return undefined;
+    const { name, look, personality } = value as Record<string, unknown>;
+    const changed: BrickChanged = { botId };
+    if (name !== undefined) {
+        const part = changedPart(name, NAME_MAX);
+        if (!part?.before) return undefined;
+        changed.name = part;
+    }
+    if (look !== undefined) {
+        const part = changedPart(look, NAME_MAX);
+        if (!part || part.before === "" || !isBrickLook(part.after)) return undefined;
+        changed.look = part;
+    }
+    if (personality && typeof personality === "object" && (personality as { long?: unknown }).long === true) {
+        changed.personality = { long: true };
+    } else if (personality !== undefined) {
+        const part = changedPart(personality, PERSONALITY_MAX);
+        if (!part) return undefined;
+        changed.personality = part;
+    }
+    return changed.name || changed.look || changed.personality ? changed : undefined;
 }
 
 /** A Brick's suggestion as the card shows it and as "Make it" sends it back. */

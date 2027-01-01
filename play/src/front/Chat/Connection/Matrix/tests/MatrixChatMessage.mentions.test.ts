@@ -11,7 +11,7 @@ vi.mock("../MatrixChatUser", () => ({
 }));
 
 import { MatrixChatMessage } from "../MatrixChatMessage";
-import { pillHref } from "../MatrixMentions";
+const pillHref = (id: string) => `https://matrix.to/#/${encodeURIComponent(id)}`;
 
 const ME = "@me:matrix.test";
 const FIRST = "@khalid1:matrix.test";
@@ -66,7 +66,7 @@ describe("a group chat message that mentions people", () => {
             // The list is in no particular order: the pills say which "@Khalid" is which
             "m.mentions": { user_ids: [SECOND, FIRST] },
         });
-        const message = new MatrixChatMessage(event, room, false, true);
+        const message = new MatrixChatMessage(event, room, false, false);
         const content = get(message.content);
         expect(content.body).toBe("@Khalid and @Khalid");
         expect(content.mentions?.map((mention) => mention.id)).toEqual([FIRST, SECOND]);
@@ -81,7 +81,7 @@ describe("a group chat message that mentions people", () => {
             formatted_body: `<a href="${pillHref(FIRST)}">@Khalid</a> look:<br>...`,
             "m.mentions": { user_ids: [FIRST] },
         });
-        expect(get(new MatrixChatMessage(event, room, false, true).content).body).toBe(body);
+        expect(get(new MatrixChatMessage(event, room, false, false).content).body).toBe(body);
     });
 
     it("keeps the plain words when the message has no pill, or no mentions", () => {
@@ -92,14 +92,14 @@ describe("a group chat message that mentions people", () => {
             formatted_body: "hi @Khalid",
             "m.mentions": { user_ids: [FIRST] },
         });
-        expect(get(new MatrixChatMessage(withoutPill.event, room, false, true).content).body).toBe("hi @Khalid");
+        expect(get(new MatrixChatMessage(withoutPill.event, room, false, false).content).body).toBe("hi @Khalid");
         const none = eventWith({
             msgtype: "m.text",
             body: "hi",
             format: "org.matrix.custom.html",
             formatted_body: `<a href="${pillHref(FIRST)}">@Khalid</a>`,
         });
-        expect(get(new MatrixChatMessage(none.event, room, false, true).content).body).toBe("hi");
+        expect(get(new MatrixChatMessage(none.event, room, false, false).content).body).toBe("hi");
     });
 });
 
@@ -112,7 +112,7 @@ describe("a forwarded message that also carries a list of mentions", () => {
             "universe.forwarded": field,
             "m.mentions": { user_ids: [FIRST] },
         });
-        const content = get(new MatrixChatMessage(event, room, false, true).content);
+        const content = get(new MatrixChatMessage(event, room, false, false).content);
         expect(content.forwarded).toEqual({ note: field.note, words: field.words });
         expect(content.body).toBe("");
         expect(content.mentions).toBeUndefined();
@@ -120,26 +120,62 @@ describe("a forwarded message that also carries a list of mentions", () => {
 });
 
 describe("a mention that arrives encrypted", () => {
-    it("lights the row once the keys come, and tells the list", () => {
+    it("lights the row in the content store once the keys come", () => {
         const { event, decrypt } = eventWith({ algorithm: "m.megolm.v1.aes-sha2", ciphertext: "..." });
-        const message = new MatrixChatMessage(event, room, false, true);
-        const changed = vi.fn();
-        message.onCardsChanged = changed;
-        expect(message.mentionsMe).toBe(false);
+        const message = new MatrixChatMessage(event, room, false, false);
+        expect(get(message.content).mentionsMe === true).toBe(false);
 
         decrypt({ msgtype: "m.text", body: "@Me look", "m.mentions": { user_ids: [ME] } });
 
-        expect(message.mentionsMe).toBe(true);
-        expect(changed).toHaveBeenCalledOnce();
+        expect(get(message.content).mentionsMe === true).toBe(true);
     });
 
     it("stays unlit when it mentions someone else", () => {
         const { event, decrypt } = eventWith({ algorithm: "m.megolm.v1.aes-sha2", ciphertext: "..." });
-        const message = new MatrixChatMessage(event, room, false, true);
-        const changed = vi.fn();
-        message.onCardsChanged = changed;
+        const message = new MatrixChatMessage(event, room, false, false);
         decrypt({ msgtype: "m.text", body: "@Khalid look", "m.mentions": { user_ids: [FIRST] } });
-        expect(message.mentionsMe).toBe(false);
-        expect(changed).not.toHaveBeenCalled();
+        expect(get(message.content).mentionsMe === true).toBe(false);
+    });
+});
+
+describe("a mention belongs to the original group message", () => {
+    const original = { msgtype: "m.text", body: "hi @Me", "m.mentions": { user_ids: [ME] } };
+
+    it("does not highlight direct or quoted messages", () => {
+        for (const [quoted, direct] of [[false, true], [true, false]]) {
+            const { event } = eventWith(original);
+            const row = get(new MatrixChatMessage(event, room, quoted, direct).content);
+            expect(row.mentions).toBeUndefined();
+            expect(row.mentionsMe).toBeUndefined();
+        }
+    });
+
+    it("drops the old metadata on edit, even if the same words remain", () => {
+        const { event } = eventWith(original);
+        const message = new MatrixChatMessage(event, room, false, false);
+        expect(get(message.content).mentionsMe).toBe(true);
+        message.modifyContent(original.body);
+        expect(get(message.content).mentionsMe).toBeUndefined();
+        expect(get(message.content).mentions).toBeUndefined();
+    });
+
+    it("does not draw a chip for a group text event with no body", () => {
+        const { event } = eventWith({ ...original, body: undefined });
+        expect(get(new MatrixChatMessage(event, room, false, false).content).mentions).toBeUndefined();
+    });
+
+    it("keeps listed mentions even when the reader comes after many other people", () => {
+        const users = Array.from({ length: 120 }, (_, i) => `@member${i}:matrix.test`);
+        const { event } = eventWith({ ...original, "m.mentions": { user_ids: [...users, ME, ME] } });
+        const row = get(new MatrixChatMessage(event, room, false, false).content);
+        expect(row.mentionsMe).toBe(true);
+        expect(row.mentions).toEqual([{ id: ME, name: "Me", me: true }]);
+    });
+
+    it("never lights the sender's own row", () => {
+        const { event } = eventWith(original);
+        event.getSender = () => ME;
+        const message = new MatrixChatMessage(event, room, false, false);
+        expect(get(message.content).mentionsMe).toBeUndefined();
     });
 });

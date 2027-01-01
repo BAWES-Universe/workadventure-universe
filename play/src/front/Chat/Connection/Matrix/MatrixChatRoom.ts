@@ -25,9 +25,10 @@ import {
     MatrixEventEvent,
 } from "matrix-js-sdk";
 import { KnownMembership } from "matrix-js-sdk/lib/@types/membership";
+import { tick } from "svelte";
 import type { Readable, Writable } from "svelte/store";
 import { derived, get, readable, writable } from "svelte/store";
-import type { MediaEventContent, MediaEventInfo } from "matrix-js-sdk/lib/@types/media";
+import type { EncryptedFile, MediaEventContent, MediaEventInfo } from "matrix-js-sdk/lib/@types/media";
 import { SearchableArrayStore } from "@workadventure/store-utils";
 import { CARD_PICTURES_EVENT } from "@workadventure/shared-utils/src/ReplyCards";
 import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
@@ -43,6 +44,7 @@ import type {
 } from "../ChatConnection";
 import { ChatPermissionLevel, InvitationNoLongerAvailableError } from "../ChatConnection";
 import { isAChatRoomIsVisible, navChat, selectedChatMessageToReply, botsChatIds } from "../../Stores/ChatStore";
+import { beforeMap } from "../../FirstConversation/link";
 import { readBotSteps } from "../../Bots/BotSteps";
 import { brickAnswersChanged, readBotAnswers } from "../../Bots/BotAnswers";
 import { readNoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
@@ -54,6 +56,7 @@ import {
     STARTER_KEY,
     type BrickOffer,
 } from "../../Bricks/Brick";
+import { waitForBrickHello } from "../../Bricks/BrickFirstOpen";
 import { selectedRoomStore } from "../../Stores/SelectRoomStore";
 import { gameManager } from "../../../Phaser/Game/GameManager";
 import { localUserStore } from "../../../Connection/LocalUserStore";
@@ -62,8 +65,6 @@ import { chatSoundPlayed } from "../../../Notification/ChatSound";
 import { notificationManager } from "../../../Notification/NotificationManager";
 import type { PictureStore } from "../../../Stores/PictureStore";
 import LL from "../../../../i18n/i18n-svelte";
-import { MentionAlertLimiter, type MentionCandidate, type MentionedPerson } from "../../Mentions/Mentions";
-import { botIdFromChatId } from "../../Bots/BotChatStatus";
 import { previewLine } from "../../Components/Room/MessageActions/messageActions";
 import { toMatrixWaveform, VOICE_NOTE_NAME, type VoiceNoteDetails } from "../../VoiceNote/VoiceNote";
 import { CARD_PICK_KEY, type CardPick } from "../../Bots/ReplyCards/replyCardsContext";
@@ -77,6 +78,7 @@ import {
     PartialForwardError,
 } from "../../Forward/forwardWire";
 import { fileFromAddress } from "../../../Artifacts/fileFromAddress";
+import { DOWNLOAD_MIME_TYPE } from "../../../Utils/InlineMimeType";
 import { NotSentOutbox } from "./NotSentOutbox";
 import { NotSentRows } from "./NotSentRows";
 import { MatrixChatMessage } from "./MatrixChatMessage";
@@ -86,9 +88,9 @@ import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { matrixSecurity } from "./MatrixSecurity";
 import { MatrixChatRoomMember } from "./MatrixChatRoomMember";
 import { isInvitationGoneError } from "./isInvitationGoneError";
+import { sealAttachment, senderPreview } from "./MatrixPreview";
 import { changingMatrixAvatarStore, holdMatrixMedia, type MatrixMediaHold } from "./MatrixMedia";
 import { lastMessageTimestamp } from "./lastMessageTimestamp";
-import { mentionContent, mentionsUser } from "./MatrixMentions";
 import { currentDeleteState, setDeleteState } from "./MatrixDeleteState";
 import { saveDirectRooms } from "./directRooms";
 import { rememberRoomToForget, retryForgettingRememberedRooms } from "./roomsToForget";
@@ -175,14 +177,6 @@ export class MatrixChatRoom
     readonly type: "multiple" | "direct";
     readonly hasUnreadMessages: Writable<boolean>;
     readonly unreadNotificationCount: Writable<number>;
-    /** Who can be picked from the @ list: the other people of a group chat (a direct chat has only one other person). */
-    readonly mentionables: Readable<MentionCandidate[]>;
-    /** Messages that mention this person and are still unread: the Chats list shows an @ beside the chat until they are read. */
-    readonly unreadMentions: Writable<number>;
-    /** Mentions that arrived in this page while the chat was not on screen: next to the server's count, which is not kept for a muted chat. */
-    private mentionsSeenHere = 0;
-    /** A mention breaks through a muted chat now and then per sender (anyone in a chat can list anyone), never for every line. */
-    private readonly mentionAlerts = new MentionAlertLimiter();
     pictureStore: PictureStore;
     private readonly pictureMxc: Writable<string | undefined>;
     messages: SearchableArrayStore<string, MatrixChatMessage>;
@@ -244,31 +238,24 @@ export class MatrixChatRoom
 
     constructor(
         private matrixRoom: Room,
-        private notifyNewMessage = (message: MatrixChatMessage, mentionsMe = false) => {
-            if (!localUserStore.getChatSounds()) return;
-            if (get(this.areNotificationsMuted)) {
-                // Only a mention of this person is told in a muted chat, and from each person at most once in a while
-                const sender = message.sender?.chatId;
-                // A sender that cannot be told apart is not let through a mute: they would hold back everyone else's alerts
-                if (!mentionsMe || !sender || !this.mentionAlerts.allow(sender)) return;
-            }
-            if (gameManager.getCurrentGameScene().playSound("new-message")) chatSoundPlayed(this.id);
+        private notifyNewMessage = (message: MatrixChatMessage) => {
+            if (!localUserStore.getChatSounds() || get(this.areNotificationsMuted)) return;
+            if (gameManager.tryGetCurrentGameScene()?.playSound("new-message")) chatSoundPlayed(this.id);
             notificationManager.createNotification(
                 new MessageNotification(
                     message.sender?.username ?? "unknown",
-                    previewLine(message.type, get(message.content), {
-                        photo: get(LL).chat.messageActions.photo(),
-                        photos: (count) => get(LL).chat.messageActions.photos({ count }),
-                        files: (count) => get(LL).chat.messageActions.files({ count }),
-                        video: get(LL).chat.messageActions.video(),
-                        voice: get(LL).chat.messageActions.voice(),
-                        audio: get(LL).chat.messageActions.audio(),
-                    }),
+                    message.isTaskUpdate
+                        ? get(LL).chat.header.newMessage()
+                        : previewLine(message.type, get(message.content), {
+                                photo: get(LL).chat.messageActions.photo(),
+                                photos: (count) => get(LL).chat.messageActions.photos({ count }),
+                                files: (count) => get(LL).chat.messageActions.files({ count }),
+                                video: get(LL).chat.messageActions.video(),
+                                voice: get(LL).chat.messageActions.voice(),
+                                audio: get(LL).chat.messageActions.audio(),
+                            }),
                     this.id,
-                    get(this.name),
-                    mentionsMe
-                        ? get(LL).chat.mentions.alert({ name: message.sender?.username ?? "unknown" })
-                        : undefined
+                    get(this.name)
                 )
             );
         },
@@ -283,7 +270,6 @@ export class MatrixChatRoom
         this.type = this.getMatrixRoomType();
         this.hasUnreadMessages = writable(matrixRoom.getUnreadNotificationCount() > 0);
         this.unreadNotificationCount = writable(matrixRoom.getUnreadNotificationCount());
-        this.unreadMentions = writable(matrixRoom.getUnreadNotificationCount(NotificationCountType.Highlight));
         // The room's own picture, or for a direct chat the other person's (their woka, which Universe saves there).
         // It follows changes: a new room picture, or the other person saving a new woka.
         this.pictureMxc = writable(this.currentPictureMxc());
@@ -304,7 +290,6 @@ export class MatrixChatRoom
             this.members,
             (members) => members.filter((member) => member.id === this.matrixRoom.myUserId)[0]
         );
-        this.mentionables = this.mentionablesOf();
 
         this.timelineWindow = new TimelineWindow(matrixRoom.client, matrixRoom.getLiveTimeline().getTimelineSet());
         this.isEncrypted = writable(matrixRoom.hasEncryptionStateEvent());
@@ -626,7 +611,6 @@ export class MatrixChatRoom
             if (this.destroyed) return;
             this.hasUnreadMessages.set(room.getUnreadNotificationCount() > 0);
             this.unreadNotificationCount.set(room.getUnreadNotificationCount());
-            this.showUnreadMentions();
             if (event.getType() === "m.room.message") {
                 if (this.isEventReplacingExistingOne(event)) {
                     this.handleMessageModification(event);
@@ -790,17 +774,7 @@ export class MatrixChatRoom
         // Also one that arrives late: an open page still shows what was there before it
         if (readBotAnswers(senderID, event?.getContent())) brickAnswersChanged.update((count) => count + 1);
         if (senderID && get(botsChatIds).includes(senderID)) return;
-        // A gallery of files is told about whole, with no one event: files carry no mentions
-        const mentionsMe =
-            event !== undefined && mentionsUser(event.getContent(), this.matrixRoom.client.getSafeUserId());
-        if (isFresh && senderID !== this.matrixRoom.client.getSafeUserId() && mentionsMe) {
-            this.countMention();
-        }
-        if (
-            isFresh &&
-            senderID !== this.matrixRoom.client.getSafeUserId() &&
-            (!get(this.areNotificationsMuted) || mentionsMe)
-        ) {
+        if (isFresh && senderID !== this.matrixRoom.client.getSafeUserId() && !get(this.areNotificationsMuted)) {
             // A bot's steps line ("Using Generate music…") is not a message to be told about, nor one to open the chat
             // on: its answer follows (#1646). (Only a notice can be one: a gallery of files never is.)
             const content = event?.getContent();
@@ -810,14 +784,10 @@ export class MatrixChatRoom
                     !readBotAnswers(senderID, content) &&
                     !readNoteTranscript(senderID, content))
             ) {
-                this.notifyNewMessage(message, mentionsMe);
+                this.notifyNewMessage(message);
                 message.notified = true;
-                // A muted chat tells of a mention but never takes the reader to it
-                if (
-                    !get(this.areNotificationsMuted) &&
-                    !isAChatRoomIsVisible() &&
-                    get(selectedRoomStore)?.id !== "proximity"
-                ) {
+                // The conversation screen before the map shows its own chat: nothing else is selected under it.
+                if (!get(beforeMap) && !isAChatRoomIsVisible() && get(selectedRoomStore)?.id !== "proximity") {
                     selectedRoomStore.set(this);
                     navChat.switchToChat();
                 }
@@ -1083,8 +1053,6 @@ export class MatrixChatRoom
         this.matrixRoom.setUnreadNotificationCount(NotificationCountType.Total, 0);
         this.hasUnreadMessages.set(false);
         this.unreadNotificationCount.set(0);
-        this.mentionsSeenHere = 0;
-        this.unreadMentions.set(0);
         //TODO check doc with liveEvent
         this.matrixRoom.client
             .sendReadReceipt(this.matrixRoom.getLastLiveEvent() ?? null, ReceiptType.Read)
@@ -1108,6 +1076,8 @@ export class MatrixChatRoom
      * starter it was, so the bot server answers that one with its fixed words instead of asking the AI.
      */
     async sendStarter(message: string, starter: string): Promise<void> {
+        const hello = waitForBrickHello(this, message);
+        if (hello) await hello;
         await this.sendOrDrop({
             body: message,
             msgtype: MsgType.Text,
@@ -1158,70 +1128,24 @@ export class MatrixChatRoom
         );
     }
 
-    /** The server's count of unread mentions or what this page saw, the larger: a muted chat's mentions are not counted by the server. */
-    private showUnreadMentions(): void {
-        this.unreadMentions.set(
-            Math.max(this.matrixRoom.getUnreadNotificationCount(NotificationCountType.Highlight), this.mentionsSeenHere)
-        );
-    }
-
-    private countMention(): void {
-        // A chat that is open on screen is being read: its mentions are read as they come
-        if (isAChatRoomIsVisible() && get(selectedRoomStore)?.id === this.id) return;
-        this.mentionsSeenHere++;
-        this.showUnreadMentions();
-    }
-
-    private mentionablesOf(): Readable<MentionCandidate[]> {
-        return derived(this.members, (members, set: (value: MentionCandidate[]) => void) => {
-            const others = members.filter(
-                (member) => member.id !== this.matrixRoom.myUserId && botIdFromChatId(member.id) === undefined
-            );
-            if (others.length === 0) {
-                set([]);
-                return;
-            }
-            const candidates = derived(
-                others.map((member) => derived([member.name, member.membership], (values) => values)),
-                (rows) =>
-                    rows.flatMap(([name, membership], index) =>
-                        membership === "join" && name.trim() !== ""
-                            ? [
-                                  {
-                                      id: others[index].id,
-                                      name,
-                                      isBot: false,
-                                      pictureStore: others[index].pictureStore,
-                                      chatId: others[index].id,
-                                  },
-                              ]
-                            : []
-                    )
-            );
-            return candidates.subscribe(set);
-        });
-    }
-
-    /** Sends words with the people picked from the @ list: the server tells them, and a chat app that shows pills shows theirs. */
-    sendMentioning(message: string, mentions: MentionedPerson[]) {
-        const content = this.getMessageContent(message);
-        const repliedTo = get(selectedChatMessageToReply)?.sender?.chatId;
-        this.matrixRoom.client
-            .sendMessage(this.matrixRoom.roomId, { ...content, ...mentionContent(message, mentions, repliedTo) })
-            .then(() => {
-                selectedChatMessageToReply.set(null);
-            })
-            .catch((error) => {
-                console.error(error);
-            });
+    /**
+     * A Brick's saved first words go in before anything the person sends (a link from "Send to…" included). A deep link can select a
+     * room and send in one turn, so the room's timeline gets one turn to start the opening before this looks for it.
+     */
+    private async waitForBrickOpening(words: string): Promise<void> {
+        if (this.type === "direct") await tick();
+        const hello = waitForBrickHello(this, words);
+        if (hello) await hello;
     }
 
     sendMessage(message: string) {
+        const hello = waitForBrickHello(this, message);
         const content = this.getMessageContent(message);
         // The reply is this message's from now on. Let go when the server answers, it would stay in the draft of a chat
         // left meanwhile, and the answer would clear a reply picked since in another chat.
         if (content["m.relates_to"]) selectedChatMessageToReply.set(null);
-        this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content).catch((error) => {
+        const send = () => this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content);
+        (hello ? hello.then(send) : send()).catch((error) => {
             console.error(error);
         });
     }
@@ -1246,6 +1170,7 @@ export class MatrixChatRoom
      * chat was still being made, which must go once and in order, and show as sent only when they did.
      */
     async sendMessageConfirmed(message: string, pick?: CardPick): Promise<void> {
+        await this.waitForBrickOpening(message);
         // Plain words: a reply picked in another chat (the composer's reply target is global) is not this message's
         await this.sendOrDrop({
             body: message,
@@ -1305,6 +1230,7 @@ export class MatrixChatRoom
         const onEcho = (event: MatrixEvent) => {
             if (event.getTxnId() === txnId) local = event;
         };
+        await this.waitForBrickOpening(message);
         this.matrixRoom.on(RoomEvent.LocalEchoUpdated, onEcho);
         try {
             // Plain words: a reply picked in another chat (the composer's reply target is global) is not this message's
@@ -1530,6 +1456,8 @@ export class MatrixChatRoom
 
     /** One after the other, in the order given. A refused one is logged and the rest still go. */
     private async sendInOrder(contents: Record<string, unknown>[]): Promise<void> {
+        const hello = waitForBrickHello(this, contents.map((content) => String(content.body)).join("\n"));
+        if (hello) await hello;
         for (const content of contents) {
             try {
                 // The messages must go one after the other, in the order picked
@@ -1651,6 +1579,7 @@ export class MatrixChatRoom
                         file,
                         voice,
                         index === 0 && note !== "" ? note : undefined,
+                        true,
                         true
                     );
                     // Nobody is mentioned by words that were forwarded: no old push rule (a name, @room) runs on the plain copy
@@ -1709,6 +1638,8 @@ export class MatrixChatRoom
      * before is sent again as it is. The forward says it failed itself, so it is not kept as a not-sent message.
      */
     private async sendForwardEvent(content: RoomMessageEventContent, transactionId: string): Promise<void> {
+        const hello = waitForBrickHello(this, content.body);
+        if (hello) await hello;
         const { client, roomId } = this.matrixRoom;
         this.outbox?.own(transactionId, "keep");
         const earlier = this.matrixRoom.getEventForTxnId(transactionId);
@@ -1740,24 +1671,48 @@ export class MatrixChatRoom
 
     /** Whether a note whose send failed is in the chat after all: the answer was lost, and sync has shown it since. */
     voiceNoteArrived(file: File): boolean {
-        const url = voiceNoteUploads.get(file)?.url;
+        const uploaded = voiceNoteUploads.get(file);
+        const url = uploaded?.file?.url ?? uploaded?.url;
         if (url === undefined) return false;
         return this.matrixRoom
             .getLiveTimeline()
             .getEvents()
-            .some((event) => !event.status && event.getContent().url === url);
+            .some((event) => {
+                const content = event.getContent();
+                return !event.status && (content.file?.url ?? content.url) === url;
+            });
     }
 
     private async postFile(file: File, voice?: VoiceNoteDetails, plain = false) {
+        const hello = waitForBrickHello(this, file.name);
+        if (hello) await hello;
         const content = await this.fileContent(file, voice, undefined, plain);
         const txnId = this.matrixRoom.client.makeTxnId();
         this.outbox?.own(txnId, "drop");
         return this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content, txnId);
     }
 
+    /** In an encrypted chat the file is locked before it leaves the browser, and its name and type are not told to the chat server. */
+    private async uploadFile(file: File): Promise<Pick<MediaEventContent, "url" | "file">> {
+        const { client } = this.matrixRoom;
+        if (!this.matrixRoom.hasEncryptionStateEvent()) return { url: (await client.uploadContent(file)).content_uri };
+        const { encrypted, fields } = await sealAttachment(await file.arrayBuffer());
+        const { content_uri: url } = await client.uploadContent(new Blob([encrypted]), {
+            includeFilename: false,
+            type: "application/octet-stream",
+        });
+        return { file: { ...fields, url } as EncryptedFile };
+    }
+
     /** Uploads the file and builds the message that carries it. Rejects when the upload does. */
-    private async fileContent(file: File, voice?: VoiceNoteDetails, caption?: string, plain = false) {
-        const uploadResponse = await this.matrixRoom.client.uploadContent(file);
+    private async fileContent(
+        file: File,
+        voice?: VoiceNoteDetails,
+        caption?: string,
+        plain = false,
+        forwarded = false
+    ) {
+        const uploaded = await this.uploadFile(file);
         const content: Omit<MediaEventContent, "info"> & {
             info: Partial<MediaEventInfo>;
             formatted_body?: string;
@@ -1768,9 +1723,11 @@ export class MatrixChatRoom
             formatted_body: file.name,
             info: {
                 size: file.size,
+                // The chat server cannot tell what a locked file is, so the message says it (a generic type says nothing)
+                ...(uploaded.file && file.type && file.type !== DOWNLOAD_MIME_TYPE ? { mimetype: file.type } : {}),
             },
             msgtype: this.getMessageTypeFromFile(file),
-            url: uploadResponse.content_uri,
+            ...uploaded,
 
             // set more specifically later
         };
@@ -1796,6 +1753,14 @@ export class MatrixChatRoom
                 },
                 "org.matrix.msc3245.voice": {},
             });
+        }
+        if (!voice && !forwarded) {
+            const preview = await senderPreview(
+                this.matrixRoom,
+                file,
+                () => !!this.isEncrypted && !get(this.isEncrypted)
+            );
+            if (preview) Object.assign(content.info, preview);
         }
         if (!plain) this.applyReplyContentIfReplyTo(content);
         return content;

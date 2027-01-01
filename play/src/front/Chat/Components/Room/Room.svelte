@@ -34,6 +34,8 @@
     import { statusDotColour } from "../Status/ChatStatus";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import { brickPicture, myBricksByChatId } from "../../Bricks/MyBricksStore";
+    import { brickComputers } from "../../Bricks/Computer/BrickComputerStore";
+    import { jobUnderName } from "../../Bricks/Computer/JobPill";
     import { ownBrickInChat } from "../../Bricks/Brick";
     import { brickHello } from "../../Bricks/BrickHello";
     import RowPreview from "../RowPreview.svelte";
@@ -48,7 +50,6 @@
     let isEncrypted = room.isEncrypted;
     const areNotificationsMuted = room.areNotificationsMuted;
     const unreadCount = room.unreadNotificationCount;
-    const unreadMentions = room.unreadMentions ?? readable(0);
     const typingMembers = room.typingMembers;
     const messages = room.messages;
     const members = room.members;
@@ -102,7 +103,8 @@
     $: isSelected = $selectedRoomStore?.id === room.id;
 
     $: typingLine = formatTypingLine(
-        $typingMembers.map((member) => member.name),
+        // The names people go by now, not the ones the chat server still has (a renamed Brick)
+        $typingMembers.map((member) => personName($nameByChatId, member.id, member.name ?? "")),
         {
             one: $LL.chat.topRow.typingOne,
             two: $LL.chat.topRow.typingTwo,
@@ -136,6 +138,8 @@
         : undefined;
     // Your own Brick's chat with nothing written yet keeps its hello under its name, as before the chat existed (#1995)
     $: ownBrick = partnerId ? $myBricksByChatId.get(partnerId) : undefined;
+    // While a job runs on its computer the row says that instead (decision 36)
+    $: job = ownBrick ? jobUnderName($LL, $brickComputers.get(ownBrick.id), true) : undefined;
     $: previewLead = latestMessageText && latestMessageSender ? `${latestMessageSender}: ` : "";
     $: previewWords = latestMessageText
         ? latestMessageText
@@ -211,20 +215,17 @@
             <span class="flex min-w-0 grow" data-testid="roomRowPreview">
                 {#if typingLine}
                     <span class="truncate text-secondary-400">{typingLine}…</span>
+                {:else if job}
+                    <span
+                        class="truncate font-semibold {job.needsYou ? 'text-[#f5a524]' : 'text-[#c4b5fd]'}"
+                        data-testid="roomRowJob">{job.words}</span
+                    >
                 {:else}
                     <RowPreview lead={previewLead} words={previewWords} />
                 {/if}
             </span>
             {#if $areNotificationsMuted}
                 <IconBellOff font-size="12" class="shrink-0 opacity-50" aria-label={$LL.chat.oneList.muted()} />
-            {/if}
-            {#if $unreadMentions > 0}
-                <span
-                    class="shrink-0 min-w-5 h-5 px-1 rounded-full text-[11px] font-bold flex items-center justify-center"
-                    style="background: #f2b632; color: #1a1400;"
-                    data-testid="roomRowMention"
-                    aria-label={$LL.chat.mentions.unreadMention()}>@</span
-                >
             {/if}
             {#if $hasUnreadMessage}
                 {#if $unreadCount > 0}

@@ -279,7 +279,7 @@ body.chat-resizing iframe {
   pointer-events: none !important;
 }
 
-// An @ mention in the message box and in a message (the chip). Blue-grey for anyone, gold for the person it names; the text stays
+// An @ mention in a group message (the chip). Blue-grey for anyone, gold for the person it names; the text stays
 // left to right inside Arabic text. Measured from the approved mock (9 Dec).
 .mention-chip {
     display: inline-block;

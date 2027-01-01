@@ -485,3 +485,51 @@ describe('a make or change cut off at the length limit, as the line shows it (8 
         expect(resultOf('d', { error: 'Something else' }, 'make_artifact')).not.toMatchObject({ done: "Couldn't finish the artifact" });
     });
 });
+
+describe('a step opens to the file it made (#1545 follow-up)', () => {
+    const made = () => {
+        const steps = new ReplySteps(0);
+        steps.start([
+            { id: 'a', doing: 'Using Generate music', done: 'Used Generate music', group: 'tool:generate_music' },
+            { id: 'b', doing: 'Using Generate music', done: 'Used Generate music', group: 'tool:generate_music' },
+            { id: 'c', doing: 'Making a file', done: 'Made a file', group: 'make_file' },
+        ]);
+        steps.finish([
+            { id: 'a', ok: true, files: ['https://cdn.test/one.mp3'] },
+            { id: 'b', ok: true, files: ['https://cdn.test/two.mp3', 'https://cdn.test/three.mp3'] },
+            { id: 'c', ok: false, files: ['https://cdn.test/plan.md'] },
+        ]);
+        return steps;
+    };
+
+    it('links each step to its own first file, and never shows what it was known by', () => {
+        const steps = made();
+        expect(JSON.stringify(steps.field())).not.toContain('cdn.test');
+        expect(steps.link(['https://cdn.test/two.mp3'], '$two')).toBe(true);
+        expect(steps.link(['https://cdn.test/three.mp3'], '$three')).toBe(false);
+        expect(steps.link(['https://cdn.test/one.mp3'], '$one')).toBe(true);
+        expect(steps.field().steps.map((step) => step.open)).toEqual(['$one', '$two', undefined]);
+    });
+
+    it('links nothing for a call that failed or a file no step made', () => {
+        const steps = made();
+        expect(steps.link(['https://cdn.test/plan.md'], '$plan')).toBe(false);
+        expect(steps.link(['https://cdn.test/other.png'], '$other')).toBe(false);
+    });
+
+    it('gives each of two calls for the same artifact its own card', () => {
+        const steps = new ReplySteps(0);
+        steps.start([
+            { id: 'a', doing: 'x', done: 'x', group: 'g' },
+            { id: 'b', doing: 'x', done: 'x', group: 'g' },
+        ]);
+        steps.finish([
+            { id: 'a', ok: true, files: ['artifact:one'] },
+            { id: 'b', ok: true, files: ['artifact:one'] },
+        ]);
+        expect(steps.link(['artifact:one'], '$made')).toBe(true);
+        expect(steps.link(['artifact:one'], '$changed')).toBe(true);
+        expect(steps.link(['artifact:one'], '$again')).toBe(false);
+        expect(steps.field().steps.map((step) => step.open)).toEqual(['$made', '$changed']);
+    });
+});

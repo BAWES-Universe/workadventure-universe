@@ -244,6 +244,16 @@ describe('The Brick for guests reads what a guest sends', () => {
         setZipSizeLimits({});
     });
 
+    it('leaves a newer answer standing over the sizes that came with the guest’s setup', async () => {
+        SETUP.credentials.limits = { ...SETUP.credentials.limits, zipTotalBytes: 30 * 1024 * 1024 } as never;
+        const { admin, service } = makeService();
+        // Another bot asks Orbit and is answered while the guest's setup is still on its way
+        admin.getGuestBrick.mockImplementationOnce(async () => (setZipSizeLimits({ zipTotalBytes: 2 * 1024 * 1024 }), SETUP));
+        await service.reply(ask({ files: ['r1'] }));
+        expect(zipSizeLimits()).toEqual({ maxTotalBytes: 2 * 1024 * 1024 });
+        setZipSizeLimits({});
+    });
+
     it("refuses a file that is not the guest's, or gone, before anything is counted; an expired receipt is renewed by the device", async () => {
         const { admin, generate, service } = makeService();
         expect(await service.reply(ask({ files: ['gone'] }))).toEqual({ kind: 'upload', why: 'refused' });
@@ -606,12 +616,13 @@ describe("a guest's pictures, files and notes come along when they sign in (plan
         const carryGuestChat = vi.fn();
         const carryCopy = vi.fn();
         const carryBrick = vi.fn();
+        const carryWritten = vi.fn();
         let server: Server;
         let base: string;
         beforeAll(async () => {
             vi.spyOn(console, 'log').mockImplementation(() => undefined);
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const app = (new BotAPI({ getAccessGate: vi.fn() } as never, adminApiService as never, {} as never, [], { carryGuestChat, carryCopy, carryBrick }) as any).app;
+            const app = (new BotAPI({ getAccessGate: vi.fn() } as never, adminApiService as never, {} as never, [], { carryGuestChat, carryCopy, carryBrick, carryWritten }) as any).app;
             server = await new Promise<Server>((resolve) => {
                 const started = app.listen(0, () => resolve(started));
             });
@@ -626,6 +637,7 @@ describe("a guest's pictures, files and notes come along when they sign in (plan
             carryGuestChat.mockReset().mockResolvedValue('sent');
             carryCopy.mockReset();
             carryBrick.mockReset().mockResolvedValue(true);
+            carryWritten.mockReset().mockResolvedValue(false);
         });
         const carry = (lines: unknown) =>
             fetch(`${base}/api/bots/${BRICK}/carried-chat`, {
@@ -647,6 +659,18 @@ describe("a guest's pictures, files and notes come along when they sign in (plan
             expect(response.status).toBe(503);
             expect(await response.json()).toMatchObject({ code: 'cannot_check' });
             expect(carryGuestChat).not.toHaveBeenCalled();
+        });
+
+        it('copies nothing again for a chat already written, so its clean-up never waits on the media', async () => {
+            const steps = copySteps({ handed: vi.fn(async () => Promise.reject(new Error('timeout'))) });
+            carryCopy.mockReturnValue(steps);
+            carryWritten.mockResolvedValue(true);
+            expect((await carry([LINE])).status).toBe(200);
+            expect(carryWritten).toHaveBeenCalledWith(BRICK, ALICE, GUEST, null);
+            expect(steps.handed).not.toHaveBeenCalled();
+            expect(steps.read).not.toHaveBeenCalled();
+            expect(steps.store).not.toHaveBeenCalled();
+            expect(JSON.stringify(carryGuestChat.mock.calls[0][3])).not.toContain('r-note');
         });
 
         it('copies nothing into a bot that is not their Brick', async () => {

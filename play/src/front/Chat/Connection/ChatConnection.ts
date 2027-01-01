@@ -4,8 +4,10 @@ import type { MapStore } from "@workadventure/store-utils";
 import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import type { AnswersCard } from "@workadventure/shared-utils/src/AnswerSetting";
-import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
+import type { BrickTellCard } from "../Bots/BrickTellCard";
+import type { AppOffer, BrickChanged, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
+import type { BotHeld } from "../Bots/BotHeld";
 import type { BrickWorkNote } from "../Bricks/BrickWork";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
 import type { BotRoomLink } from "../Bots/BotRoomLink";
@@ -13,6 +15,7 @@ import type { BotReplyLimit } from "../Bots/BotReplyLimit";
 import type { BotKeyRefused } from "../Bots/BotKeyRefused";
 import type { BotToolSignIn } from "../Bots/BotToolSignIn";
 import type { BotGitHubAccess } from "../Bots/BotGitHubAccess";
+import type { BotCheck } from "../Bots/BotCheck";
 import type { BotSteps } from "../Bots/BotSteps";
 import type { NoteTranscript } from "../Bots/BotTranscript";
 import type { ArtifactCard } from "../../Artifacts/artifactCard";
@@ -20,8 +23,8 @@ import type { BotAsk, BotAskTap } from "../Bots/BotAsk";
 import type { RoomConnection } from "../../Connection/RoomConnection";
 import type { PictureStore } from "../../Stores/PictureStore";
 import type { HeldRole } from "../Roles/WorldRoles";
+import type { ShownMention } from "../Mentions/Mentions";
 import type { ChatPusher } from "../../Notification/Push/PushChat";
-import type { MentionCandidate, MentionedPerson, ShownMention } from "../Mentions/Mentions";
 
 export type memberTypingInformation = { id: string; name: string | null; pictureStore: PictureStore };
 /**
@@ -123,15 +126,6 @@ export interface ChatRoom {
     /** Where some files went and others did not upload, answers the places (in the list given) of those that did not. */
     readonly sendFiles: (files: FileList) => Promise<number[] | void>;
     /**
-     * Who can be picked from the @ list in this chat (nearby chat: the others in the bubble; a group chat: its members).
-     * Without it, typing @ opens nothing (a direct chat has only the other person).
-     */
-    readonly mentionables?: Readable<MentionCandidate[]>;
-    /** Sends words with the people picked from the @ list, so each is told it was them (and a bot knows it was asked). */
-    readonly sendMentioning?: (message: string, mentions: MentionedPerson[]) => void;
-    /** How many messages that mention this person are still unread here: the chat shows an @ beside it until they are read. */
-    readonly unreadMentions?: Readable<number>;
-    /**
      * Words sent from a Brick's card, answered once the chat server has them (`onNotSent` when they wait on the chat's own Retry).
      * Chats on the chat server have it; a bubble's refuses the words when no bubble is joined (nobody would hear them).
      */
@@ -216,19 +210,6 @@ export interface ChatRoomModeration {
  */
 export type KeptQuiet = "" | "unsaid" | "stopped";
 
-/** How to talk to a bot that joined a bubble with others: the line under "{bot} joined", and the person the button mentions. */
-export interface BotTip {
-    bot: MentionedPerson;
-}
-
-/** What a bot told this person about a line of theirs it did not read, so they can ask it again with @ (or leave it). */
-export interface NotRead {
-    bot: MentionedPerson;
-    /** The words of the line, as sent. */
-    words: string;
-    /** Whether the same people are still in the bubble: only then does Ask repeat the line to the audience it was said to. */
-    canAsk: boolean;
-}
 /**
  * What a delete of a message is doing, when the chat server has not said yet or said no: "Deleting…" while it is on its way (a
  * gallery counts the files that went), "Couldn't delete" with Try again when it was refused or never reached the server.
@@ -257,16 +238,14 @@ export interface ChatMessage {
     botStatus?: BotStatusNote;
     /** When a bot's status note was sent, on this device's clock, so it compares with this device's lookups. */
     botStatusAt?: number;
-    /** Set on a message that mentions this person (people and bots alike): its row is lit for them alone. */
-    mentionsMe?: boolean;
-    /** Set on a line the game drew under "{bot} joined the discussion": how to talk to that bot, and a button that puts @{bot} in the box. */
-    botTip?: BotTip;
-    /** Set on this person's own line that a bot in the bubble did not read: a note under it, with a way to ask again. */
-    notRead?: Readable<NotRead | undefined>;
     /** Set when a bot's reply names the room it lives in: a card under the message takes you there. */
     roomLink?: BotRoomLink;
+    /** The buttons under something a Brick tells its owner. */
+    tellCard?: BrickTellCard;
     /** Set when a bot did not answer because the person reached a reply limit (#1159): drawn as the fixed card. */
     replyLimit?: BotReplyLimit;
+    /** Set when a Brick says a goal or task of the person's waits for usage: drawn as its short card. */
+    held?: BotHeld;
     /** Set when the owner's own AI key refused a Brick's reply (or three in a row): drawn as the plain-reason card with a way out. */
     keyRefused?: BotKeyRefused;
     /** Set when a bot says a tool's sign-in expired and this person manages it (#1819): drawn as a card pinned above the message box. */
@@ -292,14 +271,22 @@ export interface ChatMessage {
     replyCards?: ParsedReply;
     /** Set for a message that carries the reply cards field, drawn or not: the only words a link preview may come from. */
     wordsOutsideCards?: string;
+    /** A delivered check in a direct chat. Only its own event can supply its item names. */
+    check?: BotCheck;
     /** Set on a bot's direct message that is the one copy of an answer it gave this person alone in nearby chat (#1993): a quiet line under it says so. */
     answeredNearby?: boolean;
+    /** The actual Matrix sender of a saved hello, checked against the direct chat partner. */
+    brickHelloFrom?: string;
+    /** The UTC renewal attached to this Brick's computer report. */
+    computerRenewal?: { from: string; at: string };
     /** Set on a Brick's fixed "what I can do" answer (#1995): while it is the newest message, its ideas show above the message box. */
     brickIdeas?: boolean;
     /** The Bricks a Brick made while writing this answer (#1996): each is one tap from its chat, under the answer. */
     brickMade?: MadeBrick[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"): "Sent to the Universe team" under it. */
     brickReports?: BrickReport[];
+    /** What a Brick changed about itself with this answer: the card with what it was and Undo. */
+    brickChanged?: BrickChanged;
     /** A Brick tried to send a note to the Universe team and never heard back: the line under its answer says so. */
     brickReportUnconfirmed?: boolean;
     /** A Brick's job with another Brick that this message made ("start": the card) or ended ("end": the link). */
@@ -389,6 +376,11 @@ export type ChatMessageType =
     | "video"
     | "gallery";
 export type ChatMessageContent = {
+    thumbnail?: string;
+    fileSize?: number;
+    /** Oversized attachments are held back until the person asks for the file. */
+    loadFile?: () => void;
+    requestedFile?: boolean;
     /**
      * The body can contain HTML. It will be run against DOMPurify before being outputted to the user.
      */
@@ -403,8 +395,10 @@ export type ChatMessageContent = {
     voiceDuration?: number;
     /** The shape of a voice message: levels from 0 to 1, when its sender wrote it down. */
     voiceWaveform?: number[];
-    /** The people this message mentions, with which one is the reader: they are drawn as chips. */
+    /** People explicitly named in this group event, in the order their pills appear. */
     mentions?: ShownMention[];
+    /** Highlight this row only for the person the group message mentions. */
+    mentionsMe?: boolean;
     /** The file could not be fetched (gone, or the network failed). It is tried again the next time it is shown. */
     mediaFailed?: boolean;
     /** The file no longer exists (a guest's file that did not come along after sign-in): its bubble says it is gone. */
@@ -427,6 +421,8 @@ export type ChatMessageContent = {
      * What each file of a gallery is, in the order of `url` then `urls`, when its address cannot tell (a file kept by
      * the chat server has none). Without it the gallery reads the kind from the end of each address.
      */
+    deferredFiles?: ChatMessageContent[];
+    itemMedia?: Array<Pick<ChatMessageContent, "thumbnail" | "fileSize" | "requestedFile">>;
     itemTypes?: Array<"image" | "video" | "audio" | "file">;
 };
 export const historyVisibilityOptions = ["joined", "invited", "world_readable"] as const;

@@ -1,7 +1,7 @@
 /**
  * Where a card's pictures come from, and the only way one gets in.
  *
- * The model never gives a picture. For a shortlist item the server opens the item's own `Open` page and takes the page's
+ * The model never gives a picture. For a shortlist item or a compare column the server opens its own page and takes the page's
  * main photo ONLY when there is evidence that it is that item's photo:
  *   - the page says it is a product page (`og:type` product, `product:` tags, or a schema.org Product),
  *   - the page's own title is about the item (the item's words are in it),
@@ -285,7 +285,7 @@ function redirectStaysSeen(link: string, address: string, seen?: ReadonlySet<str
 }
 
 export class CardPictureFinder {
-    constructor(private readonly fetcher: SafeFetcher = new SafeFetcher()) {}
+    constructor(private readonly fetcher: Pick<SafeFetcher, 'fetch'> = new SafeFetcher()) {}
 
     /** One item's picture from its own page, or why there is none. Never throws. */
     async find(item: { title: string; link?: string; seen?: ReadonlySet<string> }, deadline: number, run: FetchRun = this.directRun()): Promise<PictureResult> {
@@ -394,7 +394,7 @@ export class CardPictureFinder {
     }
 
     /** One fetch through the server-wide places: none free soon is a `busy` miss (a tile), never a longer wait for the words' sake. */
-    private async gatedFetch(url: string, options: SafeFetchOptions): Promise<SafeFetchResult> {
+    async gatedFetch(url: string, options: SafeFetchOptions): Promise<SafeFetchResult> {
         // The time of this fetch runs from now: what the wait for a place takes is taken from it, so a place that frees up at the deadline starts nothing
         const until = Date.now() + options.timeoutMs;
         if (!(await cardFetches.acquire(Math.max(0, Math.min(CARD_FETCH_QUEUE_WAIT_MS, options.timeoutMs)), options.signal))) {
