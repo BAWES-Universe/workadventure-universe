@@ -8,7 +8,7 @@ import { ForwardableStore } from "@workadventure/store-utils";
 import type { IceServer } from "@workadventure/messages";
 import { z } from "zod";
 import type { LocalStreamStoreValue } from "../Stores/MediaStore";
-import { videoBandwidthStore } from "../Stores/MediaStore";
+import { obtainedMediaConstraintStore, videoBandwidthStore } from "../Stores/MediaStore";
 import { SoundMeter } from "../Phaser/Components/SoundMeter";
 import type { Streamable, StreamOriginCategory, WebRtcStreamable } from "../Stores/StreamableCollectionStore";
 import type { SpaceInterface } from "../Space/SpaceInterface";
@@ -580,7 +580,7 @@ export class RemotePeer extends Peer implements Streamable {
                         newVideoTrack = streamValue.stream.getVideoTracks()[0];
                         if (underSound) {
                             // The sound told them there was no camera
-                            this.writeConstraints(get(this._apparentMediaContraintStore));
+                            this.tellConstraints();
                         }
                     }
                     this.localAudioTrack = newAudioTrack;
@@ -589,8 +589,8 @@ export class RemotePeer extends Peer implements Streamable {
             }
         });
 
-        this.apparentMediaConstraintStoreSubscribe = this._apparentMediaContraintStore.subscribe((constraints) =>
-            this.writeConstraints(constraints)
+        this.apparentMediaConstraintStoreSubscribe = this._apparentMediaContraintStore.subscribe(() =>
+            this.tellConstraints()
         );
 
         const showVoiceIndicator = this.space.getSpaceUserBySpaceUserId(this._spaceUserId)?.reactiveUser
@@ -598,6 +598,17 @@ export class RemotePeer extends Peer implements Streamable {
         if (showVoiceIndicator && this.type === "video") {
             this.showVoiceIndicatorStore.forward(showVoiceIndicator);
         }
+    }
+
+    /**
+     * The apparent store says audio while a sound clip lasts, which is only so for a peer the clip still plays to. A
+     * screen share has a store of its own.
+     */
+    private tellConstraints() {
+        const clipIsNotForThisPeer = this.type === "video" && !this.underSound;
+        this.writeConstraints(
+            get(clipIsNotForThisPeer ? obtainedMediaConstraintStore : this._apparentMediaContraintStore)
+        );
     }
 
     private writeConstraints(constraints: ObtainedMediaStreamConstraints) {

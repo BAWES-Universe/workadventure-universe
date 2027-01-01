@@ -7,6 +7,7 @@ import { writable } from "svelte/store";
 import { RTCPeerConnection } from "webrtc-polyfill";
 import type { LocalStreamStoreValue } from "../../Stores/MediaStore";
 import { setCallMicGate } from "../../Space/CallMicGate";
+import { obtainedMediaConstraintStore } from "../../Stores/MediaStore";
 import type { SpaceInterface } from "../../Space/SpaceInterface";
 
 vi.hoisted(() => {
@@ -63,7 +64,7 @@ function fakeSenders() {
     });
 }
 
-function nearby(local: ReturnType<typeof writable<LocalStreamStoreValue>>) {
+function nearby(local: ReturnType<typeof writable<LocalStreamStoreValue>>, type: "video" | "screenSharing" = "video") {
     const space = {
         isStreamingStore: writable(true),
         showsCameraToStreamersStore: writable(false),
@@ -71,6 +72,7 @@ function nearby(local: ReturnType<typeof writable<LocalStreamStoreValue>>) {
         getSpaceUserBySpaceUserId: () => undefined,
         emitPrivateMessage: () => {},
     } as unknown as SpaceInterface;
+    const apparent = writable({ audio: true, video: true });
     const peer = new RemotePeer(
         { userId: "them" },
         false,
@@ -78,16 +80,16 @@ function nearby(local: ReturnType<typeof writable<LocalStreamStoreValue>>) {
         [],
         false,
         local,
-        "video",
+        type,
         "them",
         writable(new Set<string>()),
         () => {},
-        writable({ audio: true, video: true }),
+        apparent,
         1
     );
     peers.push(peer);
     const sent = () => senders.map((sender) => sender.track).filter((track) => track !== null);
-    return { peer, sent };
+    return { peer, sent, apparent };
 }
 
 describe("what a peer nearby is sent while a call with a Brick has the microphone", () => {
@@ -98,6 +100,7 @@ describe("what a peer nearby is sent while a call with a Brick has the microphon
     });
     afterEach(() => {
         setCallMicGate(undefined);
+        obtainedMediaConstraintStore.set({ audio: false, video: false });
         for (const peer of peers.splice(0)) peer.destroy();
         vi.unstubAllGlobals();
         vi.restoreAllMocks();
@@ -140,6 +143,7 @@ describe("what a peer nearby is sent while a call with a Brick has the microphon
         const local = writable(success(stream(camera)));
         const { peer, sent } = nearby(local);
         const told = vi.spyOn(peer, "write").mockImplementation(() => {});
+        obtainedMediaConstraintStore.set({ audio: true, video: true });
         local.set(success(stream(camera, microphone)));
         const sound = { kind: "audio", id: "sound" };
         peer.dispatchStream(stream(sound));
@@ -173,6 +177,29 @@ describe("what a peer nearby is sent while a call with a Brick has the microphon
         expect(sent()).toEqual([sound]);
         local.set(success(stream(microphone)));
         expect(sent()).toEqual([microphone]);
+    });
+
+    it("does not show you unmuted when the camera ends a sound clip while you are muted", () => {
+        const local = writable(success(stream(microphone)));
+        const { peer, sent, apparent } = nearby(local);
+        const told = vi.spyOn(peer, "write").mockImplementation(() => {});
+        peer.dispatchStream(stream({ kind: "audio", id: "sound" }));
+        local.set(success(stream()));
+        obtainedMediaConstraintStore.set({ audio: false, video: true });
+        local.set(success(stream(camera)));
+        expect(sent()).toEqual([camera]);
+        const lastTold = () => new TextDecoder().decode(told.mock.calls.at(-1)?.[0] as Uint8Array);
+        expect(lastTold()).toContain('"audio":false');
+        // The apparent store says audio for as long as the clip lasts, and may say so just after
+        apparent.set({ audio: true, video: true });
+        expect(lastTold()).toContain('"audio":false');
+    });
+
+    it("keeps saying a screen share has a picture while the camera is off", () => {
+        const { peer, apparent } = nearby(writable(success(stream(camera))), "screenSharing");
+        const told = vi.spyOn(peer, "write").mockImplementation(() => {});
+        apparent.set({ audio: true, video: true });
+        expect(new TextDecoder().decode(told.mock.calls.at(-1)?.[0] as Uint8Array)).toContain('"video":true');
     });
 
     it("does the same for a sound played before we had sent anything", () => {
