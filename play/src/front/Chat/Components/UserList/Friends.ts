@@ -6,7 +6,7 @@ import { AvailabilityStatus } from "@workadventure/messages";
  * Kept free of Svelte and game state so they can be unit tested.
  */
 
-export type FriendGroupKey = "here" | "inThisWorld" | "otherWorlds" | "offline";
+export type FriendGroupKey = "here" | "inThisWorld" | "otherWorlds" | "online" | "offline";
 
 /** Where a friend is, as far as the People tab knows. */
 export interface PlacedFriend {
@@ -14,8 +14,10 @@ export interface PlacedFriend {
     group: FriendGroupKey;
     /** The session to reach them at: the one here, else the one in this world, else their latest. */
     session: FriendSession | undefined;
-    /** Online, but where is not known: they hide it, or presence is unavailable. */
+    /** Online, but where is not told (they hide it, or are in a room kept from you), or presence is unavailable. */
     locationUnknown: boolean;
+    /** Online with no place to tell, and in this world's own list: not one of the faces in other worlds. */
+    hiddenInThisWorld?: boolean;
     status: AvailabilityStatus;
 }
 
@@ -58,7 +60,8 @@ export function placeFriends(
     const currentWorld = worldOf(currentRoomUrl);
     return friends.map((friend) => {
         const sighting = inWorld(friend.uuid);
-        if (sighting) {
+        // In a room kept from you the world's list has no address: presence says whether there is a room to show
+        if (sighting?.playUri) {
             const session: FriendSession = {
                 playUri: sighting.playUri,
                 universeName: "",
@@ -75,7 +78,16 @@ export function placeFriends(
             };
         }
         const presence = presenceAvailable ? friend.presence : undefined;
+        const hidden = (status: AvailabilityStatus): PlacedFriend => ({
+            friend,
+            group: "online",
+            session: undefined,
+            locationUnknown: true,
+            hiddenInThisWorld: !!sighting,
+            status,
+        });
         if (!presence?.online) {
+            if (sighting) return hidden(sighting.status);
             return { friend, group: "offline", session: undefined, locationUnknown: !presenceAvailable, status: 0 };
         }
         const sessions = presence.sessions;
@@ -83,17 +95,11 @@ export function placeFriends(
             sessions.find((s) => s.playUri === currentRoomUrl) ??
             sessions.find((s) => currentWorld !== undefined && worldOf(s.playUri) === currentWorld) ??
             sessions[0];
+        if (presence.locationHidden || !session) return hidden(presence.availabilityStatus);
         let group: FriendGroupKey = "otherWorlds";
-        if (session && session.playUri === currentRoomUrl) group = "here";
-        else if (session && currentWorld !== undefined && worldOf(session.playUri) === currentWorld)
-            group = "inThisWorld";
-        return {
-            friend,
-            group,
-            session,
-            locationUnknown: presence.locationHidden || !session,
-            status: presence.availabilityStatus,
-        };
+        if (session.playUri === currentRoomUrl) group = "here";
+        else if (currentWorld !== undefined && worldOf(session.playUri) === currentWorld) group = "inThisWorld";
+        return { friend, group, session, locationUnknown: false, status: presence.availabilityStatus };
     });
 }
 
@@ -109,9 +115,15 @@ export function byName(a: { name: string }, b: { name: string }): number {
     return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
 }
 
-/** The four groups of the Friends view, each alphabetical. */
+/** The groups of the Friends view, each alphabetical. */
 export function groupFriends(placed: readonly PlacedFriend[]): Record<FriendGroupKey, PlacedFriend[]> {
-    const groups: Record<FriendGroupKey, PlacedFriend[]> = { here: [], inThisWorld: [], otherWorlds: [], offline: [] };
+    const groups: Record<FriendGroupKey, PlacedFriend[]> = {
+        here: [],
+        inThisWorld: [],
+        otherWorlds: [],
+        online: [],
+        offline: [],
+    };
     for (const entry of placed) groups[entry.group].push(entry);
     for (const key of Object.keys(groups) as FriendGroupKey[]) {
         groups[key].sort((a, b) => byName(a.friend, b.friend));
@@ -121,7 +133,7 @@ export function groupFriends(placed: readonly PlacedFriend[]): Record<FriendGrou
 
 /**
  * How many friends are online right now, for the Friends chip: here, in this world, in another world, or online with
- * their place hidden. Offline friends are not counted, nor are the ones whose presence cannot be checked and who are
+ * no place to tell. Offline friends are not counted, nor are the ones whose presence cannot be checked and who are
  * not in this world. It follows placeFriends, so it moves as friends come and go.
  */
 export function onlineFriendsCount(placed: readonly PlacedFriend[]): number {
@@ -130,11 +142,11 @@ export function onlineFriendsCount(placed: readonly PlacedFriend[]): number {
 
 /**
  * Friends online in other worlds, for the Everyone view's faces row: the most available first, then by name. A friend
- * who hides where they are is in it too, as just online.
+ * whose place is not told is in it too, as just online, unless this world's own list has them.
  */
 export function otherWorldFaces(placed: readonly PlacedFriend[]): PlacedFriend[] {
     return placed
-        .filter((entry) => entry.group === "otherWorlds")
+        .filter((entry) => entry.group === "otherWorlds" || (entry.group === "online" && !entry.hiddenInThisWorld))
         .sort((a, b) => statusRank(a.status) - statusRank(b.status) || byName(a.friend, b.friend));
 }
 

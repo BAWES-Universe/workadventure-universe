@@ -3118,7 +3118,6 @@ const chat: BaseTranslation = {
         noFriends: "No friends yet",
         noFriendsHint: "Met someone? Open their card or the ⋮ beside their name and pick Add friend.",
         online: "Online",
-        locationHidden: "Online · location hidden",
         lastSeen: "Last seen {when}",
         placeHere: "{room} · here",
         inThisRoom: "In this room",

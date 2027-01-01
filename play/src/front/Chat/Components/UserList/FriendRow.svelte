@@ -37,10 +37,10 @@
     } from "@wa-icons";
 
     /**
-     * One friend in the Friends view: where they are (or that they hide it, or when they were last seen) and how
+     * One friend in the Friends view: where they are (just Online when that is not told, or when they were last seen) and how
      * to reach them. Online: Walk to when they're here, Go when they're elsewhere and say where. Message second, and
      * Invite first in ⋮ (online only), the same row as everyone's. When there is neither Walk to nor Go (offline, or
-     * they hide where they are), View profile takes the first spot instead and leaves ⋮, so Message stays put.
+     * their place is not told), View profile takes the first spot instead and leaves ⋮, so Message stays put.
      */
     export let entry: PlacedFriend;
     /** Their woka, when they are in this world. */
@@ -88,8 +88,7 @@
             return when ? $LL.chat.friends.lastSeen({ when }) : $LL.chat.friends.offline();
         }
         const status = entry.status === AvailabilityStatus.ONLINE ? "" : statusLabel(entry.status, $LL);
-        if (entry.locationUnknown)
-            return status ? `${status} · ${$LL.chat.friends.online()}` : $LL.chat.friends.locationHidden();
+        if (entry.locationUnknown) return [status, $LL.chat.friends.online()].filter(Boolean).join(" · ");
         const place = placeOf(session, entry.group);
         return [status, place].filter(Boolean).join(" · ") || $LL.chat.friends.online();
     })();

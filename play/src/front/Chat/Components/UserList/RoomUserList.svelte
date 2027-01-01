@@ -33,7 +33,7 @@
     import PeopleAndBots from "./PeopleAndBots.svelte";
     import type { SelfIdentity } from "./PersonActions";
     import type { PersonGroup } from "./PersonSessions";
-    import { groupSessions } from "./PersonSessions";
+    import { groupSessions, sessionCount, splitBots } from "./PersonSessions";
     import PeopleChips from "./PeopleChips.svelte";
     import FriendsList from "./FriendsList.svelte";
     import FriendRequests from "./FriendRequests.svelte";
@@ -46,8 +46,9 @@
     import { IconChevronDown, IconMapPin } from "@wa-icons";
 
     /**
-     * The People tab, in three parts: the room you're in first ("Test · 3 here", you at the top), then everyone
-     * else online in this world under the name of their room, then the world's members who aren't online,
+     * The People tab: the room you're in first ("Test · 3 here", you at the top), then everyone else online in
+     * this world under the name of their room, then those in a room kept from you, just as "Online", then the
+     * world's members who aren't online,
      * folded shut with a line saying who they are. Searching unfolds whatever matches.
      * Each person is one row however many sessions they have open; the counts still count sessions.
      * In each room, bots are listed after the people, in a group of their own.
@@ -181,7 +182,7 @@
     function otherRooms(people: Person[], byRoom: UsersByRoom, friends: ReadonlySet<string>): RoomGroup[] {
         return Array.from(
             people
-                .filter((person) => person.primary.playUri !== currentRoomUrl)
+                .filter((person) => person.primary.playUri !== currentRoomUrl && person.primary.playUri !== "")
                 .reduce((groups, person) => {
                     const uri = person.primary.playUri ?? "";
                     const group = groups.get(uri) ?? {
@@ -207,6 +208,19 @@
         }))
         .filter((group) => group.people.length > 0);
 
+    // In a room kept from you: online, with no room to head them by and nothing to say they are together.
+    $: onlineAll = sortPeople(
+        onlinePeople.filter((person) => person.primary.playUri === ""),
+        friendUuids
+    );
+    $: onlineShown = shown(
+        sortPeople(
+            foundOnline.filter((person) => person.primary.playUri === ""),
+            friendUuids
+        )
+    );
+    $: onlineCount = sessionCount(splitBots(onlineAll).people);
+
     $: offlineCount = $usersByRoom.get(undefined)?.users.length ?? 0;
     $: offlineAll = sortPeople(
         groupSessions($usersByRoom.get(undefined)?.users ?? [], myIdentity(), currentRoomUrl, statusOf),
@@ -222,9 +236,14 @@
 
     // Searching unfolds the sections that match; clearing the search goes back to what you had unfolded.
     $: elsewhereOpen = isSearching ? elsewhereShown.length > 0 : $peopleSectionsOpenStore.elsewhere;
+    $: onlineOpen = isSearching ? onlineShown.length > 0 : $peopleSectionsOpenStore.online;
     $: offlineOpen = isSearching ? offlineShown.length > 0 : $peopleSectionsOpenStore.offline;
     $: nothingMatches =
-        isSearching && hereShown.length === 0 && elsewhereShown.length === 0 && offlineShown.length === 0;
+        isSearching &&
+        hereShown.length === 0 &&
+        elsewhereShown.length === 0 &&
+        onlineShown.length === 0 &&
+        offlineShown.length === 0;
 
     // Friends. Guests only ever see Everyone.
     $: friendsList = $friendsStore.status === "signedOut" ? undefined : $friendsStore.list;
@@ -238,7 +257,7 @@
     // Friends online in this world, as the world's own list sees them (by account, their primary session).
     $: worldSightings = new Map<string, WorldSighting & { person: Person }>(
         onlinePeople
-            .filter((person) => !person.isMe && person.primary.uuid && person.primary.playUri)
+            .filter((person) => !person.isMe && person.primary.uuid && person.primary.playUri !== undefined)
             .map((person) => [
                 person.primary.uuid ?? "",
                 {
@@ -248,10 +267,12 @@
                     roomName:
                         person.primary.playUri === currentRoomUrl
                             ? hereEntry?.roomName?.trim() || mapRoomName || ""
-                            : roomNameOf(
-                                  person.primary.playUri ?? "",
+                            : person.primary.playUri
+                            ? roomNameOf(
+                                  person.primary.playUri,
                                   $usersByRoom.get(person.primary.playUri)?.roomName ?? person.primary.roomName
-                              ),
+                              )
+                            : "",
                     status: statusOf(person.primary) ?? 0,
                 },
             ])
@@ -340,7 +361,7 @@
         if (highlightTimer) clearTimeout(highlightTimer);
     });
 
-    function toggle(section: "elsewhere" | "offline") {
+    function toggle(section: "elsewhere" | "online" | "offline") {
         peopleSectionsOpenStore.update((open) => ({ ...open, [section]: !open[section] }));
     }
 </script>
@@ -443,6 +464,43 @@
                                     testId="peopleElsewhere"
                                 />
                             {/each}
+                        </div>
+                    {/if}
+                </section>
+            {/if}
+
+            {#if isSearching ? onlineShown.length > 0 : onlineAll.length > 0}
+                <section class="flex flex-col" data-testid="peopleOnline">
+                    <button
+                        type="button"
+                        class="people-section-toggle group m-0 flex h-11 w-full items-center gap-2.5 rounded-none px-4 text-start text-sm font-bold text-white/85 hover:bg-white/5 hover:text-white focus:outline-none focus-visible:bg-white/5"
+                        aria-expanded={onlineOpen}
+                        aria-label={(onlineOpen ? $LL.chat.peopleTab.collapse : $LL.chat.peopleTab.expand)({
+                            section: $LL.chat.friends.online(),
+                        })}
+                        data-testid="peopleOnlineToggle"
+                        on:click={() => toggle("online")}
+                    >
+                        <span class="u-eyebrow truncate">{$LL.chat.friends.online()}</span>
+                        <span class="u-count shrink-0">{onlineCount}</span>
+                        <span class="grow" />
+                        <IconChevronDown
+                            font-size="18"
+                            class="shrink-0 text-white/60 transition-transform duration-200 ease-out {onlineOpen
+                                ? ''
+                                : '-rotate-90 rtl:rotate-90'}"
+                        />
+                    </button>
+                    {#if onlineOpen}
+                        <div class="flex flex-col" transition:fold>
+                            <PeopleAndBots
+                                all={onlineAll}
+                                shown={onlineShown}
+                                {isMatrixChatEnabled}
+                                {isSearching}
+                                peopleHeader={false}
+                                testId="peopleOnline"
+                            />
                         </div>
                     {/if}
                 </section>

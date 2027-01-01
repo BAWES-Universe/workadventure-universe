@@ -579,6 +579,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         error: "تعذّر تحميل المجموعات العامة.",
         retry: "إعادة المحاولة",
     },
+    friends: {
+        online: "متصل",
+    },
     peopleTab: {
         thisRoom: "هذه الغرفة",
         countPeople: "{count} {{أشخاص|شخص|شخصان|أشخاص|شخصًا|شخص}}",

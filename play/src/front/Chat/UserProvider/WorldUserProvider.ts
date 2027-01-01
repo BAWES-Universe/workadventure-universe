@@ -68,7 +68,8 @@ export function countPeopleElsewhere(
 ): number {
     let people = 0;
     for (const [playUri, entry] of usersByRoom) {
-        if (playUri !== undefined && playUri !== currentRoomUrl) people += countPeopleAndBots(entry.users).people;
+        // An empty address is a room kept from you: those are listed, and counted, as just online
+        if (playUri && playUri !== currentRoomUrl) people += countPeopleAndBots(entry.users).people;
     }
     return people;
 }
