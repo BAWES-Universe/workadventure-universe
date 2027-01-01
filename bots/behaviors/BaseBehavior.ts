@@ -2216,13 +2216,21 @@ export abstract class BaseBehavior {
         /** When the line reached the bot; a line that waited in line keeps the time it came */
         heardAt = Date.now(),
         /** Who heard the line(s) this answers, for one that waited in line. Left out, it is the line the person just said */
-        answers?: ReadonlyArray<Heard | undefined>
+        answers?: ReadonlyArray<Heard | undefined>,
+        /** The place in line it took before its file was read (`placeInLine`) */
+        place?: number
     ): Promise<'generated' | 'queued' | 'cancelled'> {
         this.pruneStaleConversations();
+        // Stopped while its file was read: it starts no reply, like anything else that waited
+        const stopped = this.activeConversations.get(senderId);
+        if (stopped && place !== undefined && place < (stopped.stoppedBefore ?? 0)) {
+            if (!stopped.isGenerating) this.bot?.stopTyping(spaceName);
+            return 'cancelled';
+        }
         // Taken before anything is awaited: the line was kept just now, and a later one may be kept while this one waits
         const heard = answers ?? [copyHeard(this.conversationMemory?.lastPersonLine?.(botId, senderId)?.heard)];
 
-        const action = await this.handleInterruption(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, heardAt, heard);
+        const action = await this.handleInterruption(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, heardAt, heard, place);
         if (action === 'queued' || action === 'cancelled') {
             // Not when what came after the stop has already started its own reply
             if (action === 'cancelled' && !this.activeConversations.get(senderId)?.isGenerating) {
@@ -2385,6 +2393,15 @@ export abstract class BaseBehavior {
     }
 
     /**
+     * A line that takes a while before it is weighed (its file is being read) takes its place in line now, while a reply
+     * is being made for them: a Stop pressed during the read takes it too.
+     */
+    protected placeInLine(senderId: number): number | undefined {
+        const state = this.activeConversations?.get(senderId);
+        return state?.isGenerating ? (state.arrivals = (state.arrivals ?? 0) + 1) : undefined;
+    }
+
+    /**
      * Handle a new chat message when the bot is already mid-stream for this player.
      * Returns 'proceed' | 'queued' | 'cancelled'.
      */
@@ -2397,13 +2414,14 @@ export abstract class BaseBehavior {
         mimeType?: string,
         galleryUrls?: string[],
         heardAt = Date.now(),
-        heard?: ReadonlyArray<Heard | undefined>
+        heard?: ReadonlyArray<Heard | undefined>,
+        place?: number
     ): Promise<'queued' | 'cancelled' | 'proceed'> {
         const state = this.activeConversations.get(senderId);
         if (!state || !state.isGenerating) return 'proceed';
 
         // Taken before anything is awaited: checks finish in any order, and a Stop takes only what was sent before it
-        const arrived = (state.arrivals = (state.arrivals ?? 0) + 1);
+        const arrived = place ?? (state.arrivals = (state.arrivals ?? 0) + 1);
 
         // Several people around a voice bot: what a person SAYS while it answers them is kept in line, and never asked about
         // (it costs a call each) nor allowed to cancel or rewrite the answer: the answer may be the one to "stop", and
