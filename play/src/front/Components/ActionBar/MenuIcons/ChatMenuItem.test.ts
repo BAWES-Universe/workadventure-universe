@@ -8,9 +8,10 @@ vi.mock("../../../Phaser/Game/GameManager", () => {
         unreadNotificationCount: writable(0),
         hasUnreadMessages: writable(false),
     });
+    const proximityChatRoom = room();
     return {
         gameManager: {
-            getCurrentGameScene: () => ({ proximityChatRoom: room() }),
+            getCurrentGameScene: () => ({ proximityChatRoom }),
             getChatConnection: () => Promise.resolve(),
             chatConnection: {
                 rooms: readable([]),
@@ -48,6 +49,9 @@ vi.mock("../../../../i18n/i18n-svelte", () => {
 });
 
 import { chatComposerFocusRequestStore, chatVisibilityStore } from "../../../Stores/ChatStore";
+import { gameManager } from "../../../Phaser/Game/GameManager";
+import { unreadCountOf } from "../../../Chat/Stores/UnreadCount";
+import { watchAppBadge, stopAppBadge } from "../../../Install/AppBadge";
 import ChatMenuItem from "./ChatMenuItem.svelte";
 
 describe("ChatMenuItem", () => {
@@ -116,5 +120,41 @@ describe("ChatMenuItem", () => {
         unopenedBricks.count.set(2);
         await tick();
         expect(target.querySelector('[data-testid="chatUnreadBadge"]')?.textContent?.trim()).toBe("2");
+    });
+
+    it("keeps sharing the number with the installed icon while chat hides the button", async () => {
+        const nearby = gameManager.getCurrentGameScene().proximityChatRoom.unreadNotificationCount;
+        const setAppBadge = vi.fn(() => Promise.resolve());
+        const clearAppBadge = vi.fn(() => Promise.resolve());
+        vi.stubGlobal("navigator", { standalone: true, setAppBadge, clearAppBadge });
+        const subscriptions = vi.spyOn(nearby, "subscribe");
+        try {
+            watchAppBadge(() => unreadCountOf(gameManager.chatConnection, nearby));
+            mount({});
+            await tick();
+            unopenedBricks.count.set(3);
+            nearby.set(100);
+            await tick();
+            expect(target.querySelector('[data-testid="chatUnreadBadge"]')?.textContent?.trim()).toBe("99+");
+            expect(setAppBadge).toHaveBeenLastCalledWith(103);
+            component?.$destroy();
+            component = undefined;
+            nearby.set(0);
+            await tick();
+            expect(setAppBadge).toHaveBeenLastCalledWith(3);
+            mount({ alwaysOpen: true });
+            await tick();
+            expect(subscriptions).toHaveBeenCalledTimes(1);
+            expect(target.querySelector('[data-testid="chatUnreadBadge"]')?.textContent?.trim()).toBe("3");
+            unopenedBricks.count.set(0);
+            await tick();
+            expect(clearAppBadge).toHaveBeenCalled();
+        } finally {
+            stopAppBadge();
+            await tick();
+            vi.unstubAllGlobals();
+            subscriptions.mockRestore();
+            nearby.set(0);
+        }
     });
 });

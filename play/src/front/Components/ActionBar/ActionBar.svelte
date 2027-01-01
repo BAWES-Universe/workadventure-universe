@@ -1,10 +1,12 @@
 <script lang="ts">
     import { get } from "svelte/store";
-    import { onDestroy } from "svelte";
+    import { onDestroy, onMount } from "svelte";
     import type { SvelteComponentTyped } from "svelte";
     import { silentStore } from "../../Stores/MediaStore";
 
     import { gameManager } from "../../Phaser/Game/GameManager";
+    import { unreadCountOf } from "../../Chat/Stores/UnreadCount";
+    import { watchAppBadge } from "../../Install/AppBadge";
     import { chatVisibilityStore } from "../../Stores/ChatStore";
     import {
         inExternalServiceStore,
@@ -44,6 +46,13 @@
     const gameScene = gameManager.getCurrentGameScene();
     const showChatButton = gameScene.room.isChatEnabled;
     const showUserListButton = gameScene.room.isChatOnlineListEnabled;
+
+    // Keep the installed icon current while chat is open and its button is unmounted.
+    onMount(() =>
+        watchAppBadge(() =>
+            unreadCountOf(gameManager.chatConnection, gameScene.proximityChatRoom.unreadNotificationCount)
+        )
+    );
 
     $: isSmallScreen = actionBarWidth < 640;
     // On a phone held upright the chat rises from the bottom, so its button can sit under the right thumb, below

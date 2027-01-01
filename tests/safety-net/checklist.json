@@ -3800,6 +3800,18 @@
       "hooks": "ProximityChatRoom.ts:1384-1400 (`openChat(\"bubble\")` when not mobile)"
     },
     {
+      "id": "CH-107",
+      "area": "Chat",
+      "topic": "Ask a Brick",
+      "action": "As a guest, open the chat with a Brick and send a question.",
+      "expected": "The field clears. The question and the reply from a pretend model appear in the chat.",
+      "source": "Game 3d65c623",
+      "runs": "yes",
+      "runsNote": "yes, local fixtures",
+      "knownGap": false,
+      "hooks": "GuestBrickStore.ts, GuestBrickChatRoom.ts, MessageInputBar.svelte, messageInput, sendMessageButton, RoomTimeline.svelte"
+    },
+    {
       "id": "ME-001",
       "area": "Map editor and Look around",
       "topic": "Edit mode: open",
@@ -7446,6 +7458,42 @@
       "runsNote": "yes",
       "knownGap": false,
       "hooks": "`AreasPropertiesListener.ts:1499-1511` (Phaser text; screenshot)."
+    },
+    {
+      "id": "OR-112",
+      "area": "Orbit and map scripts",
+      "topic": "Discover",
+      "action": "Open Discover and search for one of two listed items.",
+      "expected": "Only the matching card remains.",
+      "source": "Game 3d65c623",
+      "runs": "yes",
+      "runsNote": "yes, local fixtures",
+      "knownGap": false,
+      "hooks": "Discover.svelte, Card.svelte, discoverSearch, discoverCard"
+    },
+    {
+      "id": "OR-113",
+      "area": "Orbit and map scripts",
+      "topic": "Team Library",
+      "action": "Open the Library and choose a different team.",
+      "expected": "The new team’s copy appears and the previous team’s copy disappears.",
+      "source": "Game 3d65c623",
+      "runs": "yes",
+      "runsNote": "yes, local fixtures",
+      "knownGap": false,
+      "hooks": "LibraryTab.svelte, libraryTeam, libraryRow"
+    },
+    {
+      "id": "OR-114",
+      "area": "Orbit and map scripts",
+      "topic": "Drive",
+      "action": "Open Drive. On a phone, search for a page, try an unmatched search and clear the field. On both devices, open Free up space and go back.",
+      "expected": "Search is only shown on the phone and lists just the matching page or no results. Free up space shows nothing to clear. Both recent pages are there on return.",
+      "source": "Game 3d65c623",
+      "runs": "yes",
+      "runsNote": "yes, local fixtures",
+      "knownGap": false,
+      "hooks": "DriveHome.svelte, DriveFree.svelte, Drive.ts, driveSearch, driveRecent, driveFound, driveNothingFound, driveFreeUp, driveBack"
     }
   ]
 }
