@@ -42,6 +42,18 @@ describe('parts in a file', () => {
         expect(fillPart(SKELETON, 'help', '<p>?</p>')).not.toContain('<!--');
     });
 
+    it('reads a broken marker once, however long it runs', () => {
+        const broken = '[[PART:'.repeat(20_000) + ' '.repeat(200_000) + '<!--' + ' '.repeat(200_000);
+        const before = Date.now();
+        expect(partsOf(broken)).toEqual([]);
+        expect(fillPart(broken, 'a', 'x')).toBeUndefined();
+        expect(Date.now() - before).toBeLessThan(2000);
+    });
+
+    it('keeps the limit on a name, and the spaces around it', () => {
+        expect(partsOf(`[[PART:   ${'a'.repeat(60)}   ]] [[PART: ${'b'.repeat(61)}]] [[PART:   ]]`)).toEqual(['a'.repeat(60)]);
+    });
+
     it('writes the text exactly, dollar signs and all, and leaves an address alone', () => {
         expect(fillPart('a [[PART: x]] b', 'x', "$& $1 $'")).toBe("a $& $1 $' b");
         expect(fillPart('https://[[PART: x]]', 'x', 'host')).toBe('https://host');
@@ -148,7 +160,8 @@ describe('a file written in parts', () => {
     const holds = (content: string) => vi.fn(async () => ({ artifact: summary, version: { number: 1, summary: null }, content, hidden: false }));
 
     it('never saves twice when the save landed and only its answer was lost', async () => {
-        const { context, orbit, id, store } = await unsaved({ makeArtifact: lostThenOk(), readArtifact: holds('x'), listArtifactsInChat: vi.fn(async () => ({ artifacts: [summary], hidden: false })) });
+        const listed = vi.fn().mockResolvedValueOnce({ artifacts: [], hidden: false }).mockResolvedValue({ artifacts: [summary], hidden: false });
+        const { context, orbit, id, store } = await unsaved({ makeArtifact: lostThenOk(), readArtifact: holds('x'), listArtifactsInChat: listed });
         const again = await runArtifactTool('change_artifact', { id }, context);
         expect(again.card).toMatchObject({ id: 'art-1', version: 1 });
         expect(again.result).toMatchObject({ success: true, finishedDraft: id });
@@ -157,11 +170,51 @@ describe('a file written in parts', () => {
     });
 
     it('saves nothing again while Orbit cannot say whether the last save landed', async () => {
-        const { context, orbit, id, store } = await unsaved({ makeArtifact: lostThenOk(), listArtifactsInChat: vi.fn().mockRejectedValue(new Error('down')) });
+        const listed = vi.fn().mockResolvedValueOnce({ artifacts: [], hidden: false }).mockRejectedValue(new Error('down'));
+        const { context, orbit, id, store } = await unsaved({ makeArtifact: lostThenOk(), listArtifactsInChat: listed });
         const again = await runArtifactTool('change_artifact', { id }, context);
         expect(again.card).toBeUndefined();
         expect(orbit.makeArtifact).toHaveBeenCalledTimes(1);
         expect(await store.list('bot1|uuid-1|dm')).toHaveLength(1);
+    });
+
+    it('never takes an older artifact with the very same text for the save that was lost', async () => {
+        const older = vi.fn(async () => ({ artifacts: [summary], hidden: false }));
+        const { context, orbit, id } = await unsaved({ makeArtifact: lostThenOk(), readArtifact: holds('x'), listArtifactsInChat: older });
+        const again = await runArtifactTool('change_artifact', { id }, context);
+        expect(again.card).toBeTruthy();
+        expect(orbit.makeArtifact).toHaveBeenCalledTimes(2);
+    });
+
+    it('sends nothing when it cannot first see what the chat already has', async () => {
+        const { context, orbit } = setup({ listArtifactsInChat: vi.fn().mockRejectedValue(new Error('down')) });
+        const id = (await runArtifactTool('make_artifact', { title: 'Tap', kind: 'app', content: '[[PART: a]]' }, context)).result.id as string;
+        expect((await write(context, id, 'a', 'x')).result.error).toBeTruthy();
+        expect(orbit.makeArtifact).not.toHaveBeenCalled();
+    });
+
+    it('never takes a change for saved while the artifact is still on the version it was made on', async () => {
+        const changeArtifact = vi.fn().mockRejectedValueOnce(new Error('no answer')).mockResolvedValue({ artifact: summary, version: { number: 2 }, hidden: false });
+        // Only the preview changes, so the text people have already reads as what was sent
+        const { context, orbit } = setup({ changeArtifact, readArtifact: holds('<p>old</p>') });
+        const id = (await runArtifactTool('change_artifact', { id: 'art-1', edits: [{ old: '<p>old</p>', new: '[[PART: a]]' }] }, context)).result.id as string;
+        await write(context, id, 'a', '<p>old</p>');
+        const again = await runArtifactTool('change_artifact', { id }, context);
+        expect(again.result).toMatchObject({ success: true, version: 2 });
+        expect(orbit.changeArtifact).toHaveBeenCalledTimes(2);
+    });
+
+    it('tells the model what a save found to have landed did not hold', () => {
+        const line = formatArtifactResult('change_artifact', { success: true, id: 'art-1', title: 'Tap', version: 2, note: 'It was already saved, without what you just sent.' });
+        expect(line).toContain('already saved, without what you just sent');
+    });
+
+    it('takes out the media a change in parts names, when the file is saved', async () => {
+        const { context, orbit } = setup();
+        const id = (await runArtifactTool('change_artifact', { id: 'art-1', content: '[[PART: a]]\n[[PART: b]]', dropMedia: ['song.mp3'] }, context)).result.id as string;
+        await runArtifactTool('change_artifact', { id, part: 'a', content: 'one', dropMedia: ['cat.png'] }, context);
+        await write(context, id, 'b', 'two');
+        expect((orbit.changeArtifact.mock.calls[0] as unknown[])[2]).toMatchObject({ dropMedia: ['song.mp3', 'cat.png'] });
     });
 
     it('takes a smaller file, or an edit, for a draft Orbit turned down with every part written', async () => {
@@ -318,6 +371,26 @@ describe('where drafts are kept', () => {
         const alone = new RedisDraftStore(() => null);
         await alone.save('s', draft('here', Date.now()));
         expect((await alone.list('s')).map((one) => one.id)).toEqual(['here']);
+    });
+
+    it('never brings back a draft removed while the shared store was away', async () => {
+        const { hash, redis } = sharedStore([draft('done', hoursAgo(1))]);
+        let away = true;
+        const store = new RedisDraftStore(() => (away ? null : redis));
+        await store.remove('s', 'done');
+        away = false;
+        expect(await store.list('s')).toEqual([]);
+        expect(hash.size).toBe(0);
+    });
+
+    it('removes it later when the shared store refused the removal', async () => {
+        const shared = sharedStore([draft('done', hoursAgo(1))]);
+        shared.redis.hDel.mockRejectedValueOnce(new Error('down'));
+        const store = new RedisDraftStore(() => shared.redis);
+        await store.remove('s', 'done');
+        expect(shared.hash.size).toBe(1);
+        expect(await store.list('s')).toEqual([]);
+        expect(shared.hash.size).toBe(0);
     });
 
     it('runs one step of a scope at a time', async () => {

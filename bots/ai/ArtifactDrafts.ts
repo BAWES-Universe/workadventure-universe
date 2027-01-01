@@ -32,10 +32,15 @@ export interface ArtifactDraft {
     /** The songs, images and videos named for it, kept with where they were, for the save that may come in a later reply. */
     media: TurnMedia[];
     mediaNames: Array<{ file: string; name: string }>;
+    /** Songs, images and videos the change takes out of the file, by name, for the same save. */
+    dropMedia?: string[];
     /** Parts written so far. */
     done: number;
-    /** Set once a save was asked of Orbit: hashes of the text sent and of the draft it came from. A lost answer is looked up by them, never saved twice. */
-    sent?: { text: string; from: string };
+    /**
+     * Set once a save was asked of Orbit: hashes of the text sent and of the draft it came from, the version it was made on, and the artifacts
+     * the chat already had. A lost answer is looked up by them, never saved twice, and nothing that was there before counts as the save.
+     */
+    sent?: { text: string; from: string; base?: number; before: string[] };
     /** Who else was reading when it was started (#1993): it is named again only where each of them now there was there then. Unset: the person was alone. */
     audience?: string[];
     updatedAt: number;
@@ -97,6 +102,8 @@ export interface DraftRedis {
 }
 
 const DRAFT_KEY = 'bots:artifact-drafts:';
+/** People whose removals are still owed to the shared store: a bound, so an outage can't grow this without end. */
+const REMOVALS_KEPT = 500;
 
 /**
  * In the shared store, so a draft survives a restart of this server (a release) and is found by whichever server
@@ -104,6 +111,8 @@ const DRAFT_KEY = 'bots:artifact-drafts:';
  */
 export class RedisDraftStore implements DraftStore {
     private readonly here = new MemoryDraftStore();
+    /** Drafts removed that the shared store has not confirmed: never read back from it, and removed there once it answers. */
+    private readonly removed = new Map<string, Set<string>>();
 
     constructor(private readonly redis: () => DraftRedis | null, private readonly timeoutMs = 2000) {}
 
@@ -134,6 +143,7 @@ export class RedisDraftStore implements DraftStore {
                 const expired: Array<[string, string]> = [];
                 for (const value of Object.values(await this.within(client.hGetAll(DRAFT_KEY + scope)))) {
                     const draft = JSON.parse(value) as ArtifactDraft;
+                    if (this.removed.get(scope)?.has(draft.id)) continue;
                     if (draft.updatedAt < oldest) {
                         expired.push([draft.id, value]);
                         continue;
@@ -143,6 +153,7 @@ export class RedisDraftStore implements DraftStore {
                     if (!known || known.updatedAt < draft.updatedAt) drafts.set(draft.id, draft);
                 }
                 await this.drop(client, scope, expired);
+                await this.forget(client, scope);
             } catch (error) {
                 console.warn('[ArtifactDrafts] Could not read drafts from the shared store:', error instanceof Error ? error.message : error);
             }
@@ -154,6 +165,15 @@ export class RedisDraftStore implements DraftStore {
     private async drop(client: DraftRedis, scope: string, drafts: Array<[string, string]>): Promise<void> {
         if (!drafts.length) return;
         await this.within(client.eval(DELETE_IF_UNCHANGED, { keys: [DRAFT_KEY + scope], arguments: drafts.flat() }));
+    }
+
+    /** Removes from the shared store what is still owed a removal there. */
+    private async forget(client: DraftRedis, scope: string): Promise<void> {
+        const ids = [...(this.removed.get(scope) ?? [])];
+        if (!ids.length) return;
+        await this.within(client.hDel(DRAFT_KEY + scope, ids));
+        for (const id of ids) this.removed.get(scope)?.delete(id);
+        if (this.removed.get(scope)?.size === 0) this.removed.delete(scope);
     }
 
     async list(scope: string): Promise<ArtifactDraft[]> {
@@ -180,21 +200,35 @@ export class RedisDraftStore implements DraftStore {
 
     async remove(scope: string, id: string): Promise<void> {
         await this.here.remove(scope, id);
+        const owed = this.removed.get(scope) ?? new Set<string>();
+        this.removed.set(scope, owed.add(id));
+        if (this.removed.size > REMOVALS_KEPT) this.removed.delete(this.removed.keys().next().value as string);
         const client = this.redis();
         if (!client) return;
         try {
-            await this.within(client.hDel(DRAFT_KEY + scope, id));
+            await this.forget(client, scope);
         } catch (error) {
             console.warn('[ArtifactDrafts] Could not remove a draft from the shared store:', error instanceof Error ? error.message : error);
         }
     }
 }
 
-const PART = String.raw`\[\[PART:[ \t]*([^\]\r\n]{1,60}?)[ \t]*\]\]`;
+/**
+ * A marker, with its inside taken only up to a fixed length, so a broken one is never scanned again and again. The name inside is
+ * checked against its own limit by `partName`.
+ */
+const PART = String.raw`\[\[PART:([^\]\r\n]{1,200})\]\]`;
+const PART_NAME_MAX = 60;
+
+/** The name a marker holds, or undefined when what it holds is not one. */
+function partName(inside: string): string | undefined {
+    const name = inside.trim();
+    return name && name.length <= PART_NAME_MAX ? name : undefined;
+}
 
 /** The names of the parts still to be written, in the order they stand in the file. */
 export function partsOf(content: string): string[] {
-    return [...content.matchAll(new RegExp(PART, 'g'))].map((match) => match[1]);
+    return [...content.matchAll(new RegExp(PART, 'g'))].map((match) => partName(match[1])).filter((name): name is string => name !== undefined);
 }
 
 /**
@@ -202,11 +236,11 @@ export function partsOf(content: string): string[] {
  * marker in goes with it, so the part is never left commented out. Undefined when no part has that name.
  */
 export function fillPart(content: string, name: string, text: string): string | undefined {
-    const wanted = name.trim().replace(/^\[\[PART:[ \t]*/i, '').replace(/\]\]$/, '').trim().toLowerCase();
+    const wanted = name.trim().replace(/^\[\[PART:/i, '').replace(/\]\]$/, '').trim().toLowerCase();
     const marker = new RegExp(`(?:<!--[ \\t]*${PART}[ \\t]*-->|\\/\\*[ \\t]*${PART}[ \\t]*\\*\\/|(?<![:\\\\])\\/\\/[ \\t]*${PART}[ \\t]*(?=\\r?\\n|$)|${PART})`, 'g');
     for (const match of content.matchAll(marker)) {
-        const found = match[1] ?? match[2] ?? match[3] ?? match[4];
-        if (found.toLowerCase() !== wanted) continue;
+        const found = partName(match[1] ?? match[2] ?? match[3] ?? match[4]);
+        if (found?.toLowerCase() !== wanted) continue;
         return content.slice(0, match.index) + text + content.slice((match.index as number) + match[0].length);
     }
     return undefined;
@@ -266,6 +300,11 @@ export function unfinishedLine(draft: Pick<DraftProgress, 'title' | 'done'>, ara
     }
     const kept = draft.done === 0 ? '' : draft.done === 1 ? ' The part I finished is kept.' : ` The ${draft.done} parts I finished are kept.`;
     return `I couldn't finish ${draft.title}.${kept}`;
+}
+
+/** The same line where the file can't be named: someone is reading who was not there when it was started. */
+export function namelessUnfinishedLine(arabic: boolean): string {
+    return arabic ? 'لم أتمكن من إكماله.' : "I couldn't finish it.";
 }
 
 /** The line at the end of the prompt while a draft of theirs is unfinished. */

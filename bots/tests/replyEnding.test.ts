@@ -15,14 +15,24 @@ describe('how a reply ended', () => {
 });
 
 describe('arguments that stop before their end', () => {
-    it.each(['{"content":"<div', '{"content":"a"', '{"content":"<style>a{b:c}', '{"media":[{"file":"m1"}', '{"content":"a\\', "{'content':'half"])('%s needed closing', (raw) => {
+    it.each(['{"content":"<div', '{"content":"a"', '{"content":"<style>a{b:c}', '{"media":[{"file":"m1"}', '{"content":"a\\'])('%s needed closing', (raw) => {
         expect(neededClosing(raw)).toBe(true);
     });
 
-    it.each(['{"content":"a"}', '{"content":"a{[\\"b"}', '{"content":"two\nlines"}', '{"content":"a",}', '```json\n{"content":"a"}\n```', '', undefined, { content: 'a' }, "{'name':'notes','format':'md','content':'Use {'}"])(
+    it.each(['{"content":"a"}', '{"content":"a{[\\"b"}', '{"content":"two\nlines"}', '{"content":"a",}', '```json\n{"content":"a"}\n```', '', undefined, { content: 'a' }])(
         '%s is whole',
         (raw) => {
             expect(neededClosing(raw)).toBe(false);
         }
     );
+});
+
+describe('arguments with single-quoted text, which the repair reads too', () => {
+    it.each(["{'content':'Use {'}", "{'name':'notes','list':['[', 'b']}", "{\"content\":\"it's {\"}"])('%s is whole', (raw) => {
+        expect(neededClosing(raw)).toBe(false);
+    });
+
+    it.each(["{'content':'<div", "{'content':'a'", "{'content':'a}"])('%s needed closing', (raw) => {
+        expect(neededClosing(raw)).toBe(true);
+    });
 });
