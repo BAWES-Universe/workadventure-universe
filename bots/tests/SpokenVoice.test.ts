@@ -1,5 +1,5 @@
 /** How a linked device's answer is shown and said. The voice worker, Orbit and the keys are stand-ins: nothing here costs money. */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { SpokenVoice, wavToMp3, type SpokenVoicePorts } from '../devices/SpokenVoice';
@@ -227,6 +227,32 @@ const FFMPEG = process.env.FFMPEG_PATH ?? '/usr/bin/ffmpeg';
         const mp3 = await wavToMp3(wav, FFMPEG);
         expect(mp3!.byteLength).toBeGreaterThan(3000);
         expect(mp3!.byteLength).toBeLessThan(12_000);
+    });
+    /** Bursts of speech-band noise with pauses, at the level asked for, as a WAV. */
+    const speechLike = (volume: string, seconds: number) =>
+        execFileSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `anoisesrc=color=pink:amplitude=0.5:seed=7:duration=${seconds}`, '-af', `highpass=f=150,lowpass=f=4000,tremolo=f=3:d=0.9,volume=${volume}`, '-ac', '1', '-ar', '24000', '-f', 'wav', 'pipe:1'], { maxBuffer: 4 * 1024 * 1024 });
+    /** Integrated loudness and true peak, as the board would get them. */
+    const levels = (mp3: Buffer) => {
+        const { stderr } = spawnSync(FFMPEG, ['-hide_banner', '-nostats', '-i', 'pipe:0', '-af', 'ebur128=peak=true:framelog=verbose', '-f', 'null', '-'], { input: mp3, encoding: 'utf8' });
+        const summary = stderr.slice(stderr.lastIndexOf('Integrated loudness:'));
+        // Silence has no peak to name, so it reads as NaN
+        return { loudness: Number(/I:\s+(-?[\d.]+)/.exec(summary)![1]), peak: Number(/Peak:\s+(-?[\d.]+)/.exec(summary)?.[1]) };
+    };
+
+    it.each([
+        ['a quiet voice', '-4dB', 6],
+        ['a louder voice', '8dB', 6],
+        ['a very short line', '2dB', 1.2],
+    ])('brings %s to about -14 LUFS without clipping', async (_label, volume, seconds) => {
+        const { loudness, peak } = levels((await wavToMp3(speechLike(volume, seconds), FFMPEG))!);
+        expect(loudness).toBeGreaterThan(-17);
+        expect(loudness).toBeLessThan(-12);
+        expect(peak).toBeLessThan(0);
+    });
+    it('does not lift silence into noise', async () => {
+        const silence = execFileSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=24000:cl=mono', '-t', '1', '-f', 'wav', 'pipe:1'], { maxBuffer: 4 * 1024 * 1024 });
+        const mp3 = await wavToMp3(silence, FFMPEG);
+        expect(levels(mp3!).loudness).toBeLessThanOrEqual(-60);
     });
     it('is nothing for bytes that are no sound', async () => {
         expect(await wavToMp3(Buffer.from('not a wav'), FFMPEG)).toBeNull();
