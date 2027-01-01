@@ -56,6 +56,10 @@ export interface ConversationState {
     currentTask: string;
     /** Messages received while the bot was generating, processed in FIFO order */
     messageQueue: QueuedMessage[];
+    /** How often the person stopped a reply here: a message still being checked when they did was sent before it */
+    stops?: number;
+    /** The person left: a message still being checked is not answered */
+    left?: boolean;
     /** AbortController to cancel the current stream on update/cancel */
     abortController?: AbortController;
     /** Monotonically increasing generation counter — used by .finally() to detect stale calls */
@@ -2301,6 +2305,7 @@ export abstract class BaseBehavior {
         // the one path where generation would otherwise never advance.
         this.finishGeneration(senderId, true, generation);
         state.generation = generation + 1;
+        state.stops = (state.stops ?? 0) + 1;
         this.clearWaiting(state);
         state.pendingUpdateMessage = undefined;
     }
@@ -2431,6 +2436,9 @@ export abstract class BaseBehavior {
         state.checks = (state.checks ?? 0) + 1;
 
         const interruptedGen = state.generation;
+        const stopsBefore = state.stops ?? 0;
+        // Stopped, or gone, while this was being checked: it goes with whatever else was waiting, and starts no new reply
+        const dropped = () => !!state.left || (state.stops ?? 0) !== stopsBefore;
         const currentTask = state.currentTask || originalMessage;
 
         let result: { action: InterruptionAction; message: string };
@@ -2438,7 +2446,7 @@ export abstract class BaseBehavior {
             // The exact word on its own needs no call (#315, phase 2); every other message is read by the classifier
             result = !url && isBareStop(originalMessage) ? { action: 'cancel', message: '' } : await this.classifyInterruption(currentTask, originalMessage, senderId);
         } catch {
-            if (ConversationMemory.turnIsOver()) return 'cancelled';
+            if (ConversationMemory.turnIsOver() || dropped()) return 'cancelled';
             // Nothing is being written any more, so nothing would ever take it out of line: it is answered now
             if (!this.activeConversations.get(senderId)?.isGenerating) return 'proceed';
             await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard);
@@ -2446,7 +2454,7 @@ export abstract class BaseBehavior {
         }
 
         // The connection that heard this line may have ended while it was weighed: nothing of it waits or is answered
-        if (ConversationMemory.turnIsOver()) return 'cancelled';
+        if (ConversationMemory.turnIsOver() || dropped()) return 'cancelled';
 
         const currentState = this.activeConversations.get(senderId);
         // The reply ended while the message was weighed. Put in line now it would wait for a reply that is over, and

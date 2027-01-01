@@ -205,7 +205,9 @@ export class LiveAnswer {
     }
 
     finish(delivered: boolean): void {
-        if (!delivered || !this.committed) this.discard();
-        else this.clear();
+        if (delivered && this.committed) return this.clear();
+        // Committed and then not taken by the chat: what was shown as the reply comes down again
+        this.committed = false;
+        this.discard();
     }
 }

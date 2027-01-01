@@ -712,6 +712,7 @@ export class SocialBehavior extends BaseBehavior {
         // Find and remove conversation
         for (const [playerId, state] of this.activeConversations.entries()) {
             if (state.spaceName === spaceName) {
+                state.left = true;
                 this.activeConversations.delete(playerId);
                 const config = this.config as SocialBehaviorConfig;
                 this.conversationHistory.set(playerId, Date.now());
@@ -2544,7 +2545,8 @@ export class SocialBehavior extends BaseBehavior {
     private cleanupConversations(config: SocialBehaviorConfig, currentTime: number): void {
         for (const [playerId, state] of this.activeConversations.entries()) {
             const duration = currentTime - state.startTime;
-            if (duration > config.maxConversationDuration) {
+            // One being replied to is left until the reply is out: removed mid-reply, its Stop would stay on screen and do nothing
+            if (duration > config.maxConversationDuration && !state.isGenerating) {
                 // Conversation too long, end it
                 this.activeConversations.delete(playerId);
                 this.conversationHistory.set(playerId, currentTime);
