@@ -12,6 +12,7 @@ import { decryptApiKey } from '../encryption';
 import { fetchFor, providerErrorText, statusFromError } from './ownKeyHttp';
 import { refusalReason } from '../replyProblem';
 import { linkExternalAbort } from './abortUtils';
+import { flattenFunctionTools } from './toolSchema';
 import { resolveVisionSupport } from './visionModels';
 import * as Sentry from '@sentry/node';
 import { providerFailureLine } from '../../utils/sanitizedError';
@@ -424,7 +425,7 @@ export class OpenAIProvider implements AIProvider {
         }
 
         if (tools && tools.length > 0) {
-            body.tools = tools;
+            body.tools = flattenFunctionTools(tools);
             body.tool_choice = 'auto';
         }
 

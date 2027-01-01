@@ -48,7 +48,8 @@ import { forgetNotSentMessages } from "../Chat/Connection/Matrix/notSentStorage"
 import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
 import { gameTokenToJoinWith } from "../external-modules/admin-api/orbitAccessToken";
-import { pendingEmailInvite, takeEmailInviteSignIn } from "../Url/emailInvite";
+import { takeEmailInviteSignIn } from "../Url/emailInvite";
+import { forgetDeviceLink, OptionalSignIn, pendingDeviceLink, takeDeviceLinkSignIn } from "../Url/deviceLink";
 import { axiosToPusher, axiosWithRetry } from "./AxiosUtils";
 import { Room } from "./Room";
 import { LocalUser } from "./LocalUser";
@@ -241,6 +242,8 @@ class ConnectionManager {
         localUserStore.dropGuestTokenAside();
         // A chat a guest had with the Brick does not stay on the device for the next person
         localUserStore.dropGuestBrickChat();
+        // A device's square scanned by this person is not opened for whoever signs in next
+        forgetDeviceLink();
         forgetSentRequestBlocks(localUserStore.getLocalUser()?.uuid);
         // Read before the token goes: a guest whose token was refused is not an account that signs out.
         const wasSignedIn = localUserStore.isLogged();
@@ -525,12 +528,13 @@ class ConnectionManager {
                     }
                 }
             }
-            // Opened from an invitation email without an account on this device: to the sign-in page, once
-            // The guest stays as they are, so backing out of the sign-in page finds them unchanged
-            if (pendingEmailInvite() && !localUserStore.storedTokenIsAccounts() && takeEmailInviteSignIn()) {
+            // A link for this device belongs to this tab. An email invitation may also be waiting from another tab.
+            // Leave the guest in place so that Back from either sign-in returns to the room.
+            const device = pendingDeviceLink();
+            if (!localUserStore.storedTokenIsAccounts() && (device ? takeDeviceLinkSignIn() : takeEmailInviteSignIn())) {
                 const signIn = this.signInUrlKeepingGuest();
                 if (signIn !== null) {
-                    return { nextScene: "optionalSignIn", signIn };
+                    return device ? new OptionalSignIn(signIn) : { nextScene: "optionalSignIn", signIn };
                 }
             }
             // Todo: Replace with a real typing

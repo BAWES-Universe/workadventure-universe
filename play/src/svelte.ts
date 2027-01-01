@@ -15,6 +15,7 @@ import { browserWatchdogStorage } from "./front/Connection/ReconnectWatchdog";
 import { startInstallApp } from "./front/Install/InstallWiring";
 import { startTitleBar } from "./front/TitleBar/WindowControlsOverlay";
 import { captureEmailInvite } from "./front/Url/emailInvite";
+import { captureDeviceLink } from "./front/Url/deviceLink";
 
 // Initialize E2E hooks
 declare global {
@@ -24,8 +25,9 @@ declare global {
 }
 window.e2eHooks = e2eHooks;
 
-// Before error reporting starts or anything reads the address: an emailed invitation's token leaves it at once
+// Remove both kinds of link from the address before error reporting starts.
 captureEmailInvite();
+captureDeviceLink();
 
 if (isTouchScreen(window)) {
     // Keeps the app pinned to the screen and unzoomed on iPhones and iPads (the keyboard, a pinch on the interface).

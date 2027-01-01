@@ -83,9 +83,10 @@ function writeTo(place: Place, waiting: Waiting): void {
 /** Takes the token out of the address, if it carries one, and keeps it. */
 export function captureEmailInvite(now = Date.now()): void {
     const parts = window.location.hash.slice(1).split("&");
-    const found = parts.find((part) => part.startsWith(`${PARAMETER}=`));
+    const isInvite = (part: string) => part.startsWith(`${PARAMETER}=`);
+    const found = parts.find(isInvite);
     if (!found) return;
-    const rest = parts.filter((part) => part !== found && part !== "").join("&");
+    const rest = parts.filter((part) => !isInvite(part) && part !== "").join("&");
     history.replaceState(
         history.state,
         "",

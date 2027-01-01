@@ -480,7 +480,7 @@ export class GuestBrickChatRoom implements ChatRoom {
     }
 
     /** What happened to a line's note, kept with it: the words heard, or that it could not be heard. */
-    private markNote(index: number, heard: string | undefined): void {
+    private markNote(index: number, heard: string | undefined, unclear = false): void {
         const line = this.chat?.lines[index];
         if (!line?.media?.some((one) => one.kind === "note")) return;
         this.updateLine(index, {
@@ -490,7 +490,9 @@ export class GuestBrickChatRoom implements ChatRoom {
                 const rest = { ...one };
                 delete rest.heard;
                 delete rest.unheard;
-                return heard ? { ...rest, heard } : { ...rest, unheard: true as const };
+                delete rest.unclear;
+                if (heard) return { ...rest, heard };
+                return { ...rest, unheard: true as const, ...(unclear ? { unclear: true as const } : {}) };
             }),
         });
     }
@@ -563,9 +565,25 @@ export class GuestBrickChatRoom implements ChatRoom {
         const now = this.deps.now();
         if (hasNote) {
             if (answer.kind === "reply") this.markNote(index, answer.heard);
-            else if (answer.kind === "unheard" && (answer.why === "failed" || answer.why === "busy")) {
-                // Not heard: the note's own bubble says so, as in every bot's chat, and nothing else is added
-                this.markNote(index, undefined);
+            else if (
+                answer.kind === "unheard" &&
+                (answer.why === "failed" || answer.why === "busy" || answer.why === "unclear")
+            ) {
+                // Not heard: the note's own bubble says so, as in every bot's chat
+                this.markNote(index, undefined, answer.why === "unclear");
+                // Heard too poorly to act on: the Brick asks for it again, in the words every Brick uses
+                if (answer.why === "unclear") {
+                    this.note(
+                        localMessage({
+                            id: `guest-note:${now}`,
+                            sender: guestBrickSender(brick),
+                            mine: false,
+                            text: get(this.deps.ll).chat.brick.guest.askAgain(),
+                            at: new Date(now),
+                            brickDirect: true,
+                        })
+                    );
+                }
                 return;
             }
             // Too long, unfinished or an answer gone: the note was not the problem, the line below says what was

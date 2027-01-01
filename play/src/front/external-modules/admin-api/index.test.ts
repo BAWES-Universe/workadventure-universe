@@ -540,6 +540,20 @@ describe("Opening Orbit on one of its pages", () => {
             await vi.advanceTimersByTimeAsync(3000);
         }
 
+        it("keeps this tab's device link separate from an invitation waiting in another tab", async () => {
+            const device = "s".repeat(43);
+            const tab = new Map([["deviceLink", JSON.stringify({ secret: device, at: Date.now() })]]);
+            vi.stubGlobal("sessionStorage", asStorage(tab));
+            const index = await join();
+            expect(openedOn()).toEqual([`#device=${device}`]);
+            signInPageIsThere();
+            pageIsThere();
+            expect(tab.has("deviceLink")).toBe(false);
+            expect(stored.has("emailInvite")).toBe(true);
+            await reconnect(index);
+            expect(openedOn()).toEqual([`#device=${device}`, `#t=${TOKEN}`]);
+        });
+
         it("opens the one a signed-in player arrived with, once, and lets it go when Orbit has looked it up", async () => {
             const index = await join();
             expect(mocks.modalIframeSet).toHaveBeenCalledTimes(1);
@@ -683,6 +697,44 @@ describe("Opening Orbit on one of its pages", () => {
             expect(stored.get("emailInviteOpened")).toContain(TOKEN);
         });
     });
+
+    it("opens the link page for a device's square a signed-in player arrived with, once", async () => {
+        const stored = new Map([["deviceLink", JSON.stringify({ secret: "s".repeat(43), at: Date.now() })]]);
+        vi.stubGlobal("sessionStorage", {
+            getItem: (key: string) => stored.get(key) ?? null,
+            setItem: (key: string, value: string) => stored.set(key, value),
+            removeItem: (key: string) => stored.delete(key),
+        });
+        const index = await freshIndex();
+        index.default.init({}, makeOptions());
+        await vi.advanceTimersByTimeAsync(3000);
+
+        expect(mocks.modalIframeSet).toHaveBeenCalledTimes(1);
+        const opened = mocks.modalIframeSet.mock.calls[0][0] as { src: string };
+        const url = new URL(opened.src);
+        expect(url.searchParams.get("redirect")).toBe("/admin/devices/link");
+        // The secret rides after the #, which no server sees
+        expect(url.hash).toBe(`#device=${"s".repeat(43)}`);
+        expect(url.search).not.toContain("s".repeat(43));
+        // Kept until Orbit says it is up
+        expect(stored.has("deviceLink")).toBe(true);
+    });
+
+    it("still opens it in the session after a connection lost before the room showed", async () => {
+        const stored = new Map([["deviceLink", JSON.stringify({ secret: "s".repeat(43), at: Date.now() })]]);
+        vi.stubGlobal("sessionStorage", {
+            getItem: (key: string) => stored.get(key) ?? null,
+            setItem: (key: string, value: string) => stored.set(key, value),
+            removeItem: (key: string) => stored.delete(key),
+        });
+        const index = await freshIndex();
+        index.default.init({}, { ...(makeOptions() as object), reconnecting: true });
+        await vi.advanceTimersByTimeAsync(3000);
+
+        expect(mocks.modalIframeSet).toHaveBeenCalledTimes(1);
+        const opened = mocks.modalIframeSet.mock.calls[0][0] as { src: string };
+        expect(new URL(opened.src).searchParams.get("redirect")).toBe("/admin/devices/link");
+    });
 });
 
 describe("The Orbit bridge", () => {
@@ -728,6 +780,7 @@ describe("The Orbit bridge", () => {
             openOrbitMembership(userUuid: string): boolean;
             notifyOrbitChanged(topic: string): void;
             openAdminModalFromMenu(): void;
+            openOrbitPage(path: string): void;
         };
     }
 
@@ -742,6 +795,74 @@ describe("The Orbit bridge", () => {
             .filter((message) => message.type === "orbit-bridge-init");
         return inits[inits.length - 1].roomRevision;
     }
+
+    function waitingDeviceLink() {
+        const stored = new Map([["deviceLink", JSON.stringify({ secret: "s".repeat(43), at: Date.now() })]]);
+        vi.stubGlobal("sessionStorage", {
+            getItem: (key: string) => stored.get(key) ?? null,
+            setItem: (key: string, value: string) => stored.set(key, value),
+            removeItem: (key: string) => stored.delete(key),
+        });
+        return stored;
+    }
+
+    const openedPages = () =>
+        mocks.modalIframeSet.mock.calls
+            .map((call) => call[0] as { src: string } | null)
+            .filter((event) => event !== null)
+            .map((event) => new URL(event.src).searchParams.get("redirect"));
+
+    it("opens a device's link page again after a connection lost before Orbit was up, and then drops it", async () => {
+        const stored = waitingDeviceLink();
+        const index = await freshIndex();
+        index.default.init({}, makeOptions());
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(openedPages()).toEqual(["/admin/devices/link"]);
+
+        // The room is rebuilt before the frame loaded
+        index.default.destroy();
+        expect(stored.has("deviceLink")).toBe(true);
+        index.default.init({}, { ...(makeOptions() as object), reconnecting: true });
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(openedPages()).toEqual(["/admin/devices/link", "/admin/devices/link"]);
+
+        fromOrbit({ type: "orbit-bridge-ready", version: 1, capabilities: [] });
+        expect(stored.has("deviceLink")).toBe(false);
+
+        // Once handed over, the next reconnect brings Orbit back as it was, with no secret sent again
+        const token = makeAccessTokenJwt();
+        mocks.getAuthToken.mockReturnValue(token);
+        mocks.modalIframeSet.mockClear();
+        index.default.destroy();
+        index.default.init({}, { ...(makeOptions(token) as object), reconnecting: true });
+        await vi.advanceTimersByTimeAsync(5000);
+        const resumed = mocks.modalIframeSet.mock.calls.flatMap((call) =>
+            call[0] ? [call[0] as { src: string }] : []
+        );
+        expect(resumed.map((event) => new URL(event.src).searchParams.get("resume"))).toEqual(["1"]);
+        expect(resumed[0].src).not.toContain("s".repeat(43));
+    });
+
+    it.each(["closes Orbit", "goes to another page"])(
+        "drops a device's link when the person %s before it is up",
+        async (left) => {
+            let onVisibility: ((visible: boolean) => void) | undefined;
+            mocks.modalVisibilitySubscribe.mockImplementation(((callback: (visible: boolean) => void) => {
+                onVisibility = callback;
+                return vi.fn();
+            }) as unknown as () => ReturnType<typeof vi.fn>);
+            const stored = waitingDeviceLink();
+            const index = await freshIndex();
+            index.default.init({}, makeOptions());
+            await vi.advanceTimersByTimeAsync(3000);
+            expect(stored.has("deviceLink")).toBe(true);
+
+            if (left === "closes Orbit") onVisibility?.(false);
+            else index.openOrbitPage("/admin/profile");
+
+            expect(stored.has("deviceLink")).toBe(false);
+        }
+    );
 
     it("opens Orbit for a page request, and sends it only once Orbit has signed in and is ready", async () => {
         const index = await freshIndex();

@@ -15,8 +15,9 @@ import type { AdminApiService, AIProviderCredentials, BotAccessPerson, BotAiCred
 import { KEY_NOT_LENT_LINE, reachFor } from '../server/AdminApiService';
 import { BotAccessGate } from '../server/BotAccessGate';
 import { BotClient } from '../client/BotClient';
-import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ToolCall } from './types';
+import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ReplyLimitReached, ToolCall, UsageSoFar } from './types';
 import { BOT_LIMIT_DEFAULTS, readBotLimits } from './types';
+import { setZipSizeGate, setZipSizeLimits, zipSizeAsk, zipSizesHeard } from '../services/filereading/limits';
 import type { AIProvider } from './AIProvider';
 import { decryptApiKey } from './encryption';
 import { AIProviderRegistry } from './AIProviderRegistry';
@@ -136,8 +137,10 @@ const sentrySetSpan: ((scope: any, span: any) => void) | undefined =
 // PostHog LLM Analytics — captures $ai_trace + $ai_generation events alongside Sentry
 import { captureAiGeneration, captureAiTrace, flushPostHog } from './PostHogClient';
 import { priceCall } from './pricing/costing';
-import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
+import { UsageLedger, priceMetadata, estimateStoppedCall, hasFigure, type TurnCost } from './pricing/ledger';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
+import { answerRule, answerSettingOf } from './answerLength';
+import { ANSWER_LENGTH_TOOL, answerToolDefinition, isAnswerTool, runAnswerTool } from './AnswerTools';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
 import { cutOffWriteProblem, replyProblem, refusalReason } from './replyProblem';
 import { KeyFailureRuns } from './keyFailureRuns';
@@ -214,7 +217,7 @@ import {
 import { brickFollowUpRules } from './brickRules';
 import { brickAbilitiesNote } from './BrickYou';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
-import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, type TaskSettings } from './BrickTasks';
+import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, ASK_BRICK_TOOL, LIST_BRICK_WORK_TOOL, STOP_BRICK_WORK_TOOL, type TaskSettings, type WorkTurn } from './BrickTasks';
 import { linkOfStore } from '../services/ChatFiles';
 import { addTurnMedia, startTurnMedia, turnMediaNotice, type TurnMedia } from './ArtifactMedia';
 import { charsToFree, StepRoom, stepOf, stepsAsText, withStepsAsText, type ReplySteps } from './replySteps';
@@ -307,6 +310,14 @@ interface TurnFacts {
 }
 
 /**
+ * Whether the reply claims an artifact and the turn saved nothing for it (Orbit #666). A turn that did send a file is left
+ * alone: what the reply says it made is that file, and writing the answer again would make and send it a second time.
+ */
+function claimedUnsavedArtifact(turn: TurnFacts, reply: string): boolean {
+    return turn.guard && turn.artifactTools && !turn.artifactSaved && !turn.fileMade && claimsArtifactSaved(reply);
+}
+
+/**
  * What two answers to one message share (#1993), so the message is recorded once: one row of usage, which is one reply
  * of the person's allowance, with the cost of both.
  */
@@ -345,6 +356,10 @@ function sentOnlyTo(options: TurnOptions | undefined, playerId: number | undefin
 
 /** A bot's provider, resolved by bot id (#374): the settings to call, where they came from, or "resting". */
 /** Where a reply was given and who it was for, sent with its usage (Orbit #491). */
+/** What a talk-only answer came to (`talkOnly`). */
+/** `unasked`: the model was never asked, so nothing was bought. */
+export type TalkAnswer = { text: string } | { replyLimit: ReplyLimitReached } | { failed: true; unasked?: true };
+
 type UsageTalker = { channel: 'dm' | 'nearby' | 'task'; userId?: string; isGuest?: boolean; greeting?: boolean; runId?: string; eventId?: string; imageRead?: boolean };
 
 /**
@@ -357,7 +372,7 @@ type ImageReadFor = { botId: string; talker: UsageTalker };
 type DescribeCall = { config: AIProviderConfig; response: AIResponse | null; sentAt: Date };
 
 type ResolvedProvider =
-    | { resting: false; config: AIProviderConfig; source: 'provider' | 'universe-ai' | 'own-key'; forOthers?: boolean; vision?: ResolvedVision }
+    | { resting: false; config: AIProviderConfig; source: 'provider' | 'universe-ai' | 'own-key'; keyOwnerId?: string; forOthers?: boolean; vision?: ResolvedVision }
     | { resting: true; line: string };
 
 /** Where this bot's images go, when Orbit says (the Vision row): its own model, Universe AI, or a Vision model on the maker's key. */
@@ -420,7 +435,20 @@ export function withoutImageLinks(message: string): string {
     return message.replace(/^\[User (?:also )?sent an image[^\]\n]*?: https?:\/\/[^\s\]]+\]\n?/gm, '').trimEnd();
 }
 const UNIVERSE_AI_REF = 'universe-ai';
+/**
+ * The route that serves this call, as a Brick's work card records it (game #2277): the provider that answers, whose account
+ * it is on and the model. Taken from the one resolution this call runs on, never from the Brick's own setting and never
+ * resolved a second time. Undefined when it can't be named in full (then no work is asked for and none is run).
+ */
+function workRouteOf(resolved: Extract<ResolvedProvider, { resting: false }>): WorkTurn['route'] | undefined {
+    const { config, source, keyOwnerId } = resolved;
+    const account = source === 'universe-ai' ? UNIVERSE_AI_REF : source === 'own-key' ? keyOwnerId : config.providerId;
+    return account && config.providerId && config.model ? { provider: config.providerId, account, model: config.model, source } : undefined;
+}
 const OWN_KEY_PREFIX = 'key-';
+/** When a work run's usage report is sent again: at once while the run waits, then on its own after it has stopped. */
+const WORK_USAGE_AGAIN_MS = [500, 2_000];
+const WORK_USAGE_LATE_MS = [30_000, 120_000, 600_000];
 const needsBotRoute = (ref: string): boolean => ref === UNIVERSE_AI_REF || ref.startsWith(OWN_KEY_PREFIX);
 
 /** Adds a provider-reported cached-token figure to a running total; stays undefined until a provider reports one. */
@@ -499,6 +527,8 @@ export class AIService {
     private toolGate: ToolGate;
     /** The card a tool that asks first shows in a direct message (#1657). Without it such a call is not run. */
     private approvals?: ToolApprovals;
+    /** How a Brick asks another of the owner's private Bricks (game #2277). Set only when the worker that runs such requests is up. */
+    private workClient?: WorkTurn['client'];
     private nearbyAsks?: BotAsksPort;
     /** Asks Orbit before every use of an App on a connection (#2001). Without it such an App is not used. */
     private appUse?: AppUseCheck;
@@ -506,11 +536,17 @@ export class AIService {
     private ownerNotes?: (botId: string, note: OwnerNote) => Promise<void>;
     /** The replies only one person saw, where other people were (#1993). */
     private readonly privateAnswers = new PrivateAnswers();
-    /** Sorts a ready-made App's actions that nothing else could, a batch at a time (Orbit #1042). */
-    private readonly appActionSorter = new AppActionSorter(() => {
-        const serviceToken = process.env.BOT_SERVICE_TOKEN;
-        return this.adminApiUrl && serviceToken ? { adminApiUrl: this.adminApiUrl, serviceToken } : null;
-    });
+    /**
+     * Sorts a ready-made App's actions that nothing else could, a batch at a time (Orbit #1042). The list is Universe's, so it is
+     * always sorted on Universe AI's own Default, asked for by that name alone: never by a Brick, so never on a person's own key.
+     */
+    private readonly appActionSorter = new AppActionSorter(
+        () => {
+            const serviceToken = process.env.BOT_SERVICE_TOKEN;
+            return this.adminApiUrl && serviceToken ? { adminApiUrl: this.adminApiUrl, serviceToken } : null;
+        },
+        (system, user) => this.quickGenerate(UNIVERSE_AI_REF, system, user, undefined, TOOL_SUGGEST_TIMEOUT_MS)
+    );
 
     constructor(
         conversationMemory: ConversationMemory,
@@ -524,6 +560,8 @@ export class AIService {
         this.providerRegistry = new AIProviderRegistry();
         this.mapDataService = mapDataService;
         this.toolGate = this.buildToolGate(new BotAccessGate(adminApiService));
+        // Every ZIP read asks here first, whichever path opened it: an attachment, a web page, a file read later
+        setZipSizeGate((botId) => this.loadZipSizeLimits(botId));
     }
 
     /**
@@ -1085,6 +1123,7 @@ export class AIService {
                 return cached.resolved;
             }
             let answer: BotAiCredentialsAnswer | null;
+            const sizesAsk = zipSizeAsk();
             try {
                 answer = forOthers ? await this.adminApiService.getBotAiCredentials(botId, forOthers) : await this.adminApiService.getBotAiCredentials(botId);
             } catch (error) {
@@ -1115,6 +1154,8 @@ export class AIService {
                         staleUntil: Date.now() + this.BOT_CREDENTIAL_TTL + this.BOT_CREDENTIAL_STALE_GRACE,
                     });
                 }
+                // The ZIP sizes are Orbit's for all bots: an answer without them (or without any limits) puts this server's own back
+                if (current && 'config' in resolved) setZipSizeLimits(resolved.config.limits ?? {}, sizesAsk);
                 if (current && !resolved.resting && resolved.config.limits) {
                     this.botLimits.set(botId, resolved.config.limits);
                     if (this.botLimits.get(botId)?.files === true) this.orbitKeepsFiles = true;
@@ -1148,6 +1189,19 @@ export class AIService {
     }
 
     /**
+     * As `replySource`, for a turn spoken on a device, asked for the person speaking. A Brick whose key is down asks no model
+     * (it only says so), so it is never held against Universe AI. Null only when it can't be told: nothing is paid for then.
+     */
+    async deviceReplySource(providerId: string, botId: string, userId: string): Promise<'universe-ai' | 'provider' | 'own-key' | null> {
+        try {
+            const resolved = await this.resolveProvider(providerId, botId, this.brickAsk(botId, userId));
+            return 'source' in resolved ? resolved.source : 'own-key';
+        } catch {
+            return null;
+        }
+    }
+
+    /**
      * How a Brick's computer reaches its AI (the model relay): the same answer a reply gets from Orbit, by Brick, with the key still
      * encrypted. Null when Orbit does not know the Brick; `restingOwnKey` when its own key is down and the owner chose Stop replying (nothing is called then). Kept for the same short
      * time as a reply's, so a run of calls does not ask Orbit each time; a Brick moved to another AI is followed within seconds.
@@ -1169,6 +1223,47 @@ export class AIService {
         return route;
     }
 
+    /** The ask on its way for each bot: a message with several ZIPs, or several people at once, share it. */
+    private zipSizeAsks = new Map<string, Promise<void>>();
+    /** How long a ZIP waits for a newer answer once there are sizes to go by. */
+    private static readonly ZIP_SIZES_WAIT_MS = 2000;
+
+    /**
+     * Orbit's ZIP sizes, asked for before a ZIP is read: a bot's first message is read before anything else has brought them.
+     * With no Orbit, or one whose answers carry no sizes (an older one), this server's own hold; when Orbit cannot be asked,
+     * or is slow to answer, the last sizes stand. False when there are none to go by (no answer has brought any since start):
+     * the ZIP is not to be opened.
+     */
+    async loadZipSizeLimits(botId?: string): Promise<boolean> {
+        if (this.adminApiService?.isConfigured?.() === false) return true;
+        if (!botId) return zipSizesHeard();
+        let ask = this.zipSizeAsks.get(botId);
+        if (!ask) {
+            ask = this.askZipSizeLimits(botId).finally(() => this.zipSizeAsks.delete(botId));
+            this.zipSizeAsks.set(botId, ask);
+        }
+        if (!zipSizesHeard()) {
+            await ask;
+            return zipSizesHeard();
+        }
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([ask, new Promise<void>((done) => { timer = setTimeout(done, AIService.ZIP_SIZES_WAIT_MS); })]);
+        clearTimeout(timer);
+        return true;
+    }
+
+    private async askZipSizeLimits(botId: string): Promise<void> {
+        const sizesAsk = zipSizeAsk();
+        try {
+            const answer = await this.adminApiService?.getBotAiCredentials(botId);
+            // Nothing for this bot (not found, or resting) says nothing about the sizes, which are every bot's
+            if (!answer || answer.source === 'resting') return;
+            setZipSizeLimits(readBotLimits('limits' in answer ? answer.limits : undefined), sizesAsk);
+        } catch (error) {
+            console.warn(`[AIService] Bot ${botId}: could not ask Orbit for the ZIP sizes:`, error instanceof Error ? error.message : error);
+        }
+    }
+
     /** A bot's limits as Orbit last served them, the recommended ones until it has (Orbit #666). */
     private limitsFor(botId?: string): BotLimits {
         return (botId && this.botLimits.get(botId)) || BOT_LIMIT_DEFAULTS;
@@ -1182,6 +1277,24 @@ export class AIService {
     /** How much of a file or web page this bot reads ("Reads from a page or file", Orbit #666). */
     readCharsFor(botId?: string): number {
         return this.limitsFor(botId).readChars;
+    }
+
+    /**
+     * What a health report says the reply went out on. The key always goes when it is short text: a reply on a key lent to the
+     * Brick's room must be dropped by Orbit as another key's, never counted against the owner's. The model and the number go
+     * only for the Brick's own choice, never for a reply served to someone else. Health is kept for each model of a key, so
+     * every reply names the one it went out on, and which version of the key. Orbit refuses the whole report when the key or
+     * model is not short text (a key with no saved model has none), so each goes only when it is.
+     */
+    private healthSentOn(config: AIProviderConfig, servedToOthers: boolean) {
+        const ownChoice = config.ownKey?.assignment !== undefined && !servedToOthers;
+        return {
+            ...(shortText(config.providerId, 100) ? { providerId: config.providerId } : {}),
+            ...(ownChoice && shortText(config.model, 255) ? { model: config.model } : {}),
+            ...(ownChoice ? { assignment: config.ownKey!.assignment } : {}),
+            ...(shortText(config.providerId, 100) && shortText(config.model, 255) ? { sentModel: config.model } : {}),
+            ...(config.ownKey?.keyVersion ? { keyVersion: config.ownKey.keyVersion } : {}),
+        };
     }
 
     private resolvedFromAnswer(answer: BotAiCredentialsAnswer): ResolvedProvider {
@@ -1199,7 +1312,8 @@ export class AIService {
                 ...(shortText(answer.keyVersion, 64) ? { keyVersion: answer.keyVersion } : {}),
             };
         }
-        return { resting: false, config, source: answer.source, ...(answer.forOthers ? { forOthers: true } : {}), vision: this.visionFromAnswer(answer.vision) };
+        const keyOwnerId = answer.source === 'own-key' && answer.keyOwnerId ? { keyOwnerId: answer.keyOwnerId } : {};
+        return { resting: false, config, source: answer.source, ...keyOwnerId, ...(answer.forOthers ? { forOthers: true } : {}), vision: this.visionFromAnswer(answer.vision) };
     }
 
     /**
@@ -1378,13 +1492,13 @@ export class AIService {
 
     /**
      * A look Universe AI's vision took at an image, reported as the person's Universe AI use (G7): priced from what the provider said, on the
-     * provider that looked, and marked so Orbit never counts it as a reply. A look that was stopped (the reply was cut short) is not reported,
-     * as a stopped reply is not. Never throws and never holds up the reply.
+     * provider that looked, and marked so Orbit never counts it as a reply. A look that was stopped before it answered has no figure and is
+     * not reported; one that answered was paid for, so it is, even when the reply was then cut short. Never throws and never holds up the reply.
      */
     private trackImageRead(readFor: ImageReadFor, call: DescribeCall, abortSignal?: AbortSignal): void {
         try {
-            if (abortSignal?.aborted) return;
             const { response, config, sentAt } = call;
+            if (abortSignal?.aborted && (!response || response.error === true)) return;
             const failed = !response || response.error === true;
             const ledger = new UsageLedger();
             ledger.add(priceMetadata(config, response ? { tokensUsed: response.tokensUsed, ...(response.usage ?? {}), error: response.error } : { error: true }, sentAt));
@@ -1634,7 +1748,7 @@ export class AIService {
             hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
             return;
         }
-        if (isRetry || abortSignal?.aborted || done.metadata?.error || !turn.guard || !turn.artifactTools || turn.artifactSaved || !claimsArtifactSaved(said)) {
+        if (isRetry || abortSignal?.aborted || done.metadata?.error || !claimedUnsavedArtifact(turn, said)) {
             hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
             yield done;
             return;
@@ -1971,6 +2085,8 @@ export class AIService {
         // What each call to the provider cost, priced as it finishes; the reply's cost is their sum (#1173). Two answers
         // to one message add to the same one.
         const ledger = options?.usage?.ledger ?? new UsageLedger();
+        // The reply ended by breaking, not by finishing or being stopped
+        let replyThrew = false;
         // Whether the reply's usage has been recorded, so a failure after that is not recorded with the same cost again
         let usageRecorded = false;
         // The confirmations of the computer jobs an EARLIER answer named are dropped when a new answer is begun (a newer message, or this one asked again): only the answer that is delivered
@@ -2326,6 +2442,9 @@ export class AIService {
                 // A direct message with a bot that lives in no room, a Brick (#1995)
                 noRoom: channel === 'dm' && !roomUrl,
                 brick: brickChat,
+                // How much the Brick says: on the map what its running client holds, in a direct message what was last read for it. The subjects
+                // its owner asked about in chat go in only when it is the owner alone who is answered
+                answerRule: answerRule(botClient?.getFullConfig?.() ? botClient.getFullConfig()?.behaviorConfig : botId ? this.answerSettings.get(botId) : undefined, { subjects: brickChat }),
                 recentFiles: await recentFiles,
                 // A voice bot with others in the bubble tells, by its own judgement, when this person is done talking with it (#1670)
                 endFollowUp: channel === 'world' && !!spaceName && playerId !== undefined && !!botClient?.mayEndFollowUp?.(spaceName, playerId),
@@ -2371,7 +2490,7 @@ export class AIService {
                         tools[at] = narrowedToInputs(tools[at], sharedJob.inputs);
                         continue;
                     }
-                    if (toolServerMap.has(name) || isArtifactTool(name) || isFileTool(name) || isMakeFileTool(name) || isComputerTool(name) || isKeyTool(name) || isShowCardsTool(name)) tools.splice(at, 1);
+                    if (toolServerMap.has(name) || isArtifactTool(name) || isFileTool(name) || isMakeFileTool(name) || isComputerTool(name) || isKeyTool(name) || isShowCardsTool(name) || isAnswerTool(name)) tools.splice(at, 1);
                 }
                 for (const [name, entry] of [...toolServerMap]) if (!sharedForOthers(entry)) toolServerMap.delete(name);
             }
@@ -2382,7 +2501,17 @@ export class AIService {
                     if (!canOffer(tools[at]?.function?.name ?? '')) tools.splice(at, 1);
                 }
             }
-            if (taskSettings && !forOthers) this.offerTaskTools(tools, toolServerMap);
+            // Asking another of their private Bricks for help (game #2277): only for what the owner just wrote in this chat, and only
+            // while the worker that runs such requests is up. Set for this reply alone, so no later call can use it
+            if (channel === 'dm' && turnMemory) {
+                const request = turnMemory.workRequest;
+                const route = workRouteOf(resolved as Extract<ResolvedProvider, { resting: false }>);
+                turnMemory.workTurn =
+                    this.workClient && route && request && brickChat && taskSettings && turnMemory.userUuid && turnMemory.dmRoomId && turnMemory.dmEventId
+                        ? { source: 'owner-dm', fromId: botId, userId: turnMemory.userUuid, roomId: turnMemory.dmRoomId, eventId: turnMemory.dmEventId, instruction: request.instruction, files: request.files, route, client: this.workClient }
+                        : undefined;
+            }
+            if (taskSettings && !forOthers) this.offerTaskTools(tools, toolServerMap, channel === 'dm' ? turnMemory?.workTurn : undefined);
             // A tool whose sign-in expired, or that did not answer: the bot is told which, and the people who manage it get the card (#1819).
             // Never for an answer for one person alone or for a Brick standing in for others: they use none of the owner's apps (#1993, #2005)
             const toolSignIn = options?.onlyForThem || forOthers ? undefined : await this.toolSignInFor(botId, toolIssues, channel, botClient, spaceName, playerId);
@@ -2833,7 +2962,7 @@ export class AIService {
                             // Words said before this call that already claim a save are the saved-artifact check's to answer (it says the fixed line
                             // once, and tries again): not said here as well. On a regeneration (`isRetry`: the anti-repetition second run of the
                             // reply) that check is skipped, so the fixed line is said here
-                            const leftToCheck = !isRetry && !!turn?.guard && !!turn.artifactTools && !turn.artifactSaved && claimsArtifactSaved(accumulatedContent) && retryAnswer.held?.tool !== MAKE_FILE_TOOL;
+                            const leftToCheck = !isRetry && !!turn && claimedUnsavedArtifact(turn, accumulatedContent) && retryAnswer.held?.tool !== MAKE_FILE_TOOL;
                             if (retryAnswer.held && !leftToCheck && !abortSignal?.aborted) {
                                 let instead = yield* this.saidInsteadOfHeld(botId, retryAnswer.held, turn, accumulatedContent ? '\n\n' : '');
                                 // Nothing said before, and no artifact or file was the aim: the plain sentence, never an empty reply
@@ -3804,6 +3933,9 @@ ${toolsOffClosing()}`;
                 // $ai_generation for non-tool-call flow captured in finally block
                 // (must be there because the for-await loop may throw after the last chunk)
                 
+            } catch (broke) {
+                replyThrew = true;
+                throw broke;
             } finally {
                 // Capture $ai_generation (per-call) in finally block — the for-await
                 // loop may throw after the last chunk, so code after the loop never
@@ -4002,6 +4134,9 @@ ${toolsOffClosing()}`;
                 usageRecorded = true;
                 // With an earlier answer to the same message, its figures are added: one message, one row (#1993)
                 const before = options?.usage?.held;
+                // Count nothing when the fault is ours: a reply that broke, or that a failed call left unanswered, is not one of the
+                // person's replies. One they stopped themselves is, whatever the stop did to the call.
+                const ourFault = abortSignal?.aborted !== true && (replyThrew || ledger.leftUnanswered());
                 const figures = {
                     providerId: usageProviderId,
                     latency,
@@ -4010,9 +4145,9 @@ ${toolsOffClosing()}`;
                     completionTokens: completionTokens + (before?.completionTokens ?? 0),
                     cacheReadTokens: cacheLedger.read + (before?.cacheReadTokens ?? 0),
                     cacheWriteTokens: cacheLedger.write + (before?.cacheWriteTokens ?? 0),
-                    error,
+                    error: error || ourFault,
                 };
-                if (options?.usage?.hold) {
+                if (options?.usage?.hold && !replyThrew) {
                     // A second answer follows: it records both
                     options.usage.held = figures;
                 } else {
@@ -4023,7 +4158,7 @@ ${toolsOffClosing()}`;
                         completionTokens: figures.completionTokens,
                         ...(figures.cacheReadTokens || figures.cacheWriteTokens ? { cacheReadTokens: figures.cacheReadTokens, cacheWriteTokens: figures.cacheWriteTokens } : {}),
                         latency,
-                        error,
+                        error: figures.error,
                     }, ledger.summary(), this.usageTalker(botId, playerId, channel, greeting)).catch(err => {
                         // Always log errors, even without debug mode
                         console.error('[AIService] Failed to track usage:', err);
@@ -4044,17 +4179,7 @@ ${toolsOffClosing()}`;
                     // `config`, not from a fresh answer), so Orbit can drop a report for a choice the Brick has since moved away from
                     // Orbit refuses the whole report when the key or model is not short text (a key with no saved model has none), so each goes only when it is
                     // A reply served to someone else names no model (and so changes no run of the owner's): see where `servedToOthers` is set
-                    // The key always goes when it is short text: a reply on a key lent to the Brick's room must be dropped by Orbit as another key's, never
-                    // counted against the owner's. The model and the number go only for the Brick's own choice, never for a reply served to someone else
-                    const ownChoice = config.ownKey?.assignment !== undefined && !servedToOthers;
-                    const sentOn = {
-                        ...(shortText(config.providerId, 100) ? { providerId: config.providerId } : {}),
-                        ...(ownChoice && shortText(config.model, 255) ? { model: config.model } : {}),
-                        ...(ownChoice ? { assignment: config.ownKey!.assignment } : {}),
-                        // Health is kept for each model of a key, so every reply names the one it went out on, and which version of the key
-                        ...(shortText(config.providerId, 100) && shortText(config.model, 255) ? { sentModel: config.model } : {}),
-                        ...(config.ownKey?.keyVersion ? { keyVersion: config.ownKey.keyVersion } : {}),
-                    };
+                    const sentOn = this.healthSentOn(config, servedToOthers);
                     this.adminApiService
                         .reportAiHealth(botId, { ...(failed ? { ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } : { ok: true }), ...sentOn })
                         .catch(() => {});
@@ -4142,7 +4267,7 @@ ${toolsOffClosing()}`;
         metadata: AIUsageMetadata,
         turn: TurnCost | null,
         talker?: UsageTalker
-    ): Promise<void> {
+    ): Promise<boolean> {
         try {
             const cost: TurnCost = turn ?? {
                 basis: 'priced',
@@ -4156,13 +4281,18 @@ ${toolsOffClosing()}`;
                 console.log(`[AIService] trackUsage called: botId=${botId}, providerId=${providerId}, tokensUsed=${metadata.tokensUsed}, cost=${cost.micros} micro-dollars (${cost.basis})`);
             }
 
+            // A stopped call has no token counts of its own, so the row takes the ledger's, whether or not its cost could be worked out
+            const estimate = cost.counted ? cost.usage : null;
+            const promptTokens = Math.max(metadata.promptTokens || 0, estimate ? estimate.inputTokens + estimate.cachedTokens + estimate.cacheWriteTokens : 0);
+            const completionTokens = Math.max(metadata.completionTokens || 0, estimate ? estimate.outputTokens + estimate.reasoningTokens : 0);
+
             // Track via Admin API
-            await this.adminApiService.trackAIUsage({
+            const counted = await this.adminApiService.trackAIUsage({
                 botId,
                 providerId,
-                tokensUsed: metadata.tokensUsed || 0,
-                promptTokens: metadata.promptTokens || 0,
-                completionTokens: metadata.completionTokens || 0,
+                tokensUsed: Math.max(metadata.tokensUsed || 0, estimate ? promptTokens + completionTokens : 0),
+                promptTokens,
+                completionTokens,
                 ...(metadata.cacheReadTokens ? { cacheReadTokens: metadata.cacheReadTokens } : {}),
                 ...(metadata.cacheWriteTokens ? { cacheWriteTokens: metadata.cacheWriteTokens } : {}),
                 apiCalls: 1,
@@ -4183,6 +4313,7 @@ ${toolsOffClosing()}`;
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.log(`[AIService] Usage tracked successfully for ${providerId}`);
             }
+            return counted !== false;
         } catch (error) {
             // Fire-and-forget: don't throw
             console.error('[AIService] Error tracking usage:', error);
@@ -4190,13 +4321,40 @@ ${toolsOffClosing()}`;
                 console.error('[AIService] Error message:', error.message);
                 console.error('[AIService] Error stack:', error.stack);
             }
+            return false;
         }
+    }
+
+    /**
+     * A call one Brick made for another has to be counted before it makes the next one. Orbit keeps the same report sent twice as one
+     * call, so it is sent again. False when it still could not be: the run stops there, and the report goes on being sent later.
+     */
+    private async countWorkCall(send: () => Promise<boolean>): Promise<boolean> {
+        const wait = (ms: number) =>
+            new Promise<void>((resolve) => {
+                const timer = setTimeout(resolve, ms);
+                timer.unref?.();
+            });
+        for (const ms of WORK_USAGE_AGAIN_MS) {
+            if ((await send()) !== false) return true;
+            await wait(ms);
+        }
+        if ((await send()) !== false) return true;
+        void (async () => {
+            for (const ms of WORK_USAGE_LATE_MS) {
+                await wait(ms);
+                if ((await send()) !== false) return;
+            }
+            console.error('[AIService] A call made for another Brick could not be counted');
+        })();
+        return false;
     }
 
     /**
      * One call to a provider, priced as it finishes and added to the reply's ledger (#1173). Passes every chunk through
      * unchanged. The time the call was sent picks DeepSeek's peak or off-peak price; the call's own context picks a
-     * long-context tier. A call that is stopped before it finishes adds nothing, as it recorded no tokens before either.
+     * long-context tier. A call that is stopped before the provider said what it used is added as an estimate from the
+     * text, marked as one: it was paid for all the same.
      */
     private async *meteredStream(
         ledger: UsageLedger,
@@ -4210,10 +4368,20 @@ ${toolsOffClosing()}`;
         steps?: ReplySteps
     ): AsyncGenerator<AIStreamChunk> {
         const sentAt = new Date();
+        // A call already stopped before it could be sent cost nothing
+        const sent = !signal?.aborted;
+        let added = false;
+        let received = '';
+        const soFar: UsageSoFar = {};
+        // Only a call that can be stopped needs telling what it has used before it ends
+        const watched: AIProviderConfig = signal ? { ...config, onUsageSoFar: (now) => Object.assign(soFar, now) } : config;
         try {
-            for await (const chunk of this.providerRegistry.generateStream(providerId, systemPrompt, userMessage, config, tools, signal, images, steps)) {
-                // A call that was stopped before it said what it used has no figure to add; the calls that finished keep theirs
-                if (chunk.done && !chunk.metadata?.cancelled) {
+            for await (const chunk of this.providerRegistry.generateStream(providerId, systemPrompt, userMessage, watched, tools, signal, images, steps)) {
+                received += chunk.content ?? '';
+                for (const call of chunk.toolCalls ?? []) received += (call.name ?? '') + (call.arguments ?? '');
+                // A call that was stopped before it said what it used has no figure here: it is estimated below
+                if (chunk.done && !chunk.metadata?.cancelled && !(signal?.aborted && !hasFigure(chunk.metadata))) {
+                    added = true;
                     ledger.add(priceMetadata(config, chunk.metadata, sentAt));
                     const meta = chunk.metadata;
                     ledger.noteOutcome(meta?.error ? { failed: true, status: meta.errorStatus, errorText: meta.errorText, refusal: meta.refusal } : { failed: false });
@@ -4223,6 +4391,15 @@ ${toolsOffClosing()}`;
         } catch (error) {
             if (!signal?.aborted) ledger.noteOutcome({ failed: true, errorText: providerErrorText(error), refusal: refusalReason(error instanceof Error ? error.message : undefined) });
             throw error;
+        } finally {
+            // Also reached when the reader of this stream walks away from it, which is how most stops arrive
+            if (sent && !added && signal?.aborted) {
+                const sentTexts = [systemPrompt, userMessage, tools ? JSON.stringify(tools) : '', steps ? JSON.stringify(steps) : ''];
+                const estimate = estimateStoppedCall(config, sentTexts, received + (soFar.pendingText ?? ''), sentAt, soFar);
+                // An estimate nobody can price must not take away the figure the reply's finished calls already have
+                if (estimate.cost.basis !== 'unknown' || !ledger.summary()) ledger.add(estimate);
+                else ledger.leftOneOut(estimate.usage);
+            }
         }
     }
 
@@ -4260,6 +4437,9 @@ ${toolsOffClosing()}`;
                 `apologize, or add a closing line — just continue the response from the last sentence.`;
 
             let stillTruncated = false;
+            // The person already has words of this answer: a call that fails while finishing it takes nothing away from them
+            // (An emotion block alone is not words, whole or cut off: the chat strips it.)
+            const answered = !!parseEmotionsFromResponse(content).cleanedResponse.split(/\[EMOTION_UPDATE/i)[0].trim();
             try {
                 for await (const chunk of this.meteredStream(
                     ledger,
@@ -4282,9 +4462,11 @@ ${toolsOffClosing()}`;
                     tokenSink.cached = addCachedTokens(tokenSink.cached, chunk.metadata?.cachedPromptTokens);
                     if (chunk.done) {
                         stillTruncated = !!chunk.metadata?.truncated;
+                        if (answered && chunk.metadata?.error) ledger.keepAnswer();
                     }
                 }
             } catch (continuationError) {
+                if (answered) ledger.keepAnswer();
                 // Continuation is best-effort: a provider failure mid-continuation
                 // must NOT propagate to the outer turn handler — that would yield
                 // an error done chunk after real content was already streamed,
@@ -4622,6 +4804,9 @@ ${toolsOffClosing()}`;
         // Tools: make another Brick, and suggest one (game #1996). Only a person's own first Brick has them, in its owner's direct messages.
         if (channel === 'dm' && this.brickToolsOn(botId, botClient, adminApiService)) tools.push(...brickToolDefinitions());
 
+        // Tool: save how much the person wants it to say, when they tell it in chat. Any of a person's own Bricks, in its owner's direct messages.
+        if (channel === 'dm' && this.appToolsOn(botId, botClient, adminApiService)) tools.push(answerToolDefinition());
+
         // Tool: offer to connect an App from the chat (game #2001). Any of a person's own Bricks, in its owner's direct messages.
         if (channel === 'dm' && this.appToolsOn(botId, botClient, adminApiService)) tools.push(...appToolDefinitions());
         // Tools: lead the owner to add a key for a service, and make a page take a payment (game #2044). The same Bricks, in the same chats.
@@ -4667,9 +4852,15 @@ ${toolsOffClosing()}`;
                 for (const [key, value] of mcpResult.toolServerMap) {
                     if (!instantNames.has(key)) toolServerMap.set(key, value);
                 }
-                // A ready-made App came along: its actions that are still waiting to be sorted are sorted now, on this Brick's own provider
-                // as its own tools are, without making the reply wait
-                if ([...mcpResult.toolServerMap.values()].some((entry) => appsOf(entry).some((app) => app.readyMade))) void this.appActionSorter.maybeSort(this.toolSuggesterFor(providerId, botId));
+                // A tool server's tool of the same name as ours for how much to say was there first: ours is not offered beside it, so the
+                // definition the model reads and the call that runs belong together
+                if (toolServerMap.has(ANSWER_LENGTH_TOOL)) {
+                    const ours = tools.findIndex((tool) => tool.function?.name === ANSWER_LENGTH_TOOL);
+                    if (ours >= 0) tools.splice(ours, 1);
+                }
+                // A ready-made App came along: its actions that are still waiting to be sorted are sorted now, on Universe AI (never this
+                // Brick's provider or key: the list is everyone's), without making the reply wait
+                if ([...mcpResult.toolServerMap.values()].some((entry) => appsOf(entry).some((app) => app.readyMade))) void this.appActionSorter.maybeSort();
 
                 // Tools this person can't use are not offered to the model (#1656). The call is checked again when it is made.
                 const offered = new Set<string>();
@@ -4982,6 +5173,15 @@ ${toolsOffClosing()}`;
      */
     private helperBricks = new Set<string>();
 
+    /** How much each Brick is set to say, as last read with its settings before a direct message (ai/answerLength.ts). */
+    private answerSettings = new Map<string, { answerLength?: unknown; answerTopics?: unknown }>();
+
+    noteAnswerLength(botId: string, behaviorConfig: unknown): void {
+        const { length, topics } = answerSettingOf(behaviorConfig);
+        if (length || topics.length) this.answerSettings.set(botId, { answerLength: length, answerTopics: topics });
+        else this.answerSettings.delete(botId);
+    }
+
     noteBrick(botId: string, brick: { isDefault: boolean; deleted?: boolean; ownerId?: string; ownerUuid?: string } | undefined, name?: string): void {
         // Its name, for the words of what it may not do with an App ("Delete for good is off for Sam in Gmail.")
         if (name?.trim()) this.brickNames.set(botId, name.trim());
@@ -5013,6 +5213,10 @@ ${toolsOffClosing()}`;
     private computerOnCache = new Map<string, { on: boolean; at: number; retry?: RetryJob | null; available?: boolean; jobs?: ComputerJobsNow | null; read?: boolean }>();
     /** Where the key of a computer job's start waits while its outcome is open, so a restart of this server finds it (see `ComputerStartKeys`). Set by the server when it has a shared store. */
     private computerStartKeys: StartKeyStore | undefined;
+    setWorkClient(client: WorkTurn['client']): void {
+        this.workClient = client;
+    }
+
     setComputerStartKeys(store: StartKeyStore | undefined): void {
         this.computerStartKeys = store;
     }
@@ -5415,8 +5619,11 @@ ${toolsOffClosing()}`;
         tools: any[];
         maxSteps: number;
         signal?: AbortSignal;
-        /** `paidBy` says Universe AI pays for the model reached, so Orbit can check the usage of a run it did not check for that. */
-        permit: (paidBy?: 'universe') => Promise<boolean>;
+        /**
+         * `paidBy` says Universe AI pays for the model reached, so Orbit can check the usage of a run it did not check for that. `route` is
+         * the route that serves these calls, when it can be named: a work card records it before the first model call.
+         */
+        permit: (paidBy?: 'universe', route?: WorkTurn['route']) => Promise<boolean>;
         runTool: (name: string, args: Record<string, unknown>, last?: boolean) => Promise<string>;
         final: string;
         usage: { runId: string; attempt: number; userId?: string };
@@ -5426,6 +5633,7 @@ ${toolsOffClosing()}`;
         const resolved = await this.resolveProvider(opts.providerId, opts.botId, opts.usage.userId ? { asker: opts.usage.userId } : undefined);
         if (resolved.resting) return { ended: 'resting' };
         const config = resolved.config;
+        const route = workRouteOf(resolved as Extract<ResolvedProvider, { resting: false }>);
         const paidBy = 'source' in resolved && resolved.source === 'own-key' ? undefined : ('universe' as const);
         // The rounds of a run keep the room a chat reply's steps have ("Room for tool results in one reply"): older results are set aside
         // to a line and what still passes the room together is cut from the newest answer, saying so, so eight rounds of long answers never outgrow the model's context
@@ -5436,7 +5644,7 @@ ${toolsOffClosing()}`;
         let nudged = false;
         for (let round = 1; round <= opts.maxSteps; round++) {
             if (opts.signal?.aborted) return { ended: 'failed', error: 'stopped' };
-            if (!(await opts.permit(paidBy))) return { ended: 'not_permitted' };
+            if (!(await opts.permit(paidBy, route))) return { ended: 'not_permitted' };
             // One ledger for each call: each is a usage row of its own
             const ledger = new UsageLedger();
             const startedAt = Date.now();
@@ -5471,7 +5679,9 @@ ${toolsOffClosing()}`;
             }
             const errored = failed !== null || !!meta?.error;
             // The call's own row, whether it worked or not: a call that was made was paid for, and one that never started adds a zero
-            await this.trackUsage(
+            const summary = ledger.summary();
+            const latency = Date.now() - startedAt;
+            const report = () => this.trackUsage(
                 opts.botId,
                 config.providerId,
                 {
@@ -5479,12 +5689,15 @@ ${toolsOffClosing()}`;
                     promptTokens: meta?.promptTokens ?? 0,
                     completionTokens: meta?.completionTokens ?? 0,
                     ...(meta?.cacheReadTokens || meta?.cacheWriteTokens ? { cacheReadTokens: meta.cacheReadTokens ?? 0, cacheWriteTokens: meta.cacheWriteTokens ?? 0 } : {}),
-                    latency: Date.now() - startedAt,
+                    latency,
                     error: errored,
                 },
-                ledger.summary(),
+                summary,
                 { channel: 'task', runId: opts.usage.runId, eventId: `${opts.usage.attempt}.${round}`, ...(opts.usage.userId ? { userId: opts.usage.userId } : {}) }
             );
+            // Only work one Brick does for another waits on its report: a goal's or task's is sent once, as before
+            if (!opts.usage.runId.startsWith('work:')) await report();
+            else if (!(await this.countWorkCall(report))) return { ended: 'failed', error: 'The call could not be counted' };
             if (errored) {
                 return {
                     ended: 'failed', error: failed ?? meta?.errorText ?? 'The model did not answer',
@@ -5503,7 +5716,7 @@ ${toolsOffClosing()}`;
             const results: { id: string; name: string; text: string }[] = [];
             let finished = false;
             for (const call of pending) {
-                if (!(await opts.permit(paidBy))) return { ended: 'not_permitted' };
+                if (!(await opts.permit(paidBy, route))) return { ended: 'not_permitted' };
                 const args = this.safeParseToolArgs(call.arguments || '{}');
                 let text: string;
                 try {
@@ -5540,8 +5753,8 @@ ${toolsOffClosing()}`;
      * Adds the reminder tools to what this reply offers. An App's tool of the same name is not offered beside them, and is not
      * run for them either: only a reply that offered ours runs ours, so the schema the model sees is the one that runs.
      */
-    private offerTaskTools(tools: any[], toolServerMap: Map<string, ToolServerEntry>): void {
-        const ours = taskToolDefinitions();
+    private offerTaskTools(tools: any[], toolServerMap: Map<string, ToolServerEntry>, work?: WorkTurn): void {
+        const ours = taskToolDefinitions(work);
         const names = new Set<string>(ours.map((tool) => tool.function.name));
         for (let i = tools.length - 1; i >= 0; i--) if (names.has(tools[i].function.name)) tools.splice(i, 1);
         for (const name of names) toolServerMap.delete(name);
@@ -5560,7 +5773,10 @@ ${toolsOffClosing()}`;
         const admin = where.adminApiService ?? this.adminApiService;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         if (!admin || !where.botId || !memory?.userUuid) return { error: "That can't be done in this chat right now." };
-        return runTaskTool(name, args, { admin, botId: where.botId, userId: memory.userUuid });
+        const result = await runTaskTool(name, args, { admin, botId: where.botId, userId: memory.userUuid, ...(memory.workTurn ? { work: memory.workTurn } : {}) });
+        // The job this message made: the reply that says so carries its id, and the game draws the job card from it
+        if (name === ASK_BRICK_TOOL && typeof result.id === 'string') memory.pendingWork = result.id;
+        return result;
     }
 
     /** Whether this reply has the two memory tools: a direct message, with a memory that can forget (one kept with Orbit). */
@@ -5593,6 +5809,21 @@ ${toolsOffClosing()}`;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         if (!admin || !where.botId || !memory?.userUuid) return { error: "That can't be done in this chat right now." };
         return runBrickTool(name, args, { admin, botId: where.botId, userId: memory.userUuid, notes: (memory.pendingBricks ??= []) });
+    }
+
+    /** Saves how much the person asked this Brick to say, and holds it for the next message's words to the model. */
+    private async runAnswerToolCall(args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number }): Promise<Record<string, unknown>> {
+        const admin = where.adminApiService ?? this.adminApiService;
+        const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
+        if (!admin || !where.botId || !memory?.userUuid) return { error: "That can't be done in this chat right now." };
+        const notes = (memory.pendingBricks ??= []) as { kind: string }[];
+        const { saved, card, ...result } = await runAnswerTool(args, { admin, botId: where.botId, userId: memory.userUuid, notes });
+        if (saved && card) {
+            this.noteAnswerLength(where.botId, { answerLength: saved.length, answerTopics: saved.topics });
+            // Saved: from here on its card is owed, whether or not this reply gets as far as sending it
+            if (memory.answersSaved) card.txnId = await memory.answersSaved(card).catch(() => undefined);
+        }
+        return result;
     }
 
     /** Whether this reply has offer_app: any of a person's own Bricks (one that lives in no room), in a direct message, with Orbit to ask. */
@@ -5659,7 +5890,7 @@ ${toolsOffClosing()}`;
             botId: where.botId,
             ...(personKey ? { personKey } : {}),
             // Only the Brick's owner's list answers; a guest, or a bot that is no Brick of a person, is not asked, so no call goes for nothing
-            ...(uuid && !uuid.startsWith('temp-') && memory.isGuest === false && this.ownBricks.has(where.botId) && !this.talkerIsNotOwner(where.botId, uuid) ? { userId: uuid } : {}),
+            ...(uuid && !uuid.startsWith('temp-') && memory.isGuest === false && this.ownBricks.has(where.botId) && this.talkerIsOwner(where.botId, uuid) ? { userId: uuid } : {}),
             ...(where.turn ? { turn: where.turn } : {}),
             // The line under the answer, with what was sent and the key to take it back
             notes: (memory.pendingBricks ??= []),
@@ -5671,6 +5902,11 @@ ${toolsOffClosing()}`;
     private talkerIsNotOwner(botId: string, uuid: string): boolean {
         const room = this.roomBricks.get(botId);
         return !!room && room.ownerUuid !== uuid;
+    }
+
+    /** The talker is the owner recorded for this Brick (in a room or not). Unknown owner: no. */
+    private talkerIsOwner(botId: string, uuid: string): boolean {
+        return !this.talkerIsNotOwner(botId, uuid) && (this.brickOwnerUuids.get(botId) ?? this.roomBricks.get(botId)?.ownerUuid) === uuid;
     }
 
     /** Runs offer_app for the person in this direct message. What the game shows for it waits with the reply. */
@@ -6234,7 +6470,7 @@ ${toolsOffClosing()}`;
                 // never offered next to it (the Instant App is), so a name that is in the server map is that server's alone
                 const instantRun = isInstantTool(toolCall.name) && !toolServerMap?.has(toolCall.name);
                 // A visitor's turn never runs the owner's artifacts, files, made files, computer, Apps, Instant Apps or reminders, even if the model calls one it was not offered
-                const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || isTaskTool(toolCall.name) || instantRun;
+                const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || (isAnswerTool(toolCall.name) && !toolServerMap?.has(toolCall.name)) || isTaskTool(toolCall.name) || instantRun;
                 let acceptedTask: string | undefined;
                 if (!forOthers && !botClient && this.ownBricks?.has(botId ?? '') && playerId !== undefined &&
                     (isComputerTool(toolCall.name) || toolCall.name === 'make_artifact' || toolCall.name === 'change_artifact')) {
@@ -6261,7 +6497,7 @@ ${toolsOffClosing()}`;
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isAnswerTool(toolCall.name) && (channel !== 'dm' || !this.appToolsOn(botId, botClient, adminApiService) || !!toolServerMap?.has(toolCall.name))) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();
@@ -6605,6 +6841,9 @@ ${toolsOffClosing()}`;
                     case MY_TASKS_TOOL:
                     case CHANGE_TASK_TOOL:
                     case KEEP_WORKDAYS_TOOL:
+                    case ASK_BRICK_TOOL:
+                    case LIST_BRICK_WORK_TOOL:
+                    case STOP_BRICK_WORK_TOOL:
                         result = await this.runTaskToolCall(
                             toolCall.name,
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
@@ -6616,6 +6855,13 @@ ${toolsOffClosing()}`;
                     case SUGGEST_BRICK_TOOL:
                         result = await this.runBrickToolCall(
                             toolCall.name,
+                            typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
+                            { adminApiService, botId, playerId }
+                        );
+                        break;
+
+                    case ANSWER_LENGTH_TOOL:
+                        result = await this.runAnswerToolCall(
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
                             { adminApiService, botId, playerId }
                         );
@@ -6720,7 +6966,7 @@ ${toolsOffClosing()}`;
                         const parsedArgs = typeof toolCall.arguments === 'string'
                             ? this.safeParseToolArgs(toolCall.arguments)
                             : toolCall.arguments || {};
-                        result = await readWebPageForTool(this.toolArgString(parsedArgs.url), this.limitsFor(botId).readChars);
+                        result = await readWebPageForTool(this.toolArgString(parsedArgs.url), this.limitsFor(botId).readChars, botId);
                         break;
                     }
 
@@ -8527,6 +8773,70 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
     }
 
     /**
+     * The answer to something said aloud on a linked device: talk only. No tool is offered to the model, so nothing can be run,
+     * changed, sent or bought by what was said, and nothing is read from or added to memory, history, files, Apps or a room.
+     * It is otherwise a reply like any other: the same provider and key, the same reply limit, one usage row, also when it
+     * was stopped on the way (the provider was asked, so it counts).
+     */
+    async talkOnly(input: {
+        botId: string;
+        providerId: string;
+        instructions: string;
+        words: string;
+        userId: string;
+        signal: AbortSignal;
+        /** Asked right before the model is: false once the turn may not be worked on any more. */
+        stillOn?: () => Promise<boolean>;
+    }): Promise<TalkAnswer> {
+        const { botId, providerId, userId, signal } = input;
+        const startedAt = Date.now();
+        const resolved = await this.resolveProvider(providerId, botId, this.brickAsk(botId, userId));
+        // Narrowed by the field: the compiler here does not narrow on `resting`
+        if ('line' in resolved) return { text: resolved.line };
+        const allowance = await this.adminApiService.checkReplyAllowance?.(botId, { userId, isGuest: false, source: resolved.source });
+        if (allowance && 'limit' in allowance) return { replyLimit: { limit: allowance.limit, resetsAt: allowance.resetsAt, who: allowance.who } };
+        if (signal.aborted || (input.stillOn && !(await input.stillOn()))) return { failed: true, unasked: true };
+
+        const { config } = resolved;
+        const ledger = new UsageLedger();
+        let text = '';
+        let counts: { tokensUsed: number; promptTokens: number; completionTokens: number } = { tokensUsed: 0, promptTokens: 0, completionTokens: 0 };
+        let failed = false;
+        let status: number | undefined;
+        try {
+            for await (const chunk of this.meteredStream(ledger, providerId, input.instructions, input.words, config, undefined, signal)) {
+                if (signal.aborted) break;
+                if (chunk.content) text = appendStreamedChunk(text, chunk.content);
+                const said = chunk.metadata;
+                counts = {
+                    tokensUsed: said?.tokensUsed || counts.tokensUsed,
+                    promptTokens: said?.promptTokens || counts.promptTokens,
+                    completionTokens: said?.completionTokens || counts.completionTokens,
+                };
+                if (said?.error) failed = true;
+                status = (said as { errorStatus?: number } | undefined)?.errorStatus ?? status;
+                if (chunk.done) break;
+            }
+        } catch {
+            failed = !signal.aborted;
+        }
+
+        // A call stopped before the provider said what it used is still a reply that was asked for: its cost is not known, not nothing
+        const cost: TurnCost | null =
+            ledger.summary() ??
+            (signal.aborted
+                ? { basis: 'unknown', micros: null, source: null, version: null, usage: { inputTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0 } }
+                : null);
+        await this.trackUsage(botId, config.providerId, { ...counts, latency: Date.now() - startedAt, error: failed }, cost, { channel: 'dm', userId, isGuest: false });
+        if (resolved.source === 'own-key' && !signal.aborted) {
+            // 401 and 403 mean the provider turned the key down
+            const report = failed ? ({ ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } as const) : ({ ok: true } as const);
+            this.adminApiService.reportAiHealth(botId, { ...report, ...this.healthSentOn(config, !!resolved.forOthers) }).catch(() => {});
+        }
+        return failed || signal.aborted ? { failed: true } : { text: text.trim() };
+    }
+
+    /**
      * Quick single-turn generation of a short message (no streaming, no tools,
      * no memory). Used by BaseBehavior for queue-overflow acknowledgments that
      * must be LLM-generated (no hardcoded strings). Uses the bot's own provider.
@@ -8590,14 +8900,14 @@ export const READ_WEB_PAGE_TOOL = 'read_web_page';
  * Fetches a page for the read_web_page tool through FileParser, which blocks private and
  * internal addresses (SSRF) on every redirect and caps size and time.
  */
-export async function readWebPageForTool(rawUrl: string | undefined, maxChars?: number): Promise<Record<string, unknown>> {
+export async function readWebPageForTool(rawUrl: string | undefined, maxChars?: number, botId?: string): Promise<Record<string, unknown>> {
     const url = rawUrl ? normalizeWebUrl(rawUrl) : null;
     if (!url) {
         return { error: 'Missing or invalid url: pass a web address such as "https://example.com"' };
     }
     const { FileParser } = await import('../services/FileParser');
     const mimeType = (await FileParser.sniffContentType(url)) || 'text/html';
-    const parsed = await FileParser.parseFile(url, mimeType, maxChars);
+    const parsed = await FileParser.parseFile(url, mimeType, maxChars, { botId });
     if (!parsed.text) {
         return { url, summary: parsed.summary };
     }

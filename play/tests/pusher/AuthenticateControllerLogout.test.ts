@@ -95,6 +95,20 @@ describe("GET /logout", () => {
         expect(res.redirectedTo).toBe(playUri);
     });
 
+    it("sends a guest, whose token holds no sign-in, back to the room without asking the provider", async () => {
+        verifyJWTToken.mockReturnValue({ identifier: "guest" });
+
+        const res = await callLogout({
+            playUri,
+            token: "header.payload.signature",
+            redirect: "https://elsewhere.example.com/",
+        });
+
+        expect(logoutUser).not.toHaveBeenCalled();
+        expect(res.redirectedTo).toBe(playUri);
+        expect(res.cookies.playUri).toBeUndefined();
+    });
+
     it("forgets the renewed tokens it remembered for that player, and no one else's", async () => {
         verifyJWTToken.mockReturnValue({ identifier: "u", accessToken: "access", refreshToken: "refresh" });
         const renew = vi.fn().mockResolvedValue({ authToken: "renewed", accessToken: "new-access", checked: {} });

@@ -26,6 +26,13 @@ describe("the link in an invitation email", () => {
         expect(waiting()).toBe(TOKEN);
     });
 
+    it("removes all copies of the invitation parameter and leaves the room and device link for their own handlers", () => {
+        window.history.replaceState(null, "", `/#start&emailInvite=${TOKEN}&device=other&emailInvite=duplicate`);
+        captureEmailInvite();
+        expect(window.location.hash).toBe("#start&device=other");
+        expect(waiting()).toBe(TOKEN);
+    });
+
     it("leaves an address without one alone, and keeps nothing from a broken one", () => {
         window.history.replaceState(null, "", "/#start");
         captureEmailInvite();
