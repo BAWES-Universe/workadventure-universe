@@ -20,12 +20,27 @@ export type OrbitAnswer =
     /** Anything else: limits, trouble, a wrong setting. Nothing is forgotten. */
     | { kind: "busy"; retryIn: number };
 
-export type Route = "challenge" | "start" | "state" | "confirm" | "signin" | "device" | "turn" | "turn-live";
+export type Route =
+    | "challenge"
+    | "start"
+    | "state"
+    | "confirm"
+    | "signin"
+    | "device"
+    | "turn"
+    | "turn-live"
+    | "apps"
+    | "app"
+    | "app-ended"
+    | "app-back"
+    | "apps-wiped";
 
 /** Seconds a device waits after trouble, and after too many tries (Orbit counts them in windows of ten minutes). */
 export const RETRY_SECONDS = 15;
 export const LIMITED_RETRY_SECONDS = 60;
 const MAX_ANSWER_BYTES = 64 * 1024;
+/** An app's text, written as JSON, can take several times its own 32 KB. */
+const MAX_APP_ANSWER_BYTES = 256 * 1024;
 
 export class Orbit {
     constructor(private readonly url: string, private readonly token: string, private readonly timeoutMs = 10_000) {}
@@ -42,7 +57,10 @@ export class Orbit {
                 redirect: "error",
                 signal: AbortSignal.timeout(this.timeoutMs),
             });
-            const text = (await readLimited(response, MAX_ANSWER_BYTES))?.toString("utf8") ?? null;
+            const text =
+                (await readLimited(response, route === "app" ? MAX_APP_ANSWER_BYTES : MAX_ANSWER_BYTES))?.toString(
+                    "utf8"
+                ) ?? null;
             const data = text === null ? null : parseObject(text);
             if (response.ok) return data ? { kind: "ok", data } : { kind: "busy", retryIn: RETRY_SECONDS };
             // Orbit's own words as well as the status: a proxy or a login page answering 401 must not unlink anything

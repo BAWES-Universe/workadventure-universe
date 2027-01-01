@@ -70,6 +70,10 @@ export interface DevicePort {
     send(message: Record<string, unknown>): void;
     /** False when it did not go. */
     sendSound(chunk: Buffer): Promise<boolean>;
+    /** Runs `work` with nothing else sending binary frames. */
+    exclusive<T>(work: () => Promise<T>): Promise<T>;
+    /** Something may have changed for the device: ask Orbit now instead of at the next look. */
+    lookAgain(): void;
     /** The device's token at Orbit, while it is linked. */
     token(): string | undefined;
     /** Orbit did not take the token: have the device sign in again. */
@@ -574,15 +578,21 @@ export class Turns {
             ...(title ? { ask: { title, place: answer.ask?.place === "here" ? "here" : "universe" } } : {}),
             ...(tap ? { tap } : {}),
         });
+        // Their yes may have made an app
+        if (turn.said === "yes") port.lookAgain();
         if (!view.sound) return;
         const sound = await this.bot!.sound(turn.ticket, view.sound.bytes);
         if (!sound || createHash("sha256").update(sound).digest("hex") !== view.sound.sha256) return;
         if (!current() || !(await this.confirmed(turn, port, current)) || !current()) return;
-        port.send({ t: "sound", turn: turn.name, bytes: sound.byteLength, sha256: view.sound.sha256, format: "mp3" });
-        for (let at = 0; at < sound.byteLength; at += MAX_FRAME_BYTES) {
-            // Between frames a stop or a drop is heard
-            if (!current() || !(await port.sendSound(sound.subarray(at, at + MAX_FRAME_BYTES)))) return;
-        }
-        if (current()) port.send({ t: "sound_end", turn: turn.name });
+        const sha256 = view.sound.sha256;
+        await port.exclusive(async () => {
+            if (!current()) return;
+            port.send({ t: "sound", turn: turn.name, bytes: sound.byteLength, sha256, format: "mp3" });
+            for (let at = 0; at < sound.byteLength; at += MAX_FRAME_BYTES) {
+                // Between frames a stop or a drop is heard
+                if (!current() || !(await port.sendSound(sound.subarray(at, at + MAX_FRAME_BYTES)))) return;
+            }
+            if (current()) port.send({ t: "sound_end", turn: turn.name });
+        });
     }
 }

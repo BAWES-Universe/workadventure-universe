@@ -8,6 +8,7 @@
 // A device forgets its link on `refused` and `unlinked`, so those are sent only for Orbit's own refusal. The token
 // Orbit gives stays here, in memory, and ends with the connection.
 import type { RawData, WebSocket } from "ws";
+import { appText, cleanApps } from "./apps.ts";
 import type { Counts } from "./log.ts";
 import { cleanBricks, cleanName, cleanSeats, type DeviceMessage, frame, readDeviceMessage } from "./messages.ts";
 import { type Orbit, type OrbitAnswer, RETRY_SECONDS, type Route } from "./orbit.ts";
@@ -72,6 +73,10 @@ interface Linked {
     shown: string;
     /** From when the device may be asked to sign in. */
     askFrom: number;
+    /** The app engine the board said it runs. A board that never says is told nothing of apps. */
+    engine?: number;
+    /** The number of the app list the board was last sent. */
+    appsRev?: number;
 }
 
 export class Connection {
@@ -85,6 +90,8 @@ export class Connection {
     private queue: Promise<void> = Promise.resolve();
     private windowStart = Date.now();
     private inWindow = 0;
+    /** One thing sends binary frames at a time: a device could not tell an answer's sound from an app's text. */
+    private binary: Promise<unknown> = Promise.resolve();
     private deadline?: NodeJS.Timeout;
     private poll?: NodeJS.Timeout;
     /** The next try for a challenge the device is owed and has not asked for. */
@@ -107,11 +114,12 @@ export class Connection {
             publicKey: () => this.publicKey ?? "",
             open: () => !this.closed,
             send: (message) => this.send(message),
-            sendSound: (chunk) =>
-                new Promise((resolve) => {
-                    if (this.closed) return resolve(false);
-                    this.ws.send(chunk, { binary: true }, (error) => resolve(!error && !this.closed));
-                }),
+            sendSound: (chunk) => this.sendBinary(chunk),
+            exclusive: (work) => this.exclusive(work),
+            lookAgain: () => {
+                const linked = this.linked;
+                if (linked?.engine) this.run(() => this.pollLinked(linked));
+            },
             token: () => this.linked?.token,
             tokenRefused: () => {
                 const linked = this.linked;
@@ -161,6 +169,19 @@ export class Connection {
 
     private send(message: Record<string, unknown>): void {
         if (!this.closed) this.ws.send(frame(message));
+    }
+
+    private sendBinary(chunk: Buffer): Promise<boolean> {
+        return new Promise((resolve) => {
+            if (this.closed) return resolve(false);
+            this.ws.send(chunk, { binary: true }, (error) => resolve(!error && !this.closed));
+        });
+    }
+
+    private exclusive<T>(work: () => Promise<T>): Promise<T> {
+        const done = this.binary.then(work);
+        this.binary = done.catch(() => undefined);
+        return done;
     }
 
     private reject(): void {
@@ -253,7 +274,68 @@ export class Connection {
             case "turn_say":
                 if (!this.linked) return this.reject();
                 return this.host.turns.say(this.port, message.turn, message.say);
+            case "apps_have":
+                if (!this.linked) return this.reject();
+                this.linked.engine = message.engine;
+                return this.sendApps(this.linked, message.engine);
+            case "app_get":
+                if (!this.linked?.engine) return this.reject();
+                return this.sendApp(this.linked, message.id, message.revision);
+            case "app_ended":
+                if (!this.linked?.engine) return this.reject();
+                await this.ask("app-ended", {
+                    token: this.linked.token,
+                    id: message.id,
+                    revision: message.revision,
+                    reason: message.reason,
+                    line: message.line,
+                });
+                return;
+            case "app_back":
+                if (!this.linked?.engine) return this.reject();
+                await this.ask("app-back", { token: this.linked.token, id: message.id, revision: message.revision });
+                return this.sendApps(this.linked);
+            case "apps_wiped":
+                if (this.pairing || this.linked) return this.reject();
+                return this.wiped(message.challenge, message.signature);
         }
+    }
+
+    /** The list of apps as Orbit has it now. `engine`: only when the board has just said it. */
+    private async sendApps(linked: Linked, engine?: number): Promise<void> {
+        const answer = await this.ask("apps", { token: linked.token, ...(engine ? { engine } : {}) });
+        if (answer.kind === "refused") return this.askToSignIn(linked);
+        if (answer.kind !== "ok" || typeof answer.data.rev !== "number") return;
+        linked.appsRev = answer.data.rev;
+        this.send({ t: "apps", rev: answer.data.rev, apps: cleanApps(answer.data.apps) });
+    }
+
+    private async sendApp(linked: Linked, id: string, revision: number): Promise<void> {
+        const answer = await this.ask("app", { token: linked.token, id, revision });
+        if (answer.kind === "refused") return this.askToSignIn(linked);
+        const text = answer.kind === "ok" ? appText(answer.data.source, answer.data.sha256) : null;
+        // Changed or taken off since the board heard of it, or not to be had just now: it is sent the list again
+        if (!text) return this.sendApps(linked);
+        await this.exclusive(async () => {
+            this.send({ t: "app", id, revision, bytes: text.bytes, sha256: text.sha256 });
+            for (const chunk of text.frames) if (!(await this.sendBinary(chunk))) return;
+            this.send({ t: "app_end", id });
+        });
+    }
+
+    /**
+     * Passed to Orbit with the board's own signature. Taken, the board gets a fresh challenge, as it used its one: that is
+     * also how it knows the wipe was recorded.
+     */
+    private async wiped(challenge: string, signature: string): Promise<void> {
+        const answer = await this.ask("apps-wiped", {
+            publicKey: this.publicKey,
+            challenge,
+            signature,
+            address: this.address,
+        });
+        if (answer.kind === "busy") return this.busy(answer.retryIn);
+        await this.challenge();
     }
 
     /**
@@ -549,6 +631,9 @@ export class Connection {
             name: cleanName(answer.data.name),
             seats: cleanSeats(answer.data.seats),
         };
+        // A board that keeps apps is sent their list when it changed
+        if (linked.engine && typeof answer.data.appsRev === "number" && answer.data.appsRev !== linked.appsRev)
+            await this.sendApps(linked);
         const text = JSON.stringify(shown);
         if (text === linked.shown) return;
         linked.shown = text;
