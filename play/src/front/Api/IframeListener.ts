@@ -11,6 +11,7 @@ import {
     handleOpenMenuEvent,
     warningBannerStore,
 } from "../Stores/MenuStore";
+import { isolateSharedPages } from "../FileViewer/sharedHtml";
 import { ProtobufClientUtils } from "../Network/ProtobufClientUtils";
 import type { MessageUserJoined } from "../Connection/ConnexionModels";
 import { analyticsClient } from "../Administration/AnalyticsClient";
@@ -266,6 +267,9 @@ class IframeListener {
 
     init() {
         // The listener is part of a singleton and will never be unregistered.
+        // Window message handlers can run in registration order, even in capture mode.
+        // Discard messages from shared HTML before the game API sees any payload.
+        window.addEventListener("message", isolateSharedPages, true);
 
         window.addEventListener(
             "message",
