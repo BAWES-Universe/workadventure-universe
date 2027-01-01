@@ -34,7 +34,11 @@ function readPush(data) {
     return { title: "Universe", body: "Open Universe to see what's new." };
 }
 
+// Job pushes have a chat to open, but each replaces only its own job, even in the same chat.
+self.importScripts?.("./job-notices.js");
+
 async function showPushed(push) {
+    if (push.job) return self.showJobNotice(push, replacesByClosing());
     const chatRoomId = typeof push.chatRoomId === "string" ? push.chatRoomId : undefined;
     // One notification per chat: a newer message takes the place of the one still showing.
     const tag = chatRoomId ? chatTag(chatRoomId) : typeof push.tag === "string" ? push.tag : undefined;
@@ -109,7 +113,9 @@ self.addEventListener("notificationclick", (event) => {
     event.notification.close();
 
     const { chatRoomId, tabUrl } = event.notification.data ?? {};
-    event.waitUntil(openFromNotification(chatRoomId, tabUrl));
+    event.waitUntil(
+        Promise.all([openFromNotification(chatRoomId, tabUrl), self.rememberJobNotice?.(event.notification)])
+    );
 });
 
 // The tap brings one Universe window forward, or opens one when none is left, and only that window opens the chat.

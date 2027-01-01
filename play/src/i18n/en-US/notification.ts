@@ -141,6 +141,8 @@ const notification: BaseTranslation = {
             friendInRoom: "A friend in your room",
             friendInRoomHint: "Rooms you own · once a day per friend",
             friendLive: "A friend goes live",
+            longJobs: "Long jobs",
+            longJobsHint: "When a Brick needs you, and when it's done",
             dmFrom: "Direct messages from",
             dmFromFriendsMembers: "Friends and members",
             dmFromFriendsMembersHint: "Friends, and members of your universes",
