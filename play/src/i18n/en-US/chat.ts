@@ -2543,6 +2543,7 @@ const chat: BaseTranslation = {
                 clearSearch: "Clear search",
                 groups: "Groups of Apps",
                 chipAll: "All",
+                chipSearch: "Search",
                 chipPopular: "Popular",
                 yourApps: "Your Apps · {count:number}",
                 popular: "Popular",
