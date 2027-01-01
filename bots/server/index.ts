@@ -17,6 +17,7 @@ import { randomUUID } from 'crypto';
 import { BotManager } from './BotManager';
 import { BotAPI } from './BotAPI';
 import { deliverReports, saidNotices } from './ReportDelivery';
+import { deliverDiscoverNotice } from './DiscoverNotices';
 import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
@@ -387,6 +388,11 @@ async function setupMatrix(): Promise<void> {
             undefined,
             saidReportNotices
         );
+        void deliverDiscoverNotice(
+            (body) => adminApiService.discoverNotice(body),
+            async (botId, address, text, key, extra) => answersBridge.speakInDirectChat(botId, address, text, key, extra),
+            saidReportNotices
+        ).catch((error: unknown) => console.warn('[DiscoverNotices] Could not deliver:', error instanceof Error ? error.name : 'Error'));
     }, RECOVER_EVERY_MS);
     matrixRecoverInterval.unref?.();
     // The game shows a bot's state in its chat header and the People list. Same cached lookup the replies use.

@@ -46,7 +46,7 @@
     import DiscoverStatus from "../../Artifacts/Discover/DiscoverStatus.svelte";
     import { discoverWords as galleryWords } from "../../../i18n/discover";
     import SharePanel from "../../Artifacts/Share/SharePanel.svelte";
-    import { shareRequest } from "../../Artifacts/Share/open";
+    import { shareRequest, shareWhyRequest } from "../../Artifacts/Share/open";
     import { copyOnceOut } from "../../Artifacts/Share/copyOnceOut";
     import { askBrick } from "../../Artifacts/Share/askBrick";
     import type { ShareActions, ShareModel } from "../../Artifacts/Share/model";
@@ -494,7 +494,11 @@
     function takeShareRequest() {
         if (destroyed || get(shareRequest) !== id) return;
         shareRequest.set(undefined);
-        if (opened?.you.owner && !shareOpen) toggleShare();
+        const why = get(shareWhyRequest) === id;
+        if (why) shareWhyRequest.set(undefined);
+        if (!opened?.you.owner) return;
+        if (why) showWhy();
+        else if (!shareOpen) toggleShare();
     }
     // "Isn't shared with you" only answers a link someone followed. Elsewhere (their own list or calendar, or a page
     // that was showing and is gone) the plain "can't open" screen blames nobody and asks nobody for access.

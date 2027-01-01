@@ -4,6 +4,7 @@
  * This service tracks bot configuration and usage across rooms, worlds, and universes.
  */
 
+import type { OfferedNotice } from './DiscoverNotices';
 import type { RedeemedTurn } from '../devices/types';
 import { randomUUID } from 'crypto';
 import axios, { type AxiosResponse } from 'axios';
@@ -1680,6 +1681,14 @@ export class AdminApiService {
         if ((action === 'event' || action === 'notice') && (response.data as { ok?: unknown } | undefined)?.ok !== true) {
             throw new Error('Orbit did not acknowledge');
         }
+        return response.data;
+    }
+
+    /** The next message a Brick owes its maker about a page Discover turned down, and that it was dealt with. */
+    async discoverNotice(body: { action: 'claim' } | { action: 'done'; key: string }): Promise<{ notice?: OfferedNotice | null }> {
+        const response = await this.brickCall<{ notice?: OfferedNotice | null; ok?: unknown }>('post', 'api/bricks/discover/notices', body);
+        // An acknowledgement counts only when Orbit says so
+        if (body.action === 'done' && response.data?.ok !== true) throw new Error('Orbit did not acknowledge');
         return response.data;
     }
 
