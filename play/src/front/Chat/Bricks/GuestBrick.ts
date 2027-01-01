@@ -40,6 +40,8 @@ export interface GuestMedia {
     heard?: string;
     /** The note could not be heard. */
     unheard?: true;
+    /** It was heard, but not clearly enough to act on: its bubble asks to say it again. */
+    unclear?: true;
     /** A carried file that no longer existed when the chat came along. */
     gone?: true;
 }
@@ -65,7 +67,7 @@ function readMedia(value: unknown): GuestMedia[] {
     const media: GuestMedia[] = [];
     for (const one of value.slice(0, MEDIA_MAX)) {
         if (!one || typeof one !== "object") continue;
-        const { kind, name, type, url, receipt, size, duration, waveform, heard, unheard } = one as Record<
+        const { kind, name, type, url, receipt, size, duration, waveform, heard, unheard, unclear } = one as Record<
             string,
             unknown
         >;
@@ -88,6 +90,7 @@ function readMedia(value: unknown): GuestMedia[] {
                 : {}),
             ...(typeof heard === "string" && heard.trim() ? { heard: heard.trim().slice(0, 8000) } : {}),
             ...(unheard === true ? { unheard: true as const } : {}),
+            ...(unclear === true ? { unclear: true as const } : {}),
         });
     }
     return media;
@@ -117,6 +120,11 @@ export interface GuestChat {
     startedAt: number;
     /** When the last line was said (ms). */
     savedAt: number;
+    /**
+     * First words shown on this device. Kept under their own key (`serializeGuestHello`), never in the saved chat: an older build that
+     * rewrites the saved chat with another line would not know this field and would drop it.
+     */
+    hello?: { text: string; at: number };
     /** The Brick already said, once in this chat, that something needs an account. */
     saidNeedsAccount: boolean;
     /** Set once Orbit has handed this chat to the account that signed in: it is only brought along from then on, never asked for again. */
@@ -210,7 +218,9 @@ export function parseGuestChat(
     raw: string | null,
     guestId: string | null,
     now: number,
-    keepMs?: number
+    keepMs?: number,
+    /** What the device kept under the greeting's own key. It belongs to one chat only (this guest, this start). */
+    helloRaw?: string | null
 ): GuestChat | undefined {
     if (!raw) return undefined;
     try {
@@ -222,6 +232,7 @@ export function parseGuestChat(
         if (keepMs !== undefined && now - savedAt > keepMs) return undefined;
         const lines = readLines(saved.lines);
         if (lines.length === 0) return undefined;
+        const hello = readGuestHello(helloRaw, owner, startedAt);
         const reached = typeof carriedTo === "number" && Number.isInteger(carriedTo) && carriedTo > 0 ? carriedTo : 0;
         // A chat saved mid-carry by the build before parts kept only where the part on its way ended (`carryingTo`): it is the same
         // part, asked again as it was, so what the bot server has already said is not said twice
@@ -243,6 +254,7 @@ export function parseGuestChat(
             guestId: owner,
             startedAt,
             savedAt,
+            ...(hello ? { hello } : {}),
             saidNeedsAccount: saidNeedsAccount === true,
             ...(carryTaken === true ? { carryTaken: true as const } : {}),
             ...(typeof carriedTo === "number" && Number.isInteger(carriedTo) && carriedTo > 0 ? { carriedTo } : {}),
@@ -255,7 +267,42 @@ export function parseGuestChat(
 }
 
 export function serializeGuestChat(chat: GuestChat): string {
-    return JSON.stringify({ v: GUEST_CHAT_VERSION, ...chat });
+    const rest = { ...chat };
+    delete rest.hello;
+    return JSON.stringify({ v: GUEST_CHAT_VERSION, ...rest });
+}
+
+/** The first words of one chat, for their own key. Tied to the guest and the chat's start, so a leftover is never put on another chat. */
+export function serializeGuestHello(chat: GuestChat): string | undefined {
+    return chat.hello
+        ? JSON.stringify({
+              v: 1,
+              guestId: chat.guestId,
+              startedAt: chat.startedAt,
+              text: chat.hello.text,
+              at: chat.hello.at,
+          })
+        : undefined;
+}
+
+function readGuestHello(raw: string | null | undefined, guestId: string, startedAt: number): GuestChat["hello"] {
+    if (!raw) return undefined;
+    try {
+        const saved = JSON.parse(raw) as Record<string, unknown> | null;
+        if (!saved || typeof saved !== "object" || saved.guestId !== guestId || saved.startedAt !== startedAt)
+            return undefined;
+        const { text, at } = saved;
+        return typeof text === "string" &&
+            text.trim() &&
+            text.length <= REQUEST_LINE_CHARS &&
+            typeof at === "number" &&
+            at > 0 &&
+            at <= startedAt
+            ? { text, at }
+            : undefined;
+    } catch {
+        return undefined;
+    }
 }
 
 /** The chat with one more line. A Brick's line that says something needs an account is the one that is remembered as said. */
@@ -294,7 +341,8 @@ export function requestMessage(text: string): string {
  */
 export function historyExcept(
     lines: readonly GuestLine[],
-    skip: ReadonlySet<number>
+    skip: ReadonlySet<number>,
+    hello?: GuestChat["hello"]
 ): { from: "guest" | "brick"; text: string }[] {
     const out: { from: "guest" | "brick"; text: string }[] = [];
     const encoder = new TextEncoder();
@@ -310,6 +358,10 @@ export function historyExcept(
         if (bytes > REQUEST_HISTORY_BYTES_MAX) break;
         out.push(line);
     }
+    if (hello && out.length < REQUEST_LINES_MAX) {
+        const first = { from: "brick" as const, text: hello.text.slice(0, REQUEST_LINE_CHARS) };
+        if (bytes + encoder.encode(JSON.stringify(first)).length + 1 <= REQUEST_HISTORY_BYTES_MAX) out.push(first);
+    }
     return out.reverse();
 }
 
@@ -319,10 +371,14 @@ export type GuestAnswer =
     | { kind: "limit"; limit: "guest" | "universe"; resetsAt: string }
     | { kind: "busy" }
     | { kind: "failed" }
-    | { kind: "unheard"; why: "too-long" | "busy" | "failed" | "uncertain" | "expired"; longestSeconds?: number }
+    | {
+          kind: "unheard";
+          why: "too-long" | "busy" | "failed" | "unclear" | "uncertain" | "expired";
+          longestSeconds?: number;
+      }
     | { kind: "upload"; why: "expired" | "refused" | "too-big" };
 
-const UNHEARD = ["too-long", "busy", "failed", "uncertain", "expired"] as const;
+const UNHEARD = ["too-long", "busy", "failed", "unclear", "uncertain", "expired"] as const;
 const UPLOAD = ["expired", "refused", "too-big"] as const;
 
 /** An answer as the bot server sends it; anything else is a failure, never a guess. */

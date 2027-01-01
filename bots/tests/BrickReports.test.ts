@@ -14,12 +14,22 @@ vi.mock('axios', () => ({
 vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 vi.mock('../mcp/MCPConnector', () => ({ MCPConnector: { clearCache: vi.fn() } }));
 vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
+vi.mock('../services/CardPictures', () => ({
+    CardPictureFinder: class {
+        async findEach(items: unknown[], _budget: number, onResult: (index: number, result: unknown) => Promise<void>) {
+            for (let index = 0; index < items.length; index++) {
+                await onResult(index, index === 0 ? { thumbnail: { data: Buffer.from([0xff, 0xd8, 0xff, 0]), mime: 'image/jpeg', width: 256, height: 192 } } : { miss: 'no_image' });
+            }
+        }
+    },
+}));
 
 import { AdminApiService, type OfferableApp } from '../server/AdminApiService';
 import { BRICK_REPORTS_KEY, MatrixDmBridge, SOMEONE_JOINED_REVIEW_LINE } from '../matrix/MatrixDmBridge';
 import { REPORT_TOOL, aboutAnApp, failureOf, isReportTool, newReportTurn, noteWhatRan, reportSentText, reportToolDefinition, runReportTool, type ReportToolContext } from '../ai/ReportTools';
 import type { BrickNote, ReportSentNote } from '../ai/BrickTools';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
+import { buildReplyBlocks } from '../../libs/shared-utils/src/ReplyCards';
 
 const request = axios.request as unknown as ReturnType<typeof vi.fn>;
 
@@ -75,7 +85,7 @@ describe('The send_to_universe_team tool', () => {
         expect(tool.function.description).toContain('The note holds no words');
         const parameters = tool.function.parameters as { required: string[]; properties: Record<string, unknown> };
         expect(parameters.required).toEqual(['kind', 'area', 'effect']);
-        expect(Object.keys(parameters.properties).sort()).toEqual(['app', 'area', 'effect', 'kind', 'reason', 'step', 'words']);
+        expect(Object.keys(parameters.properties).sort()).toEqual(['app', 'area', 'effect', 'kind', 'lookup', 'reason', 'step', 'words']);
     });
 
     it('a check that told the same thing again is one closed note about Checks and goals: no step, no words, whatever else the model said (mock "tell once", frame 6)', async () => {
@@ -118,6 +128,7 @@ describe('The send_to_universe_team tool', () => {
             kind: 'problem',
             area: 'pages',
             operation: 'read_page',
+            code: 'page_read_failed',
             failure: 'failed',
             retried: false,
             effect: 'stopped',
@@ -196,6 +207,7 @@ describe('The send_to_universe_team tool', () => {
                 // The area is the App's, whatever the model picked
                 area: 'apps',
                 operation: 'app:linear',
+                code: 'app_not_allowed',
                 appConnectionId: LINEAR_CONNECTION,
                 failure: 'not_allowed',
                 retried: false,
@@ -523,7 +535,8 @@ describe('The send_to_universe_team tool', () => {
         const result = await runReportTool(args, lost);
         expect(result).toMatchObject({ sent: false, uncertain: true });
         expect(String(result.note)).toContain('never say it was sent');
-        expect(lost.notes).toEqual([]);
+        // No "Sent" line and no number; the line under the answer says it could not be confirmed, once
+        expect(lost.notes).toEqual([{ kind: 'report_unconfirmed' }]);
     });
 
     it('sends one note per problem and at most two in a reply', async () => {
@@ -673,6 +686,7 @@ function makeClient(): any {
         sendMessage: vi.fn(async () => '$evt'),
         setTyping: vi.fn(async () => undefined),
         getJoinedMembers: vi.fn(async () => [ALICE, BRICK_USER]),
+        sendEvent: vi.fn(async () => '$pictures'),
         getRecentMessages: vi.fn(async (): Promise<MatrixEvent[]> => []),
     };
 }
@@ -776,6 +790,38 @@ describe('A note in a Brick\'s direct message', () => {
         expect(reportsDelivered).not.toHaveBeenCalled();
     });
 
+    it('a third person who joined while the pictures of its cards were stored gets no pictures event at all (a chat that is no longer only theirs)', async () => {
+        const { bridge, client, deps } = makeBridge();
+        const BOB = '@bob:matrix.test';
+        const built = buildReplyBlocks([
+            { text: 'Here are two lamps. ' },
+            { card: { kind: 'shortlist', title: 'Two lamps', items: [{ title: 'Lumo Fold Lamp', link: 'https://lumo-store.example/fold' }, { title: 'Mush Mini', link: 'https://mush.example/mini' }] } },
+            { text: 'Sent to the Universe team: Failed: read_page.' },
+        ]);
+        if (!built.ok) throw new Error('fixture does not build');
+        const text = built.reply.body;
+        const blocks = built.reply.blocks;
+        // The words go first; Bob joins while the first picture is being stored, and the one pictures event that follows must carry nothing of the notes
+        client.uploadMedia = vi.fn(async () => {
+            await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: BOB, event_id: '$join-bob', state_key: BOB, content: { membership: 'join' } } as MatrixEvent);
+            return 'mxc://matrix.test/pic';
+        });
+        deps.reply.mockResolvedValue({
+            text,
+            media: [],
+            bricks: [note],
+            reportsDelivered: vi.fn(async () => undefined),
+            cards: { blocks, wanted: [{ segment: 1, item: 0, title: 'Lumo Fold Lamp', link: 'https://lumo-store.example/fold' }] },
+        });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('Show me lamps and tell the team'));
+        await vi.waitFor(() => expect(client.uploadMedia).toHaveBeenCalled());
+        // Bob is in the room now: the chat is no longer theirs alone, so no event goes (the person has the words and the tiles already)
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        expect(client.sendEvent).not.toHaveBeenCalled();
+        expect([...client.sendMessage.mock.calls].filter((call) => JSON.stringify(call).includes('m.replace'))).toHaveLength(0);
+    });
+
     it('an answer with no note sends plain words, as before', async () => {
         const { bridge, client, deps } = makeBridge();
         deps.reply.mockResolvedValue({ text: 'Hello!', media: [] });
@@ -867,5 +913,80 @@ describe('A reply made from a file review\'s notes', () => {
         await bridge.onEvent(invite());
         await bridge.onEvent(message('Hi'));
         expect(JSON.stringify([...client.sendMessage.mock.calls, ...client.sendText.mock.calls])).toContain('Hello!');
+    });
+});
+
+describe('owner cards travel with the exact reply', () => {
+    const at = Date.UTC(2026, 11, 17);
+    const owner = { ownerId: 'user-alice', ownerUuid: 'uuid-alice', isDefault: true };
+
+    function direct(brick: typeof owner | undefined = owner) {
+        const dm = makeBridge();
+        dm.deps.getBotConfig.mockResolvedValue({ botId: BRICK, name: 'Brick', enabled: true, aiProviderRef: 'universe-ai', roomUrl: '', brick });
+        return dm;
+    }
+
+    it('sends a single words event, whitelists markers, and confirms only the event it sent', async () => {
+        const { bridge, client, deps } = direct();
+        const keep = vi.fn();
+        deps.reply.mockResolvedValue({
+            text: 'Here’s where you are.', media: [], keep,
+            bricks: [
+                { kind: 'usage', at, remaining: 999, other: 'private' },
+                { kind: 'asked', category: 'apps', at, amount: 123 },
+                { kind: 'jobs', at: at - 1 }, { kind: 'jobs', at, jobs: ['private'] },
+            ],
+        });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('How much is left?'));
+        expect(client.sendText).not.toHaveBeenCalled();
+        expect(client.sendMessage).toHaveBeenCalledTimes(1);
+        expect(client.sendMessage.mock.calls[0][2]).toEqual({
+            msgtype: 'm.text', body: 'Here’s where you are.',
+            'universe.brick_usage': { at }, 'universe.brick_jobs': { at },
+        });
+        expect(keep).toHaveBeenCalledWith('$evt');
+    });
+
+    it('keeps the existing made and report cards when a usage marker is on the same answer', async () => {
+        const { bridge, client, deps } = direct();
+        deps.reply.mockResolvedValue({ text: 'Here.', media: [], bricks: [
+            { kind: 'made', id: 'b2', name: 'Recipes', line: null, look: null, made: true },
+            { kind: 'report', id: 'note-1', key: 'note-key', noteKind: 'idea', sentAt: at },
+            { kind: 'usage', at }, { kind: 'asked', category: 'computer', at },
+        ] });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('Show me.'));
+        expect(client.sendMessage.mock.calls[0][2]).toMatchObject({
+            'universe.brick_usage': { at },
+            'universe.brick_made': [{ name: 'Recipes' }], 'universe.brick_reports': [{ id: 'note-1' }],
+        });
+    });
+
+    it('drops invalid times and categories without changing an ordinary answer', async () => {
+        const { bridge, client, deps } = direct();
+        deps.reply.mockResolvedValue({ text: 'Hello.', media: [], bricks: [
+            { kind: 'usage', at: -1 }, { kind: 'usage', at: 0 }, { kind: 'jobs', at: 0.5 },
+            { kind: 'asked', category: 'ai', at }, { kind: 'other', at },
+        ] });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('Hello'));
+        expect(client.sendMessage).not.toHaveBeenCalled();
+        expect(client.sendText).toHaveBeenCalledWith(BRICK_USER, ROOM, 'Hello.');
+    });
+
+    it.each(['guest', 'visitor', 'group', 'room bot'])('does not send or confirm private words in a %s chat', async (caseName) => {
+        const { bridge, client, deps } = direct();
+        if (caseName === 'room bot') deps.getBotConfig.mockResolvedValue({ botId: BRICK, name: 'Other', enabled: true, aiProviderRef: 'universe-ai', roomUrl: 'room' });
+        deps.checkAccess.mockResolvedValue({ allowed: true, reason: null, user: { uuid: caseName === 'visitor' ? 'another' : owner.ownerUuid, name: 'Alice', isGuest: caseName === 'guest' } });
+        const keep = vi.fn();
+        deps.reply.mockImplementation(async () => {
+            if (caseName === 'group') await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: '@bob:matrix.test', event_id: '$join-bob', state_key: '@bob:matrix.test', content: { membership: 'join' } });
+            return { text: 'Private answer', media: [], keep, bricks: [{ kind: 'usage', at }] };
+        });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('Show me.'));
+        expect(JSON.stringify([client.sendText.mock.calls, client.sendMessage.mock.calls])).not.toMatch(/Private answer|universe\.brick_usage/);
+        expect(keep).not.toHaveBeenCalled();
     });
 });

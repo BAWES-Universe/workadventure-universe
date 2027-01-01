@@ -7,6 +7,9 @@ import { hideSecretsInContent, secretsHiddenCount } from '../server/hideSecretsI
 /** How many pages of a room's history one read follows before it gives up (each page asks for `limit` messages). */
 const MESSAGES_PAGE_CAP = 40;
 
+/** How far a walk back to a room's first messages has got (`getOldestMessages`): the next page to ask for, and the oldest seen so far. */
+export type HistoryWalk = { from?: string; found: MatrixEvent[] };
+
 /**
  * Calls the homeserver as the application service. Every call names the bot it acts for with ?user_id=, so one
  * token and one HTTP client serve every bot. Nothing here keeps a connection or a timer per bot.
@@ -198,15 +201,23 @@ export class MatrixAppServiceClient {
 
     /** Sends a message as this user. A retry passes the first try's `txnId`, so Matrix keeps one message, not two. */
     async sendMessage(userId: string, roomId: string, content: Record<string, unknown>, txnId: string = randomUUID()): Promise<string> {
+        return this.sendEvent(userId, roomId, 'm.room.message', content, txnId);
+    }
+
+    /** Sends an event of any type as this user (a message is `m.room.message`). A retry passes the first try's `txnId`. */
+    async sendEvent(userId: string, roomId: string, type: string, content: Record<string, unknown>, txnId: string = randomUUID(), signal?: AbortSignal): Promise<string> {
         // The last guard before anything a bot says leaves the server (a chat reply, a check's message, a notice, a card's words): no part of a key, token,
         // password or login code goes out, whatever said it (mock "tell once" 6 Dec, frame 1). The same words are what Matrix pushes to a phone.
         const before = secretsHiddenCount();
-        const safe = hideSecretsInContent(content);
+        // Orbit's computer-report.ts assigns the stable computer-told: transaction id. A status
+        // delivered without a chat turn still needs the same live card. Never inspect the person's text.
+        const jobReport = txnId.startsWith('computer-told:') && content.msgtype === 'm.text' && content['net.bawes.universe.alone'] === true;
+        const safe = hideSecretsInContent(jobReport ? { ...content, 'universe.brick_jobs': { at: Date.now() } } : content);
         if (secretsHiddenCount() > before) console.warn(`[MatrixAppServiceClient] Hid ${secretsHiddenCount() - before} credential(s) in a message before it was sent`);
         const response = await this.http.put(
-            `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${encodeURIComponent(txnId)}`,
+            `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/${encodeURIComponent(type)}/${encodeURIComponent(txnId)}`,
             safe,
-            { params: { user_id: userId } }
+            { params: { user_id: userId }, ...(signal ? { signal } : {}) }
         );
         return response.data?.event_id;
     }
@@ -224,9 +235,10 @@ export class MatrixAppServiceClient {
     }
 
     /** Matrix IDs of everyone joined to a room, read as a bot that is in it. */
-    async getJoinedMembers(userId: string, roomId: string): Promise<string[]> {
+    async getJoinedMembers(userId: string, roomId: string, signal?: AbortSignal): Promise<string[]> {
         const response = await this.http.get(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/joined_members`, {
             params: { user_id: userId },
+            ...(signal ? { signal } : {}),
         });
         return Object.keys(response.data?.joined ?? {});
     }
@@ -269,13 +281,50 @@ export class MatrixAppServiceClient {
         return found.slice(0, limit).reverse();
     }
 
+    /**
+     * The first messages a room ever had, oldest first, read as a bot that is in it. `filter` as for `getRecentMessages` (also `not_senders`).
+     * Not a forward read from the start (a homeserver may answer `dir=f` with no start token from the end of the room): the history is read backwards
+     * to its beginning, keeping only the oldest `limit` matching messages. A history that cannot be read to its beginning within `maxPages`
+     * pages throws, so "not there" is never said about a read that did not finish. A caller that gives a `walk` (its own for this
+     * room, filter and limit) can ask again and have the read go on from the last page reached, instead of from the newest message.
+     */
+    async getOldestMessages(
+        userId: string,
+        roomId: string,
+        limit = 8,
+        filter?: { types?: string[]; senders?: string[]; not_senders?: string[] },
+        maxPages = MESSAGES_PAGE_CAP,
+        walk?: HistoryWalk
+    ): Promise<MatrixEvent[]> {
+        let found: MatrixEvent[] = walk?.found ?? [];
+        let from: string | undefined = walk?.from;
+        for (let page = 0; page < maxPages; page++) {
+            // eslint-disable-next-line no-await-in-loop
+            const response = await this.http.get(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/messages`, {
+                params: { user_id: userId, dir: 'b', limit: 100, ...(from ? { from } : {}), ...(filter ? { filter: JSON.stringify(filter) } : {}) },
+            });
+            // Newest first, page after page: the oldest are at the end
+            found = [...found, ...((response.data?.chunk ?? []) as MatrixEvent[])].slice(-limit);
+            const end = response.data?.end;
+            // No `end` token (or one that goes nowhere): this was the beginning of the history
+            if (typeof end !== 'string' || end === '' || end === from) return [...found].reverse();
+            from = end;
+            if (walk) Object.assign(walk, { from, found });
+        }
+        // Named, because asking again cannot change it: a caller that only tidies the start of a room may let it be
+        const tooLong = new Error(`Matrix history of ${roomId} was not read to its beginning in ${maxPages} pages`);
+        tooLong.name = 'HistoryTooLong';
+        throw tooLong;
+    }
+
     /** Upload bytes to the homeserver's media repository and return the mxc:// URI. */
-    async uploadMedia(userId: string, data: Buffer, contentType: string, filename?: string): Promise<string> {
+    async uploadMedia(userId: string, data: Buffer, contentType: string, filename?: string, signal?: AbortSignal): Promise<string> {
         const response = await this.http.post('/_matrix/media/v3/upload', data, {
             params: { user_id: userId, ...(filename ? { filename } : {}) },
             headers: { 'Content-Type': contentType },
             maxBodyLength: 50 * 1024 * 1024,
             timeout: 60000,
+            ...(signal ? { signal } : {}),
         });
         return response.data?.content_uri;
     }

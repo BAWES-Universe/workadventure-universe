@@ -92,6 +92,13 @@ describe("AIService: reply limits (#1159)", () => {
         expect(chunks[0]).toMatchObject({ content: "", done: true, replyLimit: { limit: "universe-ai", resetsAt: "2026-10-27T20:20:00.000Z", who: "member" } });
     });
 
+    it("keeps a zero-allowance notice on the stream without a model call or usage", async () => {
+        const { adminApi, chunks } = await ask(SARA, { ...REACHED, noTime: true });
+        expect(chunks[0].replyLimit).toEqual({ limit: REACHED.limit, resetsAt: REACHED.resetsAt, who: REACHED.who, noTime: true });
+        expect(hoisted.generateStream).not.toHaveBeenCalled();
+        expect(adminApi.trackAIUsage).not.toHaveBeenCalled();
+    });
+
     it("never asks about someone it cannot name yet", async () => {
         const { adminApi, chunks } = await ask({ userUuid: "temp-42", isGuest: true }, REACHED);
         expect(adminApi.checkReplyAllowance).not.toHaveBeenCalled();

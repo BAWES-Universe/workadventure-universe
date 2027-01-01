@@ -22,6 +22,7 @@ import { checkReceipt, readReceiptFile, signReceipt, uploaderPathOf } from '../s
 import { FileParser } from '../services/FileParser';
 import { DmReplyService } from '../server/DmReplyService';
 import type { GuestBrickAllowance, GuestBrickSetup } from '../server/AdminApiService';
+import { setZipSizeLimits, zipSizeLimits } from '../services/filereading/limits';
 
 const SECRET = 'test-secret';
 const GUEST = '5d0a1c3e-1111-4222-8333-944455556666';
@@ -125,6 +126,14 @@ describe('upload receipts', () => {
         expect(await readGuestUpload(GUEST, receipt({ exp: 1 }), SECRET, UPLOADER, fetchBytes)).toEqual({ ok: false, why: 'expired' });
         expect(await readGuestUpload(GUEST, receipt(), SECRET, UPLOADER, async () => new Uint8Array([7]))).toEqual({ ok: false, why: 'refused' });
     });
+
+    it.each(['chat-file', 'chat-note'])('do not give the guest Brick an upload made as %s, in a reply or a carry', async (aud) => {
+        const fetchBytes = vi.fn(async () => new Uint8Array([1, 2, 3]));
+        expect(await readGuestUpload(GUEST, receipt({ aud }), SECRET, UPLOADER, fetchBytes)).toEqual({ ok: false, why: 'refused' });
+        expect(await readGuestUpload(GUEST, receipt({ aud, exp: 1 }), SECRET, UPLOADER, fetchBytes, Date.now(), true)).toEqual({ ok: false, why: 'refused' });
+        // Turned down on the receipt alone: nothing is fetched
+        expect(fetchBytes).not.toHaveBeenCalled();
+    });
 });
 
 describe('reading checked files', () => {
@@ -222,6 +231,27 @@ describe('The Brick for guests reads what a guest sends', () => {
         expect(generate.mock.calls[0][5]).toEqual(['https://cdn.test/r1.png', 'https://cdn.test/r2.png']);
         expect(String(generate.mock.calls[0][1])).toContain('[User also sent an image: https://cdn.test/r1.png]');
         expect(admin.finishGuestBrickReply).toHaveBeenCalledWith('turn-1', expect.objectContaining({ tokensUsed: 120 }));
+    });
+
+    it('has Orbit’s ZIP sizes before the guest’s files are read', async () => {
+        setZipSizeLimits({});
+        SETUP.credentials.limits = { ...SETUP.credentials.limits, zipTotalBytes: 3 * 1024 * 1024, zipFileBytes: 1024 * 1024 } as never;
+        const { media, service } = makeService();
+        let atRead = {};
+        media.readFiles.mockImplementationOnce(async (text: string) => ((atRead = zipSizeLimits()), { text, images: [] }));
+        await service.reply(ask({ files: ['r1'] }));
+        expect(atRead).toEqual({ maxTotalBytes: 3 * 1024 * 1024, maxMemberBytes: 1024 * 1024 });
+        setZipSizeLimits({});
+    });
+
+    it('leaves a newer answer standing over the sizes that came with the guest’s setup', async () => {
+        SETUP.credentials.limits = { ...SETUP.credentials.limits, zipTotalBytes: 30 * 1024 * 1024 } as never;
+        const { admin, service } = makeService();
+        // Another bot asks Orbit and is answered while the guest's setup is still on its way
+        admin.getGuestBrick.mockImplementationOnce(async () => (setZipSizeLimits({ zipTotalBytes: 2 * 1024 * 1024 }), SETUP));
+        await service.reply(ask({ files: ['r1'] }));
+        expect(zipSizeLimits()).toEqual({ maxTotalBytes: 2 * 1024 * 1024 });
+        setZipSizeLimits({});
     });
 
     it("refuses a file that is not the guest's, or gone, before anything is counted; an expired receipt is renewed by the device", async () => {
@@ -586,12 +616,13 @@ describe("a guest's pictures, files and notes come along when they sign in (plan
         const carryGuestChat = vi.fn();
         const carryCopy = vi.fn();
         const carryBrick = vi.fn();
+        const carryWritten = vi.fn();
         let server: Server;
         let base: string;
         beforeAll(async () => {
             vi.spyOn(console, 'log').mockImplementation(() => undefined);
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const app = (new BotAPI({ getAccessGate: vi.fn() } as never, adminApiService as never, {} as never, [], { carryGuestChat, carryCopy, carryBrick }) as any).app;
+            const app = (new BotAPI({ getAccessGate: vi.fn() } as never, adminApiService as never, {} as never, [], { carryGuestChat, carryCopy, carryBrick, carryWritten }) as any).app;
             server = await new Promise<Server>((resolve) => {
                 const started = app.listen(0, () => resolve(started));
             });
@@ -606,6 +637,7 @@ describe("a guest's pictures, files and notes come along when they sign in (plan
             carryGuestChat.mockReset().mockResolvedValue('sent');
             carryCopy.mockReset();
             carryBrick.mockReset().mockResolvedValue(true);
+            carryWritten.mockReset().mockResolvedValue(false);
         });
         const carry = (lines: unknown) =>
             fetch(`${base}/api/bots/${BRICK}/carried-chat`, {
@@ -627,6 +659,18 @@ describe("a guest's pictures, files and notes come along when they sign in (plan
             expect(response.status).toBe(503);
             expect(await response.json()).toMatchObject({ code: 'cannot_check' });
             expect(carryGuestChat).not.toHaveBeenCalled();
+        });
+
+        it('copies nothing again for a chat already written, so its clean-up never waits on the media', async () => {
+            const steps = copySteps({ handed: vi.fn(async () => Promise.reject(new Error('timeout'))) });
+            carryCopy.mockReturnValue(steps);
+            carryWritten.mockResolvedValue(true);
+            expect((await carry([LINE])).status).toBe(200);
+            expect(carryWritten).toHaveBeenCalledWith(BRICK, ALICE, GUEST, null);
+            expect(steps.handed).not.toHaveBeenCalled();
+            expect(steps.read).not.toHaveBeenCalled();
+            expect(steps.store).not.toHaveBeenCalled();
+            expect(JSON.stringify(carryGuestChat.mock.calls[0][3])).not.toContain('r-note');
         });
 
         it('copies nothing into a bot that is not their Brick', async () => {

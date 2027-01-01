@@ -14,6 +14,7 @@ import {
     parseGuestChat,
     requestMessage,
     serializeGuestChat,
+    serializeGuestHello,
     withLine,
     type GuestAnswer,
     type GuestChat,
@@ -61,6 +62,9 @@ export interface GuestBrickDeps {
     ask: (request: GuestBrickRequest) => Promise<unknown>;
     readSaved: () => string | null;
     save: (raw: string) => void;
+    /** The first words, kept under their own key (see `serializeGuestHello`). */
+    readHello?: () => string | null;
+    saveHello?: (raw: string) => void;
     drop: () => void;
     now: () => number;
     newTurnId: () => string;
@@ -107,6 +111,7 @@ export class GuestBrickChatRoom implements ChatRoom {
     readonly isLoadingMessages: Readable<boolean> = writable(false);
 
     private chat: GuestChat | undefined;
+    private firstWords: { guestId: string; text: string; at: number } | undefined;
     private readonly shown = writable<ChatMessage[]>([]);
     private readonly typing = writable<
         Array<{ id: string; name: string | null; pictureStore: ReturnType<typeof brickPicture> }>
@@ -159,6 +164,12 @@ export class GuestBrickChatRoom implements ChatRoom {
         return this.chat;
     }
 
+    /** Capture the greeting the guest saw. Opening alone starts no turn and creates nothing to carry. */
+    rememberHello(text: string, at: Date): void {
+        const guestId = this.deps.guestId();
+        if (!this.chat && guestId && text.trim()) this.firstWords = { guestId, text, at: at.getTime() };
+    }
+
     /**
      * Reads what the device kept, once it is asked to open: a chat last touched longer ago than the device keeps one is
      * gone, and a chat that is not this guest's is gone too.
@@ -185,6 +196,7 @@ export class GuestBrickChatRoom implements ChatRoom {
     private reread(): void {
         const now = this.deps.now();
         const guestId = this.deps.guestId();
+        if (this.firstWords?.guestId !== guestId) this.firstWords = undefined;
         const held = this.chat;
         if (held && (now - held.savedAt > this.deps.keepMs || held.guestId !== (guestId ?? ""))) {
             this.chat = undefined;
@@ -194,8 +206,11 @@ export class GuestBrickChatRoom implements ChatRoom {
         if (this.pendingUpload && !this.stillOwns(this.pendingUpload.owner)) this.pendingUpload = undefined;
         if (!this.chat && guestId !== null) {
             const raw = this.deps.readSaved();
-            this.chat = parseGuestChat(raw, guestId, now, this.deps.keepMs);
-            if (this.chat) this.savedStartedAt = this.chat.startedAt;
+            this.chat = parseGuestChat(raw, guestId, now, this.deps.keepMs, this.deps.readHello?.());
+            if (this.chat) {
+                this.savedStartedAt = this.chat.startedAt;
+                this.firstWords = undefined;
+            }
             // Kept for someone else, or too old: it does not stay on the device
             if (!this.chat && raw !== null) this.deps.drop();
         }
@@ -224,12 +239,30 @@ export class GuestBrickChatRoom implements ChatRoom {
         return owner.startedAt === undefined || this.chat?.startedAt === owner.startedAt;
     }
 
+    /**
+     * For what is kept for this chat outside the room (a voice note that did not go): says later whether the chat here is still
+     * the one it was made in, not another guest's, nor a new one after that one ran out.
+     */
+    sameChatCheck(): () => boolean {
+        const owner = this.owner();
+        return () => {
+            this.reread();
+            this.publish();
+            return this.stillOwns(owner);
+        };
+    }
+
     private ensureChat(now: number): GuestChat {
         // Looked at again before every line: another guest since (signed out, someone else here), or a chat kept past its time,
         // is let go, and what is said goes in a chat of its own
         this.reread();
         if (!this.chat) {
             this.chat = newGuestChat(this.deps.guestId() ?? "", now);
+            const hello = this.firstWords;
+            this.firstWords = undefined;
+            if (hello && hello.guestId === this.chat.guestId && now - hello.at <= this.deps.keepMs) {
+                this.chat.hello = { text: hello.text, at: Math.min(hello.at, now) };
+            }
             this.resetTurns();
         }
         return this.chat;
@@ -242,6 +275,8 @@ export class GuestBrickChatRoom implements ChatRoom {
         // answer never writes the whole of it back
         if (this.savedStartedAt === chat.startedAt && this.deps.readSaved() === null) return;
         this.deps.save(serializeGuestChat(chat));
+        const hello = serializeGuestHello(chat);
+        if (hello) this.deps.saveHello?.(hello);
         // Not written (the device is full or refuses): it is not "written before", so the next line tries again
         if (this.deps.readSaved() === null) return;
         this.savedStartedAt = chat.startedAt;
@@ -274,6 +309,18 @@ export class GuestBrickChatRoom implements ChatRoom {
         for (const id of this.made.keys()) if (!alive.has(id)) this.made.delete(id);
         this.started.set(this.chat?.startedAt ?? 0);
         this.lastLine.set(lines[lines.length - 1]);
+        const hello = this.chat?.hello;
+        if (hello) {
+            messages.unshift(
+                localMessage({
+                    id: `guest-hello:${hello.at}`,
+                    sender: guestBrickSender(brick),
+                    mine: false,
+                    text: hello.text,
+                    at: new Date(hello.at),
+                })
+            );
+        }
         this.shown.set([...messages, ...this.notes]);
     }
 
@@ -467,7 +514,7 @@ export class GuestBrickChatRoom implements ChatRoom {
     }
 
     /** What happened to a line's note, kept with it: the words heard, or that it could not be heard. */
-    private markNote(index: number, heard: string | undefined): void {
+    private markNote(index: number, heard: string | undefined, unclear = false): void {
         const line = this.chat?.lines[index];
         if (!line?.media?.some((one) => one.kind === "note")) return;
         this.updateLine(index, {
@@ -477,7 +524,9 @@ export class GuestBrickChatRoom implements ChatRoom {
                 const rest = { ...one };
                 delete rest.heard;
                 delete rest.unheard;
-                return heard ? { ...rest, heard } : { ...rest, unheard: true as const };
+                delete rest.unclear;
+                if (heard) return { ...rest, heard };
+                return { ...rest, unheard: true as const, ...(unclear ? { unclear: true as const } : {}) };
             }),
         });
     }
@@ -523,7 +572,7 @@ export class GuestBrickChatRoom implements ChatRoom {
                         turnId: line.turnId ?? this.deps.newTurnId(),
                         roomUrl,
                         message: requestMessage(text),
-                        history: historyExcept(chat.lines, skip),
+                        history: historyExcept(chat.lines, skip, chat.hello),
                         saidNeedsAccount: chat.saidNeedsAccount,
                         ...requestMedia(line.media ?? []),
                     },
@@ -550,9 +599,25 @@ export class GuestBrickChatRoom implements ChatRoom {
         const now = this.deps.now();
         if (hasNote) {
             if (answer.kind === "reply") this.markNote(index, answer.heard);
-            else if (answer.kind === "unheard" && (answer.why === "failed" || answer.why === "busy")) {
-                // Not heard: the note's own bubble says so, as in every bot's chat, and nothing else is added
-                this.markNote(index, undefined);
+            else if (
+                answer.kind === "unheard" &&
+                (answer.why === "failed" || answer.why === "busy" || answer.why === "unclear")
+            ) {
+                // Not heard: the note's own bubble says so, as in every bot's chat
+                this.markNote(index, undefined, answer.why === "unclear");
+                // Heard too poorly to act on: the Brick asks for it again, in the words every Brick uses
+                if (answer.why === "unclear") {
+                    this.note(
+                        localMessage({
+                            id: `guest-note:${now}`,
+                            sender: guestBrickSender(brick),
+                            mine: false,
+                            text: get(this.deps.ll).chat.brick.guest.askAgain(),
+                            at: new Date(now),
+                            brickDirect: true,
+                        })
+                    );
+                }
                 return;
             }
             // Too long, unfinished or an answer gone: the note was not the problem, the line below says what was
@@ -581,6 +646,7 @@ export class GuestBrickChatRoom implements ChatRoom {
                     mine: false,
                     text: "",
                     at: new Date(now),
+                    brickDirect: true,
                     replyLimit: {
                         // The guest's own allowance, or the universe's shared pool for guests
                         limit: answer.limit === "guest" ? "guest" : "guests",
@@ -600,6 +666,7 @@ export class GuestBrickChatRoom implements ChatRoom {
                 mine: false,
                 text: this.failureWords(answer),
                 at: new Date(now),
+                brickDirect: true,
             })
         );
     }

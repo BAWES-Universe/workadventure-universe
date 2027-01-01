@@ -42,6 +42,13 @@ describe("what a message forwards", () => {
         expect(forwardMaterialOf(message("proximity"), content({ body: "Hi all" }))?.kind).toBe("text");
     });
 
+    it("forwards a reply that carried cards with none of its links previewed", () => {
+        const carded = { ...message("text"), wordsOutsideCards: "" };
+        expect(forwardMaterialOf(carded, content({ body: "Lamp · shop.com · https://a.example/x" }))?.words).toBe(
+            "Lamp · <https://shop.com> · <https://a.example/x>"
+        );
+    });
+
     it("is a document when the words are only the link to one (pasted, or forwarded on), so the same check of who can open it runs", () => {
         const link = "https://orbit.test/a/0b7c1d2e-1111-4222-8333-944455556666";
         const material = forwardMaterialOf(message("text"), content({ body: ` ${link}\n` }));
@@ -165,6 +172,15 @@ describe("what a message forwards", () => {
             forwarded: { note: "See", words: "Numbers" },
         });
         expect(forwardMaterialOf(message("file"), file)).toMatchObject({ kind: "files", words: "Numbers" });
+    });
+});
+
+describe("a gallery with a file that waits for a tap", () => {
+    it("is not forwarded without it", () => {
+        const ready = { url: "https://f.test/small.pdf", urls: [], fileNames: ["small.pdf"] };
+        const large = content({ filename: "large.pdf", loadFile: () => undefined });
+        expect(forwardMaterialOf(message("gallery"), content(ready))?.files).toHaveLength(1);
+        expect(forwardMaterialOf(message("gallery"), content({ ...ready, deferredFiles: [large] }))).toBeUndefined();
     });
 });
 

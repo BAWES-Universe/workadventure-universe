@@ -6,92 +6,56 @@
  * addresses are never taken for links. Same rules as the bots' link reading (bots/utils/chatLinks.ts).
  */
 
-// The message box sends its text as HTML: a space typed at the end comes as &nbsp;, and < and > as &lt; and &gt;.
-// Each ends a link, like the character it stands for.
-const ESCAPED_END = "&(?:nbsp|lt|gt);";
+import {
+    BARE_DOMAIN,
+    findLinks,
+    quietLinks,
+    TRAILING_PUNCTUATION,
+} from "@workadventure/shared-utils/src/ChatLinks/findLinks";
 
-const FULL_URL = new RegExp(String.raw`https?:\/\/(?:(?!${ESCAPED_END})[^\s)<>"'\x60])+`, "gi");
+// A link sent as <link>. The composer and a card's words both write it this way
+const BRACKETED = /<(https?:\/\/[^\s<>]*)>/gi;
+// Brackets a person typed, as the composer sends them
+const TYPED = /&lt;(https?:\/\/(?:(?!&lt;|&gt;)[^\s<>])*)&gt;/gi;
+const BRACKETED_OR_TYPED = new RegExp(`${BRACKETED.source}|${TYPED.source}`, "gi");
+const CODE_PARTS = /(```[\s\S]*?```|`[^`\n]*`)/;
 
-// Common web suffixes.
-const WEB_SUFFIXES = (
-    "com net org dev app xyz info biz page site online store shop tech studio cloud blog news live world space club " +
-    "link design media agency digital network social games chat wiki pro edu gov"
-).split(" ");
-
-// Every country's two-letter web suffix (workadventu.re, bawes.kw, bbc.co.uk).
-const COUNTRY_CODES = (
-    "ac ad ae af ag ai al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj bm bn bo br bs bt bv bw by bz ca cc " +
-    "cd cf cg ch ci ck cl cm cn co cr cu cv cw cx cy cz de dj dk dm do dz ec ee eg er es et eu fi fj fk fm fo fr ga gb " +
-    "gd ge gf gg gh gi gl gm gn gp gq gr gs gt gu gw gy hk hm hn hr ht hu id ie il im in io iq ir is it je jm jo jp ke " +
-    "kg kh ki km kn kp kr kw ky kz la lb lc li lk lr ls lt lu lv ly ma mc md me mg mh mk ml mm mn mo mp mq mr ms mt mu " +
-    "mv mw mx my mz na nc ne nf ng ni nl no np nr nu nz om pa pe pf pg ph pk pl pm pn pr ps pt pw py qa re ro rs ru rw " +
-    "sa sb sc sd se sg sh si sj sk sl sm sn so sr ss st su sv sx sy sz tc td tf tg th tj tk tl tm tn to tr tt tv tw tz " +
-    "ua ug uk us uy uz va vc ve vg vi vn vu wf ws ye yt za zm zw"
-).split(" ");
-
-// Country codes that are also English words or times ("ok.so", "tell.me", "go.it", "at 10.am"), or file and
-// code endings (readme.md, main.py, user.id), only count after www. (www.bawes.me).
-const ONLY_AFTER_WWW = "ad am as at be by do gd id in is it md me mk ml my no pl pm ps py rs so tf to us".split(" ");
-
-const BARE_SUFFIXES = [...WEB_SUFFIXES, ...COUNTRY_CODES.filter((code) => !ONLY_AFTER_WWW.includes(code))];
-const ANY_SUFFIX = [...WEB_SUFFIXES, ...COUNTRY_CODES];
-const LABEL = String.raw`[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.`;
-
-const BARE_DOMAIN = new RegExp(
-    // Not glued to an e-mail, a path or another word.
-    String.raw`(?<![\w@/.:-])` +
-        String.raw`((?:www\.(?:${LABEL})+(?:${ANY_SUFFIX.join("|")})|(?:${LABEL})+(?:${BARE_SUFFIXES.join("|")}))` +
-        // Optional path, stopping before trailing punctuation or brackets.
-        String.raw`(?:\/(?:(?!${ESCAPED_END})[^\s)<>"'\x60])*)?)` +
-        String.raw`(?![\w@-])`,
-    "gi"
-);
-
-const TRAILING_PUNCTUATION = /[.,!?;:*_~]+$/;
-
-// Code is shown as code, not previewed.
-const CODE = /```[\s\S]*?```|`[^`\n]*`/g;
-
-interface FoundLink {
-    /** Where the link starts in the text, and its text as typed (without trailing punctuation). */
-    index: number;
-    raw: string;
-    /** The link to open: bare names get https://. */
-    url: string;
-    /** Sent as <link>, the Discord way, to go without a preview. */
-    noPreview: boolean;
+/**
+ * The words with each <link> as the link alone, for a place that shows them without reading Markdown: a list row, a
+ * notification, Copy text. An HTML parser would take the <…> for a tag and drop the link, so words that are about to be
+ * parsed (`forHtml`) also keep a link's "&" as it is, and keep the brackets of one written inside code.
+ */
+export function unwrapLinks(text: string, forHtml = false): string {
+    return text
+        .split(CODE_PARTS)
+        .map((part, index) => {
+            const inCode = index % 2 === 1;
+            if (inCode && !forHtml) return part;
+            return part.replace(BRACKETED, (whole, url: string) => {
+                if (!forHtml) return url;
+                const safe = url.replace(/&(?!amp;)/g, "&amp;");
+                return inCode ? `&lt;${safe}&gt;` : safe;
+            });
+        })
+        .join("");
 }
 
-/** Every link in the text, in order (code left out). */
-function findLinks(text: string | undefined): FoundLink[] {
-    // Images, files and deleted messages can come without a text body.
-    if (typeof text !== "string") return [];
-    const withoutCode = text.replace(CODE, (code) => " ".repeat(code.length));
-    const found: FoundLink[] = [];
-    const fullRanges: Array<[number, number]> = [];
-    // <link>, typed or sent: the message box writes a typed one as &lt;link&gt;.
-    const wrapped = (index: number, raw: string) => {
-        const before = withoutCode.slice(0, index);
-        const after = withoutCode.slice(index + raw.length);
-        return (before.endsWith("<") || before.endsWith("&lt;")) && (after.startsWith(">") || after.startsWith("&gt;"));
-    };
+/** The words as the edit box, which reads HTML, must be given them: each <link> as the characters it is. */
+export function linksForEditing(body: string): string {
+    return body.replace(BRACKETED, (_, url: string) => `&lt;${url.replace(/&(?!amp;)/g, "&amp;")}&gt;`);
+}
 
-    for (const match of withoutCode.matchAll(FULL_URL)) {
-        const index = match.index ?? 0;
-        const raw = match[0].replace(TRAILING_PUNCTUATION, "");
-        fullRanges.push([index, index + match[0].length]);
-        found.push({ index, raw, url: raw, noPreview: wrapped(index, raw) });
+/** The edit box's words as they are sent: each <link> goes back as it was written before the box was opened. */
+export function linksAfterEditing(edited: string, original: string): string {
+    // The box gives every & back as &amp;, so the two are matched without it
+    const key = (url: string) => url.replace(/&amp;/g, "&");
+    // The box shows a <link> and brackets the person typed alike, so each goes back in the order they stood
+    const had = new Map<string, string[]>();
+    for (const [written, bracketed, typed] of original.matchAll(BRACKETED_OR_TYPED)) {
+        const url = key(bracketed ?? typed);
+        had.set(url, [...(had.get(url) ?? []), written]);
     }
-
-    for (const match of withoutCode.matchAll(BARE_DOMAIN)) {
-        const index = match.index ?? 0;
-        // Already part of a full URL.
-        if (fullRanges.some(([start, end]) => index >= start && index < end)) continue;
-        const raw = match[1].replace(TRAILING_PUNCTUATION, "");
-        found.push({ index, raw, url: `https://${raw}`, noPreview: wrapped(index, raw) });
-    }
-
-    return found.sort((a, b) => a.index - b.index);
+    return edited.replace(TYPED, (whole, url: string) => had.get(key(url))?.shift() ?? whole);
 }
 
 // The composer keeps & as &amp;: the same link either way.
@@ -119,14 +83,7 @@ export function chatLinksIn(text: string | undefined): string[] {
  * A bare name gets https:// so Markdown sees a link rather than a tag.
  */
 export function withoutPreview(text: string, urls: string[]): string {
-    let result = text;
-    // From the end, so earlier positions stay right.
-    for (const link of findLinks(text).reverse()) {
-        if (link.noPreview || !urls.some((url) => sameLink(url, link.url))) continue;
-        const shown = link.raw === link.url ? link.raw : link.url;
-        result = `${result.slice(0, link.index)}<${shown}>${result.slice(link.index + link.raw.length)}`;
-    }
-    return result;
+    return quietLinks(text, (link) => urls.some((url) => sameLink(url, link.url)));
 }
 
 /**
@@ -175,7 +132,6 @@ export function linkifyBareDomains(html: string): string {
             link.href = `https://${site}`;
             link.target = "_blank";
             link.rel = "noopener noreferrer";
-            link.style.color = "white";
             link.textContent = site;
             fragment.append(link);
             last = index + site.length;

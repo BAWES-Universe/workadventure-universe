@@ -38,6 +38,7 @@
     import { nextReplyLimitExpiry, shownReplyLimitIds } from "../../Bots/BotReplyLimit";
     import BotStatusNoteCard from "../Bots/BotStatusNoteCard.svelte";
     import BotReplyLimitCard from "../Bots/BotReplyLimitCard.svelte";
+    import BotHeldCard from "../Bots/BotHeldCard.svelte";
     import BotKeyRefusedCard from "../Bots/BotKeyRefusedCard.svelte";
     import VoiceDraftCard from "../Bots/VoiceDraftCard.svelte";
     import VoiceListeningRow from "../Bots/VoiceListeningRow.svelte";
@@ -83,6 +84,7 @@
     import { mapEditorToolbarInUseStore } from "../../../Stores/MapEditorStore";
     import { isTouchScreen, SETTLE_CHECKS_MS } from "../../../Utils/ViewportGuard";
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "../../../Artifacts/artifactChatContext";
+    import { REPLY_CARDS_CONTEXT, type ReplyCardsActions } from "../../Bots/ReplyCards/replyCardsContext";
     import PrivateReplyNote from "../../Bots/PrivateReplyNote.svelte";
     import { STARTER_IDEAS, brickChatId } from "../../Bricks/Brick";
     import {
@@ -112,6 +114,9 @@
     import { loadMyApps } from "../../Bricks/Apps/AppsStore";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import BrickMadeLinks from "../../Bricks/BrickMadeLinks.svelte";
+    import { userIsConnected } from "../../../Stores/MenuStore";
+    import { brickSummarySlots } from "../../Bricks/BrickSummary";
+    import BrickSummarySlot from "../../Bricks/BrickSummarySlot.svelte";
     import BrickReportLine from "../../Bricks/BrickReportLine.svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
@@ -128,8 +133,10 @@
         guestStartersCard,
     } from "../../Bricks/GuestBrick";
     import { guestChatCarrying } from "../../Bricks/GuestBrickCarry";
-    import { drawnGuestChats } from "../../Bricks/GuestBrickMessages";
+    import { drawnGuestChats, localMessage } from "../../Bricks/GuestBrickMessages";
     import { bringGuestChatInto, guestBrickShownAt } from "../../Bricks/GuestBrickStore";
+    import { prepareBrickHello } from "../../Bricks/BrickChat";
+    import { heldBrickWords } from "../../Bricks/BrickFirstOpen";
     import { brickChatLinks } from "../../Bricks/BrickChatLink";
     import KeySheetHost from "../../Bricks/Apps/KeySheetHost.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
@@ -148,11 +155,13 @@
         loadMyBricksAfterPending,
         myBricksByChatId,
         myBricksStore,
+        withMyBrickNames,
         withMyBricks,
     } from "../../Bricks/MyBricksStore";
     import { openDirectChatRoom } from "../../Utils";
     import BrickComputerBar from "../../Bricks/Computer/BrickComputerBar.svelte";
     import Message from "./Message.svelte";
+    import { sentAt, withNotSent } from "./withNotSent";
     import StoppedBySpeechNote from "./StoppedBySpeechNote.svelte";
     import KeptQuietNote from "./KeptQuietNote.svelte";
     import {
@@ -163,6 +172,7 @@
         stillPinnedToBottom,
     } from "./TimelinePin";
     import MessageInputBar from "./MessageInputBar.svelte";
+    import DropPickedReply from "./DropPickedReply.svelte";
     import MessageSystem from "./MessageSystem.svelte";
     import CopiedPill from "./MessageActions/CopiedPill.svelte";
     import SessionDivider from "./Thread/SessionDivider.svelte";
@@ -184,25 +194,18 @@
     import { IconChevronLeft, IconChevronRight, IconLoader, IconLock, IconMailBox } from "@wa-icons";
 
     export let room: ChatRoom;
+    export let onLeave: (() => void) | undefined = undefined;
+    const merger = gameManager.tryGetCurrentGameScene()?.userProviderMerger;
 
     // Messages show the sender's woka when their chat account has no picture (Matrix users).
     if (!hasContext(WOKA_BY_CHAT_ID_CONTEXT)) {
-        setContext(
-            WOKA_BY_CHAT_ID_CONTEXT,
-            createWokaByChatIdStore(
-                gameManager.getCurrentGameScene().userProviderMerger,
-                withMyBricks(currentChatPeople()?.store)
-            )
-        );
+        setContext(WOKA_BY_CHAT_ID_CONTEXT, createWokaByChatIdStore(merger, withMyBricks(currentChatPeople()?.store)));
     }
     // A direct chat names the other person as they go by in Universe (header and profile).
     if (!hasContext(NAME_BY_CHAT_ID_CONTEXT)) {
         setContext(
             NAME_BY_CHAT_ID_CONTEXT,
-            createNameByChatIdStore(
-                gameManager.getCurrentGameScene().userProviderMerger,
-                withMyBricks(currentChatPeople()?.store)
-            )
+            withMyBrickNames(createNameByChatIdStore(merger, withMyBricks(currentChatPeople()?.store)))
         );
     }
 
@@ -220,10 +223,25 @@
         return room instanceof MatrixChatRoom && room.type === "direct" ? { kind: "dm", ref: room.id } : undefined;
     });
 
+    // The cards of a Brick's reply act in this chat only: a direct chat, for the account it is open for, while that account is in it. A tap
+    // sends plain words as the person and touches nothing in the message box (the draft, its files and a voice note stay).
+    setContext<ReplyCardsActions>(REPLY_CARDS_CONTEXT, {
+        accountId: () => (room instanceof MatrixChatRoom ? room.accountId() : null),
+        usable: () => room instanceof MatrixChatRoom && room.type === "direct" && room.stillJoined(),
+        send: (words, pick) =>
+            room instanceof MatrixChatRoom
+                ? room.sendMessageConfirmed(words, pick)
+                : Promise.reject(new Error("no chat")),
+        holdPicture: (reference) =>
+            room instanceof MatrixChatRoom
+                ? room.holdCardPicture(reference)
+                : { url: Promise.resolve(undefined), release: () => undefined },
+    });
+
     // In a direct chat and a proximity chat, each person's woka sits on their colour from People (header, profile,
     // messages). Group chats keep the plain circle.
     const showsPeopleColours = writable(false);
-    const colourByChatId = createColourByChatIdStore(gameManager.getCurrentGameScene().userProviderMerger);
+    const colourByChatId = createColourByChatIdStore(merger);
     setContext<Readable<PersonColourOf>>(
         PERSON_COLOUR_CONTEXT,
         derived([showsPeopleColours, colourByChatId], ([$showsPeopleColours, $colourByChatId]) =>
@@ -233,8 +251,6 @@
         )
     );
 
-    const chatConnection = gameManager.chatConnection;
-    const shouldRetrySendingEvents = chatConnection.shouldRetrySendingEvents;
     let myChatID = localUserStore.getChatId();
 
     let messageListRef: HTMLDivElement;
@@ -251,6 +267,9 @@
     const SMOOTH_SCROLL_MS = 500;
     let smoothScrollUntil = 0;
     let newestMessageId: string | undefined;
+    // My messages that were not sent and were drawn already: each brings the list down once, when it first shows
+    const openedAt = Date.now();
+    const shownNotSent = new WeakSet<ChatMessage>();
     let childListObserver: MutationObserver | undefined;
     // The list's own height at its last size change and the window's at its last resize, to see them grow (see
     // redrawList).
@@ -288,8 +307,7 @@
 
     let messageInputBarRef: MessageInputBar;
 
-    const gameScene = gameManager.getCurrentGameScene();
-    const chatRoomsEnableInAdmin = gameScene.room.isChatEnabled;
+    const chatRoomsEnableInAdmin = gameManager.currentMapRoom.isChatEnabled;
     const direction = document.documentElement.getAttribute("dir") || "ltr";
 
     $: messages = room?.messages;
@@ -401,7 +419,12 @@
     // What a bot heard in a voice note is shown inside that note's bubble: its notice is no message of the chat, so it
     // takes no place in a run (the bot's answer after it keeps its name and picture).
     // The chat a guest brought along when they signed in is drawn as the lines it holds, then the Brick's welcome (#1997)
-    $: drawnStore = drawnGuestChats(messages, LL, () => gameManager.getPlayerName());
+    // A Matrix chat also draws my messages that were not sent, each where it was sent
+    $: notSentMessages = matrixRoom ? matrixRoom.notSentMessages : readable([] as readonly ChatMessage[]);
+    $: allMessages = matrixRoom
+        ? derived([messages, notSentMessages], ([$listed, $notSent]) => withNotSent($listed, $notSent))
+        : messages;
+    $: drawnStore = drawnGuestChats(allMessages, LL, () => gameManager.getPlayerName());
     $: drawnMessages = $drawnStore;
     $: timelineEntries = (
         shownSession
@@ -512,6 +535,14 @@
     $: isLoadingMessages = room?.isLoadingMessages ?? readable(false);
     $: firstFillPending = !proximityRoom && !initialLoadDone;
     $: showLoading = !proximityRoom && (!initialLoadDone || ($isLoadingMessages && $messages.length === 0));
+
+    function saySignInBlocked() {
+        warningMessageStore.addWarningMessage($LL.warning.card.signInBlockedDetail(), {
+            title: $LL.warning.card.signInBlocked(),
+            icon: "signIn",
+            stays: true,
+        });
+    }
 
     // A direct chat with a bot shows the bot's state under its name and in the message box. The state comes from the bot
     // server. The bot's account being out of the room does not mean it was deleted: it also leaves when it declines an
@@ -646,12 +677,31 @@
             return false;
         }
     }
+    $: summarySlots = brickSummarySlots(
+        matrixRoom?.type === "direct" && $userIsConnected,
+        myChatID,
+        $roomMembers,
+        $myBricksByChatId,
+        $messages
+    );
+
     // The person's own Brick (#1995). While its chat is empty the game shows its hello as its first words, with the
     // ways to start on the question card above the message box. Its fixed "what I can do" answer has its ideas there
-    // while it is the newest message. All of it is the game's own words: nothing is sent until the person taps or writes.
+    // while it is the newest message. Only a tap or typed words send a message from the person.
     $: ownBrick = partner ? $myBricksByChatId.get(partner.id) : pendingRoom ? $pendingBrick : guestBrick;
     $: brickAnswers = botState !== "resting" && botState !== "unready" && !botClosed;
-    // A chat that is being brought along from the guest's time says its own words: the hello waits for them
+    // A direct link can bypass BrickChat.reveal. Start the same bounded wait before the first send, even while the other
+    // member, the owner's Brick list or Matrix history is still arriving (a chat can be sendable before its member list is).
+    $: if (matrixRoom && room.type === "direct" && $members && !$messages.length && !$guestChatCarrying) {
+        void prepareBrickHello(matrixRoom);
+    }
+    // What the person says during that wait is shown as being sent, like any message on its way
+    $: heldWords = matrixRoom ? heldBrickWords(matrixRoom) : readable([]);
+    $: heldMessages = $heldWords.map((line) => ({
+        ...localMessage({ id: line.id, sender: undefined, mine: true, text: line.words, at: line.at }),
+        sending: readable(true),
+    }));
+    // Keep the preview and starters while the server joins or is unavailable. The first Matrix event replaces it.
     $: brickChatEmpty =
         ownBrick !== undefined &&
         (matrixRoom !== undefined || guestRoom !== undefined || pendingRoom !== undefined) &&
@@ -660,7 +710,7 @@
         ($messages.length === 0 || pendingRoom !== undefined) &&
         !$guestChatCarrying;
     // The first time the chat with the person's own Brick is open, the chat they had as a guest is brought into it (#1997)
-    $: if (partner && ownBrick && matrixRoom && !showLoading) bringGuestChatInto(ownBrick.id);
+    $: if (partner && ownBrick && matrixRoom && !showLoading) void bringGuestChatInto(ownBrick.id);
     let shownHello: { key: string; message: ChatMessage } | undefined;
     $: showBrickHello(
         brickChatEmpty && ownBrick && (partner || guestRoom || pendingRoom)
@@ -681,11 +731,17 @@
               }
             : undefined
     );
+    $: if (guestRoom && shownHello?.message.date) {
+        guestRoom.rememberHello(get(shownHello.message.content).body, shownHello.message.date);
+    }
     // The hello keeps the time the chat was opened at: it is made once for a chat, a Brick and a language
     function showBrickHello(hello: { key: string; make: () => ChatMessage } | undefined) {
         if (!hello) shownHello = undefined;
         else if (shownHello?.key !== hello.key) shownHello = { key: hello.key, message: hello.make() };
     }
+    // Continue using the same starter card after the saved hello syncs, only for our own exact DM partner.
+    $: savedHello =
+        matrixRoom && ownBrick && partner && partnerBotId === ownBrick.id && newestLive?.brickHelloFrom === partner.id;
     const noneDeleted = readable(false);
     $: newestMessage = $messages.length > 0 ? $messages[$messages.length - 1] : undefined;
     // A deleted message drives no card: its ideas or suggestion went with it
@@ -694,7 +750,7 @@
     $: brickCardKey =
         !ownBrick || (pendingRoom && $messages.length > 0)
             ? undefined
-            : shownHello
+            : shownHello || savedHello
             ? // A guest's chat is empty again after it expires: its starters come back with each visit to the page, not for good
               startersCardKey(guestRoom ? `${room.id}:${guestBrickShownAt}` : room.id)
             : guestRoom
@@ -720,7 +776,7 @@
     $: brickCard =
         brickCardKey === undefined || !brickAnswers || shownAsk || $closedBrickCards.has(brickCardKey)
             ? undefined
-            : shownHello
+            : shownHello || savedHello
             ? guestRoom
                 ? guestStartersCard($LL)
                 : brickStartersCard($LL)
@@ -871,21 +927,36 @@
                 if (result === "connected") closeBrickCard(tappedKey);
                 // Connected and let use it, but the Brick could not be told to carry on: said, and only that is left to ask
                 else if (result === "not_resumed") {
-                    warningMessageStore.addWarningMessage(text.couldNotResume({ name: offer.name }));
+                    warningMessageStore.addWarningMessage($LL.warning.card.appResumeDetail(), {
+                        title: $LL.warning.card.appConnected({ name: offer.name }),
+                        icon: "app",
+                        stays: true,
+                    });
                     closeBrickCard(tappedKey);
                 } else if (result === "stopped")
                     warningMessageStore.addWarningMessage(text.signInStopped({ name: offer.name }));
                 else if (result === "unchecked")
                     warningMessageStore.addWarningMessage(text.signInUnchecked({ name: offer.name }));
-                else if (result === "blocked") warningMessageStore.addWarningMessage(text.signInBlocked());
-                else warningMessageStore.addWarningMessage(text.couldNotLet({ name: offer.name }));
+                else if (result === "blocked") saySignInBlocked();
+                else {
+                    warningMessageStore.addWarningMessage($LL.warning.card.appNotLetDetail(), {
+                        title: $LL.warning.card.appConnected({ name: offer.name }),
+                        icon: "app",
+                        // Straight to the App the card names, where the person finishes
+                        action: {
+                            label: $LL.warning.card.openApps(),
+                            run: () => openAppsPage({ search: offer.name }),
+                        },
+                        stays: true,
+                    });
+                }
                 // Connected but not let: the card goes, the Apps page is where to finish
                 if (result === "not_let") closeBrickCard(tappedKey);
                 return true;
             })
             .catch((error: unknown) => {
                 console.error("Could not connect an App from a card", error);
-                warningMessageStore.addWarningMessage(text.signInBlocked());
+                saySignInBlocked();
                 return true;
             })
             .finally(() => {
@@ -1034,20 +1105,29 @@
 
     afterUpdate(() => {
         room.setTimelineAsRead();
+        const isNewNotSent = showsNewNotSent();
         // While the list is hidden for its first fill, it is scrolled once, when it is done.
         if (firstFillPending) return;
         // A message you just sent always shows, even if you had scrolled up (a GIF alone has no text to report it).
         const newest = $messages[$messages.length - 1];
         const isNewMessage = newest !== undefined && newestMessageId !== undefined && newest.id !== newestMessageId;
         newestMessageId = newest?.id;
-        if (autoScroll || (isNewMessage && newest?.isMyMessage === true)) {
+        if (autoScroll || isNewNotSent || (isNewMessage && newest?.isMyMessage === true)) {
             // Only a new message slides in. Anything else (older messages coming in above, the list drawn again)
             // keeps the newest message in place before the screen is drawn, so nothing is seen moving.
-            scrollToMessageListBottom(isNewMessage);
+            scrollToMessageListBottom(isNewMessage || isNewNotSent);
         } else {
             holdPlaceAfterUpdate();
         }
     });
+
+    // Whether a message I sent here just now shows as not sent for the first time. One kept from before the chat was
+    // opened comes back at its own place and moves nothing.
+    function showsNewNotSent(): boolean {
+        const fresh = $notSentMessages.filter((message) => !shownNotSent.has(message));
+        fresh.forEach((message) => shownNotSent.add(message));
+        return fresh.some((message) => sentAt(message) >= openedAt);
+    }
 
     function isSliding(): boolean {
         return performance.now() < smoothScrollUntil;
@@ -1246,6 +1326,7 @@
     }
 
     function goBackAndClearSelectedChatMessage() {
+        if (onLeave) return onLeave();
         leaveChat();
     }
 
@@ -1329,9 +1410,9 @@
         if (
             pinnedToBottom ||
             (event.detail != undefined &&
-                $messages.length > 0 &&
-                event.detail.id === $messages[$messages.length - 1].id &&
-                $messages[$messages.length - 1].sender?.chatId === myChatID)
+                drawnMessages.length > 0 &&
+                event.detail.id === drawnMessages[drawnMessages.length - 1].id &&
+                drawnMessages[drawnMessages.length - 1].sender?.chatId === myChatID)
         ) {
             // At the newest message, its text showing stays put; from higher up, your own message slides in.
             scrollToMessageListBottom(!pinnedToBottom);
@@ -1665,7 +1746,7 @@
             <ul
                 use:brickChatLinks
                 bind:this={messageListContentRef}
-                class="list-none p-0 flex-1 flex flex-col max-h-full pt-10 {$messages.length === 0 && !shownHello
+                class="list-none p-0 flex-1 flex flex-col max-h-full pt-10 {drawnMessages.length === 0 && !shownHello
                     ? 'items-center justify-center pb-4'
                     : 'max-w-6xl'}"
                 class:invisible={firstFillPending}
@@ -1688,7 +1769,7 @@
                     <li class="text-center px-3 py-6 text-sm text-white/50">{$LL.chat.session.empty()}</li>
                 {:else if shownSession && shownSession.isLive}
                     <!-- In a bubble with nothing written yet: the explainer above is enough. -->
-                {:else if $messages.length === 0 || isEmptyProximityView}
+                {:else if drawnMessages.length === 0 || (shownHello && $messages.length === 0) || isEmptyProximityView}
                     {#if room instanceof ProximityChatRoom}
                         <li class="text-center px-3 max-w-md">
                             <img draggable="false" src={getCloseImg} alt="Discussion bubble" />
@@ -1698,8 +1779,7 @@
                             </div>
                         </li>
                     {:else if shownHello}
-                        <!-- A person's own Brick says hello in a chat with nothing in it yet (#1995): fixed words, as
-                             its first message. They give way to the conversation once anything is written. -->
+                        <!-- Until the real event arrives, an empty chat shows one local preview. -->
                         {#key shownHello.key}
                             <li class="run-start last:pb-3" data-testid="brickHello">
                                 {#if shownHello.message.date}
@@ -1756,6 +1836,7 @@
                     {@const index = firstDrawnIndex + drawnIndex}
                     {@const place = runs.get(entry.message.id)}
                     {@const isNotice = noticeFlags[index]}
+                    {@const summary = $summarySlots.get(entry.message.id)}
                     {@const afterNotice = index > 0 && noticeFlags[index - 1]}
                     <li
                         class="last:pb-3"
@@ -1782,6 +1863,8 @@
                             />
                         {:else if entry.message.type === "outcoming" || entry.message.type === "incoming"}
                             <MessageSystem message={entry.message} />
+                        {:else if entry.message.held}
+                            <BotHeldCard held={entry.message.held} deleted={entry.message.isDeleted} />
                         {:else if entry.message.replyLimit}
                             {#if shownReplyLimits.has(entry.message.id)}
                                 <BotReplyLimitCard replyLimit={entry.message.replyLimit} />
@@ -1824,9 +1907,11 @@
                             {#if entry.message.brickMade?.length}
                                 <BrickMadeLinks made={entry.message.brickMade} content={entry.message.content} />
                             {/if}
-                            {#if entry.message.brickReports?.length}
+                            {#if entry.message.brickReports?.length || entry.message.brickReportUnconfirmed}
                                 <BrickReportLine
                                     reports={entry.message.brickReports}
+                                    unconfirmed={entry.message.brickReportUnconfirmed}
+                                    deleted={entry.message.isDeleted}
                                     messageAt={entry.message.date?.getTime() ?? null}
                                 />
                             {/if}
@@ -1859,6 +1944,14 @@
                                 </div>
                             {/if}
                         {/if}
+                        {#if summary}
+                            <BrickSummarySlot {summary} />
+                        {/if}
+                    </li>
+                {/each}
+                {#each heldMessages as message (message.id)}
+                    <li class="last:pb-3" data-testid="brickHeld">
+                        <Message {message} plain />
                     </li>
                 {/each}
                 {#if botLeftLine}
@@ -1871,6 +1964,7 @@
 
         {#if isEnded && shownSession}
             <!-- An ended proximity chat can't receive anything: a way back to the people replaces the composer. -->
+            <DropPickedReply />
             <ProximityEndedFooter
                 session={shownSession}
                 live={liveSession}
@@ -1882,6 +1976,7 @@
                  Keyed by id: re-selecting the same room must not remount it (files, focus and uploads are kept). -->
             {#if botClosed}
                 <!-- The bot was deleted: nothing can reach it, so the message box gives way to a plain closed bar. -->
+                <DropPickedReply />
                 <div
                     class="mx-2.5 mb-2.5 mt-1.5 flex min-h-12 items-center justify-center rounded-full border border-dashed border-white/12 bg-white/[0.03] px-3.5 text-sm text-white/50"
                     data-testid="botChatClosed"
@@ -1974,7 +2069,6 @@
                 {/if}
                 {#key room.id}
                     <MessageInputBar
-                        disabled={$shouldRetrySendingEvents}
                         {room}
                         partner={$directPartner}
                         inputHint={botPlaceholder}

@@ -9,6 +9,8 @@
     import { areaPresenceStore } from "../../Stores/AreaPresenceStore";
     import { createPersonColourOf } from "../../Stores/ChatUserWokaStore";
     import WokaFromUserId from "../../../Components/Woka/WokaFromUserId.svelte";
+    import RowPreview from "../RowPreview.svelte";
+    import { unwrapLinks } from "../../LinkPreview/ChatLinks";
     import TopRowAvatar from "./TopRowAvatar.svelte";
     import type { TopRowArea } from "./TopRowSummary";
     import { formatPeopleNames, formatTypingLine, resolveTopRowState } from "./TopRowSummary";
@@ -74,7 +76,7 @@
 
     function toPlainText(body: string): string {
         try {
-            const doc = new DOMParser().parseFromString(body, "text/html");
+            const doc = new DOMParser().parseFromString(unwrapLinks(body, true), "text/html");
             return (doc.body.textContent ?? "").replace(/\s+/g, " ").trim();
         } catch {
             return "";
@@ -128,11 +130,10 @@
             : latestMessage.sender?.username ?? $LL.chat.topRow.someone()
         : "";
 
+    $: subtitleLead = state.kind === "withPeople" && latestMessageText ? `${latestMessageSender}: ` : "";
     $: subtitle =
         state.kind === "withPeople"
-            ? latestMessageText
-                ? `${latestMessageSender}: ${latestMessageText}`
-                : $LL.chat.thread.withPeople({ names: peopleNames })
+            ? latestMessageText || $LL.chat.thread.withPeople({ names: peopleNames })
             : state.kind === "meetingAlone"
             ? $LL.chat.topRow.onlyYouHere()
             : undefined;
@@ -221,7 +222,9 @@
                         >
                     </div>
                 {:else if subtitle}
-                    <div class="truncate text-xs text-white/60" data-testid="proximityTopRowSubtitle">{subtitle}</div>
+                    <div class="flex min-w-0 text-xs text-white/60" data-testid="proximityTopRowSubtitle">
+                        <RowPreview lead={subtitleLead} words={subtitle} />
+                    </div>
                 {/if}
             </div>
 

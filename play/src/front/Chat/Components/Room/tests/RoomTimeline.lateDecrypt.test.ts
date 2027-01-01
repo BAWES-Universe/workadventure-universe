@@ -34,6 +34,13 @@ vi.mock("../../../../Phaser/Game/GameManager", () => ({
                 // never settles: the users of the map do not matter here
             }),
         }),
+        tryGetCurrentGameScene: () => ({
+            room: { isChatEnabled: true },
+            userProviderMerger: new Promise(() => {
+                // never settles: the users of the map do not matter here
+            }),
+        }),
+        currentMapRoom: { isChatEnabled: true },
         chatConnection: {},
     },
 }));
@@ -146,6 +153,7 @@ describe("the timeline of a chat with a Brick whose message is decrypted after i
             setTimelineAsRead: () => undefined,
             currentRoomMember: writable({ permissionLevel: writable(0) }),
             messages: new SearchableArrayStore<string, MatrixChatMessage>((item) => item.id),
+            notSentMessages: writable([]),
             members: writable([{ id: BRICK, membership: writable("join"), stoppedTyping: () => undefined }]),
             mediaGroups: new MediaGroupAssembler(() => undefined),
             noteBubbles: new Map(),
