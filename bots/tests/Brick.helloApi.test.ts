@@ -18,9 +18,9 @@ const get = vi.spyOn(axios, 'get');
 
 let server: Server;
 let url: string;
-const post = (body: object = dm, token = session) => fetch(url, {
+const post = (body: object = dm, token = session, lang = 'en-US') => fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    headers: { 'Accept-Language': lang, 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify(body),
 });
 
@@ -50,6 +50,12 @@ describe('Saving a Brick’s own first words', () => {
             headers: { Authorization: `Bearer ${session}`, 'Cache-Control': 'no-store' }, maxRedirects: 0,
         }));
         expect(save).toHaveBeenCalledWith('fig', dm.chatId, dm.roomId, 'Tap Start and I’ll begin.', user.uuid);
+    });
+
+    it('saves the Arabic default in the language used to open the chat', async () => {
+        save.mockResolvedValueOnce('existing');
+        await post(dm, session, 'ar-SA');
+        expect(save).toHaveBeenLastCalledWith('fig', dm.chatId, dm.roomId, 'مرحبًا Aria، أنا Fig، مساعدك في Universe. اسألني عن أي شيء، أو كلّفني بمهمة، أو أعطني هدفًا وسأواصل العمل عليه في غيابك.', user.uuid);
     });
 
     it('uses verified names or the nameless greeting and passes through the bridge result', async () => {

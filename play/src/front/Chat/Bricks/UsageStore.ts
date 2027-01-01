@@ -75,8 +75,8 @@ function startRead(): Promise<void> {
             }
             failed.set(!parsed);
         })
-        .catch((error: unknown) => {
-            console.warn("Could not read your usage", error);
+        .catch(() => {
+            console.warn("Could not read your usage");
             if (startedEpoch === epoch) failed.set(true);
         })
         .finally(() => {
@@ -122,8 +122,8 @@ export async function askMyUsageForMore(category: CreditCategory = "computer"): 
     const askedBy = account;
     try {
         await botApiService.askForMoreUsage(category);
-    } catch (error) {
-        console.warn("Could not ask for more", error);
+    } catch {
+        console.warn("Could not ask for more");
         return false;
     }
     // The person signed out (or another signed in) while it was out: it was taken for them, and says nothing of this account's usage

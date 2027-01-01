@@ -38,6 +38,7 @@
     import { nextReplyLimitExpiry, shownReplyLimitIds } from "../../Bots/BotReplyLimit";
     import BotStatusNoteCard from "../Bots/BotStatusNoteCard.svelte";
     import BotReplyLimitCard from "../Bots/BotReplyLimitCard.svelte";
+    import BotHeldCard from "../Bots/BotHeldCard.svelte";
     import BotKeyRefusedCard from "../Bots/BotKeyRefusedCard.svelte";
     import VoiceDraftCard from "../Bots/VoiceDraftCard.svelte";
     import VoiceListeningRow from "../Bots/VoiceListeningRow.svelte";
@@ -113,6 +114,9 @@
     import { loadMyApps } from "../../Bricks/Apps/AppsStore";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import BrickMadeLinks from "../../Bricks/BrickMadeLinks.svelte";
+    import { userIsConnected } from "../../../Stores/MenuStore";
+    import { brickSummarySlots } from "../../Bricks/BrickSummary";
+    import BrickSummarySlot from "../../Bricks/BrickSummarySlot.svelte";
     import BrickReportLine from "../../Bricks/BrickReportLine.svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
@@ -190,27 +194,18 @@
     import { IconChevronLeft, IconChevronRight, IconLoader, IconLock, IconMailBox } from "@wa-icons";
 
     export let room: ChatRoom;
+    export let onLeave: (() => void) | undefined = undefined;
+    const merger = gameManager.tryGetCurrentGameScene()?.userProviderMerger;
 
     // Messages show the sender's woka when their chat account has no picture (Matrix users).
     if (!hasContext(WOKA_BY_CHAT_ID_CONTEXT)) {
-        setContext(
-            WOKA_BY_CHAT_ID_CONTEXT,
-            createWokaByChatIdStore(
-                gameManager.getCurrentGameScene().userProviderMerger,
-                withMyBricks(currentChatPeople()?.store)
-            )
-        );
+        setContext(WOKA_BY_CHAT_ID_CONTEXT, createWokaByChatIdStore(merger, withMyBricks(currentChatPeople()?.store)));
     }
     // A direct chat names the other person as they go by in Universe (header and profile).
     if (!hasContext(NAME_BY_CHAT_ID_CONTEXT)) {
         setContext(
             NAME_BY_CHAT_ID_CONTEXT,
-            withMyBrickNames(
-                createNameByChatIdStore(
-                    gameManager.getCurrentGameScene().userProviderMerger,
-                    withMyBricks(currentChatPeople()?.store)
-                )
-            )
+            withMyBrickNames(createNameByChatIdStore(merger, withMyBricks(currentChatPeople()?.store)))
         );
     }
 
@@ -246,7 +241,7 @@
     // In a direct chat and a proximity chat, each person's woka sits on their colour from People (header, profile,
     // messages). Group chats keep the plain circle.
     const showsPeopleColours = writable(false);
-    const colourByChatId = createColourByChatIdStore(gameManager.getCurrentGameScene().userProviderMerger);
+    const colourByChatId = createColourByChatIdStore(merger);
     setContext<Readable<PersonColourOf>>(
         PERSON_COLOUR_CONTEXT,
         derived([showsPeopleColours, colourByChatId], ([$showsPeopleColours, $colourByChatId]) =>
@@ -312,8 +307,7 @@
 
     let messageInputBarRef: MessageInputBar;
 
-    const gameScene = gameManager.getCurrentGameScene();
-    const chatRoomsEnableInAdmin = gameScene.room.isChatEnabled;
+    const chatRoomsEnableInAdmin = gameManager.currentMapRoom.isChatEnabled;
     const direction = document.documentElement.getAttribute("dir") || "ltr";
 
     $: messages = room?.messages;
@@ -683,6 +677,14 @@
             return false;
         }
     }
+    $: summarySlots = brickSummarySlots(
+        matrixRoom?.type === "direct" && $userIsConnected,
+        myChatID,
+        $roomMembers,
+        $myBricksByChatId,
+        $messages
+    );
+
     // The person's own Brick (#1995). While its chat is empty the game shows its hello as its first words, with the
     // ways to start on the question card above the message box. Its fixed "what I can do" answer has its ideas there
     // while it is the newest message. Only a tap or typed words send a message from the person.
@@ -1324,6 +1326,7 @@
     }
 
     function goBackAndClearSelectedChatMessage() {
+        if (onLeave) return onLeave();
         leaveChat();
     }
 
@@ -1833,6 +1836,7 @@
                     {@const index = firstDrawnIndex + drawnIndex}
                     {@const place = runs.get(entry.message.id)}
                     {@const isNotice = noticeFlags[index]}
+                    {@const summary = $summarySlots.get(entry.message.id)}
                     {@const afterNotice = index > 0 && noticeFlags[index - 1]}
                     <li
                         class="last:pb-3"
@@ -1859,6 +1863,8 @@
                             />
                         {:else if entry.message.type === "outcoming" || entry.message.type === "incoming"}
                             <MessageSystem message={entry.message} />
+                        {:else if entry.message.held}
+                            <BotHeldCard held={entry.message.held} deleted={entry.message.isDeleted} />
                         {:else if entry.message.replyLimit}
                             {#if shownReplyLimits.has(entry.message.id)}
                                 <BotReplyLimitCard replyLimit={entry.message.replyLimit} />
@@ -1937,6 +1943,9 @@
                                     {$LL.chat.session.stopped()}
                                 </div>
                             {/if}
+                        {/if}
+                        {#if summary}
+                            <BrickSummarySlot {summary} />
                         {/if}
                     </li>
                 {/each}

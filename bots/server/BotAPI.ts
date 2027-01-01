@@ -1163,7 +1163,8 @@ export class BotAPI {
                     res.status(403).json({ status: 'unavailable' });
                     return;
                 }
-                const words = await this.adminApiService.brickHelloForSession(req.sessionToken, botId, access.user.name);
+                const arabic = /^ar(?:-|,|;|$)/i.test(req.get('accept-language') ?? '');
+                const words = await this.adminApiService.brickHelloForSession(req.sessionToken, botId, access.user.name, arabic);
                 if (!words) {
                     res.status(403).json({ status: 'unavailable' });
                     return;

@@ -55,7 +55,7 @@ export function withFetchedWokas(
  * asked Orbit about, who are not in the world) they fill in for people the world has no picture for.
  */
 export function createWokaByChatIdStore(
-    merger: Promise<UserProviderMerger>,
+    merger: Promise<UserProviderMerger> | undefined,
     fetched?: Readable<Map<string, ChatPerson>>
 ): Readable<Map<string, PictureStore>> {
     const wokas = createByChatIdStore(merger, indexWokasByChatId);
@@ -80,7 +80,7 @@ export function indexNamesByChatId(usersByRoom: UsersByRoom): Map<string, string
 
 /** Names in Universe by chat id; with `fetched`, people outside the world whom Orbit named fill in where the world has none. */
 export function createNameByChatIdStore(
-    merger: Promise<UserProviderMerger>,
+    merger: Promise<UserProviderMerger> | undefined,
     fetched?: Readable<Map<string, ChatPerson>>
 ): Readable<Map<string, string>> {
     const names = createByChatIdStore(merger, indexNamesByChatId);
@@ -124,19 +124,21 @@ export function indexColoursByChatId(usersByRoom: UsersByRoom): Map<string, stri
 }
 
 /** Woka colours by chat id, empty until the game scene's user providers are ready. */
-export function createColourByChatIdStore(merger: Promise<UserProviderMerger>): Readable<Map<string, string>> {
+export function createColourByChatIdStore(
+    merger: Promise<UserProviderMerger> | undefined
+): Readable<Map<string, string>> {
     return createByChatIdStore(merger, indexColoursByChatId);
 }
 
 function createByChatIdStore<T>(
-    merger: Promise<UserProviderMerger>,
+    merger: Promise<UserProviderMerger> | undefined,
     index: (usersByRoom: UsersByRoom) => Map<string, T>
 ): Readable<Map<string, T>> {
     return derived(
         readable<UserProviderMerger | undefined>(undefined, (set) => {
             let cancelled = false;
             merger
-                .then((value) => {
+                ?.then((value) => {
                     if (!cancelled) set(value);
                 })
                 .catch((e) => console.error(e));
