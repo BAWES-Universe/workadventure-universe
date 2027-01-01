@@ -46,7 +46,6 @@
     let long = false;
     let computerHome: ComputerFolder | undefined;
     let reading = false;
-    let readFailed = false;
     let deleted = false;
     let alive = true;
 
@@ -54,8 +53,6 @@
     $: searching = $query !== "" || $search !== "idle";
     $: foundCount = $files.made.fileTotal + $files.sent.total;
     $: exportCount = searching ? foundCount : $files.count;
-    // Include the pause before the search starts. The previous list still has a count during that pause.
-    $: canDownload = $search === "idle" && typed.trim() === $query && exportCount > 0;
     $: if ($files.made.nextCursor !== null || $files.sent.nextCursor !== null) long = true;
     // What is left is whatever Orbit has a next page for
     $: madeLeft = $files.made.nextCursor === null ? 0 : Math.max(1, $files.made.fileTotal - $files.made.files.length);
@@ -83,7 +80,6 @@
 
     function look(times: number) {
         reading = true;
-        readFailed = false;
         loadComputerFolder(botId, "")
             .then((answer) => {
                 if (!alive) return;
@@ -93,12 +89,9 @@
                 }
                 reading = false;
                 if (answer.state === "ready") computerHome = answer.folder;
-                else if (answer.state === "preparing") readFailed = true;
             })
             .catch((error) => {
-                if (!alive) return;
                 console.warn("Could not read the computer's folders", error);
-                readFailed = true;
                 reading = false;
             });
     }
@@ -215,7 +208,7 @@
     }
 
     function downloadAll() {
-        if (zipping || !canDownload) return;
+        if (zipping) return;
         zipping = true;
         downloadEverything(everything(), `${name}-files.zip`)
             .then((done) => {
@@ -275,7 +268,7 @@
                 {/if}
             </div>
         {/if}
-        {#if canDownload}
+        {#if exportCount > 0}
             <button
                 type="button"
                 class="drv-btn drv-chats"
@@ -293,11 +286,6 @@
         {#if computer && computer.state !== "off" && !searching}
             {#if reading}
                 <p class="drv-note" data-testid="driveComputerReading">{$LL.chat.brick.computerFiles.gettingReady()}</p>
-            {:else if readFailed}
-                <p class="drv-note drv-bad">{$LL.chat.brick.computerFiles.failed()}</p>
-                <button type="button" class="drv-btn" data-testid="driveComputerRetry" on:click={() => look(1)}
-                    >{$LL.chat.brick.computerFiles.retry()}</button
-                >
             {:else if computerHome && (computerHome.folders.length > 0 || computerHome.files.length > 0)}
                 <div>
                     {#each computerHome.folders as folder (folder.path)}

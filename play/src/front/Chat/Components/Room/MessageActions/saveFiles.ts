@@ -1,4 +1,3 @@
-import { isLaterAddress, resolveFileAddress } from "../../../../FileViewer/laterFiles";
 import { sanitizeInlineMimeType } from "../../../../Utils/InlineMimeType";
 import { fetchStoredFile } from "../../../../FileViewer/storedFile";
 import type { SaveableFile } from "./messageActions";
@@ -13,8 +12,7 @@ function fetchAsFile(file: SaveableFile): Promise<File | undefined> {
     const key = `${file.url}\n${file.name}`;
     let pending = prepared.get(key);
     if (!pending) {
-        pending = resolveFileAddress(file.url)
-            .then((address) => fetchStoredFile(address, { mode: "cors", credentials: "omit" }))
+        pending = fetchStoredFile(file.url, { mode: "cors", credentials: "omit" })
             .then(async (response) => {
                 if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 const blob = await response.blob();
@@ -86,8 +84,7 @@ export async function saveFiles(files: SaveableFile[]): Promise<SaveResult> {
     const fetched = await Promise.all(files.map(fetchAsFile));
     const ready = fetched.filter((file): file is File => file !== undefined);
     files
-        // A file not downloaded yet has no address a link could point to.
-        .filter((file, index) => fetched[index] === undefined && !isLaterAddress(file.url))
+        .filter((_file, index) => fetched[index] === undefined)
         .forEach((file, index) => setTimeout(() => openFileLink(file), index * 250));
     if (ready.length === 0) return "failed";
 

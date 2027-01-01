@@ -1,4 +1,5 @@
 import type { Words } from "../../../i18n/dailyPublishing";
+import type { CoWebsite } from "../../WebRtc/CoWebsite/CoWebsite";
 import type { Day, Item, Personal } from "./api";
 
 /** The day keys come from Orbit in the person's time zone. UTC here is just calendar arithmetic. */
@@ -47,11 +48,11 @@ export function receipt(result: ShareResult, completedToday: boolean, words: Wor
     return { line: completedToday ? words.done : team || !result.listed ? line : "", action };
 }
 
-export function openProject(item: Item): void {
+export function openProject(item: Item, opened?: (coWebsite: CoWebsite) => void): void {
     if (item.teamCopyId) return;
     void Promise.all([import("../openArtifact"), import("../artifactCard")]).then(
         ([{ openArtifactFromCard }, { artifactKindOf }]) => {
-            openArtifactFromCard(
+            const coWebsite = openArtifactFromCard(
                 {
                     id: item.artifactId,
                     title: item.title,
@@ -61,6 +62,7 @@ export function openProject(item: Item): void {
                 },
                 undefined
             );
+            opened?.(coWebsite);
         }
     );
 }

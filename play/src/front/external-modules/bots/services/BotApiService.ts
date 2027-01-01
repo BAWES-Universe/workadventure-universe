@@ -484,7 +484,6 @@ export class BotApiService {
         reason?: string;
         place?: string;
         retryAt?: string;
-        languageRevision?: string | null;
     }> {
         const errorText = await response.text();
         let message = `API error: ${response.status}`;
@@ -493,7 +492,6 @@ export class BotApiService {
         let reason: string | undefined;
         let place: string | undefined;
         let retryAt: string | undefined;
-        let languageRevision: string | null | undefined;
 
         try {
             const errorJson = JSON.parse(errorText);
@@ -510,9 +508,6 @@ export class BotApiService {
             place = typeof errorJson.place === "string" ? errorJson.place : undefined;
             // When a person over "New Bricks per hour" can make another (ISO time)
             retryAt = typeof errorJson.retryAt === "string" ? errorJson.retryAt : undefined;
-            if (errorJson.languageRevision === null || typeof errorJson.languageRevision === "string") {
-                languageRevision = errorJson.languageRevision;
-            }
             // Check if it's a session expiration error
             if (
                 message.toLowerCase().includes("session expired") ||
@@ -523,7 +518,7 @@ export class BotApiService {
         } catch {
             message = errorText || message;
         }
-        return { status: response.status, message, isSessionExpired, code, reason, place, retryAt, languageRevision };
+        return { status: response.status, message, isSessionExpired, code, reason, place, retryAt };
     }
 
     private refusalError(refusal: {
@@ -533,7 +528,6 @@ export class BotApiService {
         reason?: string;
         place?: string;
         retryAt?: string;
-        languageRevision?: string | null;
     }): Error {
         const error = new Error(refusal.message) as Error & {
             status?: number;
@@ -541,7 +535,6 @@ export class BotApiService {
             reason?: string;
             place?: string;
             retryAt?: string;
-            languageRevision?: string | null;
         };
         error.status = refusal.status;
         // What Orbit calls this refusal, for a caller that acts on more than the words (a speech server that lists no voices)
@@ -549,7 +542,6 @@ export class BotApiService {
         if (refusal.reason !== undefined) error.reason = refusal.reason;
         if (refusal.place !== undefined) error.place = refusal.place;
         if (refusal.retryAt !== undefined) error.retryAt = refusal.retryAt;
-        if (refusal.languageRevision !== undefined) error.languageRevision = refusal.languageRevision;
         return error;
     }
 
@@ -673,7 +665,6 @@ export class BotApiService {
         this.timeZoneSending = false;
         // The language is kept for the same Orbit and account as the time zone, and is sent again to the next one
         this.languageKept = null;
-        this.languageRevision = null;
         this.languageTries = 0;
         this.languageSending = false;
         this.languageSendFailed = false;
@@ -681,8 +672,6 @@ export class BotApiService {
 
     /** The language Orbit is known to hold, the one the game is in now and how often it has been sent. */
     private languageKept: string | null = null;
-    /** The server revision to replace. An unanswered PUT can only replace that revision, never a later one. */
-    private languageRevision: string | null = null;
     private languageWanted: string | null = null;
     private languageTries = 0;
     private languageSending = false;
@@ -696,16 +685,6 @@ export class BotApiService {
      */
     async keepLanguage(language: string | undefined): Promise<void> {
         if (!language || !this.adminUrl || !this.accessToken) return;
-        // A poll in a second tab must not retry its older choice over the one just saved in another tab.
-        try {
-            const chosen = localStorage.getItem("language");
-            if (chosen && chosen !== language) {
-                this.languageKept = null;
-                return;
-            }
-        } catch {
-            // Storage unavailable: changes in this tab are still ordered.
-        }
         // A change the player makes starts the three tries again; being asked for the same language does not
         if (language !== this.languageWanted) {
             this.languageWanted = language;
@@ -718,46 +697,25 @@ export class BotApiService {
         const generation = this.timeZoneGeneration;
         this.languageSending = true;
         this.languageTries++;
-        let conflict = false;
         try {
-            const saved = await this.withDeadline(
-                "Orbit did not answer in time",
-                BRICK_WRITE_TIMEOUT_MS,
-                async (signal) => {
-                    const answer = await this.fetch("/api/me/preferences", {
-                        method: "PUT",
-                        body: JSON.stringify({
-                            key: "language",
-                            value: language,
-                            languageRevision: this.languageRevision,
-                        }),
-                        signal,
-                    });
-                    return (await answer.json()) as { updatedAt?: string };
-                }
+            await this.withDeadline("Orbit did not answer in time", BRICK_WRITE_TIMEOUT_MS, (signal) =>
+                this.fetch("/api/me/preferences", {
+                    method: "PUT",
+                    body: JSON.stringify({ key: "language", value: language }),
+                    signal,
+                })
             );
             if (this.timeZoneGeneration === generation) {
-                this.languageRevision = typeof saved.updatedAt === "string" ? saved.updatedAt : null;
                 if (!this.languageSendFailed) this.languageKept = language;
                 this.languageSendFailed = false;
             }
-        } catch (error) {
-            if (this.timeZoneGeneration !== generation) return;
-            const refusal = error as { status?: number; code?: string; languageRevision?: string | null };
-            if (
-                refusal?.status === 409 &&
-                refusal.code === "language_conflict" &&
-                refusal.languageRevision !== undefined
-            ) {
-                this.languageRevision = refusal.languageRevision;
-                conflict = true;
-            } else {
-                this.languageSendFailed = true;
-            }
+        } catch {
+            // Not kept this time
+            if (this.timeZoneGeneration === generation) this.languageSendFailed = true;
         }
         if (this.timeZoneGeneration !== generation) return;
         this.languageSending = false;
-        if (conflict || this.languageWanted !== language) await this.keepLanguage(this.languageWanted ?? undefined);
+        if (this.languageWanted !== language) await this.keepLanguage(this.languageWanted ?? undefined);
     }
 
     /**

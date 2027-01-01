@@ -4,28 +4,29 @@
     import { itemCount, listCollections, type Collection } from "./api";
 
     export let show: (collection: Collection) => void;
+    /** Every collection, on the page "See all" opens. Without it, the first two on Discover. */
+    export let all = false;
+    export let showAll: () => void = () => undefined;
     $: w = savedWords($locale);
     let attempt = 0;
-    let expanded = false;
 </script>
 
 {#key attempt}
     {#await listCollections("curated") then collections}
         {@const rows = collections.filter((collection) => collection.entries.length)}
         {#if rows.length}
-            <div class="between">
-                <h3>{w.collections}</h3>
-                {#if rows.length > 2}
-                    <button
-                        type="button"
-                        class="text-action"
-                        aria-expanded={expanded}
-                        on:click={() => (expanded = !expanded)}>{expanded ? w.back : w.seeAll}</button
-                    >
-                {/if}
-            </div>
+            {#if !all}
+                <div class="between">
+                    <h3>{w.collections}</h3>
+                    {#if rows.length > 2}
+                        <button type="button" class="text-action" data-testid="curatedAll" on:click={showAll}
+                            >{w.seeAll}</button
+                        >
+                    {/if}
+                </div>
+            {/if}
             <div class="tiles">
-                {#each expanded ? rows : rows.slice(0, 2) as collection (collection.id)}
+                {#each all ? rows : rows.slice(0, 2) as collection (collection.id)}
                     <button type="button" class="row" data-testid="curatedCollection" on:click={() => show(collection)}>
                         <span class="collection-cover" aria-hidden="true" />
                         <span>

@@ -4,11 +4,9 @@
     import LL, { locale } from "../../../../../i18n/i18n-svelte";
     import { detailsOf, reasonLabel } from "../../../../FileViewer/preview/preview";
     import { formatFileSize } from "../../../../FileViewer/fileKinds";
-    import { isPageFile } from "../../../../FileViewer/htmlPage";
     import FilePreview from "../../../../FileViewer/FilePreview.svelte";
     import { unwrapLinks } from "../../../LinkPreview/ChatLinks";
     import ViewableFileCard from "./ViewableFileCard.svelte";
-    import PageFileCard from "./PageFileCard.svelte";
 
     export let content: Readable<ChatMessageContent>;
 
@@ -29,18 +27,10 @@
     $: displayName = $content.filename ?? getFilenameFromUrl($content.url);
     // A file that no longer exists: no link, and its card says it is gone
     $: gone = $content.mediaGone === true && !$content.url;
-    // A web page file shows itself in the chat: a small one runs, a big one asks first.
-    $: page =
-        isPageFile(displayName) &&
-        !gone &&
-        !$content.mediaFailed &&
-        ($content.url !== undefined || $content.deferred !== undefined || $content.asked === true);
     $: hasCaption = $content.body && $content.body.trim() && $content.body !== $content.filename;
 </script>
 
-{#if page}
-    <PageFileCard url={$content.url} name={displayName} deferred={$content.deferred} asked={$content.asked} />
-{:else if $content.url}
+{#if $content.url}
     {#key $content.url}
         <ViewableFileCard
             url={$content.url}

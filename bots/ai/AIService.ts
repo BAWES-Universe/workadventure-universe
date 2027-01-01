@@ -214,13 +214,13 @@ import {
     runInstantTool,
     stableJson,
 } from './InstantTools';
-import { brickFollowUpRules } from './brickRules';
+import { brickFollowUpRules, SYSTEM_NOTE_TURN } from './brickRules';
 import { brickAbilitiesNote } from './BrickYou';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, ASK_BRICK_TOOL, LIST_BRICK_WORK_TOOL, STOP_BRICK_WORK_TOOL, type TaskSettings, type WorkTurn } from './BrickTasks';
 import { linkOfStore } from '../services/ChatFiles';
 import { READ_LIMITS } from '../services/filereading/limits';
-import { isPagePicture, PAGES_UNSEEN } from '../services/filereading/pageStore';
+import { claimsPagePictures, isPagePicture, PAGES_UNSEEN, withoutPageClaims } from '../services/filereading/pageStore';
 import { addTurnMedia, startTurnMedia, turnMediaNotice, type TurnMedia } from './ArtifactMedia';
 import { charsToFree, StepRoom, stepOf, stepsAsText, withStepsAsText, type ReplySteps } from './replySteps';
 
@@ -344,6 +344,8 @@ interface TurnOptions {
     /** Rules for this answer, added at the end of the prompt, after what a provider caches. */
     rules?: string[];
     usage?: SharedUsage;
+    /** A turn made as a retry (no second ask of the model's own) that is still a reply of its own: the reply limit is asked (#1658). */
+    askAllowance?: boolean;
     /** This answer is the system writing the same reply again after dropping its words (a write was cut off): the computer jobs the first answer named are still this reply's to tell. */
     keepJobs?: boolean;
 }
@@ -490,6 +492,16 @@ const appsOf = (entry: ToolServerEntry): ToolServerEntry[] => [entry, ...(entry.
  */
 type AppPart = JudgedPart & { entry: ToolServerEntry; whole?: true };
 
+
+const TOKEN_COUNTS = ['tokensUsed', 'promptTokens', 'completionTokens', 'cachedPromptTokens', 'cacheReadTokens', 'cacheWriteTokens', 'reasoningTokens'] as const;
+
+/** A call's figures with another's token counts added, for each count the other one gave. */
+function withTokensOf(metadata: AIStreamChunk['metadata'], other: AIStreamChunk['metadata']): AIStreamChunk['metadata'] {
+    if (!metadata || !other) return metadata;
+    const sum = { ...metadata };
+    for (const count of TOKEN_COUNTS) if (typeof other[count] === 'number' && other[count]! > 0) sum[count] = (sum[count] ?? 0) + other[count]!;
+    return sum;
+}
 
 export class AIService {
     private adminApiService: AdminApiService;
@@ -1619,6 +1631,11 @@ export class AIService {
         const turn: TurnFacts = { artifactTools: false, artifactSaved: false, guard: false };
         // Direct messages have no bot on the map: their first answer passes no client, and their second try (after a repeat) a null one
         const hearing = spaceName !== undefined && botClient ? { spaceName, botClient } : undefined;
+        // The system's note about an action the person approved on their card in a bubble (#1658), not something they said. The
+        // turn itself says so (the bot started it for the note), never the words: a person who types the same words is answered as ever.
+        const approvalNote = personSaid && !isRetry && channel === 'world' && playerId !== undefined && hearing?.botClient.answeringApprovalNote?.(playerId) === true;
+        // The model is told the newest line is the system's, as a direct message's note is
+        if (approvalNote) chatInstructions = `${chatInstructions}${SYSTEM_NOTE_TURN}`;
         // A new turn starts with nothing held, whatever an earlier one that was cut short left behind
         if (!isRetry) hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
         // Who else reads this reply (#1993). With other people in the bubble or meeting room it is built again from only
@@ -1640,8 +1657,21 @@ export class AIService {
         const attempt = (text: string, retry: boolean, facts: TurnFacts, options = shared) =>
             this.generateTurn(botId, playerId, text, chatInstructions, providerId, spaceName, context, botClient, adminApiService, abortSignal, images, channel, toolTimeoutSeconds, homeRoomUrl, peopleInRoom, retry, facts, greeting, options);
         // A card waits for this person in the bubble (#1658): a yes never sends, and anything else closes it
-        if (personSaid && !isRetry && channel === 'world' && botClient && spaceName && playerId !== undefined && (await this.whileCardWaits(botId, playerId, message, providerId, spaceName, botClient))) {
+        if (!approvalNote && personSaid && !isRetry && channel === 'world' && botClient && spaceName && playerId !== undefined && (await this.whileCardWaits(botId, playerId, message, providerId, spaceName, botClient))) {
             yield { content: '', done: true } as AIStreamChunk;
+            return;
+        }
+        // The card was theirs alone, and so is what the tool said: with other people here the bot goes on for them alone,
+        // with no tools, and everyone reads the fixed line (the line that it ran was said already)
+        if (approvalNote && others && hearing && playerId !== undefined) {
+            yield* this.answerPrivately(
+                { botId, playerId, message, chatInstructions, providerId, spaceName: hearing.spaceName, botClient: hearing.botClient, adminApiService, abortSignal, images, name },
+                { ledger: new UsageLedger(), hold: false },
+                '',
+                '',
+                // Its own turn, not a second answer to a message: the person's reply limit is asked as for any reply
+                true
+            );
             return;
         }
         let said = '';
@@ -1957,7 +1987,9 @@ export class AIService {
         /** What everyone already read of the first answer, before the marker. */
         saidBefore: string,
         /** The emotion block of the first answer, which was made without anything private. */
-        emotionBlock: string
+        emotionBlock: string,
+        /** This is the turn's only answer (the note about an approved action, #1658): the reply limit is asked for it. */
+        askAllowance = false
     ): AsyncGenerator<AIStreamChunk> {
         const { botId, playerId, spaceName, botClient } = ask;
         const startTime = Date.now();
@@ -1969,7 +2001,7 @@ export class AIService {
             botId, playerId, ask.message, ask.chatInstructions, ask.providerId, spaceName,
             this.conversationMemory.getConversationContext(botId, playerId), botClient, ask.adminApiService, ask.abortSignal, ask.images,
             'world', undefined, undefined, undefined, true, undefined, false,
-            { onlyForThem: true, rules: [onlyForThemRule(ask.name)], usage }
+            { onlyForThem: true, rules: [onlyForThemRule(ask.name)], usage, ...(askAllowance ? { askAllowance: true } : {}) }
         )) {
             if (chunk.done) last = chunk;
             else if (chunk.reset) written = '';
@@ -1980,6 +2012,11 @@ export class AIService {
         botClient.releaseSpeech(spaceName, playerId);
         // Stopped by the person: whoever stopped it says so, and nothing is sent
         if (ask.abortSignal?.aborted) return;
+        // At their reply limit nothing was asked of the model: the caller shows the limit, as for any reply
+        if (last?.replyLimit) {
+            yield last;
+            return;
+        }
         const body = privateBodyOf(written);
         const nothingShown = (): AIStreamChunk => {
             console.warn(`[AIService] Bot ${botId} could not answer a person alone; nothing was shown`);
@@ -2164,7 +2201,7 @@ export class AIService {
             // Reply limits (#1159): asked before any AI call, once the bot knows who is talking and what the reply
             // would run on. At a limit nothing is called and nothing is tracked; the caller shows the fixed card. A retry
             // makes the same reply again, already allowed, so it is never asked twice.
-            if (talker.userId && !isRetry && !greeting) {
+            if (talker.userId && (!isRetry || options?.askAllowance) && !greeting) {
                 const allowance = await (adminApiService || this.adminApiService).checkReplyAllowance?.(botId, {
                     userId: talker.userId,
                     ...(talker.isGuest !== undefined ? { isGuest: talker.isGuest } : {}),
@@ -2214,12 +2251,15 @@ export class AIService {
                 if (visionPlan) return visionPlan.choice === 'this' ? (visionCapable ? 'self' : 'link') : visionPlan.choice;
                 return visionCapable ? 'self' : resolved.source === 'own-key' ? 'link' : 'universe-ai';
             };
+            // A message that waited so long that its pages were let go of still says they are attached
+            if (claimsPagePictures(message) && !visionImages?.some(isPagePicture)) message = `${withoutPageClaims(message)}${PAGES_UNSEEN}`;
             if (visionImages) {
                 const plan = visionPlan;
                 // The pages of a PDF among them: what is said of a look that didn't happen is about the file
                 const pages = visionImages.filter(isPagePicture).length;
                 const photos = visionImages.length - pages;
                 const lookWith = whoLooks();
+                if (pages > 0 && lookWith !== 'self') message = withoutPageClaims(message);
                 if (lookWith === 'unavailable') {
                     // The picked place can't be used: no image goes to the bot's own model or any other provider, and no link to it
                     // stays in the text. The reply is still written, and the owner's pick is kept (the page says to pick again).
@@ -2646,6 +2686,8 @@ export class AIService {
             const begunCallIds = new Set<string>();
             // Of those, the ones whose complete call has not come yet
             const begunOpen = new Set<string>();
+            // What each call that began was for, by id: a reply cut off inside one never sends the complete call to say it
+            const begunNames = new Map<string, string>();
 
             // For Qwen models, add /no_think to user message instead of system prompt
             const userMessageForQwen = isQwenModel 
@@ -2853,10 +2895,14 @@ export class AIService {
                                 }
                             }
                         }
+                        for (const call of beganNow) begunNames.set(call.id, call.name);
                         const early = this.beginEarly(beganNow.filter(call => canAnnounce(call.name)), begunCallIds, begunOpen, toolServerMap);
                         if (early.length) yield {content: '', done: false, toolSteps: early};
                     }
-                    if (chunk.done && begunOpen.size > 0) yield {content: '', done: false, toolStepResults: this.endUnfinished(begunOpen)};
+                    if (chunk.done && begunOpen.size > 0) {
+                        if (chunk.metadata?.truncated && turn) this.oweCutCalls(turn, begunOpen, begunNames, `Bot ${botId}`, config.model);
+                        yield {content: '', done: false, toolStepResults: this.endUnfinished(begunOpen)};
+                    }
 
                     // A call whose name is known has begun, though its arguments are still coming in (an artifact's whole
                     // page can take a minute): the steps line starts now instead of when they are complete.
@@ -3404,10 +3450,14 @@ export class AIService {
                                                 }
                                             }
                                         }
+                                        for (const call of beganNext) begunNames.set(call.id, call.name);
                                         const earlyNext = this.beginEarly(beganNext.filter(call => canAnnounce(call.name)), begunCallIds, begunOpen, toolServerMap);
                                         if (earlyNext.length) yield {content: '', done: false, toolSteps: earlyNext};
                                     }
-                                    if (resultChunk.done && begunOpen.size > 0) yield {content: '', done: false, toolStepResults: this.endUnfinished(begunOpen)};
+                                    if (resultChunk.done && begunOpen.size > 0) {
+                                        if (resultChunk.metadata?.truncated && turn) this.oweCutCalls(turn, begunOpen, begunNames, `Bot ${botId}`, config.model);
+                                        yield {content: '', done: false, toolStepResults: this.endUnfinished(begunOpen)};
+                                    }
                                     const begunNext = this.beginSteps(toolCallAccumulator, toolServerMap, canAnnounce);
                                     if (begunNext.length) yield {content: '', done: false, toolSteps: begunNext};
                                     if (resultChunk.done) {
@@ -4407,13 +4457,19 @@ ${toolsOffClosing()}`;
      * photos, and so is every later call of that reply. Both calls are in the reply's ledger.
      */
     private async *meteredStream(...[ledger, providerId, systemPrompt, userMessage, config, tools, signal, images, steps]: Parameters<AIService['meteredCall']>): AsyncGenerator<AIStreamChunk> {
-        const call = (words: string, pictures: string[] | undefined) => this.meteredCall(ledger, providerId, systemPrompt, words, config, tools, signal, pictures, steps);
+        const call = (words: string, pictures: string[] | undefined, after = steps) => this.meteredCall(ledger, providerId, systemPrompt, words, config, tools, signal, pictures, after);
         if (!images?.some(isPagePicture)) {
             yield* call(userMessage, images);
             return;
         }
         const photos = images.filter((image) => !isPagePicture(image));
-        const wordsAlone = () => call(`${userMessage}${PAGES_UNSEEN}`, photos.length > 0 ? photos : undefined);
+        // Nothing sent with it may still say a page is there: not the file's note, not what open_file said
+        const wordsAlone = () =>
+            call(
+                `${withoutPageClaims(userMessage)}${PAGES_UNSEEN}`,
+                photos.length > 0 ? photos : undefined,
+                steps && { ...steps, steps: steps.steps.map((step) => ({ ...step, results: step.results.map((result) => ({ ...result, content: withoutPageClaims(result.content) })) })) }
+            );
         if (this.pagesRefused.has(ledger)) {
             yield* wordsAlone();
             return;
@@ -4424,7 +4480,8 @@ ${toolsOffClosing()}`;
             if (!begun && chunk.done && chunk.metadata?.error && (status === 400 || status === 413)) {
                 this.pagesRefused.add(ledger);
                 console.warn(`[AIService] The call was refused with a PDF's pages (${status}); asking again without them`);
-                yield* wordsAlone();
+                // The refused call is in the ledger; what it says it used goes into the reply's token counts as well
+                for await (const next of wordsAlone()) yield next.done ? { ...next, metadata: withTokensOf(next.metadata, chunk.metadata) } : next;
                 return;
             }
             begun = true;
@@ -8343,6 +8400,21 @@ ${toolsOffClosing()}`;
             openIds.add(call.id);
         }
         return this.stepsOf(fresh, toolServerMap);
+    }
+
+    /**
+     * Claude drops a call altogether when the reply hits its length limit inside it: it began, and the complete call never comes, so
+     * nothing runs and nothing answers "cut off". A make, change or file lost this way is owed like any other that was cut off, so the
+     * words that end the turn are held and it is tried once in parts (see `heldWhenCutOff`).
+     */
+    private oweCutCalls(turn: TurnFacts, openIds: Set<string>, names: Map<string, string>, who: string, model: string): void {
+        for (const id of openIds) {
+            const name = names.get(id) ?? '';
+            if (name === MAKE_FILE_TOOL) turn.fileOwed = [...(turn.fileOwed ?? []), owedOf('file', {})];
+            else if (writesArtifact(name)) turn.artifactOwed = [...(turn.artifactOwed ?? []), owedOf(name === CHANGE_ARTIFACT_TOOL ? 'change' : 'make', {})];
+            else continue;
+            console.warn(`[AIService] ${who} ran out of room while writing ${name} on ${model}: the call never came complete`);
+        }
     }
 
     /**

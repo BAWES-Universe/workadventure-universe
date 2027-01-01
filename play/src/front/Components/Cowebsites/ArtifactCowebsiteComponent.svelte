@@ -1491,7 +1491,8 @@
         if (publishState.kind === "published" || publishState.kind === "live") done = await unpublish();
         if (done) {
             await tick();
-            done = await setSharing(then, then === "me" ? "chat" : undefined);
+            // Inside its chat "Just you" and the chat are two choices, so the one picked is never swapped for the other
+            done = await setSharing(then, then === "me" && !inItsChat ? "chat" : undefined);
         }
         // Part of it may have happened: what is said next is what the server holds
         if (!done) void renewAddress();

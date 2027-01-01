@@ -5,6 +5,7 @@
     import type { ChatMessage } from "../../../Connection/ChatConnection";
     import { chatFileOpensInViewer, fileKindOf, formatFileSize } from "../../../../FileViewer/fileKinds";
     import { openChatFileInViewer, openFileViewerKeys } from "../../../../FileViewer/openFileViewer";
+    import { openedFromChat } from "../../../../Stores/CoWebsiteStore";
     import { saveMessageFiles } from "../MessageActions/availableActions";
     import { audioFileTitle } from "../Message/audioFileTitle";
     import FilePreview from "../../../../FileViewer/FilePreview.svelte";
@@ -30,7 +31,6 @@
     let url: string | undefined = src;
     let unsubscribe: Unsubscriber | undefined;
     let waiting = false;
-    let askedByTap = false;
     let waitTimeout: ReturnType<typeof setTimeout> | undefined;
 
     // A fetch that never brings the file gives up, so the next tap asks again.
@@ -57,14 +57,10 @@
     }
     function listen() {
         unsubscribe ??= message.content.subscribe((content) => {
+            if (waiting) content.loadFile?.();
             url = content.url;
             thumbnail = content.thumbnail;
-            // Request only once per tap, even if a failed transfer restores the load action.
-            const load = content.deferred?.load ?? content.loadFile;
-            if (waiting && !askedByTap && !url && load) {
-                askedByTap = true;
-                load();
-            } else if (url && waiting) {
+            if (url && waiting) {
                 waiting = false;
                 clearTimeout(waitTimeout);
                 openWith(url);
@@ -84,13 +80,15 @@
 
     function openWith(fileUrl: string) {
         if (chatFileOpensInViewer(name) || kind === "audio") {
-            openChatFileInViewer({
-                url: fileUrl,
-                name,
-                senderName: sender,
-                sentByMe: message.isMyMessage,
-                inChat: songs && itemKey ? { tracks: songs, key: itemKey } : undefined,
-            });
+            openedFromChat(
+                openChatFileInViewer({
+                    url: fileUrl,
+                    name,
+                    senderName: sender,
+                    sentByMe: message.isMyMessage,
+                    inChat: songs && itemKey ? { tracks: songs, key: itemKey } : undefined,
+                })
+            );
         } else {
             saveMessageFiles([{ url: fileUrl, name }]).catch((error) => console.error(error));
         }
@@ -104,7 +102,6 @@
         }
         if (waiting) return;
         waiting = true;
-        askedByTap = false;
         waitTimeout = setTimeout(stopWaiting, FILE_WAIT_MS);
         // The fetch for its small picture may have failed: asked for afresh, or carried on when it is still on its way
         forget();

@@ -12,7 +12,6 @@
         type FileViewerKind,
     } from "../../FileViewer/fileKinds";
     import type { ViewerController, ViewerView } from "../../FileViewer/viewerController";
-    import { MAX_PAGE_BYTES, isPageFile } from "../../FileViewer/htmlPage";
     import { MAX_SPREADSHEET_BYTES } from "../../FileViewer/spreadsheet";
     import { MAX_WORD_BYTES } from "../../FileViewer/wordDocument";
     import OpenHereRow from "../EmbedScreens/OpenHereRow.svelte";
@@ -29,12 +28,9 @@
     import FileViewerSlides from "./FileViewer/FileViewerSlides.svelte";
     import FileViewerWord from "./FileViewer/FileViewerWord.svelte";
     import FileViewerAudio from "./FileViewer/FileViewerAudio.svelte";
-    import FileViewerPage from "./FileViewer/FileViewerPage.svelte";
     import {
-        IconCode,
         IconDots,
         IconDownload,
-        IconEye,
         IconLayoutSidebar,
         IconMinus,
         IconPlus,
@@ -77,8 +73,6 @@
     let rowCount: number | undefined;
     let sheetCount = 0;
     let menuOpen = false;
-    /** An HTML file runs as a page; the person can turn to its code and back. */
-    let codeOn = actualCowebsite.source.showCode === true;
     let findOpen = false;
     let findQuery = "";
     let findTimer: ReturnType<typeof setTimeout> | undefined;
@@ -88,7 +82,6 @@
     const abort = new AbortController();
 
     $: compact = panelWidth > 0 && panelWidth < COMPACT_WIDTH;
-    $: isPage = kind === "code" && isPageFile(source.name) && bytes !== undefined && bytes.byteLength <= MAX_PAGE_BYTES;
 
     /** Left the front before its file was read: see below. */
     let abandoned = false;
@@ -115,7 +108,7 @@
     $: pageListShown = controller?.pageList?.shown ?? readable(false);
     $: matches = controller?.search?.matches ?? readable(undefined);
 
-    const badge = source.card?.badge ?? fileBadgeFor(source.name);
+    const badge = fileBadgeFor(source.name);
     const isOldWord = fileKindOf(source.name) === "oldword";
     // A song plays from the link chat already holds: nothing is read first. Its name is the chat player's title.
     const audio = source.audio;
@@ -123,9 +116,7 @@
     let slideFailure: SlideFailure = "invalid";
     $: slideText = slideLabels($locale);
     $: listLabel = isDeck ? slideText.list : $LL.chat.fileViewer.pageList();
-    const shownName = audio
-        ? audioFileTitle(source.name) ?? $LL.chat.audioFile.untitled()
-        : source.card?.title ?? source.name;
+    const shownName = audio ? audioFileTitle(source.name) ?? $LL.chat.audioFile.untitled() : source.name;
     let audioDuration: number | undefined;
     $: sender = source.sentByMe
         ? $LL.chat.fileViewer.fromYou()
@@ -203,7 +194,7 @@
     }
 
     function sendTo(): void {
-        source.sendTo?.(bytes);
+        source.sendTo?.();
     }
 
     function openInNewTab(): void {
@@ -322,7 +313,7 @@
     class:deck={isDeck}
     class:hidden={!visible}
     role="dialog"
-    aria-label={source.card?.title ?? source.name}
+    aria-label={source.name}
     tabindex="-1"
     on:focusin={onFocusIn}
     on:focusout={onFocusOut}
@@ -442,25 +433,6 @@
                     </div>
                 {/if}
             </div>
-        {/if}
-
-        {#if isPage}
-            <button
-                type="button"
-                class="open-here-action"
-                class:picked={codeOn}
-                title={codeOn ? $LL.chat.artifacts.preview() : $LL.chat.artifacts.code()}
-                aria-label={codeOn ? $LL.chat.artifacts.preview() : $LL.chat.artifacts.code()}
-                aria-pressed={codeOn}
-                on:click={() => {
-                    codeOn = !codeOn;
-                    // What the panel shows now, for a later "open this file" from the chat (openFileViewer.ts).
-                    actualCowebsite.source.showCode = codeOn;
-                }}
-                data-testid="fileViewerCode"
-            >
-                {#if codeOn}<IconEye font-size="20" />{:else}<IconCode font-size="20" />{/if}
-            </button>
         {/if}
 
         {#if source.sendTo}
@@ -605,8 +577,6 @@
             on:failed={onReaderFailed}
             on:download={download}
         />
-    {:else if bytes && isPage && !codeOn}
-        <FileViewerPage {bytes} name={source.name} />
     {:else if bytes && kind && TEXT_KINDS.has(kind)}
         <FileViewerText
             {bytes}

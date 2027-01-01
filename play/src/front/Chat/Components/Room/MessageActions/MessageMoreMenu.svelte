@@ -4,8 +4,7 @@
     import LL from "../../../../../i18n/i18n-svelte";
     import { runPinAction } from "../Details/Pins";
     import { availableActions, copyText, deleteMessage, editMessage, forwardMessage } from "./availableActions";
-    import { openPageCode } from "./openPageCode";
-    import { IconArrowForwardUp, IconCode, IconCopy, IconPencil, IconPin, IconPinnedOff, IconTrash } from "@wa-icons";
+    import { IconArrowForwardUp, IconCopy, IconPencil, IconPin, IconPinnedOff, IconTrash } from "@wa-icons";
 
     /** The hover bar's "More" menu: the actions that are used less often than reacting, replying and saving. */
     export let message: ChatMessage;
@@ -54,16 +53,6 @@
         {@const text = $actions.copyText}
         <button role="menuitem" on:click={() => run(() => copyText(text))} data-testid="copyMessageTextButton">
             <span>{$LL.chat.messageActions.copyText()}</span><IconCopy font-size={16} />
-        </button>
-    {/if}
-    {#if $actions.code}
-        {@const page = $actions.code}
-        <button
-            role="menuitem"
-            on:click={() => run(() => openPageCode(page, message.sender?.username))}
-            data-testid="moreCodeButton"
-        >
-            <span>{$LL.chat.artifacts.code()}</span><IconCode font-size={16} />
         </button>
     {/if}
     {#if $actions.pin}
