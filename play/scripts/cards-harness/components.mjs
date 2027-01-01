@@ -29,7 +29,8 @@ const stubs = {
     artifactDownload:
         "export const fileNameOf=()=>'',markdownFile=()=>{},markdownTables=()=>[],saveFile=()=>{},spreadsheetFile=()=>{}",
     ChatSheetStore: "import {readable} from 'svelte/store';export const chatOwnSheetHeightStore=readable(0)",
-    OpenHereSheetStore: "export const askOpenHereForRoom=()=>{}",
+    OpenHereSheetStore:
+        "import {writable} from 'svelte/store';export const askOpenHereForRoom=()=>{},openHereShareOpenStore=writable(0)",
     mount: "export function dailyPublishing(){}",
     window: "export function showSharingResult(){}",
     ArtifactApi: `
