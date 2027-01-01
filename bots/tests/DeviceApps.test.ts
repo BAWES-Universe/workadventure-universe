@@ -6,6 +6,7 @@ import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { describe, expect, it, vi } from "vitest";
 import { AIService } from "../ai/AIService";
 import {
+  APP_EXAMPLES,
   DEVICE_APPS_TOOL,
   MAKE_DEVICE_APP_TOOL,
   deviceAppDefinitions,
@@ -63,7 +64,7 @@ function world(list: DeviceAppList = { apps: [], devices: [device()] }) {
     orbit: { deviceAppList, deviceAppCall: deviceAppCall as never },
     botId: "bot-1",
     userId: "uuid-sara",
-    tryApp: vi.fn(async () => ({ ok: true as const, engine: 1, notes: [] })),
+    tryApp: vi.fn(async () => ({ ok: true as const, engine: 2, notes: [] })),
     tries: { failed: 0 },
     made: vi.fn(),
     ask: vi.fn(async () => true),
@@ -74,7 +75,7 @@ function world(list: DeviceAppList = { apps: [], devices: [device()] }) {
 describe("the try of an app on the device's engine", () => {
   it("runs an app and brings back a picture of it", async () => {
     const tried = await tryDeviceApp(DICE, []);
-    expect(tried).toMatchObject({ ok: true, engine: 1, notes: [] });
+    expect(tried).toMatchObject({ ok: true, engine: 2, notes: [] });
     expect((tried as { picture: Buffer }).picture.byteLength).toBeGreaterThan(
       1000
     );
@@ -113,25 +114,88 @@ describe("the try of an app on the device's engine", () => {
 
   it("draws the device's own orange Brick with its eyes", async () => {
     const tried = await tryDeviceApp(
-      'function draw() clear(0) brick(233, 233, 320, "rest") end',
+      'function draw() clear(0) brick(233, 233, 260, "rest") end',
       []
     );
     const picture = await loadImage((tried as { picture: Buffer }).picture);
     const draw = createCanvas(466, 466).getContext("2d");
     draw.drawImage(picture, 0, 0);
-    // The Brick's 32 pixels are 10 points each here, from (73, 73)
+    // The Brick's 32 pixels are 10 points each here, from (73, 33), in the screen's 65,536 colours
     const at = (column: number, row: number) =>
-      [...draw.getImageData(73 + column * 10 + 5, 73 + row * 10 + 5, 1, 1).data]
+      [...draw.getImageData(73 + column * 10 + 5, 33 + row * 10 + 5, 1, 1).data]
         .slice(0, 3)
         .map((part) => part.toString(16).padStart(2, "0"))
         .join("");
-    expect(at(16, 20)).toBe("f0893c");
+    expect(at(16, 20)).toBe("ef8a3a");
     expect(at(10, 22)).toBe("ffffff");
-    expect(at(20, 24)).toBe("753708");
+    expect(at(20, 24)).toBe("733908");
   });
 
-  it("has the Brick's guide in one file", () => {
+  it("runs what only version 2 has, with the device's 32-bit numbers", async () => {
+    const tried = await tryDeviceApp(
+      'assert(16777216.0 + 1 == 16777216.0) function draw() clear(linear(0, 0, 0x101010, 0, 466, 0x303030)) circle(233, 233, 200, clear_by(0xffffff, 0.5)) pixels({"a"}, 233, 233, 40, {a = 0xff0000}) end',
+      []
+    );
+    expect(tried).toMatchObject({ ok: true, notes: [] });
+  });
+
+  it("draws Arabic words with the device's own letters", async () => {
+    const tried = await tryDeviceApp(
+      'function draw() clear(0) text("مرحبا", 233, 233, 0xffffff, 110) end',
+      []
+    );
+    const picture = await loadImage((tried as { picture: Buffer }).picture);
+    const draw = createCanvas(466, 466).getContext("2d");
+    draw.drawImage(picture, 0, 0);
+    const { data } = draw.getImageData(83, 163, 300, 140);
+    const white = data.filter((part, at) => at % 4 === 0 && part > 200).length;
+    expect(white).toBeGreaterThan(1000);
+  });
+
+  it("gives an app the microphone only when it was made to listen", async () => {
+    const source =
+      "mic(true) function draw() clear(0) circle(233, 233, 200, 0xffffff) assert(not mic()) end";
+    expect(await tryDeviceApp(source, [])).toMatchObject({ ok: true });
+    // Asked for, the made-up person's note is heard
+    expect(
+      await tryDeviceApp(
+        "mic(true) function draw() clear(0) assert(not pitch(), 'heard') end",
+        ["mic"]
+      )
+    ).toMatchObject({ ok: false, error: "heard" });
+  });
+
+  it.each(APP_EXAMPLES)(
+    "runs the device's example app $name with nothing to note, and shows it to the Brick",
+    async ({ name, mic }) => {
+      const { context } = world();
+      const shown = (await runDeviceAppTool(
+        DEVICE_APPS_TOOL,
+        { do: "example", example: name },
+        context
+      )) as { source: string; uses?: string[] };
+      expect(shown.uses).toEqual(mic ? ["mic"] : undefined);
+      expect(await tryDeviceApp(shown.source, shown.uses ?? [])).toMatchObject({
+        ok: true,
+        notes: [],
+      });
+    }
+  );
+
+  it("has the Brick's guide in one file, and names the examples with it", async () => {
     expect(deviceAppGuide()).toContain("It needs `draw()`");
+    expect(deviceAppGuide()).toContain("At most 64 letters");
+    const { context } = world();
+    expect(
+      await runDeviceAppTool(DEVICE_APPS_TOOL, { do: "guide" }, context)
+    ).toMatchObject({ examples: APP_EXAMPLES.map((one) => one.name) });
+    expect(
+      await runDeviceAppTool(
+        DEVICE_APPS_TOOL,
+        { do: "example", example: "../DeviceAppTools" },
+        context
+      )
+    ).toHaveProperty("error");
   });
 });
 
@@ -151,7 +215,7 @@ describe("making an app", () => {
         botId: "bot-1",
         userUuid: "uuid-sara",
         turnId: "dev:dev-1:s:t",
-        engine: 1,
+        engine: 2,
         uses: ["mic"],
         look: { colors: ["#1f9468", "#12805b", "#06402e"], pieces: [] },
       })

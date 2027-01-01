@@ -19,6 +19,15 @@ export const APP_NAME_MAX = 24;
 export const APP_SOURCE_MAX = 32 * 1024;
 export const APP_SYMBOLS = ['die', 'breathe', 'ball', 'cup', 'balance', 'pencil', 'note', 'calc', 'clock', 'spinner', 'brick', 'bubbles', 'tuner', 'candles', 'plus-one', 'star', 'dot', 'square', 'arc'] as const;
 const USES = ['mic'] as const;
+/** The device builder's own apps (deviceAppExamples/), for the Brick to read. `mic`: the app listens. */
+export const APP_EXAMPLES = [
+    { name: 'dice', mic: false },
+    { name: 'breathing', mic: false },
+    { name: 'padel', mic: false },
+    { name: 'tuner', mic: true },
+    { name: 'candles', mic: true },
+    { name: 'spin', mic: false },
+] as const;
 /** Mends after the first try, in one reply. */
 export const MAX_MENDS = 3;
 
@@ -105,7 +114,7 @@ export function deviceAppDefinitions(canRun = true): ToolDefinition[] {
             function: {
                 name: DEVICE_APPS_TOOL,
                 description:
-                    'Their device apps that you made. do: "guide" (how to write one: read it before writing), "list" (the apps, the devices, and what stopped), "read" (the text of one), ' +
+                    'Their device apps that you made. do: "guide" (how to write one: read it before writing), "example" (the whole text of a good one, named in example: read the closest to what you are making), "list" (the apps, the devices, and what stopped), "read" (the text of one), ' +
                     '"old" (bring back the version before), "put" (an app on a device), "take_off" (off a device, which also erases what it saved there: if it may have saved anything, a card asks them first), ' +
                     '"make_room" (ask them which app to take off a full device, on a card), "clear" (ask them, on a card, to erase what an app has saved on a device). ' +
                     'What an app saved is only erased by their tap on a card.' +
@@ -113,7 +122,8 @@ export function deviceAppDefinitions(canRun = true): ToolDefinition[] {
                 parameters: {
                     type: 'object',
                     properties: {
-                        do: { type: 'string', enum: ['guide', 'list', 'read', 'old', 'put', 'take_off', 'make_room', 'clear'] },
+                        do: { type: 'string', enum: ['guide', 'example', 'list', 'read', 'old', 'put', 'take_off', 'make_room', 'clear'] },
+                        example: { type: 'string', enum: APP_EXAMPLES.map((one) => one.name), description: 'For example.' },
                         app: { type: 'string', description: 'The app\'s id, for read, old, put, take_off, make_room and clear.' },
                         device: { type: 'string', description: 'The device\'s id from list, for put, take_off, make_room and clear. Leave out when they have one.' },
                     },
@@ -130,6 +140,12 @@ let guide: string | undefined;
 export function deviceAppGuide(): string {
     guide ??= readFileSync(join(__dirname, 'deviceAppGuide.md'), 'utf8');
     return guide;
+}
+
+function deviceAppExample(wanted: unknown): Record<string, unknown> {
+    const example = APP_EXAMPLES.find((one) => one.name === wanted);
+    if (!example) return { error: `Name one of these in example: ${APP_EXAMPLES.map((one) => one.name).join(', ')}.` };
+    return { example: example.name, ...(example.mic ? { uses: ['mic'] } : {}), source: readFileSync(join(__dirname, 'deviceAppExamples', `${example.name}.lua`), 'utf8') };
 }
 
 const COLOUR = /^#[0-9a-f]{6}$/;
@@ -215,8 +231,9 @@ async function look(args: Record<string, unknown>, context: DeviceAppContext): P
     const list = await context.orbit.deviceAppList(context.botId, context.userId);
     if (!list) return NOT_THEIRS;
     if (what === 'guide') {
-        return { guide: deviceAppGuide(), ...(canRun(list) ? {} : { note: NEEDS_UPDATE }) };
+        return { guide: deviceAppGuide(), examples: APP_EXAMPLES.map((one) => one.name), ...(canRun(list) ? {} : { note: NEEDS_UPDATE }) };
     }
+    if (what === 'example') return deviceAppExample(args.example);
     if (what === 'list') return { apps: list.apps, devices: list.devices, ...(canRun(list) ? {} : { note: NEEDS_UPDATE }) };
     const app = list.apps.find((one) => one.id === args.app);
     if (!app) return NOT_THEIRS;

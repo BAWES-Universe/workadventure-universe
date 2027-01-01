@@ -1,9 +1,6 @@
 /**
  * The try of an app before it is kept (apps contract, A10): the device's engine in a thread of its own, ended from outside
  * when it does not finish. For quality only; what keeps a device safe is the engine on it (A1).
- *
- * The engine is version 1 until version 2's sources exist (engine/build.sh): an app that uses a function only version 2 has
- * fails here, and what is kept says engine 1.
  */
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -27,10 +24,10 @@ async function turn(): Promise<() => void> {
     };
 }
 
-export async function tryDeviceApp(source: string, _uses: string[], timeoutMs: number = TRY_TIMEOUT_MS): Promise<AppTried> {
+export async function tryDeviceApp(source: string, uses: string[], timeoutMs: number = TRY_TIMEOUT_MS): Promise<AppTried> {
     const done = await turn();
     const worker = new Worker(join(__dirname, 'tryWorker.cjs'), {
-        workerData: { source, seed: 1 + Math.floor(Math.random() * 0x7fffffff) },
+        workerData: { source, mic: uses.includes('mic'), seed: 1 + Math.floor(Math.random() * 0x7fffffff) },
         resourceLimits: { maxOldGenerationSizeMb: 128 },
         execArgv: [],
     });

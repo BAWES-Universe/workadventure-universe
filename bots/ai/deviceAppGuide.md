@@ -9,7 +9,7 @@ Angles are degrees, clockwise, 0 at the top. Sizes are in points of the glass. `
 | `clear_by(color, a)` | the colour seen through: a from 0 (not there) to 1 (solid) |
 | `linear(x0, y0, c0, x1, y1, c1 [, middle])` | runs from one colour to the other |
 | `radial(x, y, r, c0, c1 [, middle])` | from the middle outwards |
-Make them inside `draw()`, at most 16 in one picture.
+Make them inside `draw()`, at most 16 in one picture; after that a run becomes its first colour. A tail or glow that fades out is one shape with a run to `clear_by(color, 0)`, not many pieces side by side.
 
 **Draw** (only inside `draw()`, in this order from back to front, all with smooth edges)
 | | |
@@ -22,16 +22,16 @@ Make them inside `draw()`, at most 16 in one picture.
 | `line(x0, y0, x1, y1, color, width)` | round ends |
 | `shape({x1,y1, x2,y2, ...}, fill)` | 3 to 32 corners |
 | `shadow(x, y, w, h, round, soft, a [, turn])` | a dark soft shadow for a box at the same place; draw it first |
-| `text(words, x, y, color, size [, side])` | x, y is its middle, or its "left" or "right" end. size 1 to 4, or its height from 14 to 110. Arabic joins and runs right to left by itself |
+| `text(words, x, y, color, size [, side])` | x, y is its middle, or its "left" or "right" end. size 1 to 4, or its height from 14 to 160; from 30 up it is bold. At most 64 letters. Arabic joins and runs right to left by itself. Latin and Arabic letters, digits and common signs only: emoji are left out, so draw a small picture instead |
 | `wide(words, size)` | how wide that text is |
-| `pixels(rows, x, y, dot, colors [, turn])` | pixel art: `rows` like `{"..a..", ".aba."}`, `colors` like `{a=0xFF0000}`, a point is empty; up to 32 by 32 |
-| `brick(x, y, size, face, turn)` | the person's own Brick. Faces: rest open wait happy focus squeeze blink dizzy heavy joy laugh love cross wink |
+| `pixels(rows, x, y, dot, colors [, turn])` | pixel art: `rows` like `{"..a..", ".aba."}`, `colors` like `{a=0xFF0000}`, a point is empty; x, y is its middle; up to 32 by 32 and 16 colours |
+| `brick(x, y, size, face, turn)` | the person's own Brick, in its own colour; x, y is the middle of its body and size how wide that is. Faces: rest open wait happy focus squeeze blink dizzy heavy joy laugh love cross wink |
 
 **Fingers**
 | | |
 |---|---|
 | `touch()` | x, y of the first finger, or nothing |
-| `touches()` | how many fingers are down; `finger(i)` gives x, y, id of each. The id stays while that finger is down (M: how many the glass can tell apart) |
+| `touches()` | how many fingers are down; `finger(i)` gives x, y, id of each. The id stays while that finger is down. Count on one finger: an app must work fully with one, and a second may never be reported (M) |
 
 **Movement**, switched on the first time you call one of them
 | | |
@@ -54,12 +54,12 @@ Make them inside `draw()`, at most 16 in one picture.
 | `clap()` | how many claps since the last picture |
 | `record(seconds)` | up to 10; `recording()` says seconds so far, or nothing |
 | `replay([speed])` | 0.5 to 2; `replaying()`; the recording is gone when the app is left |
-The app also hears its own tones. Sound never leaves the device, and there is no way to send anything.
+The app also hears its own tones and any song the device is playing, so loud, pitch and claps follow the song too: for a tuner or a clap game, show that it wants quiet when `song()` is true. Sound never leaves the device, and there is no way to send anything.
 
 **Sound**
 | | |
 |---|---|
-| `tone(hz, ms [, loud, kind, to])` | loud 0 to 1; kind "soft", "square", "triangle" or "noise"; `to`: slides to that hz. Four at once; a fifth takes the place of the oldest. Never louder than the person's own volume |
+| `tone(hz, ms [, loud, kind, to])` | loud 0 to 1; kind "soft", "square", "triangle" or "noise"; `to`: slides to that hz. Tones started together sound together: for a tune, start each note when its time comes. Four at once; a fifth takes the place of the oldest. Never louder than the person's own volume |
 | `quiet()` | stops them |
 | `song()` | true while a song of the device plays; `song_band(i)` its 16 bands, 0 to 1, to move with the music |
 
@@ -77,7 +77,7 @@ The app also hears its own tones. Sound never leaves the device, and there is no
 |---|---|
 | `save(text)`, `load()` | 4 KB that stays for next time, also after a change to the app |
 | `awake(true)` | the screen stays lit, up to 30 minutes without a touch |
-| `bright(0..1)` | while the app is open |
+| `bright(0..1)` | while the app is open; `bright()` goes back to the person's own |
 
 **Lua:** `math` (with `math.random`), `string` without patterns, `table.insert remove concat unpack sort`, `ipairs pairs next select tonumber tostring type assert error`. Nothing else: no files, no internet, no `require`, `pcall`, `load` or coroutines.
 
