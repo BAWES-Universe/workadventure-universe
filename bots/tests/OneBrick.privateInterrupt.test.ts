@@ -16,7 +16,7 @@ import { FORWARDED_KEY } from '../matrix/Forwarded';
 import { MatrixDmBridge } from '../matrix/MatrixDmBridge';
 import { createMatrixAppServiceRouter, type MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 import { createMemoryReplyRecords, type ReplyRecords } from '../server/ReplyRecords';
-import { ALREADY_FINISHED_LINE, alreadyFinishedLine, CHECKS_PER_REPLY, type MidReplyAction } from '../server/SharedTurn';
+import { ALREADY_FINISHED_LINE, alreadyFinishedLine, type MidReplyAction } from '../server/SharedTurn';
 import { liveWords, type LiveAnswer } from '../server/LiveWords';
 
 const BRICK = '0b7c1d2e-1111-4222-8333-944455556666';
@@ -291,16 +291,15 @@ describe('messages that wait', () => {
     });
 });
 
-describe('a flood of messages during one reply', () => {
-    it('buys only so many reads: the rest wait unread and are still answered, and "stop" still stops', async () => {
+describe('many messages during one reply', () => {
+    it('are each read by the classifier, and "stop" still stops', async () => {
         const t = await chat(() => ({ action: 'answer', message: 'yes' }));
         const first = await t.begin();
-        for (let i = 0; i < CHECKS_PER_REPLY + 4; i++) await t.say(`more ${i}`);
+        for (let i = 0; i < 25; i++) await t.say(`more ${i}`);
         await t.quiet();
-        expect(t.classified).toHaveBeenCalledTimes(CHECKS_PER_REPLY);
+        expect(t.classified).toHaveBeenCalledTimes(25);
         await t.say('stop');
         await vi.waitFor(() => expect(first.signal.aborted).toBe(true));
-        expect(t.classified).toHaveBeenCalledTimes(CHECKS_PER_REPLY);
         first.finish();
     });
 });
