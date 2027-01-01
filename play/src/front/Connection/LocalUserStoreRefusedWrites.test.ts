@@ -1,0 +1,91 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { localUserStore } from "./LocalUserStore";
+
+vi.hoisted(() => {
+    // The game reads its settings from window.env when it is loaded.
+    (window as unknown as { env: Record<string, unknown> }).env = {
+        PUSHER_URL: "http://pusher.example.com",
+        PUBLIC_MAP_STORAGE_URL: "http://map-storage.example.com",
+    };
+});
+
+const changes: [string, () => void][] = [
+    ["the camera on or off", () => localUserStore.setRequestedCameraState(false)],
+    ["the microphone on or off", () => localUserStore.setRequestedMicrophoneState(false)],
+    ["the camera picked", () => localUserStore.setPreferredVideoInputDevice("")],
+    ["the microphone picked", () => localUserStore.setPreferredAudioInputDevice("")],
+    ["the speaker picked", () => localUserStore.setSpeakerDeviceId("speaker")],
+    ["the devices seen", () => localUserStore.setKnownMediaDevices([])],
+    ["camera privacy", () => localUserStore.setCameraPrivacySettings(true)],
+    ["microphone privacy", () => localUserStore.setMicrophonePrivacySettings(true)],
+    ["video quality", () => localUserStore.setVideoBandwidth("unlimited")],
+    ["screen share quality", () => localUserStore.setScreenShareBandwidth("unlimited")],
+    ["the noise filter", () => localUserStore.setNoiseFilter("on")],
+    ["the background", () => localUserStore.setBackgroundMode("none")],
+    ["the blur", () => localUserStore.setBackgroundBlurAmount(1)],
+    ["the favourite emojis", () => localUserStore.setEmojiFavorite(new Map())],
+    ["the quick phrases", () => localUserStore.setQuickPhrases([])],
+    ["the chat width", () => localUserStore.setChatSideBarWidth(300)],
+    ["the map editor width", () => localUserStore.setMapEditorSideBarWidth(300)],
+];
+
+describe("a browser storage that refuses to be written", () => {
+    let write: { mock: { calls: unknown[] } };
+    beforeEach(() => {
+        localStorage.clear();
+        write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+            throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        });
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it.each(changes)("does not break off changing %s", (_what, change) => {
+        expect(change).not.toThrow();
+    });
+
+    it("gives the privacy defaults without writing them", () => {
+        expect(localUserStore.getCameraPrivacySettings()).toBe(false);
+        // Not a phone here: the microphone stays on away from the window
+        expect(localUserStore.getMicrophonePrivacySettings()).toBe(true);
+        expect(write).not.toHaveBeenCalled();
+    });
+});
+
+const reads: [string, () => unknown, unknown][] = [
+    ["the camera on or off", () => localUserStore.getRequestedCameraState(), false],
+    ["the microphone on or off", () => localUserStore.getRequestedMicrophoneState(), false],
+    ["the camera picked", () => localUserStore.getPreferredVideoInputDevice(), undefined],
+    ["the microphone picked", () => localUserStore.getPreferredAudioInputDevice(), undefined],
+    ["the speaker picked", () => localUserStore.getSpeakerDeviceId(), null],
+    ["the devices seen", () => localUserStore.getKnownMediaDevices(), []],
+    ["the devices not to offer", () => localUserStore.getIgnoredNewMediaDevices(), []],
+    ["camera privacy", () => localUserStore.getCameraPrivacySettings(), false],
+    ["microphone privacy", () => localUserStore.getMicrophonePrivacySettings(), false],
+    ["the noise filter", () => localUserStore.getNoiseFilter(), null],
+    ["the background", () => localUserStore.getBackgroundMode(), null],
+    ["the volume nearby", () => localUserStore.getVolumeProximityDiscussion(), 1],
+    // Read inside stores on every player or stream change, so they must not throw either
+    ["who is here", () => localUserStore.getLocalUser(), null],
+    ["the chat id", () => localUserStore.getChatId(), null],
+    ["the name", () => localUserStore.getName(), null],
+];
+
+describe("a browser storage that cannot be read", () => {
+    beforeEach(() => {
+        localStorage.clear();
+        vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+            throw new DOMException("The operation is insecure.", "SecurityError");
+        });
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    // Devices and privacy read as off: nothing comes on, and a hidden tab stops capturing
+    it.each(reads)("reads %s without throwing, and devices and privacy as off", (_what, read, value) => {
+        expect(read()).toEqual(value);
+    });
+});
