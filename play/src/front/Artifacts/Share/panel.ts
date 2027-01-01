@@ -23,8 +23,17 @@ export function behind(team: Holder, publication: PublishState, latest: number):
     return held !== null && held < target(publication, latest);
 }
 
+/**
+ * Who can open it, as the panel says it. Shared by link with nothing published, the link opens for nobody, so the page reads
+ * as one that is not shared: its chat can still open it there, and nobody else can.
+ */
+export function shownScopeOf(openScope: string | undefined, publication: PublishState): string | undefined {
+    const byLink = openScope === "link" || openScope === "public";
+    return byLink && publication.kind !== "published" && publication.kind !== "live" ? "chat" : openScope;
+}
+
 export type Access =
-    | { kind: "link"; published: "published" | "notPublished" | "live" }
+    | { kind: "link"; published: "published" | "live" }
     | { kind: "chat" }
     /** Nobody but the owner, and the teams whose Library holds it. `teams` undefined: not known, so "Just you" is not claimed. */
     | { kind: "off"; teams: Holder[] | undefined };
@@ -36,13 +45,10 @@ export function accessOf(input: {
     inItsChat: boolean;
     teams: LibraryTeam[] | undefined;
 }): Access {
-    const { openScope, publication } = input;
+    const { publication } = input;
+    const openScope = shownScopeOf(input.openScope, publication);
     if (openScope === "link" || openScope === "public") {
-        return {
-            kind: "link",
-            published:
-                publication.kind === "published" ? "published" : publication.kind === "live" ? "live" : "notPublished",
-        };
+        return { kind: "link", published: publication.kind === "live" ? "live" : "published" };
     }
     if (openScope === "chat" && input.inItsChat) return { kind: "chat" };
     return { kind: "off", teams: input.teams && holders(input.teams) };
@@ -79,7 +85,6 @@ export function stripOf(input: {
         return failed.length ? { kind: "retry", teams: failed } : undefined;
     }
     if (publication.kind === "live") return { kind: "live" };
-    if (input.openScope === "link" || input.openScope === "public") return undefined;
     const older = mine.filter((team) => team.copy.follows !== false && behind(team, publication, latest));
     return older.length ? { kind: "update", teams: older } : undefined;
 }

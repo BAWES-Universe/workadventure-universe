@@ -23,8 +23,8 @@ describe("The line under a creation on your page", () => {
         [{ openScope: "link", published: true, teams: ["Studio"] }, "Anyone with the link", "plain"],
         [{ openScope: "public", published: true }, "Anyone with the link", "plain"],
         // A link with nothing published opens for nobody
-        [{ openScope: "link" }, "Not published yet", "plain"],
-        [{ openScope: "public" }, "Not published yet", "plain"],
+        [{ openScope: "link" }, "Just you", "plain"],
+        [{ openScope: "public", teams: ["Studio"] }, "Only you and Studio", "plain"],
         // Open to the people of its chat: not open to anyone from here, as the Share panel says outside that chat
         [{ openScope: "chat" }, "Just you", "plain"],
         [{ teams: ["Studio"] }, "Only you and Studio", "plain"],

@@ -231,6 +231,9 @@ const chat: DeepPartial<Translation["chat"]> = {
                 start_expired: "La tasca ha esperat massa per començar",
             },
             update: "Comprova si hi ha novetats",
+            checking: "S'està comprovant…",
+            noNews: "Encara no hi ha cap canvi",
+            checkFailed: "No ho hem pogut comprovar. Torna-ho a provar.",
             progress: {
                 new: "Rebut",
                 working: "En curs",

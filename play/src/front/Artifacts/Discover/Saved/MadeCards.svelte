@@ -155,7 +155,8 @@
                 <button type="button" disabled={pinning} on:click={() => pin(item)}>
                     <IconPinnedOff font-size="20" />{w.unpin}
                 </button>
-            {:else if item.discover?.state === "on_discover"}
+            {:else if item.discover?.state === "on_discover" && item.discover.version}
+                <!-- Only at the version that is listed: a pin at any other is one nobody else sees -->
                 <button type="button" disabled={pinning} on:click={() => pin(item)}>
                     <IconPin font-size="20" />{w.pinTop}
                 </button>

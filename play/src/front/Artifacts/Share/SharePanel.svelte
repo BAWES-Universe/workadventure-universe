@@ -10,7 +10,17 @@
     import { whenWords } from "../Library/when";
     import type { ShareState } from "../Discover/shareState";
     import type { ShareActions, ShareModel } from "./model";
-    import { accessOf, behind, causeOf, discoverRowOf, stopOf, stripOf, whyOf, type Holder } from "./panel";
+    import {
+        accessOf,
+        behind,
+        causeOf,
+        discoverRowOf,
+        shownScopeOf,
+        stopOf,
+        stripOf,
+        whyOf,
+        type Holder,
+    } from "./panel";
     import { panelTeams } from "./teams";
     import "./share.css";
     import {
@@ -114,6 +124,8 @@
     $: team = known?.find((one) => one.id === teamId) ?? rowTeam;
     $: fixable = why?.kind === "secret" || (why?.kind === "reason" && why.fix);
     $: byLink = model.openScope === "link" || model.openScope === "public";
+    // What is said and shown as picked: the link only once it opens something
+    $: shownScope = shownScopeOf(model.openScope, model.publication);
     // A screen whose reason has gone (it was listed meanwhile, or taken off) gives way to the panel
     $: if (page === "why" && status && row.kind !== "notListed") page = "main";
     $: if (page === "discover" && status && !["on", "checking"].includes(row.kind)) {
@@ -174,8 +186,13 @@
             void go("stop");
             return;
         }
+        if (scope === "link" && !model.linkOpens) {
+            // One tap: it publishes and copies the link. An older version on show is not what would go out, so the main
+            // page asks for "Back to latest" first, as its button does
+            if (model.isLatest) actions.publishAndCopy();
+        }
         // Away from the chat it was made in, "Just you" is a change only from the link
-        if (scope !== "me" || model.inItsChat || byLink) actions.setAccess(scope);
+        else if (scope !== "me" || model.inItsChat || byLink) actions.setAccess(scope);
         void go("main");
     }
     function stopForNow() {
@@ -378,11 +395,9 @@
                     {#if access.kind === "link"}
                         <b>{words.anyone}</b>
                         <small
-                            >{access.published === "published"
-                                ? fill(words.published, { when: model.publishedWhen })
-                                : access.published === "live"
+                            >{access.published === "live"
                                 ? $LL.chat.artifacts.liveLink()
-                                : words.notPublished}</small
+                                : fill(words.published, { when: model.publishedWhen })}</small
                         >
                     {:else if access.kind === "chat"}
                         <b>{words.peopleHere}</b>
@@ -396,7 +411,7 @@
                         <small>{words.noLink}</small>
                     {:else if access.teams}
                         <b>{words.justYou}</b>
-                        {#if model.openScope !== "chat"}<small>{words.nobodyElse}</small>
+                        {#if shownScope !== "chat"}<small>{words.nobodyElse}</small>
                         {:else if model.justYouHelp}<small>{model.justYouHelp}</small>{/if}
                     {:else}
                         <!-- Which Libraries hold it is not known yet, so nobody is told "Just you" -->
@@ -587,7 +602,7 @@
                         type="button"
                         role="radio"
                         class="option"
-                        aria-checked={model.openScope === "me"}
+                        aria-checked={shownScope === "me"}
                         disabled={model.busy}
                         data-testid="artifactOpenMe"
                         on:click={() => choose("me")}
@@ -601,7 +616,7 @@
                         type="button"
                         role="radio"
                         class="option"
-                        aria-checked={model.openScope === "chat"}
+                        aria-checked={shownScope === "chat"}
                         disabled={model.busy}
                         data-testid="artifactOpenChat"
                         on:click={() => choose("chat")}
@@ -618,14 +633,14 @@
                         type="button"
                         role="radio"
                         class="option"
-                        aria-checked={!byLink}
+                        aria-checked={shownScope !== "link" && shownScope !== "public"}
                         disabled={model.busy}
                         data-testid="artifactOpenChat"
                         on:click={() => choose("me")}
                     >
                         <span class="tx" data-testid="artifactOpenJustYou">
                             <b>{offTitle}</b>
-                            {#if !stop.link && !stop.keeps.length && model.openScope === "chat"}
+                            {#if !stop.link && !stop.keeps.length && shownScope === "chat"}
                                 <!-- Kept with its chat, not only to its owner: only said where it stays -->
                                 {#if model.justYouHelp}<small>{model.justYouHelp}</small>{/if}
                             {:else if offHelp}<small>{offHelp}</small>{/if}
@@ -637,12 +652,14 @@
                     type="button"
                     role="radio"
                     class="option"
-                    aria-checked={byLink}
-                    disabled={model.busy}
+                    aria-checked={shownScope === "link" || shownScope === "public"}
+                    disabled={model.busy || (!model.linkOpens && !!$discovery.pending)}
                     data-testid="artifactOpenLink"
                     on:click={() => choose("link")}
                 >
-                    <span class="tx"><b>{words.anyone}</b><small>{words.noSignIn}</small></span>
+                    <span class="tx"
+                        ><b>{words.anyone}</b><small>{model.linkOpens ? words.noSignIn : words.publishes}</small></span
+                    >
                     <i class="radio" />
                 </button>
             </div>
@@ -663,15 +680,15 @@
                         <li><IconUsers font-size="18" /><span>{words.stopMayKeep}</span></li>
                     {/if}
                 </ul>
-                <!-- Not before the Libraries have answered: what stays is part of what is being agreed to. Nor while a
-                     Discover choice is still saving, which could not be turned off until it had landed -->
+                <!-- Not before the Libraries have answered, also after a write to one: what stays is part of what is being
+                     agreed to. Nor while a Discover choice is still saving, which could not be turned off until it had landed -->
                 <button
                     type="button"
                     class="go full"
-                    disabled={stopping || $teams.state === "loading" || !!$discovery.pending}
+                    disabled={stopping || $teams.state === "loading" || !!$teams.pending || !!$discovery.pending}
                     data-testid="shareStopYes"
                     on:click={stopNow}
-                    >{#if stopping || $teams.state === "loading" || $discovery.pending}<IconLoader
+                    >{#if stopping || $teams.state === "loading" || $teams.pending || $discovery.pending}<IconLoader
                             font-size="18"
                             class="spin"
                         />{/if}{words.stopSharing}</button

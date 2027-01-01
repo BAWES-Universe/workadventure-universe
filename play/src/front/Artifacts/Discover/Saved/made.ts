@@ -18,10 +18,9 @@ export function stateOf(item: Creation, locale: string): { tone: Tone; text: str
     }
     if (discover?.state === "checking") return { tone: "checking", text: words.checking };
     if (discover?.state === "not_listed") return { tone: "attention", text: words.notListed };
-    if (item.openScope === "link" || item.openScope === "public") {
-        // A link that is on but has nothing published opens for nobody: the panel's words for that
-        return { tone: "plain", text: item.published ? words.anyone : words.notPublished };
-    }
+    // A link with nothing published opens for nobody, so the page reads as one that is not shared, as the panel says
+    if ((item.openScope === "link" || item.openScope === "public") && item.published)
+        return { tone: "plain", text: words.anyone };
     if (item.teams.length === 1) return { tone: "plain", text: fill(words.onlyYouAnd, { team: item.teams[0] }) };
     if (item.teams.length > 1)
         return {
