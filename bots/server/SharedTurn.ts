@@ -43,7 +43,7 @@ export interface WeighHooks {
      */
     say(words: string, asked: string): Promise<void>;
     /** Only where another server may be writing the reply: whose it would be, and how that server is told of a Stop. */
-    elsewhere?: { owner(): Promise<ReplyOwner | null>; tell(replyId: string): Promise<void> };
+    elsewhere?: { owner(): Promise<ReplyOwner | null>; tell(replyId: string, keepWaiting?: boolean): Promise<void> };
 }
 
 /** What a message that was weighed comes to, at its own turn. */
@@ -80,7 +80,10 @@ const warn = (what: string, error: unknown): void => console.warn(`[SharedTurn] 
 /** A reply from its start until it is out. */
 export class Turn {
     private state: 'writing' | 'sending' | 'over' = 'writing';
-    private after: Array<() => Promise<void>> = [];
+    /** Lines waiting for the reply to be out, each with the message it answers. */
+    private after: Array<{ id: string; say: () => Promise<void> }> = [];
+    /** Stops still being settled: what they take back isn't known until the record has answered. */
+    private stops: Promise<unknown> = Promise.resolve();
 
     constructor(
         readonly key: string,
@@ -101,17 +104,22 @@ export class Turn {
     }
 
     /** Said once this reply is out; at once when it already is. */
-    async later(say: () => Promise<void>): Promise<void> {
+    async later(id: string, say: () => Promise<void>): Promise<void> {
         if (this.state !== 'over') {
-            this.after.push(say);
+            this.after.push({ id, say });
             return;
         }
         await say().catch((error: unknown) => warn('Could not say a line', error));
     }
 
-    /** A Stop takes the quick answers that were waiting with it. */
-    dropLater(): void {
-        this.after = [];
+    /** Nothing waiting is said until this Stop is settled. */
+    hold(stop: Promise<unknown>): void {
+        this.stops = Promise.all([this.stops, stop.catch(() => undefined)]);
+    }
+
+    /** A Stop takes the quick answers that were waiting with it: those to messages from before it. */
+    dropLater(ids: ReadonlySet<string>): void {
+        this.after = this.after.filter((line) => !ids.has(line.id));
     }
 
     /** The reply is out, however it went. */
@@ -120,7 +128,8 @@ export class Turn {
         this.written();
         this.state = 'over';
         this.ended(this);
-        for (const say of this.after.splice(0)) await say().catch((error: unknown) => warn('Could not say a line', error));
+        await this.stops;
+        for (const { say } of this.after.splice(0)) await say().catch((error: unknown) => warn('Could not say a line', error));
     }
 }
 
@@ -199,7 +208,7 @@ export class SharedTurns {
         const stop = (keepWaiting = false) => this.stop(arrival.chat, arrival.askerId, replyId, hooks.elsewhere?.tell, { before: entry.id, keepWaiting });
         const said = async (text: string): Promise<Verdict> => {
             if (!turn) return { take: 'done', say: text };
-            await turn.later(() => hooks.say(text, words));
+            await turn.later(entry.id, () => hooks.say(text, words));
             return { take: 'done' };
         };
 
@@ -234,7 +243,7 @@ export class SharedTurns {
         chat: string,
         askerId: string,
         replyId: string,
-        tell?: (replyId: string) => Promise<void>,
+        tell?: (replyId: string, keepWaiting?: boolean) => Promise<void>,
         { before, keepWaiting = false }: { before?: string; keepWaiting?: boolean } = {}
     ): Promise<boolean> {
         const key = keyOf(chat, askerId);
@@ -245,17 +254,31 @@ export class SharedTurns {
             if (keepWaiting || entry.id === before) break;
             if (entry.key === key) waiting.push(entry);
         }
-        const where = await this.running.stop(replyId, askerId);
+        const settle = async () => {
+            const where = await this.running.stop(replyId, askerId);
+            if (where !== 'nothing') this.takeBack(turn?.running.replyId === replyId ? turn : undefined, waiting);
+            return where;
+        };
+        const settled = settle();
+        // The reply may end while the record is asked: its waiting lines stay put until the answer is known
+        if (turn?.running.replyId === replyId) turn.hold(settled);
+        const where = await settled;
         if (where === 'nothing') return false;
-        for (const entry of waiting) entry.removed = true;
-        if (turn?.running.replyId === replyId) turn.dropLater();
-        if (where === 'elsewhere') await tell?.(replyId);
+        if (where === 'elsewhere') await (keepWaiting ? tell?.(replyId, true) : tell?.(replyId));
         return true;
     }
 
-    /** Another bot server marked a reply stopped and says so. */
-    stoppedElsewhere(replyId: string): void {
+    private takeBack(turn: Turn | undefined, waiting: Arrived[]): void {
+        for (const entry of waiting) entry.removed = true;
+        turn?.dropLater(new Set(waiting.map((entry) => entry.id)));
+    }
+
+    /** Another bot server marked a reply stopped and says so. What waited behind it here goes too, unless it was only changed. */
+    stoppedElsewhere(replyId: string, keepWaiting = false): void {
         this.running.stoppedElsewhere(replyId);
+        if (keepWaiting) return;
+        const turn = [...this.turns.values()].find((candidate) => candidate.running.replyId === replyId);
+        if (turn) this.takeBack(turn, [...this.arrivals.values()].filter((entry) => entry.key === turn.key));
     }
 
     /**

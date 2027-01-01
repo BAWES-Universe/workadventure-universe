@@ -27,7 +27,7 @@ export function brickChangedEverywhere(
 export function listenForBrickChanges(
     registry: Pick<BotRegistry, 'onBrickChanged'>,
     heard: (botId: string, ownerId: string) => void,
-    { firstRetryMs = 1_000, maxRetryMs = 60_000, stopped: replyStopped }: { firstRetryMs?: number; maxRetryMs?: number; stopped?: (replyId: string) => void } = {}
+    { firstRetryMs = 1_000, maxRetryMs = 60_000, stopped: replyStopped }: { firstRetryMs?: number; maxRetryMs?: number; stopped?: (replyId: string, keepWaiting?: boolean) => void } = {}
 ): { stop: () => void; firstTry: Promise<void> } {
     let stopped = false;
     let timer: NodeJS.Timeout | undefined;

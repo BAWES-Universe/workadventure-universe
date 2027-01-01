@@ -1,0 +1,129 @@
+/**
+ * A Stop while the record is slow to answer, or pressed on another bot server: what waited before it goes, what came after
+ * it stays, and a reply whose finish already won is not stopped.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createMemoryReplyRecords, RunningReplies, type ReplyRecords } from '../server/ReplyRecords';
+import { SharedTurns, type MidReplyAction } from '../server/SharedTurn';
+
+const OWNER = { botId: 'bot', chat: '!dm:matrix.test', askerId: '@alice:matrix.test' };
+
+const gate = () => {
+    let open!: () => void;
+    const closed = new Promise<void>((resolve) => (open = resolve));
+    return { open, closed };
+};
+
+/** Records whose `stop` answers only when let. */
+function slowStop(records: ReplyRecords, until: Promise<void>): ReplyRecords {
+    return { ...records, stop: async (replyId, askerId) => (await until, records.stop(replyId, askerId)) };
+}
+
+const hooks = (said: string[], action: MidReplyAction, message: string) => ({
+    classify: async () => ({ action, message }),
+    say: async (line: string) => void said.push(line),
+});
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('a Stop and the reply that finishes meanwhile', () => {
+    it('does not stop a reply whose finish reached the record first', async () => {
+        const records = createMemoryReplyRecords();
+        const answered = gate();
+        const replies = new RunningReplies({ ...records, finish: async (id) => {
+            const ended = await records.finish(id);
+            await answered.closed;
+            return ended;
+        } });
+        const running = replies.begin(OWNER, 'task');
+        await settle();
+        const words = running.stoppedFirst();
+        await expect(replies.stop(running.replyId, OWNER.askerId)).resolves.toBe('nothing');
+        answered.open();
+        await expect(words).resolves.toBe(false);
+        expect(running.signal.aborted).toBe(false);
+        running.close();
+    });
+
+    it('stops a reply whose Stop reached the record before its finish', async () => {
+        const records = createMemoryReplyRecords();
+        const sent = gate();
+        const replies = new RunningReplies({ ...records, finish: async (id) => (await sent.closed, records.finish(id)) });
+        const running = replies.begin(OWNER, 'task');
+        await settle();
+        const words = running.stoppedFirst();
+        await expect(replies.stop(running.replyId, OWNER.askerId)).resolves.toBe('here');
+        sent.open();
+        await expect(words).resolves.toBe(true);
+        running.close();
+    });
+});
+
+describe('quick answers waiting behind a reply', () => {
+    it('are not said while a Stop is being settled, and those from before it are dropped', async () => {
+        const answered = gate();
+        const turns = new SharedTurns(slowStop(createMemoryReplyRecords(), answered.closed));
+        const said: string[] = [];
+        const turn = turns.begin(OWNER, 'task');
+        await settle();
+        turns.arrive({ id: '$a', chat: OWNER.chat, askerId: OWNER.askerId, words: 'how long?', plain: true }, hooks(said, 'answer', 'A minute.'));
+        await settle();
+        const stopping = turns.stop(OWNER.chat, OWNER.askerId, turn.running.replyId);
+        const ending = turn.end();
+        await settle();
+        expect(said).toEqual([]);
+        answered.open();
+        await Promise.all([stopping, ending]);
+        expect(said).toEqual([]);
+        await expect(turns.verdictFor('$a')).resolves.toEqual({ take: 'done' });
+    });
+
+    it('to a message from after the Stop are still said', async () => {
+        const turns = new SharedTurns(createMemoryReplyRecords());
+        const said: string[] = [];
+        const turn = turns.begin(OWNER, 'task');
+        await settle();
+        const slow = gate();
+        turns.arrive(
+            { id: '$stop', chat: OWNER.chat, askerId: OWNER.askerId, words: 'leave it please', plain: true },
+            { classify: async () => (await slow.closed, { action: 'cancel' as const, message: 'Stopped.' }), say: async (line: string) => void said.push(line) }
+        );
+        turns.arrive({ id: '$after', chat: OWNER.chat, askerId: OWNER.askerId, words: 'how long?', plain: true }, hooks(said, 'answer', 'A minute.'));
+        await settle();
+        slow.open();
+        await settle();
+        await turn.end();
+        expect(said).toEqual(['A minute.', 'Stopped.']);
+    });
+
+    it('stay when the reply is only changed', async () => {
+        const turns = new SharedTurns(createMemoryReplyRecords());
+        const said: string[] = [];
+        const turn = turns.begin(OWNER, 'task');
+        await settle();
+        turns.arrive({ id: '$a', chat: OWNER.chat, askerId: OWNER.askerId, words: 'how long?', plain: true }, hooks(said, 'answer', 'A minute.'));
+        turns.arrive({ id: '$b', chat: OWNER.chat, askerId: OWNER.askerId, words: 'in Arabic', plain: true }, hooks(said, 'update', ''));
+        await settle();
+        expect(turn.running.signal.aborted).toBe(true);
+        await turn.end();
+        expect(said).toEqual(['A minute.']);
+    });
+
+    it('are dropped on the server writing the reply when the Stop was pressed on another', async () => {
+        const records = createMemoryReplyRecords();
+        const writer = new SharedTurns(records);
+        const other = new SharedTurns(records);
+        const said: string[] = [];
+        const turn = writer.begin(OWNER, 'task');
+        await settle();
+        writer.arrive({ id: '$a', chat: OWNER.chat, askerId: OWNER.askerId, words: 'how long?', plain: true }, hooks(said, 'answer', 'A minute.'));
+        await settle();
+        await other.stop(OWNER.chat, OWNER.askerId, turn.running.replyId, async (id, keepWaiting) => writer.stoppedElsewhere(id, keepWaiting));
+        expect(turn.running.signal.aborted).toBe(true);
+        await turn.end();
+        expect(said).toEqual([]);
+        await expect(writer.verdictFor('$a')).resolves.toEqual({ take: 'done' });
+    });
+});

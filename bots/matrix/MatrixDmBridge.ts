@@ -336,7 +336,7 @@ export interface MatrixDmBridgeDeps {
         /** Lets the claim go, only while it is still the invite's. */
         releaseDirectChat?(botId: string, matrixUserId: string, token?: string): Promise<void>;
         /** Tells the other bot servers a reply was stopped that this one is not writing (#2346). */
-        tellReplyStopped?(replyId: string): Promise<void>;
+        tellReplyStopped?(replyId: string, keepWaiting?: boolean): Promise<void>;
     };
     /** The record of each reply being written (#2346), shared by the bot servers. Without it, kept here. */
     replies?: ReplyRecords;
@@ -2517,8 +2517,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /** Another bot server marked a reply stopped: ends it at once when it is being made here (#2346). */
-    stoppedElsewhere(replyId: string): void {
-        this.turns.stoppedElsewhere(replyId);
+    stoppedElsewhere(replyId: string, keepWaiting?: boolean): void {
+        this.turns.stoppedElsewhere(replyId, keepWaiting);
     }
 
     /**
@@ -2611,7 +2611,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                                   const botId = await this.botForRoom(chat);
                                   return botId ? { botId, chat, askerId } : null;
                               },
-                              tell: async (replyId: string) => this.deps.rooms?.tellReplyStopped?.(replyId),
+                              tell: async (replyId: string, keepWaiting?: boolean) => (keepWaiting ? this.deps.rooms?.tellReplyStopped?.(replyId, true) : this.deps.rooms?.tellReplyStopped?.(replyId)),
                           },
                       }
                     : {}),
