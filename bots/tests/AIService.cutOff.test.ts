@@ -328,6 +328,20 @@ describe("AIService – a make cut off at the length limit is never reported as 
             expect(steps).toContain("Wrote part 1 of 2");
         });
 
+        it("also says a file cut off in the same turn was not sent", async () => {
+            const { admin, memory } = buildMocks(LONG);
+            const FILE = JSON.stringify({ name: "Notes", format: "md", content: "# half a file" });
+            async function* fileCut() {
+                yield { content: "", done: false, toolCalls: [{ id: "file_cut", name: "make_file", arguments: FILE }] };
+                yield { content: "", done: true, metadata: { tokensUsed: 16000, completionTokens: 16000, latency: 10, error: false, truncated: true, finishReason: "length" } };
+            }
+            mockGenerateStream.mockImplementationOnce(start).mockImplementationOnce(fileCut).mockImplementationOnce(says("Both are ready."));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(said(chunks)).toContain("I couldn't finish Tap.");
+            expect(said(chunks)).toContain("No file was sent.");
+            expect(said(chunks)).not.toContain("Both are ready.");
+        });
+
         const heardIn = (others: () => string[]) => ({
             isInSpace: vi.fn(() => true),
             getRoomUrl: vi.fn(() => "http://play.test/_/global/maps.test/m.tmj"),
