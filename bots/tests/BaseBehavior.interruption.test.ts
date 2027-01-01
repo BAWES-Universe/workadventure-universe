@@ -14,6 +14,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import { ALREADY_FINISHED_LINE, BaseBehavior, BUSY_LINE, MAX_WAITING_MESSAGES, WAITING_FULL_LINE } from '../behaviors/BaseBehavior';
+import { CHECKS_PER_REPLY } from '../server/SharedTurn';
 import type { BehaviorConfig } from '../behaviors/BaseBehavior';
 import { ConversationMemory } from '../memory/ConversationMemory';
 
@@ -193,6 +194,22 @@ describe('BaseBehavior interruption routing', () => {
         expect(state.messageQueue.map((m: any) => m.originalMessage)).toEqual(['msg-0', 'msg-1', 'msg-2', 'msg-3', 'msg-4', 'msg-5']);
         expect(bot.sendStreamMessage.mock.calls.filter((c: any[]) => c[4] === BUSY_LINE)).toHaveLength(1);
         expect(ai.quickGenerate).not.toHaveBeenCalled();
+    });
+
+    it('a flood buys only so many reads for one reply: the rest wait unread, "stop" is still acted on, and the next reply starts afresh', async () => {
+        behavior.testStartGeneration(SENDER, SPACE);
+        ai.quickClassify.mockResolvedValue({ action: 'answer', message: 'yes' });
+        for (let i = 0; i < CHECKS_PER_REPLY + 5; i++) await behavior.testHandleInterruption(SENDER, `msg-${i}`, `msg-${i}`);
+        expect(ai.quickClassify).toHaveBeenCalledTimes(CHECKS_PER_REPLY);
+        expect(behavior.getState(SENDER).messageQueue).toHaveLength(5);
+
+        ai.quickClassify.mockResolvedValue({ action: 'cancel', message: '' });
+        expect(await behavior.testHandleInterruption(SENDER, 'stop', 'stop')).toBe('cancelled');
+
+        behavior.testStartGeneration(SENDER, SPACE);
+        ai.quickClassify.mockClear();
+        await behavior.testHandleInterruption(SENDER, 'again', 'again');
+        expect(ai.quickClassify).toHaveBeenCalledTimes(1);
     });
 
     it('all the words that waited are answered, the fourth and after included', async () => {

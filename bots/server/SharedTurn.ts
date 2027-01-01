@@ -15,6 +15,11 @@ const ALREADY_FINISHED_LINE_AR = 'كان ذلك الرد قد اكتمل.';
 export const alreadyFinishedLine = (asked: string): string => (/\p{Script=Arabic}/u.test(asked) ? ALREADY_FINISHED_LINE_AR : ALREADY_FINISHED_LINE);
 /** Messages past this many that wait are still kept and answered; they get no acknowledgement of their own, as on the map (#315). */
 export const ACKED_WAITING = 3;
+/**
+ * How many messages sent during one reply are read by the classifier. Each read is a paid call that counts toward no reply limit, so a flood must not
+ * buy one per message: past this, what arrives waits unread, and the exact words and the Stop button still stop.
+ */
+export const CHECKS_PER_REPLY = 10;
 /** A message taken in that never had its turn here is let go of after this long (the inbox gives up on it after a day). */
 const ARRIVAL_KEPT_MS = 24 * 60 * 60 * 1000;
 
@@ -129,6 +134,8 @@ export class SharedTurns {
     private readonly turns = new Map<string, Turn>();
     /** Messages weighed and not yet at their turn, in the order they arrived. */
     private readonly arrivals = new Map<string, Arrived>();
+    /** Paid reads used by each reply, newest last. */
+    private readonly checks = new Map<string, number>();
 
     constructor(
         private readonly records: ReplyRecords,
@@ -190,7 +197,9 @@ export class SharedTurns {
 
         const { action, message } = isBareStop(words)
             ? { action: 'cancel' as const, message: '' }
-            : await hooks.classify(task, words).catch(() => ({ action: 'queue' as const, message: '' }));
+            : this.mayCheck(replyId)
+            ? await hooks.classify(task, words).catch(() => ({ action: 'queue' as const, message: '' }))
+            : { action: 'queue' as const, message: '' };
         // Stopped with the reply while it was weighed, or deleted
         if (entry.removed) return { take: 'done' };
         entry.action = action;
@@ -311,6 +320,14 @@ export class SharedTurns {
     /** Another server has this message now: its turn is not here. */
     forget(id: string): void {
         this.arrivals.delete(id);
+    }
+
+    private mayCheck(replyId: string): boolean {
+        const used = this.checks.get(replyId) ?? 0;
+        if (used >= CHECKS_PER_REPLY) return false;
+        this.checks.set(replyId, used + 1);
+        if (this.checks.size > 1_000) this.checks.delete(this.checks.keys().next().value as string);
+        return true;
     }
 
     private waitingBefore(entry: Arrived): number {
