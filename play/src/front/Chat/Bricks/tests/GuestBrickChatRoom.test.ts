@@ -82,6 +82,39 @@ describe("a guest's chat with the Brick for guests (#1997)", () => {
         expect(drop).not.toHaveBeenCalled();
     });
 
+    it("never writes over the kept chat with one begun while it could not be read", async () => {
+        let readable = false;
+        const { room, device, settle } = setup({
+            readSaved: () => {
+                if (!readable) throw new DOMException("The operation is insecure.", "SecurityError");
+                return device.saved;
+            },
+        });
+        device.saved = "the chat from before";
+        room.sendMessage("hello");
+        readable = true;
+        await settle();
+        room.sendMessage("and again");
+        await settle();
+        expect(device.saved).toBe("the chat from before");
+    });
+
+    it("keeps a chat begun while it could not be read, when there turns out to be none", async () => {
+        let readable = false;
+        const { room, device, settle } = setup({
+            readSaved: () => {
+                if (!readable) throw new DOMException("The operation is insecure.", "SecurityError");
+                return device.saved;
+            },
+        });
+        room.sendMessage("hello");
+        readable = true;
+        await settle();
+        room.sendMessage("and again");
+        await settle();
+        expect(device.saved).toContain("and again");
+    });
+
     it("tells what is kept outside it whether the chat is still the same one", async () => {
         let guest = GUEST;
         const { room, device, settle } = setup({ guestId: () => guest });

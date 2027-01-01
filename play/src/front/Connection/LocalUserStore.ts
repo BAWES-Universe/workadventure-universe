@@ -312,7 +312,7 @@ class LocalUserStore {
      * A woka saved during the logged-in session (e.g. the account's own) always wins.
      */
     restoreGuestCharacterTextures(): boolean {
-        if (this.getCharacterTextures() !== null) {
+        if (this.getCharacterTextures() !== null || unread.has(characterTexturesKey)) {
             return false;
         }
         let backup: unknown;
@@ -618,6 +618,14 @@ class LocalUserStore {
         return recall(guestBrickChatKey);
     }
 
+    /**
+     * The same, for the room that writes it: a failed read is thrown, so that it is never taken for "nothing kept" and
+     * written over.
+     */
+    readGuestBrickChat(): string | null {
+        return localStorage.getItem(guestBrickChatKey);
+    }
+
     setGuestBrickChat(value: string): void {
         try {
             localStorage.setItem(guestBrickChatKey, value);
@@ -880,6 +888,7 @@ class LocalUserStore {
 
     /** The objects placed most recently in the room editor, newest first, by prefab id. */
     setRecentEditObjects(ids: string[]): void {
+        if (unread.has(recentEditObjectsKey)) return;
         localStorage.setItem(recentEditObjectsKey, JSON.stringify(ids));
     }
 
@@ -1014,6 +1023,8 @@ class LocalUserStore {
         for (const data of value.values()) {
             valueToSave.push(data);
         }
+        // Read once as the page loads: after a failed read these are the defaults, which must not replace the person's own
+        if (unread.has(emojiFavorite)) return;
         remember(emojiFavorite, JSON.stringify(valueToSave));
     }
     getEmojiFavorite(): Map<number, Emoji> | null {
@@ -1035,6 +1046,7 @@ class LocalUserStore {
     }
 
     setQuickPhrases(value: QuickPhrase[]) {
+        if (unread.has(quickPhrases)) return;
         remember(quickPhrases, JSON.stringify(value));
     }
     getQuickPhrases(): QuickPhrase[] | null {

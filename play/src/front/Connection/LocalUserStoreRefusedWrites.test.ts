@@ -135,6 +135,46 @@ describe("a saved list that could not be read just now", () => {
             throw new DOMException("The operation is insecure.", "SecurityError");
         });
 
+    it("tells the guest's room that the chat could not be read, not that there is none", () => {
+        denyOneRead();
+        expect(() => localUserStore.readGuestBrickChat()).toThrow();
+    });
+
+    it.each([
+        {
+            list: "the favourite emojis",
+            key: "emojiFavorite",
+            read: () => localUserStore.getEmojiFavorite(),
+            save: () => localUserStore.setEmojiFavorite(new Map()),
+        },
+        {
+            list: "the quick phrases",
+            key: "quickPhrases",
+            read: () => localUserStore.getQuickPhrases(),
+            save: () => localUserStore.setQuickPhrases([]),
+        },
+        {
+            list: "the objects placed lately",
+            key: "recentEditObjects",
+            read: () => localUserStore.getRecentEditObjects(),
+            save: () => localUserStore.setRecentEditObjects(["c"]),
+        },
+    ])("does not save over $list", ({ key, read, save }) => {
+        localStorage.setItem(key, "the person's own");
+        denyOneRead();
+        read();
+        save();
+        expect(localStorage.getItem(key)).toBe("the person's own");
+    });
+
+    it("does not bring back the guest's woka over one it could not read", () => {
+        localStorage.setItem("guestCharacterTextures", JSON.stringify(["guest"]));
+        localStorage.setItem("characterTextures", JSON.stringify(["own"]));
+        denyOneRead();
+        expect(localUserStore.restoreGuestCharacterTextures()).toBe(false);
+        expect(localStorage.getItem("characterTextures")).toBe(JSON.stringify(["own"]));
+    });
+
     it("keeps the folders left open", () => {
         localUserStore.addFolderOpened("one");
         denyOneRead();
