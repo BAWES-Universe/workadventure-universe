@@ -90,6 +90,12 @@
     $: app = shown.checkAt?.label ?? $LL.chat.botAsk.theApp();
     // A question card (#1661): choices instead of options, and what the person types or says counts as the answer
     $: question = shown.question;
+    // The saved price stays exactly as shown. Translate only the unit on an action card.
+    function localPrice(text: string, unit: string | undefined): string {
+        return unit ? text.replace(/( · \$\d+(?:\.\d+)?) a use$/, "$1 " + unit) : text;
+    }
+    $: unit = question ? undefined : $LL.chat.botAsk.perUse();
+    $: title = localPrice(shown.title, unit);
     $: pickedNames =
         question && answer?.picked
             ? question.choices.filter((choice) => answer?.picked?.includes(choice.id)).map((choice) => choice.label)
@@ -143,7 +149,7 @@
     <div class="ask ask-bar mx-4 flex items-center" data-testid="botAskBar">
         <div class="flex min-w-0 flex-1 flex-col">
             <span class="ask-from" dir="auto">{headLine ?? $LL.chat.botAsk.needsAnswer({ name: botName })}</span>
-            <b class="ask-title truncate" dir="auto">{shown.title}</b>
+            <b class="ask-title truncate" dir="auto">{title}</b>
         </div>
         {#if position && position.total > 1}
             <span class="ask-acts flex-none">{$LL.chat.botAsk.pager({ at: position.at, total: position.total })}</span>
@@ -166,7 +172,7 @@
                     <span class="ask-from" dir="auto">{headLine ?? $LL.chat.botAsk.needsAnswer({ name: botName })}</span
                     >
                 {/if}
-                <b class="ask-title" dir="auto">{shown.title}</b>
+                <b class="ask-title" dir="auto">{title}</b>
                 {#if shown.actsAs || shown.everyTime}
                     <span class="ask-acts" dir="auto" data-testid="botAskActs">
                         {#if shown.actsAs}{$LL.chat.botAsk.usesAccount({ account: shown.actsAs })}{/if}
@@ -246,7 +252,7 @@
 
         {#if open}
             {#if question}
-                <div class="ask-options" role="group" aria-label={shown.title}>
+                <div class="ask-options" role="group" aria-label={title}>
                     {#each question.choices as choice (choice.id)}
                         {@const isTicked = ticked.includes(choice.id)}
                         <button
@@ -284,7 +290,7 @@
                     {/if}
                 </div>
             {:else}
-                <div class="ask-options" role="group" aria-label={shown.title}>
+                <div class="ask-options" role="group" aria-label={title}>
                     {#each options as option (option.id)}
                         <button
                             type="button"
@@ -295,7 +301,7 @@
                             data-option={option.id}
                             on:click={() => tap({ action: "decide", option: option.id })}
                         >
-                            {option.label}
+                            {localPrice(option.label, unit)}
                         </button>
                     {/each}
                 </div>
@@ -345,7 +351,7 @@
         {:else if question && answer?.spoken}
             <span class="ask-who" dir="auto" data-testid="botAskAnswered">{$LL.chat.botAsk.answeredOutLoud()}</span>
         {:else if picked}
-            <span class="ask-done" dir="auto"><IconCheck />{$LL.chat.botAsk.picked({ label: picked.label })}</span>
+            <span class="ask-done" dir="auto"><IconCheck />{$LL.chat.botAsk.picked({ label: localPrice(picked.label, unit) })}</span>
             {#if answer?.allowedMore}
                 <div class="ask-row">
                     <span class="ask-who" dir="auto">{answer.allowedMore}</span>
@@ -363,7 +369,7 @@
                     ><IconAlertTriangle />{$LL.chat.botAsk.unknownOutcome({
                         app,
                         name: botName,
-                        title: shown.title,
+                        title,
                     })}</span
                 >
                 {#if shown.checkAt}
@@ -633,6 +639,8 @@
         font-size: 13px;
         line-height: 18px;
         color: rgba(255, 255, 255, 0.62);
+        /* A web address has no spaces to wrap at, and all of it has to be read */
+        overflow-wrap: anywhere;
     }
     .ask-tick {
         display: grid;

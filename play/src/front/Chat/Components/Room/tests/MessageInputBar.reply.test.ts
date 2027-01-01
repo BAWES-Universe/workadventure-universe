@@ -1372,3 +1372,73 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(replyShown(box.target)).toBeUndefined();
     });
 });
+
+describe("words put into the box from outside", () => {
+    beforeAll(() => {
+        loadLocale("en-US");
+        setLocale("en-US");
+    });
+    beforeEach(() => {
+        drafts.clear();
+        composerDraftStore.clear("proximity");
+        selectedChatMessageToReply.set(null);
+    });
+    afterEach(() => {
+        [...open].forEach(closeBox);
+        document.body.innerHTML = "";
+        vi.unstubAllGlobals();
+    });
+
+    /** The next read of a saved draft waits until the test lets it go. */
+    function slowDraft() {
+        const read = held<null>();
+        vi.spyOn(draftMessageService, "loadDraft").mockReturnValueOnce(read.promise);
+        return read;
+    }
+
+    it("go in without waiting for a saved reply to be looked up", async () => {
+        drafts.set("!words-a-0", {
+            id: "!words-a-0",
+            roomId: "!words-a",
+            message: "saved",
+            replyingToMessageId: "$one",
+        });
+        const slow = held<ChatMessage | undefined>();
+        const { box } = await openBox(chat("!words-a", () => slow.promise));
+
+        box.putText("and more").catch(() => {});
+        await settle();
+
+        expect(box.currentText()).toBe("saved<br>and more");
+    });
+
+    it("are kept for the chat when it is left before its box got ready", async () => {
+        const read = slowDraft();
+        const first = await openBox(chat("!words-b", () => Promise.resolve(undefined)));
+        first.box.putText("said aloud").catch(() => {});
+        closeBox(first.box);
+        read.resolve(null);
+        closeBox((await openBox(chatB())).box);
+
+        const again = await openBox(chat("!words-b", () => Promise.resolve(undefined)));
+        expect(again.box.currentText()).toBe("said aloud");
+        closeBox(again.box);
+        // Taken once: the box after holds what was saved, not the words twice
+        expect((await openBox(chat("!words-b", () => Promise.resolve(undefined)))).box.currentText()).toBe(
+            "said aloud"
+        );
+    });
+
+    it("move to the box that stays", async () => {
+        const read = slowDraft();
+        const room = chat("!words-c", () => Promise.resolve(undefined));
+        const going = await openBox(room);
+        going.box.putText("carried over").catch(() => {});
+        const staying = await openBox(room);
+        closeBox(going.box);
+        read.resolve(null);
+        await settle();
+
+        expect(staying.box.currentText()).toBe("carried over");
+    });
+});

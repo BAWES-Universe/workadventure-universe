@@ -2,6 +2,7 @@ import { get } from "svelte/store";
 import { botApiService } from "../../../external-modules/bots/services/BotApiService";
 import { loadMyApps, myAppsFailed, myAppsStore } from "./AppsStore";
 import type { Connectable } from "./Connectable";
+import { askListedKey } from "./ListedKey";
 import { newPopupName, signInInPopup } from "./Reconnect";
 
 /**
@@ -138,6 +139,21 @@ async function connectReadyMade(app: Connectable): Promise<ConnectResult> {
         : { status: "stopped" };
 }
 
+/** An App of the list with no sign-in page (Universe's key, or none at all): the connection is all there is to make. */
+async function connectWithNothing(app: Connectable): Promise<ConnectResult> {
+    try {
+        const appId = await botApiService.connectListedApp(app.key);
+        await loadMyApps(true);
+        return { status: "connected", appId };
+    } catch (error) {
+        console.warn("Could not connect the App", error);
+        return { status: "failed" };
+    }
+}
+
 export function connectApp(app: Connectable): Promise<ConnectResult> {
-    return app.kind === "listed" ? connectListed(app) : connectReadyMade(app);
+    if (app.kind !== "listed") return connectReadyMade(app);
+    // Each person's own key is asked on a sheet: there is no window to open
+    if (app.needsKey) return askListedKey(app);
+    return app.noSignIn ? connectWithNothing(app) : connectListed(app);
 }

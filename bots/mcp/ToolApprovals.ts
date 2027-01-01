@@ -17,7 +17,7 @@
  * is shown again as a new notice instead of being edited.
  */
 import { isMailTool } from '../server/BrickAppAnswer';
-import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
+import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, pricedTitle, rememberOffer, resultLine, resultText, withoutPrice, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
 import { acceptLine, fallbackLine, nameForLine, WORDS_SYSTEM, wordsPrompt, type Moment } from './NearbyWords';
 import type { GateCall, GateDecision, ToolGate } from './ToolGate';
 import { WORKFLOW_CARD_LINE, WORKFLOW_NOT_ASKED_LINE, WORKFLOW_UNCHECKED_LINE } from './GitHubWorkflowCheck';
@@ -68,7 +68,7 @@ export interface ToolRunner {
     /** `serverId`: the server the saved action was made for, so a ready-made App's action on its own card is found in that App. */
     find(botId: string, toolName: string, serverId?: string): Promise<ToolServerEntry | null>;
     /** `use` says which attempt this is and what heading the saved action was under, for the check an App on a connection gets (#2001). */
-    run(botId: string, entry: ToolServerEntry, toolName: string, args: Record<string, unknown>, playerUuid: string, use: { heading: ToolHeading; callId: string; afterCard?: (task: () => Promise<void>) => void; approvedAt?: number }): Promise<unknown>;
+    run(botId: string, entry: ToolServerEntry, toolName: string, args: Record<string, unknown>, playerUuid: string, use: { heading: ToolHeading; callId: string; afterCard?: (task: () => Promise<void>) => void; approvedAt?: number; taskKey?: string }): Promise<unknown>;
 }
 
 export interface Asker {
@@ -147,6 +147,8 @@ export interface ProposeInput {
      * asked again on a later check joins the card that waits: no second card, and so no second message.
      */
     task?: { itemId: string; work?: { toId: string; claim: string } };
+    /** A paid App only: the task the call was asked in, sent with it when the card is tapped. A goal's card has the goal's. */
+    taskKey?: string;
     /**
      * The Brick's owner asked, for themselves: a GitHub card (permission card, 7 Dec 2026) that comes back from the approved call may be
      * shown to them, as it would be from a direct call. Left out (anyone else asked, or the card was rebuilt after a restart), none is.
@@ -177,6 +179,8 @@ interface Card {
     nearby: boolean;
     /** A GitHub card from the approved call may be shown to this person (see ProposeInput.ownersCard). */
     ownersCard?: boolean;
+    /** The task the call was asked in (see ProposeInput.taskKey), saved with the action so it is the same after a restart. */
+    taskKey?: string;
     /** The line for how it ended has been said, so no ending is said twice. */
     said?: boolean;
     /** Says "no answer" for a card nobody answered in a bubble. */
@@ -282,6 +286,8 @@ export class ToolApprovals {
 
     /** A call the gate says needs an OK: a remembered approval that covers it, or a card. Never throws. */
     async propose(input: ProposeInput): Promise<Proposed> {
+        // The visible tool alias is local to a listing. Cards and grants use the App plus the action it actually offers.
+        if (input.entry.sourceToolName) input = { ...input, toolName: input.entry.sourceToolName };
         // The same call asked for twice at the same moment (a model repeating itself in one round) is one question
         // The App's grant is part of it: two Apps (or two grants) with the same action and inputs are two questions
         const key = JSON.stringify([input.botId, input.roomId, input.person.uuid, input.entry.serverId, input.toolName, input.args, input.decision.fingerprint, input.decision.heading, input.decision.notReviewed, !!input.cardOnly, input.batch ?? null, input.task?.itemId ?? null, input.task?.work ?? null]);
@@ -301,14 +307,14 @@ export class ToolApprovals {
     async remembered(input: Pick<ProposeInput, 'botId' | 'roomId' | 'person' | 'toolName' | 'entry' | 'args' | 'decision'>): Promise<boolean> {
         const { decision } = input;
         // A workflow change is asked about every time: no "allow more" covers it
-        if (decision.notReviewed || decision.heading === 'deletesOrSends' || decision.coversWorkflows) return false;
+        if (input.entry.priceMicros || decision.notReviewed || decision.heading === 'deletesOrSends' || decision.coversWorkflows) return false;
         try {
             const nearby = input.person.playerId !== undefined;
             const grant = await this.deps.orbit.findGrant(input.botId, {
                 requesterKey: input.person.uuid,
                 conversationKey: conversationKeyOf(input.roomId, nearby),
                 connectionRef: input.entry.serverId,
-                toolName: input.toolName,
+                toolName: input.entry.sourceToolName ?? input.toolName,
                 heading: decision.heading,
                 toolFingerprint: decision.fingerprint,
                 policyRevision: decision.policyRevision,
@@ -338,6 +344,11 @@ export class ToolApprovals {
             arguments: args,
             ...(decision.coversWorkflows ? { coversWorkflows: true as const } : {}),
         };
+        // A paid call is always asked under a task, the chat turn's or the goal's, and that is saved with the action: the approved call counts
+        // there even after a restart. With no chat to take one from, the card is a task of its own.
+        const taskKey = entry.takesWait ? (input.taskKey ?? (task ? taskKeyOf(task.itemId) : `card:${randomKey()}`)) : undefined;
+        const price = entry.takesWait ? entry.priceMicros : undefined;
+        const keeps = { ...(taskKey ? { taskKey } : {}), ...(price !== undefined ? { priceMicros: price } : {}) };
         try {
             // The same call asked for again while its card still waits (a turn asked again, or the model repeating itself)
             // is that card: no second card, so one tap can never run it twice
@@ -354,17 +365,17 @@ export class ToolApprovals {
                 return { kind: 'waiting', result: task ? ALREADY_ASKED_TASK_RESULT : nearby ? WAITING_NEARBY_RESULT : WAITING_RESULT };
             }
             // Making more than the limit is asked every time: nothing allowed before covers it. A goal's step asks every time too.
-            if (!task && !input.cardOnly && !input.batch && !decision.notReviewed && !decision.coversWorkflows && decision.heading !== 'deletesOrSends') {
+            if (!price && !task && !input.cardOnly && !input.batch && !decision.notReviewed && !decision.coversWorkflows && decision.heading !== 'deletesOrSends') {
                 const grant = await this.deps.orbit.findGrant(botId, base);
                 if (grant) return { kind: 'run' };
             }
-            const offer = input.batch || task || decision.coversWorkflows ? null : rememberOffer(args, decision.heading, decision.notReviewed);
+            const offer = price || input.batch || task || decision.coversWorkflows ? null : rememberOffer(args, decision.heading, decision.notReviewed);
             const words = input.batch ? batchWords(input.batch) : null;
             let action: SavedAction;
             let wait: number;
             if (task) {
                 // Orbit sets the wait of a goal's card (a super admin's "Scheduled card wait"), and says when it is the card already waiting
-                const saved = await this.deps.orbit.createOrJoin(botId, { ...base, proposalKey: randomKey(), rememberScope: null });
+                const saved = await this.deps.orbit.createOrJoin(botId, { ...base, ...keeps, proposalKey: randomKey(), rememberScope: null });
                 if (!saved.created && !(await this.noCardShown(saved.action.id))) return { kind: 'waiting', result: ALREADY_ASKED_TASK_RESULT };
                 action = saved.action;
                 wait = Math.max(1, Math.round((Date.parse(action.reviewExpiresAt) - this.now()) / 60_000));
@@ -372,6 +383,7 @@ export class ToolApprovals {
                 wait = (await this.deps.orbit.cardSettings(botId)).cardWaitMinutes;
                 action = await this.deps.orbit.create(botId, {
                     ...base,
+                    ...keeps,
                     proposalKey: randomKey(),
                     rememberScope: offer?.scope ?? null,
                     reviewMinutes: wait,
@@ -379,10 +391,12 @@ export class ToolApprovals {
             }
             // A batch call of the App link ("run these tools") is named by what its tools do. The card before making more than the
             // limit keeps its own title and buttons.
-            const said = cardWords(toolName, words ? words.title : input.toolTitle, args, entry.inputSchema, entry.serverName, entry.serverId);
+            // A paid card ends its title with the price saved with it, whatever the words before it are (a long title, a batch)
+            const toolTitle = typeof action.priceMicros === 'number' ? withoutPrice(input.toolTitle) : input.toolTitle;
+            const said = cardWords(toolName, words ? words.title : toolTitle, args, entry.inputSchema, entry.serverName, entry.serverId);
             const facts: CardFacts = {
                 action,
-                title: words ? cardTitle(toolName, words.title) : said.title,
+                title: pricedTitle(words ? cardTitle(toolName, words.title) : said.title, action.priceMicros),
                 ...(entry.serverName ? { actsAs: entry.serverName } : {}),
                 lines: withWorkflowLine([...(words?.lines ?? []), ...said.lines], decision.coversWorkflows === true, decision.workflowUnchecked === true),
                 offer,
@@ -400,6 +414,7 @@ export class ToolApprovals {
                 waiting: true,
                 nearby,
                 ...(input.ownersCard ? { ownersCard: true } : {}),
+                ...keeps,
                 ...(input.batch ? { batch: input.batch, lineTitle: cardTitle(toolName, input.toolTitle) } : {}),
             };
             if (nearby) {
@@ -621,20 +636,23 @@ export class ToolApprovals {
                       .catch(() => ({ notReviewed: false, unchecked: false }))
                 : { notReviewed: false, unchecked: false };
         const notReviewed = again.notReviewed;
-        const said = cardWords(action.toolName, entry?.title, action.arguments, entry?.inputSchema, entry?.serverName, entry?.serverId ?? action.connectionRef);
+        // The price the card was saved with, never the one the App has now
+        const toolTitle = typeof action.priceMicros === 'number' ? withoutPrice(entry?.title) : entry?.title;
+        const said = cardWords(action.toolName, toolTitle, action.arguments, entry?.inputSchema, entry?.serverName, entry?.serverId ?? action.connectionRef);
         const facts: CardFacts = {
             action,
-            title: said.title,
+            title: pricedTitle(said.title, action.priceMicros),
             ...(entry?.serverName ? { actsAs: entry.serverName } : {}),
             lines: withWorkflowLine(said.lines, action.coversWorkflows === true, again.unchecked),
             ...(said.buttons ? { buttons: said.buttons } : {}),
             ...(said.unfolded ? { unfolded: true } : {}),
-            offer: action.rememberScope ? { scope: action.rememberScope, phrase: '' } : null,
+            offer: !action.priceMicros && action.rememberScope ? { scope: action.rememberScope, phrase: '' } : null,
             notReviewed,
             waitMinutes: wait,
             ...(entry ? appOf(entry, executionId) : {}),
         };
-        const card: Card = { botId, roomId, person, facts, waiting: action.status === 'waiting', nearby };
+        const taskKey = savedTaskKey(action);
+        const card: Card = { botId, roomId, person, facts, waiting: action.status === 'waiting', nearby, ...(taskKey ? { taskKey } : {}) };
         this.keep(id, card);
         return { card, action };
     }
@@ -680,6 +698,7 @@ export class ToolApprovals {
             switch (tap.tap.action) {
                 case 'decide': {
                     const option: AskDecision = tap.tap.option;
+                    if (option === 'approveAndRemember' && card.facts.action.priceMicros) return;
                     // "Allow more" lasts as this bot's own setting says; the server's own times only when Orbit can't be read
                     const times = option === 'approveAndRemember' ? allowMoreTimesOf(await this.settings(botId)) : undefined;
                     const answer = await orbit.decide(botId, id, {
@@ -784,6 +803,8 @@ export class ToolApprovals {
             cardOnly: true,
             ...(card.batch ? { batch: card.batch } : {}),
             ...(taskItemOf(action.conversationKey) ? { task: { itemId: taskItemOf(action.conversationKey)! } } : {}),
+            // The same ask again is still in the task it was first asked in
+            ...(card.taskKey ? { taskKey: card.taskKey } : {}),
             // The card it replaces could show GitHub's card to this person, so the new one can too (a card rebuilt after a restart never can)
             ...(card.ownersCard ? { ownersCard: true } : {}),
         });
@@ -874,10 +895,16 @@ export class ToolApprovals {
                     return void (await finish('notSent', {}, 'failed'));
                 }
             }
+            // A paid call runs only in the task it was asked in: in a new one, the limit for one task would start over
+            const taskKey = entry.takesWait ? (card.taskKey ?? savedTaskKey(action)) : undefined;
+            if (entry.takesWait && !taskKey) return void (await finish('notSent', { result: 'I lost track of what this was part of, so nothing was done. Ask me again.' }, 'failed'));
+
             started = true;
             // The request this tap belongs to, taken before the tool runs: a person who writes again meanwhile starts a new one
             const requestEpoch = this.made.epochOf(this.countKey(botId, roomId, person));
-            const result = await this.deps.tools.run(executionId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId, afterCard: (task) => void afterCard.push(task), ...(approvedAtOf(action) !== undefined ? { approvedAt: approvedAtOf(action) } : {}) });
+            // A paid call goes with the price its card showed: a higher one now is refused by Orbit, never charged
+            const shown = entry.takesWait ? { ...entry, priceMicros: action.priceMicros ?? undefined } : entry;
+            const result = await this.deps.tools.run(executionId, shown, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId, afterCard: (task) => void afterCard.push(task), ...(approvedAtOf(action) !== undefined ? { approvedAt: approvedAtOf(action) } : {}), ...(taskKey ? { taskKey } : {}) });
             // GitHub's card is taken out first, so no line the card or the bot reads holds it; it goes to the owner once the run is told
             const access = pluckGitHubAccess(result);
             if (!work && access && card.ownersCard && this.deps.gitHubCard) {
@@ -1227,6 +1254,8 @@ const conversationKeyOf = (roomId: string, nearby = false) => `${nearby ? 'near'
 const isWork = (action: SavedAction) => action.conversationKey.startsWith('work:');
 const taskKeyOf = (itemId: string) => `task:${itemId}`;
 const taskItemOf = (conversationKey: string): string | null => /^task:([0-9a-f-]{36})$/i.exec(conversationKey)?.[1] ?? null;
+/** The task a saved action was asked in: the one kept with it, or its goal's own (the conversation of a goal's card names it). */
+const savedTaskKey = (action: SavedAction): string | undefined => action.taskKey ?? (taskItemOf(action.conversationKey) ? action.conversationKey : undefined);
 
 const changeKey = (botId: string, roomId: string, personUuid: string, toolName: string) => JSON.stringify([botId, roomId, personUuid, toolName]);
 
@@ -1269,6 +1298,7 @@ function gateCall(botId: string, toolName: string, entry: ToolServerEntry, perso
         botId,
         toolName,
         ...(entry.title ? { toolTitle: entry.title } : {}),
+        ...(entry.priceMicros !== undefined ? { priceMicros: entry.priceMicros } : {}),
         serverId: entry.serverId,
         ...(entry.fingerprint ? { fingerprint: entry.fingerprint } : {}),
         person: { signedIn: true, identifier: person.uuid },

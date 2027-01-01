@@ -5,6 +5,7 @@ import {
     isConnectedApp,
     listedTwinOf,
     matchesSearch,
+    dollars,
     parseCatalog,
     parseInstant,
     parseReadyMade,
@@ -41,6 +42,38 @@ describe("what Connect another reads (#2001)", () => {
             { kind: "listed", key: "notion", name: "Notion", blurb: "Notes and docs", connectionId: null },
             { kind: "listed", key: "gmail", name: "Gmail", blurb: "Email", connectionId: "c1" },
         ]);
+    });
+
+    it("reads how an App added from Orbit is used: their own key, nothing to sign in to, what a use costs", () => {
+        const read = parseCatalog({
+            apps: [
+                { key: "a", name: "A", needsKey: true, company: "Example Labs" },
+                { key: "b", name: "B", noSignIn: true, paid: { fromMicros: 400000, toMicros: 900000 } },
+                { key: "c", name: "C", needsKey: "yes", paid: { fromMicros: 0 } },
+            ],
+        });
+        expect(read).toEqual([
+            {
+                kind: "listed",
+                key: "a",
+                name: "A",
+                blurb: "",
+                connectionId: null,
+                needsKey: true,
+                company: "Example Labs",
+            },
+            {
+                kind: "listed",
+                key: "b",
+                name: "B",
+                blurb: "",
+                connectionId: null,
+                noSignIn: true,
+                paidFromMicros: 400000,
+            },
+            { kind: "listed", key: "c", name: "C", blurb: "", connectionId: null },
+        ]);
+        expect([dollars(400000), dollars(7000), dollars(12000000)]).toEqual(["$0.40", "$0.007", "$12"]);
     });
 
     it("reads the ready-made apps, which have no line", () => {

@@ -168,10 +168,11 @@ export class TaskApps {
     private gateCall(run: AppRun, toolName: string, entry: ToolServerEntry, args?: Record<string, unknown>): GateCall {
         return {
             botId: run.brickId,
-            toolName,
+            toolName: entry.sourceToolName ?? toolName,
             // What the call asks for, where it changes the verdict: a batch's actions, reconnecting an App
             ...(args !== undefined ? { args } : {}),
             ...(entry.title ? { toolTitle: entry.title } : {}),
+            ...(entry.priceMicros !== undefined ? { priceMicros: entry.priceMicros } : {}),
             serverId: entry.serverId,
             ...(entry.fingerprint ? { fingerprint: entry.fingerprint } : {}),
             // The owner, whose Brick it is: a run is theirs, never a visitor's
@@ -246,6 +247,7 @@ export class TaskApps {
      * more, is tried again, only without the session, and as its own try (its own call id). Never the batch that runs actions.
      */
     private async callWithSessionFallback(brickId: string, entry: ToolServerEntry, name: string, args: Record<string, unknown>, ownerId: string, use: { heading: ToolHeading; callId: string }): Promise<unknown> {
+        name = entry.sourceToolName ?? name;
         const answer = await this.deps.call(brickId, entry, name, args, ownerId, use);
         const bare = retryWithoutSession(entry, name, args, answer);
         return bare ? this.deps.call(brickId, entry, name, bare, ownerId, { ...use, callId: `${use.callId}:no-session` }) : answer;

@@ -3,6 +3,7 @@ import {
     NO_DISCOVERY,
     headersBody,
     listedGuess,
+    looksLikeAddress,
     looksLikeLink,
     newAppBody,
     newRequestKey,
@@ -187,6 +188,24 @@ describe("Add your own app: the rules (#2001)", () => {
         expect(parseNewAppId({ id: "a1", name: "Zapier" })).toBe("a1");
         expect(parseNewAppId({ id: "" })).toBeUndefined();
         expect(parseNewAppId(undefined)).toBeUndefined();
+    });
+});
+
+describe("a website or link worth looking up", () => {
+    it.each([
+        "linear.app",
+        "https://mcp.example.xn--p1ai/mcp",
+        "пример.рф",
+        "https://mcp.example.com./mcp",
+        "10.1.2.3",
+        "https://[2606:4700:4700::1111]/mcp",
+        "[2606:4700:4700::1111]",
+    ])("takes %s", (typed) => {
+        expect(looksLikeAddress(typed)).toBe(true);
+    });
+
+    it.each(["linear", "linear.a", "https://mcp.example.1a/mcp", "two words.com"])("does not take %s", (typed) => {
+        expect(looksLikeAddress(typed)).toBe(false);
     });
 });
 

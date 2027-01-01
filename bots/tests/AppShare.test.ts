@@ -252,6 +252,29 @@ const ask = (ai: AIService, name: string, args: object, id = 'call-1', person: o
     ai['executeToolCalls']([{ id, name, arguments: JSON.stringify(args) }], person as never, undefined, SHARED, uuid, 'room', 'b1', 7, undefined, undefined, false, undefined, undefined, undefined, false, forOthers);
 
 describe('someone else asking a Brick for a job', () => {
+    it('uses the second App only for its own shared job and the inputs that owner picked', async () => {
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
+        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true, shared: { returns: null } }));
+        const settle = vi.fn<AppUseSettle>(async () => true);
+        const ai = service(check, settle);
+        const decide = vi.spyOn(ai['toolGate'], 'decide');
+        const servers = new Map(SHARED);
+        const second = { ...SHARED.get('make_song')!, serverId: 's2', connectionId: 'conn-2', sourceToolName: 'make_song', sharedJob: { inputs: ['theme'] } };
+        const visit = () => ai['executeToolCalls']([{ id: 'two', name: 'app_two', arguments: JSON.stringify({ theme: 'rain', style: 'extra' }) }], sara as never, undefined, servers, undefined, 'room', 'b1', 7, undefined, undefined, false, undefined, undefined, undefined, false, true);
+        servers.set('app_two', { ...second, sharedJob: undefined });
+        await visit();
+        servers.set('app_two', { ...second, priceMicros: 400_000, takesWait: true });
+        await visit();
+        expect(check).not.toHaveBeenCalled();
+        expect(execute).not.toHaveBeenCalled();
+        servers.set('app_two', second);
+        await visit();
+        expect(decide).toHaveBeenCalledWith(expect.objectContaining({ serverId: 's2', toolName: 'make_song', runsAs: 'u-sara' }));
+        expect(check).toHaveBeenCalledWith('b1', 's2', { botId: 'b1', callId: 'two', heading: 'makesNew', forOthers: true, requesterKey: 'u-sara', tool: 'make_song', argumentNames: ['theme'] });
+        expect(execute.mock.calls[0].slice(0, 4)).toEqual(['s2', second.serverUrl, 'make_song', { theme: 'rain' }]);
+        expect(settle).toHaveBeenCalledWith('b1', 's2', 'two', 'done');
+    });
+
     it('never runs a tool of the App that was not shared, and never asks Orbit about it', async () => {
         const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
         const check = vi.fn<AppUseCheck>(async () => ({ allowed: true, shared: { returns: null } }));

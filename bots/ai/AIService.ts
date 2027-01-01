@@ -473,7 +473,7 @@ const DM_NO_ROOM_FOLLOW_UP = `- For "take me to X" questions: You can't walk any
  * ready-made App's: its actions are judged one by one for the owner only (game "Ask, Do, Ignore" for Bricks), so nothing of it
  * reaches anyone else.
  */
-const sharedForOthers = (entry: ToolServerEntry | undefined): boolean => !!entry?.sharedJob && !!entry.connectionId && !entry.readyMade;
+const sharedForOthers = (entry: ToolServerEntry | undefined): boolean => !!entry?.sharedJob && !!entry.connectionId && !entry.readyMade && !entry.priceMicros;
 
 /** Every ready-made App a link tool stands for on this Brick: the one the model is offered, then the others with the same tool. */
 const appsOf = (entry: ToolServerEntry): ToolServerEntry[] => [entry, ...(entry.otherApps ?? [])];
@@ -668,6 +668,11 @@ export class AIService {
         const entry = found.toolServerMap.get(toolName) ?? null;
         // A card saved before the server was known (or by another App with a tool of the same name) is not this App's
         if (entry && (!serverId || entry.serverId === serverId)) return entry;
+        // Saved cards keep the real action name and the selected App, even if the model now sees a different alias.
+        if (serverId) {
+            const custom = [...found.toolServerMap.values()].find((one) => one.serverId === serverId && one.sourceToolName === toolName);
+            if (custom) return custom;
+        }
         // A tool every ready-made App's link has (search, connections, the batch tool) saved on another of the Brick's Apps is that App's own tool
         const own = serverId && entry ? appsOf(entry).find((one) => one.readyMade && one.serverId === serverId) : undefined;
         if (own) return own;
@@ -696,8 +701,8 @@ export class AIService {
         args: Record<string, unknown>,
         playerUuid: string,
         toolTimeoutSeconds?: number | null,
-        /** The saved action's heading and this attempt's id, for the check on an App on a connection (#2001). */
-        use?: Pick<AppUseRequest, 'heading' | 'callId'>
+        /** The saved action's heading and this attempt's id, for the check on an App on a connection (#2001), and the task the card was asked in. */
+        use?: Pick<AppUseRequest, 'heading' | 'callId'> & { taskKey?: string }
     ): Promise<unknown> {
         // One action of a ready-made App runs as its App's batch of one, as the link expects
         const call = entry.appAction && toolName === entry.appAction.slug ? { name: entry.appAction.batchTool, args: { tools: [{ tool_slug: toolName, arguments: args }] } } : { name: toolName, args };
@@ -717,7 +722,7 @@ export class AIService {
         playerUuid: string | undefined,
         abortSignal: AbortSignal | undefined,
         toolTimeoutSeconds: number | null | undefined,
-        use: (AppUseRequest & { botId: string; forOthers?: boolean }) | undefined
+        use: (AppUseRequest & { botId: string; forOthers?: boolean; taskKey?: string }) | undefined
     ): Promise<any> {
         const answer = await this.callMcpTool(entry, toolName, args, playerUuid, abortSignal, toolTimeoutSeconds, use);
         const bare = use ? retryWithoutSession(entry, toolName, args, answer) : undefined;
@@ -734,8 +739,9 @@ export class AIService {
         abortSignal?: AbortSignal,
         toolTimeoutSeconds?: number | null,
         /** Who is asking, which call this is and what heading the tool is under: needed when the App sits on a connection (#2001). */
-        use?: AppUseRequest & { botId: string; forOthers?: boolean }
+        use?: AppUseRequest & { botId: string; forOthers?: boolean; taskKey?: string }
     ): Promise<any> {
+        toolName = entry.sourceToolName ?? toolName;
         // Set when someone else is asking for a job its owner shared (#2006); an error then reaches them in the bot's words only
         let shared: { returns: string[] | null } | undefined;
         // Someone else asks for the job: what is sent to the App is held to the inputs the owner picked, here, whatever Orbit says
@@ -808,7 +814,7 @@ export class AIService {
                     toolTimeoutMs(toolTimeoutSeconds),
                     // A ready-made App is reached only through Orbit, which holds the key its link needs
                     entry.readyMade && entry.orbitUrl && use
-                        ? { orbitUrl: entry.orbitUrl, botId: use.botId, serverId: entry.serverId, callId: use.callId, ...(use.requesterKey ? { requesterKey: use.requesterKey } : {}), ...(use.forOwner ? { forOwner: true } : {}) }
+                        ? { orbitUrl: entry.orbitUrl, botId: use.botId, serverId: entry.serverId, callId: use.callId, ...(entry.takesWait ? { takesWait: true, ...(entry.priceMicros !== undefined ? { priceMicros: entry.priceMicros } : {}), ...(use.taskKey ? { taskKey: use.taskKey } : {}) } : {}), ...(use.requesterKey ? { requesterKey: use.requesterKey } : {}), ...(use.forOwner ? { forOwner: true } : {}) }
                         : undefined
                 );
                 // The tool server turned the sign-in away: Orbit is told, and the bot stops calling it (#1819)
@@ -1028,8 +1034,9 @@ export class AIService {
         return {
             botId,
             ...(botName ? { botName } : {}),
-            toolName,
+            toolName: entry.sourceToolName ?? toolName,
             ...(entry.title ? { toolTitle: entry.title } : {}),
+            ...(entry.priceMicros !== undefined ? { priceMicros: entry.priceMicros } : {}),
             serverId: entry.serverId,
             ...(entry.fingerprint ? { fingerprint: entry.fingerprint } : {}),
             person,
@@ -2477,6 +2484,8 @@ export class AIService {
                 for (const [name, first] of [...toolServerMap]) {
                     const alt = first.sharedAlt;
                     if (first.sharedJob || !alt || !botId) continue;
+                    // A separately listed custom App has its own job and selected inputs. Never offer it twice.
+                    if ([...toolServerMap.values()].some((one) => one.sourceToolName === name && one.serverId === alt.entry.serverId && sharedForOthers(one))) continue;
                     if (!(await this.toolGate.offers(this.gateCallFor(botId, name, alt.entry, this.gatePerson(botId, playerId, botClient, spaceName), botClient)))) continue;
                     const at = tools.findIndex((tool) => tool?.function?.name === name);
                     if (at >= 0) tools[at] = alt.tool;
@@ -5356,8 +5365,7 @@ ${toolsOffClosing()}`;
             if (!tool) return { success: false, outcome: 'not_sent', error: 'That Instant App is not available right now.', note: 'Nothing ran. Say so in one plain sentence and carry on another way. Do not try it again in this reply.' };
             // One task for this turn: its receipt is opened before its first run, and its key goes with every run. A task whose receipt was
             // closed is not used again (a reply written again runs under a task of its own)
-            let task = turn.tasks[turn.tasks.length - 1];
-            if (!task || task.closed) turn.tasks.push((task = newInstantTask()));
+            const task = AIService.openTaskOf(turn);
             // A run in flight holds its task open: the receipt is not closed (and so not made final) until the run has landed and is counted
             const mine = task;
             mine.running = (mine.running ?? 0) + 1;
@@ -5401,6 +5409,23 @@ ${toolsOffClosing()}`;
         })();
         if (memory) (memory.instantCalls ??= new Map()).set(repeatKey, run);
         return run;
+    }
+
+    /** The task a turn's paid steps go under now: the last one still open, or a new one. */
+    private static openTaskOf(turn: InstantTurn): InstantTask {
+        let task = turn.tasks[turn.tasks.length - 1];
+        if (!task || task.closed) turn.tasks.push((task = newInstantTask()));
+        return task;
+    }
+
+    /**
+     * The key of the turn's task for a paid App (one Universe pays for): the same one its Instant runs go under, so a rule about
+     * one task counts them together. None for any other App, or with no chat to take it from.
+     */
+    private paidTaskKey(entry: Pick<ToolServerEntry, 'takesWait'>, botId: string | undefined, playerId: number | undefined): string | undefined {
+        if (!entry.takesWait || !botId || playerId === undefined) return undefined;
+        const memory = this.conversationMemory?.getMemory(botId, playerId);
+        return memory ? AIService.openTaskOf((memory.instantTurn ??= { tasks: [] })).key : undefined;
     }
 
     /**
@@ -7025,7 +7050,8 @@ ${toolsOffClosing()}`;
                             }
                             // Picking the job to share is the owner's OK: someone else is not asked for it on a card (#2006). But a job that was never
                             // reviewed, or has changed since, was not what the owner picked: nobody is asked about it and it is not run
-                            if (verdict.kind === 'ask' && forOthers && verdict.notReviewed) {
+                            // Sharing a job also cannot approve a charge on the owner's behalf.
+                            if (verdict.kind === 'ask' && forOthers && (verdict.notReviewed || mcpServerConfig.priceMicros)) {
                                 result = { error: appNotUsedLine('not_shared', this.appContextOf(mcpServerConfig, botId ?? '')), outcome: 'not_sent' };
                                 break;
                             }
@@ -7069,9 +7095,11 @@ ${toolsOffClosing()}`;
                                 break;
                             }
                             if (asksGitHub(toolCall.name, parsedArgs)) sentGitHub.add(toolCall.id);
+                            const taskKey = this.paidTaskKey(mcpServerConfig, botId, playerId);
                             const running = this.callWithSessionFallback(mcpServerConfig, toolCall.name, parsedArgs, playerUuid, abortSignal, toolTimeoutSeconds, {
                                 botId: botId!,
                                 callId: toolCall.id,
+                                ...(taskKey ? { taskKey } : {}),
                                 ...(verdict.heading ? { heading: verdict.heading } : {}),
                                 ...(forOthers ? { forOthers: true } : {}),
                                 ...(runsAs ? { requesterKey: runsAs } : {}),
@@ -7637,6 +7665,7 @@ ${toolsOffClosing()}`;
             args,
             decision,
             ...(batch ? { batch } : {}),
+            ...(entry.takesWait ? { taskKey: this.paidTaskKey(entry, botId, playerId) } : {}),
             // A card is only ever asked for a call made for the Brick's own people (never forOthers): a GitHub card from the approved call
             // goes to them as it would from a direct call
             ownersCard: true,

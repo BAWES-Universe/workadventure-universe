@@ -483,3 +483,59 @@ describe('a goal’s card that could not be shown, remembered for every bot serv
         expect(sent).toHaveLength(1);
     });
 });
+
+describe('a paid App’s card after a restart', () => {
+    const PAID: ToolServerEntry = { ...ENTRY, takesWait: true };
+    const tap = { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'approve' } as never };
+    const restart = (run: ReturnType<typeof vi.fn>) => make(orbit, [], run as never, RUN, undefined, { tools: { find: async () => PAID, run: run as never } });
+    const paid = (overrides: Partial<ProposeInput> = {}) => input({ entry: PAID, task: undefined, taskKey: 'instant-turn-1', ...overrides });
+    const ran = () => vi.fn(async () => [{ type: 'text', text: 'Made it' }]);
+    // A chat call with no remembered approval, so it asks on a card
+    beforeEach(() => {
+        orbit.remembered = false;
+    });
+
+    it('runs the approved call in the task it was asked in', async () => {
+        await make(orbit, sent).propose(paid());
+        expect(orbit.actions.get('act_1')).toMatchObject({ taskKey: 'instant-turn-1' });
+        const run = ran();
+        await restart(run).handleTap('b1', ROOM, SARA, tap);
+        await settle();
+        expect(run).toHaveBeenCalledWith('b1', PAID, 'create_issue', ARGS, 'uuid-sara', expect.objectContaining({ taskKey: 'instant-turn-1' }));
+    });
+
+    it('has a task of its own saved with it when there was no chat turn to take one from', async () => {
+        await make(orbit, sent).propose(paid({ taskKey: undefined }));
+        const saved = (orbit.actions.get('act_1') as SavedAction).taskKey;
+        expect(saved).toMatch(/^card:/);
+        const run = ran();
+        await restart(run).handleTap('b1', ROOM, SARA, tap);
+        await settle();
+        expect(run).toHaveBeenCalledWith('b1', PAID, 'create_issue', ARGS, 'uuid-sara', expect.objectContaining({ taskKey: saved }));
+    });
+
+    it('takes a goal’s task from the goal’s own conversation', async () => {
+        await make(orbit, sent).propose(input({ entry: PAID }));
+        orbit.actions.set('act_1', { ...orbit.actions.get('act_1')!, taskKey: null });
+        const run = ran();
+        await restart(run).handleTap('b1', ROOM, SARA, tap);
+        await settle();
+        expect(run).toHaveBeenCalledWith('b1', PAID, 'create_issue', ARGS, 'uuid-sara', expect.objectContaining({ taskKey: `task:${ITEM}` }));
+    });
+
+    it('runs nothing when the task can’t be known, rather than charge it to a new one', async () => {
+        await make(orbit, sent).propose(paid());
+        orbit.actions.set('act_1', { ...orbit.actions.get('act_1')!, taskKey: null });
+        const run = ran();
+        const drawn: Array<{ content: Record<string, any> }> = [];
+        await make(orbit, drawn, run, RUN, undefined, { tools: { find: async () => PAID, run } }).handleTap('b1', ROOM, SARA, tap);
+        await settle();
+        expect(run).not.toHaveBeenCalled();
+        expect(JSON.stringify(drawn)).toContain('nothing was done');
+    });
+
+    it('saves no task for an App that is not paid', async () => {
+        await make(orbit, sent).propose(input({ task: undefined, taskKey: 'instant-turn-1' }));
+        expect(orbit.actions.get('act_1')).not.toHaveProperty('taskKey');
+    });
+});

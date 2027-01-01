@@ -59,6 +59,8 @@ export interface GateCall {
     toolName: string;
     /** The tool server's own readable name for the tool, when it gave one. */
     toolTitle?: string;
+    /** Orbit's price per action in millionths of a dollar. */
+    priceMicros?: number;
     serverId: string;
     /** What the tool is right now (#1654). Without it nothing can be told to be the tool a person confirmed. */
     fingerprint?: string;
@@ -142,7 +144,12 @@ export class ToolGate {
     /** What should happen to this call. Never throws. */
     async decide(call: GateCall): Promise<GateDecision> {
         try {
-            return await this.decideNow(call);
+            const decision = await this.decideNow(call);
+            // Off and all other refusals stand. Even a Right away action needs its own tap when it costs money.
+            if (decision.kind !== 'run' || !(call.priceMicros && call.priceMicros > 0)) return decision;
+            const { heading, fingerprint, policyRevision } = decision;
+            if (!heading || !fingerprint || policyRevision === undefined) return refusal('cannot_check', CANNOT_CHECK_TOOL_LINE);
+            return { kind: 'ask', heading, fingerprint, policyRevision, notReviewed: false };
         } catch (error) {
             this.report(error);
             return refusal('cannot_check', CANNOT_CHECK_TOOL_LINE);

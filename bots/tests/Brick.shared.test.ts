@@ -205,6 +205,29 @@ describe("someone else asking a Brick in a room: only the jobs its owner shared 
         expect(promptSent()).toContain("The one exception is the jobs in your list now");
     });
 
+    it.each([true, false])("offers each shared copy of a job once, with the first App shared: %s", async (firstShared) => {
+        const { MCPConnector } = await import("../mcp/MCPConnector");
+        const tool = (name: string) => ({ type: "function", function: { name, description: name, parameters: { type: "object", properties: { style: {}, theme: {} } } } });
+        const second = { serverId: "second", serverUrl: "https://second.test/mcp", authType: "none", connectionId: "conn-2", sharedJob: { inputs: ["theme"] } };
+        const first = {
+            serverId: "first", serverUrl: "https://first.test/mcp", authType: "none", connectionId: "conn-1",
+            ...(firstShared ? { sharedJob: { inputs: ["style"] } } : { sharedAlt: { tool: tool("generate_music"), entry: second } }),
+        };
+        (MCPConnector.discoverToolsWithMapping as any).mockResolvedValueOnce({
+            tools: [tool("generate_music"), tool("app_two")],
+            toolServerMap: new Map<string, object>([["generate_music", first], ["app_two", { ...second, sourceToolName: "generate_music" }]]),
+        });
+        const { admin, memory } = build(OTHER, () => served({ forOthers: true }));
+        const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
+        service.noteBrick("brick-1", ownersBrick);
+        await reply(service);
+        const byName = (name: string) => toolsSent().filter((one) => one.function.name === name);
+        expect(byName("generate_music")).toHaveLength(firstShared ? 1 : 0);
+        if (firstShared) expect(Object.keys(byName("generate_music")[0].function.parameters.properties)).toEqual(["style"]);
+        expect(byName("app_two")).toHaveLength(1);
+        expect(Object.keys(byName("app_two")[0].function.parameters.properties)).toEqual(["theme"]);
+    });
+
     it("a person this server cannot name is offered the same, and never more", async () => {
         const { admin, memory } = build(undefined, () => served({ forOthers: true }));
         const service = openToolGate(new AIService(memory, admin, "http://admin.local"));

@@ -139,7 +139,7 @@ function setup(options: { runResult?: unknown; sendFails?: boolean; entry?: Tool
     const outcomes: Outcome[] = [];
     let n = 0;
     let calls = 0;
-    const run = vi.fn(async () => options.runResult ?? [{ type: 'text', text: 'Created WEB-12' }]);
+    const run = vi.fn(async (_botId: string, _entry: ToolServerEntry) => options.runResult ?? [{ type: 'text', text: 'Created WEB-12' }]);
     const decide = vi.fn(async (): Promise<GateDecision> => options.verdict ?? ASK);
     const find = vi.fn(async () => (options.entry === undefined ? ENTRY : options.entry));
     const approvals = new ToolApprovals({
@@ -1031,5 +1031,82 @@ describe("a ready-made App's actions on a Brick (Ask, Do, Ignore)", () => {
         expect(card.options.map((option) => option.id)).toEqual(['approve', 'decline']);
         expect(card.title).toBe('Add label to email and move to folder');
         expect(t.orbit.actions.get('act_1')!.rememberScope).toBeNull();
+    });
+});
+
+describe('the same action on two custom Apps', () => {
+    it('names the selected App and keeps that App and its original action after a restart', async () => {
+        const other = { ...ENTRY, serverId: 's2', serverName: 'Calendar', sourceToolName: 'create_issue' };
+        await s.approvals.propose(input());
+        await s.approvals.propose(input({ toolName: 'app_two_create_issue', entry: other }));
+        expect(field(s.sent[0].content).actsAs).toBe(ENTRY.serverName);
+        expect(field(s.sent[1].content).actsAs).toBe('Calendar');
+        expect(s.orbit.actions.get('act_2')).toMatchObject({ toolName: 'create_issue', connectionRef: 's2' });
+        const restarted = setup({ entry: other });
+        restarted.orbit.actions = s.orbit.actions;
+        await restarted.approvals.handleTap('b1', ROOM, SARA, tap('act_2', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(restarted.find).toHaveBeenCalledWith('b1', 'create_issue', 's2');
+        expect(restarted.run).toHaveBeenCalledWith('b1', other, 'create_issue', ARGS, SARA.uuid, expect.anything());
+        expect(field(restarted.sent.at(-1)!.content).actsAs).toBe('Calendar');
+    });
+});
+
+describe('a paid card says the price it was saved with', () => {
+    const paid = (title: string, micros: number): ToolServerEntry => ({ ...ENTRY, takesWait: true, priceMicros: micros, serverName: 'Music maker', title });
+    const PAID = paid('Make a song · $0.40 a use', 400_000);
+    const AMOUNT = ' · $0.40 a use';
+    const ask = (entry: ToolServerEntry, args: Record<string, unknown> = ARGS) => input({ entry, toolName: 'maker_make_song', toolTitle: entry.title, args, taskKey: 'instant-turn-1' });
+
+    it('asks for each paid use even with an earlier approval for this action', async () => {
+        s.orbit.grants.push({ id: 'older', toolName: 'maker_make_song', fixed: {} });
+        expect(await s.approvals.remembered(ask(PAID))).toBe(false);
+        expect(await s.approvals.propose(ask(PAID))).toMatchObject({ kind: 'waiting' });
+        expect(s.orbit.actions.get('act_1')).toMatchObject({ priceMicros: 400_000, taskKey: 'instant-turn-1', rememberScope: null });
+        expect(field(s.sent[0].content).options.map((option) => option.id)).toEqual(['approve', 'decline']);
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approveAndRemember' }));
+        await settle();
+        expect(s.run).not.toHaveBeenCalled();
+    });
+
+    it('saves the price with the action and ends the title with it once', async () => {
+        await s.approvals.propose(ask(PAID));
+        expect(s.orbit.actions.get('act_1')).toMatchObject({ priceMicros: 400_000 });
+        expect(field(s.sent[0].content).title).toBe(`Make a song${AMOUNT}`);
+    });
+
+    it.each([180, 194, 200, 400])('keeps the whole amount after a title of %i characters, on the card and on its button', async (length) => {
+        await s.approvals.propose(ask(paid(`${'x'.repeat(length)}${AMOUNT}`, 400_000)));
+        const card = field(s.sent[0].content);
+        expect(card.title.length).toBeLessThanOrEqual(200);
+        expect(card.title.endsWith(`…${AMOUNT}`) || card.title === `${'x'.repeat(length)}${AMOUNT}`).toBe(true);
+        expect(card.title.split('$')).toHaveLength(2);
+        expect(card.options[0].label.length).toBeLessThanOrEqual(80);
+        expect(card.options[0].label.endsWith(AMOUNT)).toBe(true);
+    });
+
+    it('keeps the amount when a batch of actions names the card', async () => {
+        await s.approvals.propose(ask(PAID, { tools: [{ tool_slug: 'MAKER_MAKE_SONG', arguments: { prompt: 'rain' } }, { tool_slug: 'MAKER_SHARE_SONG', arguments: {} }] }));
+        expect(field(s.sent[0].content).title.endsWith(AMOUNT)).toBe(true);
+    });
+
+    it('after a restart says the saved price, not the App’s price now, and its tap goes with the saved price', async () => {
+        await s.approvals.propose(ask(PAID));
+        const restarted = setup({ entry: paid('Make a song · $0.90 a use', 900_000) });
+        restarted.orbit.actions = s.orbit.actions;
+        await restarted.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        const last = field(restarted.sent.at(-1)!.content);
+        expect(last.title).toBe(`Make a song${AMOUNT}`);
+        expect(JSON.stringify(restarted.sent.at(-1)!.content)).not.toContain('0.90');
+        expect(restarted.run).toHaveBeenCalledWith('b1', expect.objectContaining({ priceMicros: 400_000 }), 'maker_make_song', ARGS, SARA.uuid, expect.objectContaining({ taskKey: 'instant-turn-1' }));
+    });
+
+    it('leaves the words of a free action and of an App nobody pays for as they are', async () => {
+        await s.approvals.propose(ask(paid('Make a song', 0)));
+        await s.approvals.propose(input());
+        expect(field(s.sent[0].content).title).toBe('Make a song');
+        expect(s.orbit.actions.get('act_2')).not.toHaveProperty('priceMicros');
+        expect(field(s.sent[1].content).title).toBe('Create issue');
     });
 });
