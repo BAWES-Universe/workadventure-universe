@@ -504,7 +504,7 @@ describe('the reply a Stop names (#2346)', () => {
             stopper.abort();
             yield { content: ' and the rest, never shown', done: true };
         });
-        const live = { words: 'Half the answer', append: vi.fn(), reset: vi.fn() };
+        const live = { words: 'Half the answer', append: vi.fn(), reset: vi.fn(), freeze: vi.fn() };
         const reply = await (dm as any).replyNow(BOT, person, 'hello', [], { roomId: '!room', signal: stopper.signal, live });
         expect(reply).toMatchObject({ text: 'Half the answer', stopped: true });
         reply.keep('$sent');
