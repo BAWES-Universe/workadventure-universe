@@ -145,14 +145,14 @@ Small apps a Brick made for its owner. Orbit keeps them; the gateway holds none.
 `apps_have` is told anything of them, so a board from before hears nothing new. A board asks for one text at a time: an
 app's frames and an answer's sound are never mixed.
 
-| Device sends                                      | Gateway answers                                                                                   |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `apps_have` { engine }, once after signing in     | `apps` { rev, apps: [{ id, revision, name, symbol, seat, bytes, sha256, engine, uses, look }] }   |
-|                                                   | `apps` again on a change                                                                          |
-| `app_get` { id, revision }                        | `app` { id, revision, bytes, sha256 }, binary frames of at most 4 KB, `app_end` { id }; or `apps` |
-| `app_ended` { id, revision, reason, line }        |                                                                                                   |
-| `app_back` { id, revision }                       | `apps`                                                                                            |
-| `apps_wiped` { challenge, signature }, signed out | a new `challenge` once Orbit has taken it                                                         |
+| Device sends                                      | Gateway answers                                                                                         |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `apps_have` { engine }, once after signing in     | `apps` { rev, apps: [{ id, revision, name, symbol, seat, bytes, sha256, engine, uses, look, before }] } |
+|                                                   | `apps` again on a change                                                                                |
+| `app_get` { id, revision }                        | `app` { id, revision, bytes, sha256 }, binary frames of at most 4 KB, `app_end` { id }; or `apps`       |
+| `app_ended` { id, revision, reason, line }        |                                                                                                         |
+| `app_back` { id, revision }                       | `apps`                                                                                                  |
+| `apps_wiped` { challenge, signature }, signed out | a new `challenge` once Orbit has taken it                                                               |
 
 `apps_wiped` is sent in place of `start`, after `hello`: the signature is the device key's over purpose `wiped`, the
 challenge and the public key, as for a sign-in.

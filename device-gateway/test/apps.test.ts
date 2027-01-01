@@ -54,6 +54,7 @@ const app = (source: string, over: Record<string, unknown> = {}) => ({
     engine: 2,
     uses: [] as string[],
     look: LOOK,
+    before: false,
     source,
     ...over,
 });

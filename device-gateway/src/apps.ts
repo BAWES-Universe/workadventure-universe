@@ -53,6 +53,8 @@ export const cleanApps = (value: unknown): Record<string, unknown>[] =>
                 engine: app.engine,
                 uses: Array.isArray(app.uses) ? app.uses.filter((use) => USES.has(use as string)) : [],
                 look,
+                // "Old one" shows only with this
+                before: app.before === true,
             },
         ];
     });
