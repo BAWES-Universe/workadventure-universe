@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { createClient } from 'redis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createMemoryReplyRecords, createSharedReplyRecords, REPLY_RECORD_SECONDS, type ReplyRecords } from '../server/ReplyRecords';
+import { createMemoryReplyRecords, createSharedReplyRecords, REPLY_RECORD_SECONDS, RunningReplies, type ReplyRecords } from '../server/ReplyRecords';
 
 /** The same promises for the map's records and for the shared store's (a real Redis; CI gives one). */
 function contract(name: string, make: () => { one: ReplyRecords; other: ReplyRecords }) {
@@ -116,4 +116,46 @@ describe.runIf(!!URL)('reply records in the shared store (a real Redis)', () => 
         await Promise.all([first.quit(), second.quit()]);
     });
     contract('two bot servers', () => ({ one: createSharedReplyRecords(first as never), other: createSharedReplyRecords(second as never) }));
+});
+
+describe('a Stop and the reply that finishes meanwhile', () => {
+    const OWNER = { botId: 'bot', chat: '!dm:matrix.test', askerId: '@alice:matrix.test' };
+    const opened = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+    it('ends once: a Stop after the finish reached the record stops nothing', async () => {
+        const records = createMemoryReplyRecords();
+        let answer!: () => void;
+        const answered = new Promise<void>((resolve) => (answer = resolve));
+        const replies = new RunningReplies({
+            ...records,
+            finish: async (id) => {
+                const ended = await records.finish(id);
+                await answered;
+                return ended;
+            },
+        });
+        const running = replies.begin(OWNER);
+        await opened();
+        const words = running.stoppedFirst();
+        await expect(replies.stop(running.replyId, OWNER.askerId)).resolves.toBe('nothing');
+        answer();
+        await expect(words).resolves.toBe(false);
+        await expect(replies.stop(running.replyId, OWNER.askerId)).resolves.toBe('nothing');
+        expect(running.signal.aborted).toBe(false);
+        running.close();
+    });
+
+    it('ends once: a Stop that reached the record first stops it', async () => {
+        const records = createMemoryReplyRecords();
+        let send!: () => void;
+        const sent = new Promise<void>((resolve) => (send = resolve));
+        const replies = new RunningReplies({ ...records, finish: async (id) => (await sent, records.finish(id)) });
+        const running = replies.begin(OWNER);
+        await opened();
+        const words = running.stoppedFirst();
+        await expect(replies.stop(running.replyId, OWNER.askerId)).resolves.toBe('here');
+        send();
+        await expect(words).resolves.toBe(true);
+        running.close();
+    });
 });
