@@ -24,6 +24,10 @@ const changes: [string, () => void][] = [
     ["the noise filter", () => localUserStore.setNoiseFilter("on")],
     ["the background", () => localUserStore.setBackgroundMode("none")],
     ["the blur", () => localUserStore.setBackgroundBlurAmount(1)],
+    ["the favourite emojis", () => localUserStore.setEmojiFavorite(new Map())],
+    ["the quick phrases", () => localUserStore.setQuickPhrases([])],
+    ["the chat width", () => localUserStore.setChatSideBarWidth(300)],
+    ["the map editor width", () => localUserStore.setMapEditorSideBarWidth(300)],
 ];
 
 describe("a browser storage that refuses to be written", () => {

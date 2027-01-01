@@ -973,7 +973,7 @@ class LocalUserStore {
         for (const data of value.values()) {
             valueToSave.push(data);
         }
-        localStorage.setItem(emojiFavorite, JSON.stringify(valueToSave));
+        remember(emojiFavorite, JSON.stringify(valueToSave));
     }
     getEmojiFavorite(): Map<number, Emoji> | null {
         const value = recall(emojiFavorite);
@@ -994,7 +994,7 @@ class LocalUserStore {
     }
 
     setQuickPhrases(value: QuickPhrase[]) {
-        localStorage.setItem(quickPhrases, JSON.stringify(value));
+        remember(quickPhrases, JSON.stringify(value));
     }
     getQuickPhrases(): QuickPhrase[] | null {
         const value = recall(quickPhrases);
@@ -1212,7 +1212,7 @@ class LocalUserStore {
     }
 
     setChatSideBarWidth(width: number): void {
-        localStorage.setItem(chatSideBarWidthKey, width.toString());
+        remember(chatSideBarWidthKey, width.toString());
     }
 
     getChatSideBarWidth(): number {
@@ -1225,7 +1225,7 @@ class LocalUserStore {
     }
 
     setMapEditorSideBarWidth(width: number): void {
-        localStorage.setItem(mapEditorSideBarWidthKey, width.toString());
+        remember(mapEditorSideBarWidthKey, width.toString());
     }
 
     getMapEditorSideBarWidth(): number {
