@@ -8,7 +8,6 @@
 
     export let entry: Entry;
     export let onOpen: (item: DiscoverCard) => void;
-    export let by: string | undefined = undefined;
     let card = asCard(entry);
     let current = true;
     let gone = false;
@@ -50,6 +49,6 @@
 
 {#if !gone}
     <div use:visible>
-        <Card {card} {onOpen} {by} />
+        <Card {card} {onOpen} />
     </div>
 {/if}

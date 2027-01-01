@@ -20,6 +20,7 @@
     import ComputerDownloadButton from "./ComputerDownloadButton.svelte";
     import ComputerJobRows from "./ComputerJobRows.svelte";
     import { askToEnd, openComputerJobs } from "./OpenComputerJobs";
+    import { dismissStopped, stoppedJobsStore, stoppedLine } from "./StoppedJobs";
     import {
         IconDeviceDesktop,
         IconFileSpreadsheet,
@@ -55,9 +56,7 @@
         : job?.status === "waiting"
         ? $LL.chat.brick.computer.briefWaiting()
         : active
-        ? active.title
-            ? $LL.chat.brick.computer.briefWorking({ job: active.title })
-            : $LL.chat.brick.computer.briefWorkingNoJob()
+        ? $LL.chat.brick.computer.briefWorkingNoJob()
         : $LL.chat.brick.computer.briefResting();
     $: month = view?.month ?? null;
     $: monthText = !month
@@ -81,8 +80,9 @@
         ? ""
         : active.stepTotal
         ? $LL.chat.brick.computer.stepOf({ done: active.stepDone, total: active.stepTotal })
-        : active.stepLabel ?? $LL.chat.brick.computer.gettingReady();
+        : $LL.chat.brickJob.working();
 
+    $: stopped = stoppedLine($LL, $locale, $stoppedJobsStore.get(brick.id), view, true);
     $: notice = noticeToTell(view);
     $: noticeLine = !notice
         ? ""
@@ -218,6 +218,16 @@
                         >
                     </div>
                 {/if}
+                {#if stopped?.kind === "stopped"}
+                    <div class="bp-model" role="status" data-testid="brickComputerStopped">
+                        <div class="bp-mtx">
+                            <span class="bp-cn bp-ask">{stopped.line}</span>
+                        </div>
+                        <PageButton tall testId="brickComputerStoppedDismiss" on:click={() => dismissStopped(brick.id)}
+                            >{$LL.chat.brickJob.dismiss()}</PageButton
+                        >
+                    </div>
+                {/if}
                 <div class="bp-model" data-testid="brickComputerState">
                     <div class="bp-mtx">
                         <span class="bp-cap">{$LL.chat.brick.computer.machine({ name })}</span>
@@ -229,10 +239,10 @@
                                 : $LL.chat.brick.computer.resting()}</span
                         >
                         <span class="bp-cn"
-                            >{working
-                                ? job?.title
-                                    ? `${job.title} · ${stepLine}`
-                                    : stepLine
+                            >{stopped?.kind === "partly"
+                                ? stopped.line
+                                : working
+                                ? stepLine
                                 : $LL.chat.brick.computer.restingLine()}</span
                         >
                     </div>

@@ -304,27 +304,24 @@
         nameTouched = true;
     }
 
-    $: appBody = newAppBody({
-        name: name.trim() || text.nameDefault(),
-        link,
-        signIn: phase === "found" ? "oauth" : signIn,
-        sentAs,
-        key,
-        oauth,
-        headers,
-    });
-
-    // An open sign-in belongs to the submitted settings. Expanding Advanced settings or an
-    // empty header row changes nothing. A real edit closes the old popup without submitting again.
-    let signingInFrom = "";
-    $: if (signInAbort && !signedIn && signingInFrom !== JSON.stringify(appBody)) signInAbort.abort();
+    function appBody() {
+        return newAppBody({
+            name: name.trim() || text.nameDefault(),
+            link,
+            signIn: phase === "found" ? "oauth" : signIn,
+            sentAs,
+            key,
+            oauth,
+            headers,
+        });
+    }
 
     /**
      * The app this sheet made, made again when the person changed anything it was made from (the way in, a key, a header, the
      * name) after a try that did not finish. Its id comes back as a promise so the sign-in window can open first.
      */
     function theApp(): Promise<string> {
-        const body = appBody;
+        const body = appBody();
         const from = JSON.stringify(body);
         if (createdId && createdFrom === from) return Promise.resolve(createdId);
         dropUnfinished();
@@ -382,12 +379,8 @@
         }
     }
 
-    // Keep the message in sync when a refused header is changed or removed.
-    $: if (trouble === "reserved") {
-        const refused = reservedHeader(headers);
-        if (refused === undefined) trouble = "";
-        else reserved = refused;
-    }
+    // The line about a refused header goes as soon as the header is removed or renamed
+    $: if (trouble === "reserved" && reservedHeader(headers) === undefined) trouble = "";
 
     function headersFine(): boolean {
         const refused = reservedHeader(headers);
@@ -407,27 +400,21 @@
         // If the window can't open the rejection is not awaited anywhere else; it has already been said on the sheet
         creating.catch(() => undefined);
         const controller = new AbortController();
-        signingInFrom = JSON.stringify(appBody);
         signInAbort = controller;
         try {
             const result = await signInInPopup(creating, { signal: controller.signal });
             // A window that could not open answers before the app is made: the sheet stays busy until Orbit has answered, so a
             // second tap cannot make a second app
             await creating.catch(() => undefined);
-            if (closed || controller.signal.aborted) return;
             // `create()` said so on the sheet while the window was open: the type system cannot see that
             if ((trouble as Trouble) === "failed" || (trouble as Trouble) === "unsure") return;
             if (result === "done") connected();
             else trouble = result === "blocked" ? "blocked" : "stopped";
         } catch (error) {
-            if (closed || controller.signal.aborted) return;
             console.warn("The sign-in did not finish", error);
             if (trouble === "") trouble = "failed";
         } finally {
-            if (signInAbort === controller) {
-                signInAbort = undefined;
-                signingInFrom = "";
-            }
+            if (signInAbort === controller) signInAbort = undefined;
             // eslint-disable-next-line require-atomic-updates
             busy = false;
         }

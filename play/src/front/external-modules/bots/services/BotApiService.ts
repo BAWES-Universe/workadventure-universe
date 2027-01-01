@@ -1,3 +1,4 @@
+import type { BrickHelloStatus } from "../../../Chat/Bricks/BrickFirstOpen";
 import { savedNearbyPage, type SavedNearbyItem } from "../../../Chat/Components/Room/Details/NearbySaved";
 import type { BotAiOptions, BotData, BrickChange } from "../types";
 import {
@@ -508,6 +509,8 @@ export class BotApiService {
             place = typeof errorJson.place === "string" ? errorJson.place : undefined;
             // When a person over "New Bricks per hour" can make another (ISO time)
             retryAt = typeof errorJson.retryAt === "string" ? errorJson.retryAt : undefined;
+            // A manual run refused for usage carries its renewal as "until".
+            if (code === "no_room" && typeof errorJson.until === "string") retryAt = errorJson.until;
             // Check if it's a session expiration error
             if (
                 message.toLowerCase().includes("session expired") ||
@@ -1821,7 +1824,7 @@ export class BotApiService {
      * Orbit reads none as the computer's). Only a request to the Universe team: no debt. Throws when Orbit refuses or
      * can't be reached.
      */
-    async askForMoreUsage(category?: "apps" | "computer"): Promise<unknown> {
+    async askForMoreUsage(category?: "apps" | "computer" | "replies"): Promise<unknown> {
         const response = await this.fetch("/api/me/usage/ask-for-more", {
             method: "POST",
             ...(category
@@ -1843,9 +1846,94 @@ export class BotApiService {
         });
     }
 
+    /** Send a request as the signed-in owner. A missing acknowledgement is safe to retry. */
+    async askForAppUsage(product: "apps" | "instant" | "goals", botId: string): Promise<boolean> {
+        const answer = await this.appsCall("/api/me/apps/more", {
+            method: "POST",
+            body: JSON.stringify({ product, botId }),
+        });
+        return (answer as { sent?: unknown } | null)?.sent === true;
+    }
+
+    /**
+     * "Request assistance": sends the team what stopped, never anything from a chat. Answers when it was asked, or undefined when that
+     * isn't known to have arrived (asking again is safe: Orbit keeps one request).
+     */
+    async requestAssistance(about: "apps" | "instant", botId: string): Promise<string | undefined> {
+        const answer = await this.appsCall("/api/me/usage/request-assistance", {
+            method: "POST",
+            body: JSON.stringify({ about, botId, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+        });
+        const { sent, askedAt } = (answer ?? {}) as { sent?: unknown; askedAt?: unknown };
+        return sent === true && typeof askedAt === "string" ? askedAt : undefined;
+    }
+
+    /** The person's request about this that nobody has answered yet, if there is one. */
+    async waitingAssistance(about: "apps" | "instant"): Promise<{ askedAt: string; overdue: boolean } | undefined> {
+        const answer = await this.appsCall("/api/me/usage/request-assistance");
+        const requests = (answer as { requests?: unknown } | null)?.requests;
+        if (!Array.isArray(requests)) return undefined;
+        for (const request of requests as { about?: unknown; waitingSince?: unknown; overdue?: unknown }[]) {
+            if (request?.about === about && typeof request.waitingSince === "string") {
+                return { askedAt: request.waitingSince, overdue: request.overdue === true };
+            }
+        }
+        return undefined;
+    }
+
+    /** The ways one of the person's Bricks has into its Apps, and which is in use. */
+    async getAppRoutes(botId: string): Promise<unknown> {
+        return await this.appsCall(`/api/me/apps/connections?botId=${encodeURIComponent(botId)}`);
+    }
+
+    /** "Use this one": the way this Brick takes into that App from now on. `revision` is from the list it was picked on. */
+    async pickAppRoute(botId: string, serverId: string, revision: string): Promise<unknown> {
+        return await this.appsCall("/api/me/apps/connections", {
+            method: "POST",
+            body: JSON.stringify({ botId, serverId, revision }),
+        });
+    }
+
     /** The apps the person connected, with the Bricks of theirs that use each, and the Bricks they have. */
     async getMyApps(): Promise<unknown> {
         return await this.appsCall("/api/me/apps");
+    }
+
+    /**
+     * The pages of the person's that take payments through one of their apps, with what was paid since `since` (game #2330).
+     * Without an app, their pages on every app.
+     */
+    async getAppPages(appId?: string, since?: string): Promise<unknown> {
+        const query = new URLSearchParams();
+        if (appId) query.set("connectionId", appId);
+        if (since) query.set("since", since);
+        // Never show a partial list as complete, including after a failed continuation or a page moving during the read.
+        const pages: unknown[] = [];
+        const cursors = new Set<string>();
+        const readBatch = async (): Promise<{ pages: unknown[] }> => {
+            const result = (await this.appsCall(`/api/me/apps/pages?${query.toString()}`)) as {
+                pages?: unknown;
+                nextCursor?: unknown;
+            } | null;
+            if (!Array.isArray(result?.pages)) throw new Error("Could not read the pages of this App");
+            const cursor = result.nextCursor;
+            // Older Orbit returned at most 100 rows with no cursor. A full answer could be missing other pages.
+            if (cursor === undefined && (cursors.size > 0 || result.pages.length >= 100))
+                throw new Error("The list of pages may be incomplete");
+            pages.push(...result.pages);
+            if (cursor === null || cursor === undefined) return { pages };
+            if (typeof cursor !== "string" || !cursor.trim() || cursors.has(cursor) || !result.pages.length)
+                throw new Error("Could not read the next page of this App");
+            cursors.add(cursor);
+            query.set("cursor", cursor);
+            return readBatch();
+        };
+        return readBatch();
+    }
+
+    /** Stops one page taking payments, at once. A checkout already open can still finish. */
+    async stopAppPage(jobId: string): Promise<unknown> {
+        return await this.appsCall(`/api/me/apps/pages/${encodeURIComponent(jobId)}`, { method: "DELETE" });
     }
 
     /** What the safe form for a key shows (game #2044): the service, where the key will be sent, and what is checked. Only for the person it was opened for. */
@@ -2273,14 +2361,30 @@ export class BotApiService {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/did${query}`, {});
     }
 
+    async slowHeldCheck(brickId: string, itemId: string, waitId: string, minutes: number): Promise<boolean> {
+        const result = (await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ action: "slowHeld", waitId, minutes }),
+        })) as { item?: { id?: string; heldSince?: string; cadence?: { type?: string; minutes?: number } } };
+        const item = result?.item;
+        return item?.id === itemId && item.heldSince === waitId && item.cadence?.type === "every" && item.cadence.minutes === minutes;
+    }
+
     /**
      * The owner's own tap on a goal or task (game #2002): Pause, Resume, Mark done, Reopen, Snooze, Keep going or Run now. Answers `{ item }`
-     * (and `{ run }` for Run now). `key` is Run now's own idempotency key: the same tap sent twice is one run.
+     * (and `{ run }` for Run now). `key` is Run now's own idempotency key: the same tap sent twice is one run. `onKey` is the AI
+     * account the waiting card's "Go on" named, so the word is for that one only.
      */
-    async tapBrickItem(brickId: string, itemId: string, action: string, key?: string): Promise<unknown> {
+    async tapBrickItem(
+        brickId: string,
+        itemId: string,
+        action: string,
+        key?: string,
+        onKey?: string
+    ): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}`, {
             method: "PATCH",
-            body: JSON.stringify(key === undefined ? { action } : { action, key }),
+            body: JSON.stringify({ action, key, onKey }),
         });
     }
 
@@ -2789,6 +2893,31 @@ export class BotApiService {
         const result = ((await response.json()) as { result?: unknown } | null)?.result;
         if (result === "sent" || result === "already" || result === "wait") return result;
         throw new Error("The bot server answered with something the game does not understand");
+    }
+
+    /** The server chooses and persists the Brick's own first words, never text from a device. */
+    async saveBrickHello(
+        botId: string,
+        chatId: string,
+        roomId: string,
+        signal: AbortSignal
+    ): Promise<BrickHelloStatus> {
+        let response: Response;
+        try {
+            response = await this.fetchBotServer(`/api/bots/${encodeURIComponent(botId)}/brick-hello`, {
+                method: "POST",
+                headers: { "Accept-Language": document.documentElement.lang || "en-US" },
+                body: JSON.stringify({ chatId, roomId }),
+                signal,
+            });
+        } catch (error) {
+            // The server answers 503 {"status":"wait"} while its look-up is down for a moment: that is "ask again", not "unavailable"
+            const refusal = error as { status?: number; body?: { status?: unknown } | null } | null;
+            if (refusal?.status === 503 && refusal.body?.status === "wait") return "wait";
+            throw error;
+        }
+        const status = ((await response.json()) as { status?: unknown } | null)?.status;
+        return status === "saved" || status === "existing" || status === "wait" ? status : "unavailable";
     }
 
     /**

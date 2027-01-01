@@ -54,8 +54,6 @@ export interface OpenedArtifact {
         title: string;
         kind: string;
         makerName: string;
-        /** The Brick that made it: told to its owner only. */
-        makerBotId?: string;
         version: number;
         openScope: string;
         changeScope: string;

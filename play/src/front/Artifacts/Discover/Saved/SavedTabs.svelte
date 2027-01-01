@@ -4,25 +4,22 @@
     import { savedWords } from "../../../../i18n/savedGallery";
     import { localUserStore } from "../../../Connection/LocalUserStore";
     import type { DiscoverCard } from "../api";
-    import { signIn } from "../target";
-    import PageBar from "../PageBar.svelte";
-    import { focusWayBack, keepPlace } from "../top";
     import ListedCard from "./ListedCard.svelte";
     import type { Collection } from "./api";
-    import { requestedMaker, yoursRequest } from "./navigation";
+    import { requestedMaker } from "./navigation";
+    import { focusLost } from "./focus";
     import Starred from "./Starred.svelte";
     import Curated from "./Curated.svelte";
     import MyCollections from "./MyCollections.svelte";
     import CollectionPage from "./CollectionPage.svelte";
+    import MakerSettings from "./MakerSettings.svelte";
     import MakerPage from "./MakerPage.svelte";
-    import YoursPage from "./YoursPage.svelte";
-    import MadeAll from "./MadeAll.svelte";
     import "./saved.css";
 
     type Tab =
         | { kind: "maker"; handle?: string }
         | { kind: "collection"; id: string; owner: boolean }
-        | { kind: "mine" | "stars" | "made" | "curated" };
+        | { kind: "mine" | "stars" | "settings" };
     export let visible: boolean;
     export let home: boolean;
     export let yours = false;
@@ -32,8 +29,6 @@
 
     let previous: typeof focus;
     let history: Tab[] = [];
-    // The way back to where each page was opened from, one for each page of the history
-    let places: ((() => void) | undefined)[] = [];
     let panel: HTMLElement;
     let depth = 1;
     let signedIn = false;
@@ -45,20 +40,11 @@
         if (focus !== previous) {
             previous = focus;
             history = focus?.maker ? [{ kind: "maker", handle: focus.maker }] : [];
-            // A page opened from a link has no place behind it
-            places = focus?.maker ? [undefined] : [];
         }
         if ($requestedMaker) {
             // Also asked for from outside this panel: the keyboard only follows when it was in here
             push({ kind: "maker", handle: $requestedMaker }, !!panel?.contains(document.activeElement));
             requestedMaker.set(undefined);
-        }
-        // "Your page", from the avatar menu or your own card
-        if (yours && $yoursRequest) {
-            history = [];
-            places = [];
-            yoursRequest.set(false);
-            top(false);
         }
     }
 
@@ -66,29 +52,21 @@
         void tick().then(() => {
             const list = panel?.closest(".list");
             if (list) list.scrollTop = 0;
-            // The control that led here is gone, so the keyboard goes to the page's way back, which may be in the bar
-            if (follow) focusWayBack(panel);
+            // The control that led here is gone, so the keyboard goes to the start of what replaced it
+            if (follow && focusLost())
+                (panel?.querySelector<HTMLElement>('[data-testid="savedBack"]') ?? panel)?.focus({
+                    preventScroll: true,
+                });
         });
     }
     function push(next: Tab, follow = true) {
-        places = [...places, keepPlace(panel)];
         history = [...history, next];
         if (next.kind === "stars") depth = 1;
         top(follow);
     }
     function back() {
-        const place = places[history.length - 1];
-        places = places.slice(0, -1);
         history = history.slice(0, -1);
-        // A page asked for from outside has no place behind it to go back to
-        if (place) place();
-        else top(true);
-    }
-    function pageName(page: Tab) {
-        if (page.kind === "stars") return w.starred;
-        if (page.kind === "mine") return w.yourCollections;
-        if (page.kind === "made") return w.youMade;
-        return page.kind === "curated" ? w.collections : "";
+        top(true);
     }
     function showPublic({ id }: Collection) {
         push({ kind: "collection", id, owner: false });
@@ -101,49 +79,46 @@
 <div class="saved-gallery ph-no-capture" tabindex="-1" bind:this={panel}>
     {#if visible}
         {#if tab}
-            <!-- A person's page and a collection draw their own bar -->
-            {#if (tab.kind !== "collection" && tab.kind !== "maker") || (tab.kind === "collection" && !signedIn && tab.owner)}
-                <PageBar {back} name={pageName(tab)} />
+            <!-- A collection draws its own way back, with its menu beside it. -->
+            {#if tab.kind !== "collection" || (!signedIn && tab.owner)}
+                <button type="button" class="text-action" data-testid="savedBack" on:click={back}>{w.back}</button>
             {/if}
             {#key tab}
                 {#if tab.kind === "maker"}
-                    <MakerPage handle={tab.handle} {back} showCollection={showPublic} let:entry let:by>
-                        <ListedCard {entry} {onOpen} {by} />
+                    <MakerPage handle={tab.handle} showCollection={showPublic} let:entry>
+                        <ListedCard {entry} {onOpen} />
                     </MakerPage>
                 {:else if tab.kind === "collection" && (signedIn || !tab.owner)}
                     <CollectionPage id={tab.id} owner={tab.owner} close={back} />
-                {:else if tab.kind === "curated"}
-                    <Curated all show={showPublic} />
                 {:else if !signedIn}
                     <p>{w.signIn}</p>
                 {:else if tab.kind === "stars"}
                     <Starred all showAll={() => push({ kind: "stars" })} {onOpen} bind:depth />
                 {:else if tab.kind === "mine"}
                     <MyCollections show={showMine} />
-                {:else if tab.kind === "made"}
-                    <MadeAll />
+                {:else if tab.kind === "settings"}
+                    <MakerSettings preview={() => push({ kind: "maker" })} />
                 {/if}
             {/key}
         {:else if home && signedIn}
-            {#if yours}
-                <!-- Yours is your page: you, your Bricks and what you made, then your stars and collections -->
-                <YoursPage preview={() => push({ kind: "maker" })} seeAll={() => push({ kind: "made" })} />
-            {/if}
             <Starred all={false} {yours} showAll={() => push({ kind: "stars" })} {onOpen} />
             {#if yours}
                 <MyCollections compact show={showMine}>
-                    <h3 class="section">
-                        <button type="button" data-testid="myCollections" on:click={() => push({ kind: "mine" })}
-                            >{w.yourCollections}</button
+                    <div class="between">
+                        <h3>
+                            <button type="button" data-testid="myCollections" on:click={() => push({ kind: "mine" })}
+                                >{w.yourCollections}</button
+                            >
+                        </h3>
+                        <button
+                            type="button"
+                            class="text-action"
+                            data-testid="myMakerPage"
+                            on:click={() => push({ kind: "settings" })}>{w.yourPage}</button
                         >
-                    </h3>
+                    </div>
                 </MyCollections>
             {/if}
-        {:else if home && yours}
-            <div class="stack" data-testid="guestPage">
-                <p>{w.signInPage}</p>
-                <button type="button" class="primary" on:click={signIn}>{w.signInAction}</button>
-            </div>
         {/if}
     {/if}
 </div>
@@ -152,7 +127,7 @@
 </div>
 {#if visible && home && !yours && !tab}
     <div class="saved-gallery ph-no-capture">
-        <Curated show={showPublic} showAll={() => push({ kind: "curated" })} />
+        <Curated show={showPublic} />
     </div>
 {/if}
 
@@ -161,11 +136,6 @@
         padding: 0;
         border: 0;
         background: transparent;
-        /* The heading sits by what it introduces, and can still be tapped over its whole height */
-        margin-block: -10px;
-    }
-    h3.section {
-        margin-top: 18px;
     }
     .results:not([hidden]) {
         display: contents;

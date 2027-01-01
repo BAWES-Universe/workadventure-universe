@@ -13,11 +13,13 @@
         pendingJobCalls,
     } from "./BrickComputerStore";
     import { allJobs, jobControls, type BrickComputerView, type ComputerJob } from "./BrickComputer";
-    import { jobTitle, refusalWords, rowLine } from "./ComputerJobWords";
+    import { jobTitle, refusalWords, activityLine } from "./ComputerJobWords";
+    import { jobBarsInChat, screenShared } from "./JobOnScreen";
     import type { BrickRef } from "./BrickScreenStore";
     import { IconCheck, IconChevronLeft, IconMessageCircle, IconPauseFilled, IconPlayerPlayFilled } from "@wa-icons";
 
     export let brick: BrickRef;
+    $: unnamed = $screenShared || !$jobBarsInChat.has(brick.id);
     export let view: BrickComputerView;
     export let jobId: string;
     /** The job as it was when it was opened: kept so its title still shows once it has ended. */
@@ -84,13 +86,14 @@
             on:click={onBack}><IconChevronLeft font-size="20" /></button
         >
         <div class="ja-hx">
-            <h2 class="ja-title">{jobTitle($LL, shown)}</h2>
-            {#if job}<p class="ja-sub">{rowLine($LL, view, job)}</p>{/if}
+            <h2 class="ja-title">{jobTitle($LL, shown, unnamed)}</h2>
+            {#if job}<p class="ja-sub">{activityLine($LL, view, job, unnamed)}</p>{/if}
         </div>
     </div>
     <div class="ja-list">
         {#if steps && steps.length > 0}
-            {#each steps as step (step.seq)}
+            <!-- What a step says, and the person's notes to the job, can name it: no steps while the screen is shared -->
+            {#each unnamed ? [] : steps as step (step.seq)}
                 <div class="ja-st" class:you={step.kind === "note"}>
                     <span class="ja-dot" aria-hidden="true"
                         >{#if step.kind === "pause"}<IconPauseFilled

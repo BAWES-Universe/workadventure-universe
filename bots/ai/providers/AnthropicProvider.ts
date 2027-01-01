@@ -51,12 +51,6 @@ function cacheMinimumTokens(model: string): number | undefined {
     return CACHE_MIN_TOKENS[(model || '').toLowerCase().replace(/-(?:\d{8}|latest)$/, '')];
 }
 
-/** A picture put inside the request (a PDF's page) goes as its bytes; Claude takes a link only for one on the web. */
-function imageSource(url: string): { type: 'url'; url: string } | { type: 'base64'; media_type: string; data: string } {
-    const inline = /^data:(image\/[a-z+.-]+);base64,(.*)$/s.exec(url);
-    return inline ? { type: 'base64', media_type: inline[1], data: inline[2] } : { type: 'url', url };
-}
-
 /** Tokens in a piece of text, counted low on purpose (4 characters each; prompts run nearer 3), so a marker is only sent when the part really is big enough. */
 function estimateTokens(text: string): number {
     return Math.floor(text.length / 4);
@@ -316,7 +310,7 @@ export class AnthropicProvider implements AIProvider {
         // puts the image URLs in the message text instead.
         if (images && images.length > 0 && this.supportsVision(config)) {
             body.messages[0].content = [
-                ...images.map((url) => ({ type: 'image', source: imageSource(url) })),
+                ...images.map((url) => ({ type: 'image', source: { type: 'url', url } })),
                 { type: 'text', text: userMessage },
             ];
             if (process.env.ENABLE_BOT_DEBUG === 'true') {

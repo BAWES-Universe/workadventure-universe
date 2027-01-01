@@ -18,12 +18,8 @@ export function openArtifactWindow(id: string): ArtifactCoWebsite | undefined {
  * brings that panel back instead (at that card's version). On a phone the chat sheet drops to its lowest height so the
  * artifact shows above it.
  */
-export function openArtifactFromCard(
-    card: ArtifactCard,
-    chat: ArtifactChat | undefined,
-    makerName?: string
-): ArtifactCoWebsite {
-    return openArtifact(
+export function openArtifactFromCard(card: ArtifactCard, chat: ArtifactChat | undefined, makerName?: string): void {
+    openArtifact(
         card.id,
         chat,
         {
@@ -47,18 +43,13 @@ export function openArtifactFromLink(id: string, title: string): void {
     openArtifact(id, undefined, { title, kind: undefined, makerName: undefined }, undefined, true);
 }
 
-/** Opens an artifact's latest version for its owner's Share panel (see Share/open). */
-export function openArtifactForShare(id: string, title: string): void {
-    openArtifact(id, undefined, { title, kind: undefined, makerName: undefined }, undefined);
-}
-
 function openArtifact(
     id: string,
     chat: ArtifactChat | undefined,
     summary: ArtifactSummary,
     version: number | undefined,
     fromLink = false
-): ArtifactCoWebsite {
+): void {
     lowerChatSheet();
     const existing = openArtifactWindow(id);
     if (existing) {
@@ -71,10 +62,9 @@ function openArtifact(
             coWebsites.add(existing);
         }
         bringOpenHereInFront();
-        return existing;
+        return;
     }
     const opening = new ArtifactCoWebsite(id, chat, summary, version);
     opening.fromLink = fromLink;
     coWebsites.add(openedByPersonCoWebsite(opening));
-    return opening;
 }

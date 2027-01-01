@@ -16,14 +16,14 @@ import type { ToolCallsSettingStore } from '../server/ToolCallsSettingStore';
 import type { ConversationStorage } from '../memory/ConversationStorage';
 import { ConversationMemory } from '../memory/ConversationMemory';
 import { copyHeard, namedOthers, viewFor, type Heard } from '../memory/Heard';
+import { cutWithNote } from '../server/BrickAppAnswer';
+import { hideSecrets } from '../server/hideSecretsInChat';
 import type { ResponseProcessor, ProcessedResponse } from '../ai/ResponseProcessor';
 import { parseEmotionsFromResponse, appendStreamedChunk, detectEmotionPrefixAtEnd } from '../ai/EmotionParser';
 import { universeArtifactIdOf } from '../ai/ArtifactReferences';
 import { artifactsEnabled } from '../ai/ArtifactTools';
 import type { BotMetricsCollector } from '../metrics/BotMetricsCollector';
 import { BotBusyError } from '../utils/summonErrors';
-import { READ_LIMITS } from '../services/filereading/limits';
-import { keepPagePictures, pagePicturesOf, pagesNamed, pictureNote, turnKey } from '../services/filereading/pageStore';
 import type { ParsedFile } from '../services/FileParser';
 import type { ArtifactCall } from '../server/AdminApiService';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
@@ -63,6 +63,11 @@ export interface ConversationState {
     endedByPerson?: boolean;
     /** When the line being answered now reached the bot: a card shown after that was not there when it was written (#1661) */
     heardAt?: number;
+    /**
+     * This turn answers the system's note about an action the person approved on their card in a bubble (#1658), not their
+     * words: what they say meanwhile waits quietly for its turn, and nothing about it is asked of a quick model.
+     */
+    approvalNote?: boolean;
 }
 
 /**
@@ -144,6 +149,11 @@ async function* eachInTurn<T>(source: AsyncGenerator<T>, inTurn: <R>(work: () =>
 /** How many bots' last "Show app use" value one server keeps. */
 const MAX_TOOL_CALLS_SETTINGS = 500;
 
+/** The longest note about an approved action kept in a bubble's history (#1658), as a direct message keeps one. */
+const APPROVAL_NOTE_HISTORY_MAX = 1500;
+/** What a turn that answers such a note is "about", for whatever checks a line said meanwhile: never what the tool said. */
+const APPROVAL_NOTE_TASK = '[an action they approved on their card]';
+
 export abstract class BaseBehavior {
     protected bot: BotClient | null = null;
     protected config: BehaviorConfig;
@@ -205,6 +215,51 @@ export abstract class BaseBehavior {
     lineHeardAt(userId: number): number | undefined {
         const state = this.activeConversations.get(userId);
         return state?.isGenerating ? state.heardAt : undefined;
+    }
+
+    /**
+     * An action this person approved on their card in the bubble ended (#1658): the bot carries on from it, as a direct
+     * message's bot does. The note is the system's line, never the person's words: nothing is learned about them from it,
+     * and it is kept as heard by nobody else, so what the tool said never reaches a reply other people read. While the bot
+     * is answering them (they wrote again after the tap) the note is only kept: that answer goes on, and the next one knows
+     * how it ended. Answers whether the bot took it.
+     */
+    carryOnAfterApproval(spaceName: string, playerId: number, note: string): boolean {
+        const bot = this.bot;
+        const botId = bot?.getBotId();
+        if (!bot || !botId || !this.aiService) return false;
+        this.conversationMemory?.startConversation(botId, playerId);
+        // Kept as a direct message keeps such a note: cut short, and with no part of a key, token or password from what the tool said
+        // (hidden before the cut, so a key the cut splits is never left half shown, and again after it)
+        this.conversationMemory?.addMessage(botId, playerId, hideSecrets(cutWithNote(hideSecrets(note), APPROVAL_NOTE_HISTORY_MAX)), 'person', spaceName, false, { heard: { place: 'nearby', with: [] } });
+        if (this.isBusyWith(playerId)) return true;
+        bot.startTyping(spaceName);
+        // The turn's task, as anything that checks a line said meanwhile reads it, names the tap and holds nothing the tool said:
+        // only the turn itself is given the note. The turn is marked as the note's, so the server answers it as one (never as their words).
+        void this.safeGenerateResponse(
+            spaceName,
+            playerId,
+            APPROVAL_NOTE_TASK,
+            note,
+            botId,
+            (signal, images) => this.generateAIResponseStream(spaceName, playerId, note, botId, signal, images),
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            Date.now(),
+            undefined,
+            true
+        ).catch((error) => {
+            console.error(`[${this.constructor.name}] Could not carry on after an approved action: ${error?.name ?? 'Error'}`);
+        });
+        return true;
+    }
+
+    /** Whether the turn the bot is writing for this person now answers the system's note about an action they approved (#1658). */
+    answeringApprovalNote(userId: number): boolean {
+        const state = this.activeConversations.get(userId);
+        return !!state?.isGenerating && state.approvalNote === true;
     }
 
     /** Whether the bot is answering this person right now, or has a line of theirs waiting for its turn. */
@@ -1922,6 +1977,13 @@ export abstract class BaseBehavior {
             return { processed: initialProcessed, processedMessage: initialProcessedMessage, responseId: initialResponseId };
         }
 
+        // The answer to the note about an action the person approved on their card (#1658) is never written again: a second try
+        // would be an ordinary turn, read again for who is here, with what the tool said in its message (two approvals in a row can
+        // well read alike). The answer stands as it is.
+        if (this.answeringApprovalNote(playerId)) {
+            return { processed: initialProcessed, processedMessage: initialProcessedMessage, responseId: initialResponseId };
+        }
+
         // If high repetition detected (score >= 0.85), block and regenerate (up to 3 attempts)
         // Lower threshold catches near-duplicates like "*snorts* response" vs "*grunts* response"
         let regenerationAttempts = 0;
@@ -2202,7 +2264,9 @@ export abstract class BaseBehavior {
         /** When the line reached the bot; a line that waited in line keeps the time it came */
         heardAt = Date.now(),
         /** Who heard the line(s) this answers, for one that waited in line. Left out, it is the line the person just said */
-        answers?: ReadonlyArray<Heard | undefined>
+        answers?: ReadonlyArray<Heard | undefined>,
+        /** The turn answers the system's note about an action the person approved on their card in a bubble (#1658), not their words */
+        approvalNote = false
     ): Promise<'generated' | 'queued' | 'cancelled'> {
         this.pruneStaleConversations();
         // Taken before anything is awaited: the line was kept just now, and a later one may be kept while this one waits
@@ -2228,7 +2292,10 @@ export abstract class BaseBehavior {
 
         this.startGeneration(senderId, spaceName, originalMessage);
         const started = this.activeConversations.get(senderId);
-        if (started) started.heardAt = heardAt;
+        if (started) {
+            started.heardAt = heardAt;
+            started.approvalNote = approvalNote;
+        }
         const capturedGen = started?.generation ?? 0;
         // The AbortController for THIS generation — passed to the stream so
         // cancel/update can actually stop the in-flight provider call.
@@ -2239,7 +2306,7 @@ export abstract class BaseBehavior {
             // main model supports vision, described via the fallback model otherwise.
             // Inside the try so any throw still reaches the finally that calls
             // finishGeneration (a stuck isGenerating would wedge this player's queue).
-            const imageUrls = await this.collectImageUrls(url, mediaType, mimeType, galleryUrls, augmentedMessage);
+            const imageUrls = await this.collectImageUrls(url, mediaType, mimeType, galleryUrls);
             // What this answer's analysis finds (a wound) is heard where the answered line was, not where a later one is (#1993)
             this.conversationMemory?.turnAnswers?.(botId, senderId, heard);
             await generator(abortSignal, imageUrls);
@@ -2357,6 +2424,13 @@ export abstract class BaseBehavior {
     ): Promise<'queued' | 'cancelled' | 'proceed'> {
         const state = this.activeConversations.get(senderId);
         if (!state || !state.isGenerating) return 'proceed';
+
+        // The bot is answering the note about an action this person approved on their card (#1658): what it says may hold what the
+        // tool said, so no quick model is asked about this line (its answer goes to everyone here). It waits quietly for its turn.
+        if (state.approvalNote) {
+            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'queue', true, heardAt, heard);
+            return 'queued';
+        }
 
         // Several people around a voice bot: what a person SAYS while it answers them is kept in line, and never asked about
         // (it costs a call each) nor allowed to cancel or rewrite the answer: the answer may be the one to "stop", and
@@ -2576,9 +2650,7 @@ export abstract class BaseBehavior {
         url: string | undefined,
         mediaType: string | undefined,
         mimeType: string | undefined,
-        galleryUrls: string[] | undefined,
-        /** The message as formatParsedAttachment gave it back: its PDFs' pages are found by it */
-        message?: string
+        galleryUrls: string[] | undefined
     ): Promise<string[]> {
         // Single hoisted import — every URL handed to the vision provider (as
         // image_url blocks) must first pass the same SSRF-safe destination
@@ -2621,13 +2693,10 @@ export abstract class BaseBehavior {
             candidates.push({ u: g, m: galleryResults[i].mime, primary: false, safe: galleryResults[i].safe });
         });
         const seen = new Set<string>();
-        const photos = candidates
+        return candidates
             .filter((c) => c.safe && ((c.primary && mediaType === 'image') || (c.m && c.m.startsWith('image/'))))
             .filter((c) => (seen.has(c.u) ? false : (seen.add(c.u), true)))
             .map((c) => c.u);
-        // Then the pages of its PDFs, drawn when their words were read (formatParsedAttachment)
-        const pages = message === undefined ? [] : pagePicturesOf(turnKey([url, ...(galleryUrls || [])], message));
-        return [...photos, ...pages];
     }
 
     /**
@@ -2798,26 +2867,6 @@ export abstract class BaseBehavior {
         // A summary (a web page's title) stays on its line, so it can't start one that reads as an attachment (#1510)
         const oneLine = (text: string) => text.replace(/\s*[\r\n]+\s*/g, ' ');
 
-        // Each PDF's pages as pictures beside its words, so what the words leave out is seen (screens, charts, scans). One reply is given
-        // so many pictures across its files; collectImageUrls hands them to the model along with the photos
-        const pdfs = allUrls.flatMap((fileUrl, i) => {
-            const settled = results[i];
-            const read = settled.status === 'fulfilled' ? settled.value : null;
-            return read?.type === 'document' && !read.outcome && read.mimeType?.toLowerCase() === 'application/pdf' ? [{ fileUrl, i }] : [];
-        });
-        const pictureNotes = new Map<number, string>();
-        const pagePictures: string[] = [];
-        let picturesLeft = READ_LIMITS.pages.perReply;
-        for (const [n, { fileUrl, i }] of pdfs.entries()) {
-            const heading = pdfs.length > 1 ? `File ${n + 1} page` : 'PDF page';
-            const drawn = picturesLeft > 0
-                ? await FileParser.drawPdfPages(fileUrl, { max: picturesLeft, named: pagesNamed(message), heading }, { owner: botId ?? this.bot?.getBotId() ?? 'shared', priority: 'interactive' })
-                : { pages: [], total: 0 };
-            picturesLeft -= drawn.pages.length;
-            pagePictures.push(...drawn.pages.map((page) => `data:image/jpeg;base64,${page.data}`));
-            pictureNotes.set(i, pictureNote(drawn.pages.map((page) => page.page), drawn.total, heading));
-        }
-
         for (let i = 0; i < allUrls.length; i++) {
             const fileUrl = allUrls[i];
             const settled = results[i];
@@ -2856,11 +2905,7 @@ export abstract class BaseBehavior {
                     augmentedMessage = `${augmentedMessage}\n[User sent a file (${parsed.mimeType || 'unknown'}) — content not extracted]`;
                     break;
             }
-            const note = pictureNotes.get(i);
-            if (note) augmentedMessage = `${augmentedMessage}\n${note}`;
         }
-        // Kept as this message's own, for collectImageUrls: a message that waits in line is shown what was picked for it
-        keepPagePictures(turnKey(linked, augmentedMessage), pagePictures);
         return augmentedMessage;
     }
 }

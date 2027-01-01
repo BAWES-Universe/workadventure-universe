@@ -4,7 +4,7 @@
     // exactly that; paying and submitting are always yours. Watching only looks: it never wakes a computer, and a computer
     // that is resting has no screen to show.
     import { onDestroy, onMount } from "svelte";
-    import LL from "../../../../i18n/i18n-svelte";
+    import LL, { locale } from "../../../../i18n/i18n-svelte";
     import PanelHeader from "../../../Components/MapEditor/EditMode/PanelHeader.svelte";
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
@@ -13,17 +13,50 @@
         brickComputers,
         brickTakeOver,
         followBrickComputer,
+        followJobActivity,
+        handBackScreen,
+        pendingHandBacks,
+        jobActivities,
+        jobBackgrounds,
+        jobBackgroundAts,
+        jobBackgroundSteps,
         loadBrickComputer,
     } from "./BrickComputerStore";
-    import { canWatch, holdsComputer, jobsStopEnds, personHasScreen, sentenceStart } from "./BrickComputer";
+    import {
+        canWatch,
+        holdsComputer,
+        jobsStopEnds,
+        latestStepOf,
+        personHasScreen,
+        sentenceStart,
+    } from "./BrickComputer";
     import { checkStopped, stopTroubleWords } from "./EndComputerJobs";
     import { askToEnd } from "./OpenComputerJobs";
     import type { BrickRef } from "./BrickScreenStore";
     import BrickScreenView from "./BrickScreenView.svelte";
-    import { IconAlertTriangle, IconCircleCheck, IconHandFinger, IconId, IconLoader2 } from "@wa-icons";
+    import { KEY_ENTER, KEY_ESCAPE, KEY_TAB } from "./screenKeys";
+    import { isHandheld, seenHint, markHintSeen, type ScreenHint } from "./screenDevice";
+    import {
+        IconAlertTriangle,
+        IconArrowsDiagonal,
+        IconArrowsMaximize,
+        IconArrowsMinimize,
+        IconArrowsVertical,
+        IconChevronLeft,
+        IconCircleCheck,
+        IconCircleDot,
+        IconClock,
+        IconDeviceDesktopAnalytics,
+        IconHandFinger,
+        IconId,
+        IconKeyboard,
+        IconLoader2,
+    } from "@wa-icons";
 
     export let brick: BrickRef;
     export let onClose: () => void;
+    /** On a phone: whether the screen fills the window, and the tap that changes it (Expand / Restore, game #2172). Absent where there is nothing to change. */
+    export let expansion: { expanded: boolean; toggle: () => void } | undefined = undefined;
 
     $: view = $brickComputers.get(brick.id);
     $: job = view?.job ?? null;
@@ -65,8 +98,86 @@
     $: noteReady(readyKey);
     $: if (filledFor && (filledFor !== job?.id || (readyKey && tappedRound !== round))) filledFor = undefined;
 
+    // Background activity (game #2170, mock approved 16 Dec): while the job runs and the person only watches, Orbit's Activity says whether the step in hand has
+    // no browser page to show (commands, installs, long runs). Then the screen, which would be a blank tab, is covered by the last step the computer reported and
+    // when, or by "No current progress." when it reported none. Orbit not saying (an older Orbit or runner) leaves the screen as it always was.
+    $: followedJob = watching && !inControl && job?.status === "running" ? job.id : undefined;
+    let activityFor: string | undefined;
+    let stopActivity: (() => void) | undefined;
+    function followActivityOf(jobId: string | undefined) {
+        if (jobId === activityFor) return;
+        stopActivity?.();
+        stopActivity = undefined;
+        activityFor = jobId;
+        if (jobId) stopActivity = followJobActivity(brick.id, jobId);
+    }
+    $: followActivityOf(followedJob);
+    onDestroy(() => stopActivity?.());
+    $: background = followedJob !== undefined && $jobBackgrounds.get(followedJob) === true;
+    $: latest = followedJob ? latestStepOf($jobActivities.get(followedJob)) : undefined;
+    function timeOf(at: string | null | undefined): string {
+        if (!at) return "";
+        const when = new Date(at);
+        return Number.isNaN(when.getTime())
+            ? ""
+            : when.toLocaleTimeString($locale || undefined, { hour: "numeric", minute: "2-digit" });
+    }
+    // The step of the last report, from the same Orbit row as its time: a step line that is late, or never came, cannot pair this time with the step before
+    $: latestStep = (followedJob ? $jobBackgroundSteps.get(followedJob) : undefined) ?? latest?.label;
+    // The last report, not the last new step: the same terminal step again adds no step, so its own time can be older
+    $: latestTime = timeOf((followedJob ? $jobBackgroundAts.get(followedJob) : undefined) ?? latest?.at);
+
     // The computer's own page opens the screen (see BrickScreenView); this page only follows what the job is doing
     onMount(() => followBrickComputer(brick.id));
+
+    // ---------- A phone or tablet (item 53) ----------
+
+    const handheld = isHandheld();
+    let screenView: BrickScreenView | undefined;
+    let keyboardOpen = false;
+    // Each hint shows until "Got it" or the screen closes, once on each device
+    function seenOnce(node: HTMLElement, hint: ScreenHint) {
+        // A phone on its side leaves no room for the words (see the styles): a hint nobody saw is still to be shown
+        if (getComputedStyle(node).display !== "none") markHintSeen(hint);
+    }
+    const watchHintNew = handheld && !seenHint("watch");
+    const controlHintNew = handheld && !seenHint("control");
+    let watchHintClosed = false;
+    let controlHintClosed = false;
+    $: watchHint = watchHintNew && !watchHintClosed && !inControl && watching;
+    $: controlHint = controlHintNew && !controlHintClosed && inControl && !keyboardOpen;
+    // In control on a phone, the top of the screen says so in its own colour, with Hand back always there
+    $: handBar = handheld && inControl && !restarting;
+
+    // The phone's keyboard takes the lower half of the page without the page getting any shorter: the screen and the row of keys
+    // are drawn in the part that is still visible, so the row rides above the keyboard
+    let root: HTMLDivElement | undefined;
+    function fitAboveKeyboard() {
+        const visible = window.visualViewport;
+        if (!root || !visible) return;
+        if (!keyboardOpen) {
+            root.style.height = "";
+            return;
+        }
+        const top = root.getBoundingClientRect().top;
+        root.style.height = `${Math.max(200, visible.offsetTop + visible.height - top)}px`;
+    }
+    function keyboardChanged(open: boolean) {
+        keyboardOpen = open;
+        fitAboveKeyboard();
+    }
+    onMount(() => {
+        const visible = window.visualViewport;
+        if (!handheld || !visible) return;
+        visible.addEventListener("resize", fitAboveKeyboard);
+        visible.addEventListener("scroll", fitAboveKeyboard);
+        return () => {
+            visible.removeEventListener("resize", fitAboveKeyboard);
+            visible.removeEventListener("scroll", fitAboveKeyboard);
+        };
+    });
+    // A tap on a key of the row must not take the text box's place, which would close the keyboard
+    const keepKeyboard = (event: Event) => event.preventDefault();
 
     // Take over, take over anyway, or restart first: Orbit asks the person when something is still running, which is no failure
     function takeOverAction(how: "take-over" | "take-over-anyway" | "restart") {
@@ -183,8 +294,11 @@
         const jobAtTap = job?.id;
         // And the Brick it was made for: an answer after this screen went away, or turned to another Brick, closes nothing there
         const brickAtTap = brick.id;
-        brickComputerAction(brick.id, action, shown)
+        // Returning from the full screen to the card or bar keeps one Hand back in flight.
+        const result = action === "hand-back" ? handBackScreen(brick.id) : brickComputerAction(brick.id, action, shown);
+        result
             .then((ok) => {
+                if (ok === undefined) return;
                 if (gone || brick.id !== brickAtTap) {
                     if (!ok) warningMessageStore.addWarningMessage($LL.chat.brick.computer.failed());
                     return;
@@ -203,20 +317,79 @@
     }
 </script>
 
-<div class="bs" data-testid="brickScreen">
-    <PanelHeader
-        title={$LL.chat.brick.computer.machine({ name: brick.name })}
-        subtitle={restarting
-            ? $LL.chat.brick.computer.restartingHead({ name: brick.name })
-            : runningHeld
-            ? $LL.chat.brick.computer.screenInControlRunning()
-            : inControl
-            ? $LL.chat.brick.computer.screenInControl({ name: brick.name })
-            : $LL.chat.brick.computer.screenWatching()}
-        onBack={onClose}
-        backLabel={$LL.chat.brick.computer.screenBack()}
-        canHide={false}
-    />
+<div class="bs" class:handheld bind:this={root} data-testid="brickScreen">
+    {#if handBar}
+        <div class="bs-hand" data-testid="brickScreenHandBar">
+            <button
+                type="button"
+                class="bs-hand-back"
+                aria-label={$LL.chat.brick.computer.screenBack()}
+                on:click={onClose}><IconChevronLeft font-size="20" /></button
+            >
+            <span class="bs-tx"
+                ><span class="bs-h">{$LL.chat.brick.screenTouch.inControlTitle()}</span><span class="bs-l"
+                    >{runningHeld
+                        ? $LL.chat.brick.computer.screenInControlRunning()
+                        : $LL.chat.brick.screenTouch.inControlWaits({ name: brick.name })}</span
+                ></span
+            >
+            <!-- Full width, the bar is as the mock has it. Someone who had restored the screen into the chat can still fill the window -->
+            {#if expansion && !expansion.expanded}
+                <button
+                    type="button"
+                    class="bs-expand"
+                    aria-label={$LL.chat.brick.computer.screenExpand()}
+                    title={$LL.chat.brick.computer.screenExpand()}
+                    data-testid="brickScreenExpand"
+                    on:click={expansion.toggle}
+                >
+                    <IconArrowsMaximize font-size="18" />
+                </button>
+            {/if}
+            <button
+                type="button"
+                class="bs-hand-go"
+                disabled={busy || $pendingHandBacks.has(brick.id)}
+                data-testid="brickScreenHandBack"
+                on:click={() => act("hand-back")}>{$LL.chat.brick.screenTouch.handBack()}</button
+            >
+        </div>
+    {:else}
+        <PanelHeader
+            title={$LL.chat.brick.computer.machine({ name: brick.name })}
+            subtitle={restarting
+                ? $LL.chat.brick.computer.restartingHead({ name: brick.name })
+                : runningHeld
+                ? $LL.chat.brick.computer.screenInControlRunning()
+                : inControl
+                ? $LL.chat.brick.computer.screenInControl({ name: brick.name })
+                : $LL.chat.brick.computer.screenWatching()}
+            onBack={onClose}
+            backLabel={$LL.chat.brick.computer.screenBack()}
+            canHide={false}
+        >
+            <svelte:fragment slot="trailing">
+                {#if expansion}
+                    <button
+                        type="button"
+                        class="bs-expand"
+                        aria-label={expansion.expanded
+                            ? $LL.chat.brick.computer.screenRestore()
+                            : $LL.chat.brick.computer.screenExpand()}
+                        title={expansion.expanded
+                            ? $LL.chat.brick.computer.screenRestore()
+                            : $LL.chat.brick.computer.screenExpand()}
+                        data-testid="brickScreenExpand"
+                        on:click={expansion.toggle}
+                    >
+                        {#if expansion.expanded}<IconArrowsMinimize font-size="18" />{:else}<IconArrowsMaximize
+                                font-size="18"
+                            />{/if}
+                    </button>
+                {/if}
+            </svelte:fragment>
+        </PanelHeader>
+    {/if}
     <div class="bs-screen" class:ctl={inControl}>
         {#if restarting}
             <div class="bs-msg" data-testid="brickScreenRestarting">
@@ -228,12 +401,53 @@
                  Keep the outer screen mounted so a Stop still refers to exactly the jobs the person named. -->
             {#key job?.id}
                 <BrickScreenView
+                    bind:this={screenView}
                     brickId={brick.id}
                     title={$LL.chat.brick.computer.machine({ name: brick.name })}
                     {inControl}
                     active={watching}
-                />
+                    {handheld}
+                    brickName={brick.name}
+                    onKeyboard={keyboardChanged}
+                >
+                    <svelte:fragment slot="under">
+                        {#if watchHint}
+                            <div class="bs-hint" use:seenOnce={"watch"} data-testid="brickScreenWatchHint">
+                                <p>
+                                    <IconCircleDot font-size="16" />{$LL.chat.brick.screenTouch.watchNothing({
+                                        name: brick.name,
+                                    })}
+                                </p>
+                                <p><IconArrowsDiagonal font-size="16" />{$LL.chat.brick.screenTouch.watchZoom()}</p>
+                                <p><IconHandFinger font-size="16" />{$LL.chat.brick.screenTouch.watchTakeOver()}</p>
+                                <button type="button" on:click={() => (watchHintClosed = true)}
+                                    >{$LL.chat.brick.screenTouch.gotIt()}</button
+                                >
+                            </div>
+                        {/if}
+                    </svelte:fragment>
+                </BrickScreenView>
             {/key}
+            {#if background}
+                <div class="bs-bg" role="status" data-testid="brickScreenBackground">
+                    <span class="bs-bg-ic"><IconDeviceDesktopAnalytics font-size="30" /></span>
+                    <span class="bs-bg-cap">{$LL.chat.brick.computer.screenBackground()}</span>
+                    {#if latestStep}
+                        <span class="bs-bg-step" data-testid="brickScreenBackgroundStep">{latestStep}</span>
+                        {#if latestTime}
+                            <span class="bs-bg-at" data-testid="brickScreenBackgroundAt"
+                                ><IconClock font-size="14" />{$LL.chat.brick.computer.screenBackgroundAt({
+                                    time: latestTime,
+                                })}</span
+                            >
+                        {/if}
+                    {:else}
+                        <span class="bs-bg-step" data-testid="brickScreenBackgroundNone"
+                            >{$LL.chat.brick.computer.screenBackgroundNone()}</span
+                        >
+                    {/if}
+                </div>
+            {/if}
         {:else if stopping}
             <!-- The job ended under the Stop that is on its way: never a blank screen, the person is told what is happening -->
             <div class="bs-msg" role="status" data-testid="brickScreenStopping">
@@ -244,6 +458,54 @@
             <p class="bs-none" data-testid="brickScreenNone">{$LL.chat.brick.computer.screenNone()}</p>
         {/if}
     </div>
+
+    {#if handheld && inControl && watching && !showBlock && !restarting}
+        <!-- The keys a phone keyboard does not have, and the way to open it -->
+        <div class="bs-keys" data-testid="brickScreenKeyRow">
+            <button
+                type="button"
+                class="bs-key wide"
+                class:on={keyboardOpen}
+                aria-pressed={keyboardOpen}
+                data-testid="brickScreenKeyboard"
+                on:pointerdown={keepKeyboard}
+                on:mousedown={keepKeyboard}
+                on:click={() => (keyboardOpen ? screenView?.closeKeyboard() : screenView?.openKeyboard())}
+                ><IconKeyboard font-size="18" />{keyboardOpen
+                    ? $LL.chat.brick.screenTouch.hide()
+                    : $LL.chat.brick.screenTouch.keyboard()}</button
+            >
+            <button
+                type="button"
+                class="bs-key"
+                dir="ltr"
+                on:pointerdown={keepKeyboard}
+                on:mousedown={keepKeyboard}
+                on:click={() => screenView?.pressKey(KEY_ESCAPE)}>{$LL.chat.brick.screenTouch.esc()}</button
+            >
+            <button
+                type="button"
+                class="bs-key"
+                dir="ltr"
+                on:pointerdown={keepKeyboard}
+                on:mousedown={keepKeyboard}
+                on:click={() => screenView?.pressKey(KEY_TAB)}>{$LL.chat.brick.screenTouch.tab()}</button
+            >
+            <button
+                type="button"
+                class="bs-key"
+                dir="ltr"
+                on:pointerdown={keepKeyboard}
+                on:mousedown={keepKeyboard}
+                on:click={() => screenView?.pressKey(KEY_ENTER)}>{$LL.chat.brick.screenTouch.enter()}</button
+            >
+        </div>
+        {#if keyboardOpen}
+            <p class="bs-note" data-testid="brickScreenTypingNote">
+                {$LL.chat.brick.screenTouch.typingNote({ name: brick.name })}
+            </p>
+        {/if}
+    {/if}
 
     {#if inControl && job?.ready && !filledFor}
         <div class="bs-tray" data-testid="brickScreenReady">
@@ -347,12 +609,22 @@
         </div>
     {:else if !restarting}
         <div class="bs-actions" class:watch={!inControl}>
-            {#if inControl}
+            {#if inControl && !keyboardOpen}
                 <p class="bs-note" class:warn={runningHeld} data-testid="brickScreenControlLine">
                     {runningHeld
                         ? $LL.chat.brick.computer.screenControlRunningLine({ name: brick.name })
                         : $LL.chat.brick.computer.screenControlLine({ name: brick.name })}
                 </p>
+            {/if}
+            {#if controlHint}
+                <div class="bs-hint" use:seenOnce={"control"} data-testid="brickScreenControlHint">
+                    <p><IconCircleDot font-size="16" />{$LL.chat.brick.screenTouch.hintTap()}</p>
+                    <p><IconArrowsVertical font-size="16" />{$LL.chat.brick.screenTouch.hintScroll()}</p>
+                    <p><IconKeyboard font-size="16" />{$LL.chat.brick.screenTouch.hintKeyboard()}</p>
+                    <button type="button" on:click={() => (controlHintClosed = true)}
+                        >{$LL.chat.brick.screenTouch.gotIt()}</button
+                    >
+                </div>
             {/if}
             {#if stopTrouble}
                 <!-- The Stop could not be confirmed: the screen stays, says what is known, and offers to check again -->
@@ -389,18 +661,20 @@
                 <div class="bs-now" data-testid="brickScreenNow">
                     <span class="bs-spin"><IconLoader2 font-size="22" /></span>
                     <span class="bs-tx"
-                        ><span class="bs-h">{job?.stepLabel ?? job?.title}</span><span class="bs-l"
-                            >{$LL.chat.brick.computer.screenWatchLine({ name: brick.name })}</span
-                        ></span
+                        ><span class="bs-h"
+                            >{$LL.chat.brickJob.working()}</span
+                        ><span class="bs-l">{$LL.chat.brick.computer.screenWatchLine({ name: brick.name })}</span></span
                     >
                 </div>
             {/if}
             <div class="bs-btns">
-                {#if inControl}
+                {#if inControl && handBar}
+                    <!-- Hand back is in the bar at the top -->
+                {:else if inControl}
                     <button
                         type="button"
                         class={lastStep ? "bs-go" : "bs-quiet"}
-                        disabled={busy}
+                        disabled={busy || $pendingHandBacks.has(brick.id)}
                         data-testid="brickScreenHandBack"
                         on:click={() => act("hand-back")}
                         >{$LL.chat.brick.computer.handBack({ name: brick.name })}</button
@@ -430,6 +704,144 @@
 </div>
 
 <style>
+    /* In control on a phone: a bar of its own colour, so there is no doubt whose screen it is */
+    .bs-hand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 10px;
+        border-radius: 16px;
+        background: rgb(134 41 252 / 0.28);
+        box-shadow: inset 0 0 0 1px rgb(134 41 252 / 0.55);
+    }
+    .bs-hand .bs-tx {
+        flex: 1;
+    }
+    .bs-hand-back {
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 44px;
+        height: 44px;
+        margin: -5px 0;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.1);
+        color: #fff;
+        cursor: pointer;
+    }
+    :global([dir="rtl"]) .bs-hand-back :global(svg) {
+        transform: scaleX(-1);
+    }
+    .bs-hand-go {
+        flex: none;
+        min-height: 44px;
+        margin: 0;
+        padding: 6px 16px;
+        border: 0;
+        border-radius: 999px;
+        background: #fff;
+        color: #1b1530;
+        font: inherit;
+        font-size: 14px;
+        font-weight: 700;
+        cursor: pointer;
+    }
+    .bs-hand-go:disabled {
+        opacity: 0.6;
+    }
+    .bs.handheld .bs-screen {
+        background: transparent;
+        box-shadow: none;
+        border-radius: 0;
+    }
+    .bs-keys {
+        display: flex;
+        gap: 8px;
+    }
+    .bs-key {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        flex: 0 0 auto;
+        min-width: 52px;
+        min-height: 44px;
+        margin: 0;
+        padding: 0 10px;
+        border: 0;
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.08);
+        color: #fff;
+        font: inherit;
+        font-size: 14px;
+        font-weight: 700;
+        cursor: pointer;
+    }
+    .bs-key.wide {
+        flex: 1;
+    }
+    .bs-key.on {
+        background: rgb(134 41 252 / 0.45);
+        box-shadow: inset 0 0 0 1px #8629fc;
+    }
+    .bs-hint {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 12px 14px;
+        border-radius: 14px;
+        background: #0a0814;
+        box-shadow: inset 0 0 0 1px rgb(134 41 252 / 0.45);
+        font-size: 12.5px;
+        line-height: 1.4;
+    }
+    .bs-hint p {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        margin: 0;
+    }
+    .bs-hint p > :global(svg) {
+        flex: none;
+        margin-top: 1px;
+        color: #b9a2ff;
+    }
+    .bs-hint button {
+        align-self: flex-end;
+        min-height: 36px;
+        margin: 0;
+        padding: 0 8px;
+        border: 0;
+        background: none;
+        color: #b9a2ff;
+        font: inherit;
+        font-weight: 700;
+        cursor: pointer;
+    }
+    /* The narrowest phones: the four keys stay on one row */
+    @media (max-width: 360px) {
+        .bs-keys {
+            gap: 6px;
+        }
+        .bs-key {
+            min-width: 44px;
+            padding: 0 6px;
+        }
+    }
+    /* A phone on its side has little height: the step's words make room for the screen */
+    @media (max-height: 500px) {
+        .bs.handheld {
+            gap: 6px;
+            padding-block: 6px;
+        }
+        .bs.handheld .bs-hint,
+        .bs.handheld .bs-note,
+        .bs.handheld .bs-now .bs-l {
+            display: none;
+        }
+    }
     .bs {
         display: flex;
         flex-direction: column;
@@ -439,7 +851,75 @@
         padding: 14px 12px 12px;
         color: #fff;
     }
+    /* The panel that stands in for a screen with no browser page: over the screen, which stays connected under it */
+    .bs-bg {
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 16px;
+        text-align: center;
+        background: rgb(var(--u-ink));
+    }
+    .bs-bg-ic {
+        display: grid;
+        place-items: center;
+        width: 60px;
+        height: 60px;
+        margin-bottom: 4px;
+        border-radius: 18px;
+        background: rgba(255, 255, 255, 0.08);
+        color: #c4b5fd;
+    }
+    .bs-bg-cap {
+        font-size: 13px;
+        color: rgba(196, 181, 253, 0.9);
+    }
+    .bs-bg-step {
+        max-width: 100%;
+        font-size: 20px;
+        font-weight: 700;
+        line-height: 1.25;
+        overflow-wrap: anywhere;
+    }
+    .bs-bg-at {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        color: rgba(244, 242, 250, 0.64);
+    }
+    /* The same 34px circle as the header's back button, drawn on a 44px tap target */
+    .bs-expand {
+        position: relative;
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 44px;
+        height: 44px;
+        margin: 0 -5px;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: #fff;
+        cursor: pointer;
+    }
+    .bs-expand::before {
+        content: "";
+        position: absolute;
+        inset: 5px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.08);
+    }
+    .bs-expand :global(svg) {
+        position: relative;
+    }
     .bs-screen {
+        position: relative;
         flex: 1;
         min-height: 0;
         overflow: hidden;

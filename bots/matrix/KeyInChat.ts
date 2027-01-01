@@ -1,3 +1,4 @@
+import { looksLikeAKey } from '../../libs/shared-utils/src/Chat/KeyShapes';
 import type { NoteLanguage } from './BotStatusNotes';
 
 /**
@@ -5,21 +6,11 @@ import type { NoteLanguage } from './BotStatusNotes';
  * in the conversation, in the model's input and in the Brick's memory. A message that holds something shaped like a key from a
  * known provider is not answered, is not remembered and never reaches the model; the Brick says where keys go instead.
  *
- * The shapes are deliberately narrow (named providers, long bearer tokens). The message box in the game holds back the same shapes before
- * they are sent (play/src/front/Chat/Bricks/Apps/KeyShapes.ts): keep the two lists the same.
+ * These are the same shapes the composer uses before sending.
  */
-const KEY_SHAPES: RegExp[] = [
-    /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{12,}\b/,
-    /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{24,}\b/,
-    /\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{20,}\b/,
-    /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/,
-    /\bAKIA[0-9A-Z]{16}\b/,
-    /\bBearer\s+[A-Za-z0-9._~+/=-]{24,}/i,
-];
-
 export function holdsAKey(text: string | undefined | null): boolean {
     if (!text) return false;
-    return KEY_SHAPES.some((shape) => shape.test(text));
+    return looksLikeAKey(text);
 }
 
 /** How many values of an event are looked at when it is searched for a key without recursion (a Matrix event is at most 64 KB, so it has far fewer values than this; the cap only keeps a hostile one from costing more than a moment). */

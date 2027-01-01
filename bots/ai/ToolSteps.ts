@@ -5,6 +5,7 @@
  */
 import { CHANGE_ARTIFACT_TOOL, CUT_OFF_STEP_NOTE, LIST_ARTIFACTS_TOOL, MAKE_ARTIFACT_TOOL, cutOffStepDone } from './ArtifactTools';
 import { MAKE_BRICK_TOOL } from './BrickTools';
+import { CHANGE_MYSELF_TOOL } from './BrickSelf';
 import { MAKE_FILE_TOOL } from './MakeFileTool';
 import { REPORT_TOOL } from './ReportTools';
 import { FORGET_MEMORY_TOOL } from './MemoryTools';
@@ -13,6 +14,7 @@ import { COMPUTER_JOBS_TOOL } from './ComputerControlTools';
 import { CHANGE_TASK_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL } from './BrickTasks';
 import { instantSlugOf, isInstantTool } from './InstantTools';
 import { hideSecrets } from '../server/hideSecretsInChat';
+import { isConfirmedKeyAppAnswer } from '../mcp/KeyApps';
 import { actionName, batchExtras, describeBatch, plainLabel, plainWords, readsAsWords, withoutProvider } from '../mcp/AppBatch';
 
 /** What a step is about, for the working emoji beside the bot's Woka (#1667): reading ("📖"), searching ("🔎") or writing ("✍️"). */
@@ -63,6 +65,45 @@ export interface ToolStepResult {
     noChange?: boolean;
     /** What the step says once it has ended, when "Forgot" or "Read a page" would be untrue ("Didn't forget anything"). */
     done?: string;
+}
+
+/** What a step that is still running says from now on. */
+export interface ToolStepUpdate {
+    id: string;
+    doing: string;
+}
+
+/** An App run that got no answer yet: it is asked about again before anything else (paying mock, 15 Nov 2026). */
+export const CHECKING_RUN_STEP = 'Checking whether it ran';
+
+/** Collects what running calls say about their own steps, so the reply can pass it on while it still waits for them. */
+export class StepNotes {
+    private waiting: ToolStepUpdate[] = [];
+    private wake?: () => void;
+
+    add = (update: ToolStepUpdate): void => {
+        this.waiting.push(update);
+        this.wake?.();
+    };
+
+    /** Each batch of updates as it comes, until the work is over. A failed work ends it too: its error stays with whoever awaits the work. */
+    async *until(work: Promise<unknown>): AsyncGenerator<ToolStepUpdate[]> {
+        let over = false;
+        const ended = work.then(
+            () => (over = true),
+            () => (over = true)
+        );
+        while (!over) {
+            await Promise.race([
+                ended,
+                new Promise<void>((resolve) => {
+                    this.wake = resolve;
+                    if (this.waiting.length) resolve();
+                }),
+            ]);
+            if (this.waiting.length) yield this.waiting.splice(0);
+        }
+    }
 }
 
 /** unknown: the call went out and no answer came back, so it may have run (#1692). waiting: a card waits for the person's OK (#2061). */
@@ -132,6 +173,7 @@ const OWN_STEPS: Record<string, (args: Record<string, unknown>) => Omit<ToolStep
     },
     // A note to the Universe team (mock "Brick reports inbox"): "Sent to the Universe team", with its title under it
     [REPORT_TOOL]: () => ({ doing: 'Sending to the Universe team', done: 'Sent to the Universe team', group: 'send_to_universe_team', kind: 'write' }),
+    [CHANGE_MYSELF_TOOL]: () => ({ doing: 'Changing myself', done: 'Changed myself', group: CHANGE_MYSELF_TOOL, kind: 'write' }),
     // Forgetting something about the person (game #2003): "Forgot", with their own words under it
     [FORGET_MEMORY_TOOL]: (args) => ({ doing: 'Forgetting', done: 'Forgot', detail: shown(args.about), group: 'forget_memory', kind: 'write' }),
     // A job on the Brick's own computer (game #2000)
@@ -245,6 +287,7 @@ export function tidyName(name: string): string {
 
 /** How a tool's result ended, from the shapes our tools and tool servers answer with. */
 export function resultOf(id: string, result: unknown, name?: string): ToolStepResult {
+    if (isConfirmedKeyAppAnswer(result)) return { id, ok: true };
     if (result && typeof result === 'object' && !Array.isArray(result)) {
         const r = result as Record<string, unknown>;
         // A make or change cut off at the reply's length limit: said in the person's words, never the model's instruction to build it in parts
@@ -311,6 +354,17 @@ export class ReplySteps {
             const again = !!step.detail && this.steps.some((s) => s.group === step.group && s.detail === step.detail);
             this.steps.push({ ...step, state: 'running', began: now, ...(again ? { again } : {}) });
         }
+    }
+
+    retitle(updates: ToolStepUpdate[]): boolean {
+        let changed = false;
+        for (const update of updates) {
+            const step = this.steps.find((s) => s.id === update.id && s.state === 'running');
+            if (!step || step.doing === update.doing) continue;
+            step.doing = update.doing;
+            changed = true;
+        }
+        return changed;
     }
 
     finish(results: ToolStepResult[], now = Date.now()): boolean {

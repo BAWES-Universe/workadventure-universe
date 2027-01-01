@@ -8,7 +8,6 @@
     import { classifyChatLink } from "../../../LinkPreview/ChatLinkKind";
     import { isPlainClick, opensHere } from "../../../LinkPreview/EmbeddableLinks";
     import { openChatLinkHere } from "../../../LinkPreview/openChatLinkHere";
-    import { openedFromChat } from "../../../../Stores/CoWebsiteStore";
     import { brickImageLink, sanitizeBrickHTML } from "../../../Bots/BrickText";
     import { sanitizeHTML } from "./WA-HTML-Sanitizer";
     import { MESSAGE_SENDER_CONTEXT, type MessageSenderInfo } from "./messageSenderContext";
@@ -132,7 +131,7 @@
         if (!anchor || !isPlainClick(event) || !opensHere(anchor.href)) return;
         if (classifyChatLink(anchor.href).kind !== "web") return;
         event.preventDefault();
-        openedFromChat(openChatLinkHere(anchor.href));
+        openChatLinkHere(anchor.href);
     }
 
     /* eslint-disable svelte/no-at-html-tags */

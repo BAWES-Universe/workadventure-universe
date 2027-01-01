@@ -9,7 +9,6 @@
         openFileViewerKeys,
     } from "../../../../FileViewer/openFileViewer";
     import FilePreview from "../../../../FileViewer/FilePreview.svelte";
-    import { openedFromChat } from "../../../../Stores/CoWebsiteStore";
     import { detailsOf, type Preview } from "../../../../FileViewer/preview/preview";
     import { MESSAGE_SENDER_CONTEXT, type MessageSenderInfo } from "./messageSenderContext";
     import { IconDownload } from "@wa-icons";
@@ -53,7 +52,7 @@
             openChatFileInNewTab({ url, name });
             return;
         }
-        openedFromChat(openChatFileInViewer({ url, name, senderName: sender?.name, sentByMe: sender?.isMine }));
+        openChatFileInViewer({ url, name, senderName: sender?.name, sentByMe: sender?.isMine });
     }
 
     function save() {
