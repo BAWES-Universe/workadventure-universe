@@ -13,7 +13,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-import { ALREADY_FINISHED_LINE, BaseBehavior, BUSY_LINE, MAX_WAITING_MESSAGES, WAITING_FULL_LINE } from '../behaviors/BaseBehavior';
+import { ALREADY_FINISHED_LINE, BaseBehavior, BUSY_LINE } from '../behaviors/BaseBehavior';
 import type { BehaviorConfig } from '../behaviors/BaseBehavior';
 import { ConversationMemory } from '../memory/ConversationMemory';
 
@@ -207,16 +207,12 @@ describe('BaseBehavior interruption routing', () => {
         expect(answer.mock.calls[0][2]).toBe('msg-0\nmsg-1\nmsg-2\nmsg-3\nmsg-4');
     });
 
-    it('past the safety ceiling the person is told at once, and is not told it was taken', async () => {
+    it('every message waits, however many are sent while one reply is written', async () => {
         behavior.testStartGeneration(SENDER, SPACE);
-        ai.quickClassify.mockResolvedValue({ action: 'queue', message: 'one moment' });
-        for (let i = 0; i < MAX_WAITING_MESSAGES; i++) await behavior.testHandleInterruption(SENDER, `msg-${i}`, `msg-${i}`);
-        bot.sendStreamMessage.mockClear();
+        ai.quickClassify.mockResolvedValue({ action: 'queue', message: '' });
+        for (let i = 0; i < 120; i++) await behavior.testHandleInterruption(SENDER, `msg-${i}`, `msg-${i}`);
 
-        await behavior.testHandleInterruption(SENDER, 'one too many', 'one too many');
-
-        expect(behavior.getState(SENDER).messageQueue).toHaveLength(MAX_WAITING_MESSAGES);
-        expect(bot.sendStreamMessage.mock.calls.map((c: any[]) => c[4])).toEqual([WAITING_FULL_LINE]);
+        expect(behavior.getState(SENDER).messageQueue).toHaveLength(120);
     });
 
     describe('the reply ends while the new message is being weighed', () => {
