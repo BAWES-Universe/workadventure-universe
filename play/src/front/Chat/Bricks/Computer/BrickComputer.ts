@@ -33,6 +33,8 @@ export interface ComputerJob {
     /** When a paused job was paused (ISO), and why. Null for every job that is not paused. */
     pausedAt: string | null;
     pausedWhy: PausedWhy | null;
+    /** A paused job's computer time so far, in whole seconds, as Orbit recorded it. Absent when it is not paused or Orbit does not say. */
+    pausedSeconds?: number;
     /** The job ran and was paused before, and now waits in line to carry on by itself ("Do this first" put it back). */
     pausedBefore: boolean;
     /** The names of the chat files copied onto the computer for this job ("with 1 file"). Absent or empty for every job that has none. */
@@ -127,11 +129,18 @@ function filesOf(value: unknown): { files: string[] } | Record<string, never> {
 }
 
 /** A job is paused only while it sits in line marked paused; anything else Orbit says about a pause is ignored. */
-function pausedOf(row: Record<string, unknown>): { pausedAt: string | null; pausedWhy: PausedWhy | null } {
+function pausedOf(row: Record<string, unknown>): {
+    pausedAt: string | null;
+    pausedWhy: PausedWhy | null;
+    pausedSeconds?: number;
+} {
     if (row.status !== "queued" || row.queuedFor !== "paused") return { pausedAt: null, pausedWhy: null };
     return {
         pausedAt: typeof row.pausedAt === "string" && row.pausedAt ? row.pausedAt : null,
         pausedWhy: row.pausedWhy === "allowance" || row.pausedWhy === "rule" ? row.pausedWhy : "person",
+        ...(typeof row.pausedSeconds === "number" && row.pausedSeconds > 0
+            ? { pausedSeconds: Math.trunc(row.pausedSeconds) }
+            : {}),
     };
 }
 

@@ -12,6 +12,8 @@
     import {
         availableText,
         fullAgainWhen,
+        listText,
+        partTimes,
         PRICE_NOT_KNOWN,
         REFUND_PENDING_NOTE,
         exactDollars,
@@ -169,6 +171,7 @@
      */
     function headline(item: ActivityItem, text: Words): string {
         if (item.state === "refunded" && item.outcome !== "unconfirmed") return "";
+        if (item.outcome === "paused") return text.activityPaused();
         // Orbit's own words for how a task ended are shown as Orbit says them; ours are only for an Orbit that sent none
         if (item.outcome === "partial") return item.outcomeText ?? text.activityPartly();
         if (item.outcome === "failed") return item.outcomeText ?? text.activityDidntFinish();
@@ -216,13 +219,36 @@
                 : item.category === "computer"
                 ? text.activityComputer()
                 : "";
+        const amount =
+            item.spentMicros !== null ? spentLabel(item.spentMicros, locale, text.lessThanTenthOfCent()) : null;
         const spent =
-            item.spentMicros !== null
-                ? spentLabel(item.spentMicros, locale, text.lessThanTenthOfCent())
+            amount !== null
+                ? item.outcome === "paused"
+                    ? text.soFar({ amount })
+                    : amount
                 : priceUnknown(item)
                 ? text.amountUnavailable()
                 : "";
         return [when, partly, spent, what].filter(Boolean).join(" · ");
+    }
+
+    /** Under a paused job's receipt: what paused it, and that nothing is counted meanwhile */
+    const pausedText = (item: ActivityItem, text: Words): string =>
+        item.paused === "allowance"
+            ? text.receiptPausedMonth()
+            : item.paused === "rule"
+            ? text.receiptPausedRule()
+            : text.receiptPausedByYou();
+
+    function ranInParts(item: ActivityItem, text: Words, locale: string | undefined): string {
+        const parts = item.parts ?? [];
+        return text.receiptRanInParts({
+            count: parts.length,
+            parts: listText(
+                parts.map((part) => text.partTimes(partTimes(part, item.at, locale))),
+                locale
+            ),
+        });
     }
 
     function lineValue(line: ReceiptLine, text: Words, locale: string | undefined) {
@@ -480,8 +506,13 @@
                             {/each}
                             {#if item.state === "refunded" && item.outcome !== "unconfirmed"}
                                 <p class="why" data-testid="usageReceiptWhy">{text.receiptRefundedWhy()}</p>
+                            {:else if item.paused}
+                                <p class="why" data-testid="usageReceiptWhy">{pausedText(item, text)}</p>
                             {:else if item.outcomeNote}
                                 <p class="why" data-testid="usageReceiptWhy">{item.outcomeNote}</p>
+                            {/if}
+                            {#if item.parts}
+                                <p class="why" data-testid="usageReceiptParts">{ranInParts(item, text, $locale)}</p>
                             {/if}
                             <div class="rfoot">
                                 {#if headline(item, text)}
