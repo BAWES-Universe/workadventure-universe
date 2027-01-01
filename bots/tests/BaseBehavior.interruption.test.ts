@@ -33,9 +33,13 @@ class TestableBehavior extends BaseBehavior {
     testHandleInterruption(
         senderId: number,
         originalMessage: string,
-        augmentedMessage: string
+        augmentedMessage: string,
+        place?: number
     ): Promise<'queued' | 'cancelled' | 'proceed'> {
-        return this.handleInterruption(senderId, originalMessage, augmentedMessage);
+        return this.handleInterruption(senderId, originalMessage, augmentedMessage, undefined, undefined, undefined, undefined, undefined, undefined, place);
+    }
+    testPlaceInLine(senderId: number): number | undefined {
+        return this.placeInLine(senderId);
     }
     testFinishGeneration(senderId: number, aborted: boolean, expectedGen?: number): void {
         this.finishGeneration(senderId, aborted, expectedGen);
@@ -272,6 +276,23 @@ describe('BaseBehavior interruption routing', () => {
             answer({ action: 'cancel', message: 'stopping now' });
 
             expect(await checked).toBe('cancelled');
+            expect(next.signal.aborted).toBe(false);
+            expect(state.isGenerating).toBe(true);
+            expect(state.messageQueue).toHaveLength(0);
+            expect(bot.sendStreamMessage.mock.calls.map((c: any[]) => c[4])).toEqual([ALREADY_FINISHED_LINE]);
+        });
+
+        it('the same for a Stop whose file was still being read when the next one began', async () => {
+            behavior.testStartGeneration(SENDER, SPACE);
+            const place = behavior.testPlaceInLine(SENDER);
+            behavior.testFinishGeneration(SENDER, false);
+            behavior.testStartGeneration(SENDER, SPACE);
+            const state = behavior.getState(SENDER);
+            const next = state.abortController;
+            ai.quickClassify.mockResolvedValueOnce({ action: 'cancel', message: '' });
+
+            expect(await behavior.testHandleInterruption(SENDER, 'stop that', 'stop that', place)).toBe('cancelled');
+
             expect(next.signal.aborted).toBe(false);
             expect(state.isGenerating).toBe(true);
             expect(state.messageQueue).toHaveLength(0);
