@@ -178,14 +178,15 @@ describe('a card that cannot be posted in the chat', () => {
     });
 
     const card = { id: 'a1', title: 'Snake game', kind: 'app', version: 1 };
-    const run = async (body: string, failures: number) => {
+    const run = async (body: string, failures: number, arrived = false) => {
         const made = makeBridge(async () => ({ text: 'Here it is.', media: [], artifacts: [card] }));
+        if (arrived) made.client.getRecentMessages = vi.fn(async (botUserId: string) => sent.map(({ content }) => ({ sender: botUserId, event_id: '$card', content })));
         await made.bridge.onEvent(invite);
         let left = failures;
-        const sent: Array<{ txn: unknown }> = [];
+        const sent: Array<{ txn: unknown; content: unknown }> = [];
         made.client.sendMessage.mockImplementation(async (...args: any[]) => {
             if (!args[2]?.['universe.artifact']) return '$evt';
-            sent.push({ txn: args[3] });
+            sent.push({ txn: args[3], content: args[2] });
             if (left-- > 0) throw new Error('refused');
             return '$card';
         });
@@ -198,6 +199,11 @@ describe('a card that cannot be posted in the chat', () => {
         const out = await run('make me a game', 1);
         expect(out.sent).toHaveLength(2);
         expect(out.sent[1].txn).toBe(out.sent[0].txn);
+        expect(out.said).not.toContain(cardNotShownLine('Snake game', false));
+    });
+
+    it('is not called missing when it is in the chat and only the answers were lost', async () => {
+        const out = await run('make me a game', 2, true);
         expect(out.said).not.toContain(cardNotShownLine('Snake game', false));
     });
 
