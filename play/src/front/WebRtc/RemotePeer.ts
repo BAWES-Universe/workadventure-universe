@@ -609,9 +609,10 @@ export class RemotePeer extends Peer implements Streamable {
             this.writeConstraints(get(this._apparentMediaContraintStore));
             return;
         }
-        // A script's sound stands in for the devices: it is audio, and no camera goes with it
+        // A script's sound stands in for the devices: it is audio, and no camera goes with it. The sound says so itself,
+        // as the apparent store says nothing of a streamed one
         if (this.underSound) {
-            this.writeConstraints({ ...get(this._apparentMediaContraintStore), video: false });
+            this.writeConstraints({ audio: (this.localStream?.getAudioTracks().length ?? 0) > 0, video: false });
             return;
         }
         // Not the apparent store: it says audio while a sound clip lasts, and no clip plays to this peer

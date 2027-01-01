@@ -256,6 +256,21 @@ describe("what a peer nearby is sent while a call with a Brick has the microphon
         expect(sent()).toEqual([second]);
     });
 
+    it("keeps saying there is sound when a call starts while a script streams it with your mic off", () => {
+        const local = writable(success(stream(camera)));
+        const { peer, sent, apparent } = nearby(local);
+        // A streamed sound is not a sound clip: the apparent store knows nothing of it
+        apparent.set({ audio: false, video: true });
+        const told = vi.spyOn(peer, "write").mockImplementation(() => {});
+        const sound = { kind: "audio", id: "sound" };
+        peer.dispatchStream(stream(sound));
+        setCallMicGate(brickCall);
+        expect(sent()).toEqual([sound]);
+        const lastTold = new TextDecoder().decode(told.mock.calls.at(-1)?.[0] as Uint8Array);
+        expect(lastTold).toContain('"audio":true');
+        expect(lastTold).toContain('"video":false');
+    });
+
     it("sends the devices again when they change after a sound, and a call still stops them all", () => {
         const local = writable<LocalStreamStoreValue>(success(stream(microphone)));
         const { peer, sent } = nearby(local);
