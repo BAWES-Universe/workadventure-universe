@@ -700,6 +700,28 @@ const chat: BaseTranslation = {
         pickWords: "I prefer the {title}.",
         pickFromWords: "I prefer the {title} from {source}.",
         compareWords: "Compare the {titles}.",
+        // A compare card
+        compareTitle: "Compare {count} choices",
+        compareName: "Name",
+        bestPick: "My pick: {title}",
+        pickNamed: "I prefer the {title}",
+        linkAt: "{title} at {shop}",
+        // A goal's steps
+        stepsTitle: "Steps",
+        stepsCount: "{done} of {total} done",
+        stepDone: "Done",
+        stepTodo: "To do",
+        stepNext: "next",
+        // Facts, such as a booking
+        factsTitle: "Details",
+        open: "Open",
+        openLabel: "Open {site}, outside Universe",
+        // Colours
+        coloursTitle: "Colours",
+        tapToCopy: "tap a code to copy it",
+        copyColour: "Copy {hex}, {name}",
+        copied: "Copied {hex}",
+        copyFailed: "Could not copy",
     },
     gifPicker: {
         button: "GIF",
@@ -961,6 +983,7 @@ const chat: BaseTranslation = {
         livesIn: "Lives in",
         nowIn: "Now in",
         inThisRoom: "You're in this room",
+        peopleInRoom: "{count:number} {{person|people}} here now",
     },
     answersCard: {
         title: "Answers: {how:string}",

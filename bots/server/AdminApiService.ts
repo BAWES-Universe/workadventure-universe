@@ -323,6 +323,21 @@ export interface ItemRefused {
 }
 export type ItemAnswer<T extends object> = ({ ok: true } & T) | ItemRefused;
 
+/** A room a person may enter, as Orbit answers for their Brick's room card. */
+export interface PlaceView {
+    roomUrl: string;
+    room: string;
+    world: string;
+    universe: string;
+    description?: string;
+    /** In a universe the person owns: their own room, offered first. An older Orbit sends neither mark. */
+    yours?: boolean;
+    /** In a world the person belongs to, in a universe that isn't theirs: their team's room. */
+    member?: boolean;
+    /** The preview of the template the room was made from */
+    pictureUrl?: string;
+}
+
 /** A reminder, schedule, watch or goal as Orbit shows it (the fields a Brick reads). */
 export interface BrickItemView {
     id: string;
@@ -345,6 +360,8 @@ export interface BrickItemView {
     lastRunAt: string | null;
     /** The one question a goal has open for its person (close it, keep going, change it), when Orbit says so. */
     asking?: 'unsure' | 'date_passed' | null;
+    /** A goal's steps as its last check left them. */
+    steps?: { text: string; state: 'todo' | 'doing' | 'done' }[];
 }
 
 /** Orbit's answer to "can this person do this with this bot?" (POST /api/bots/:id/access). */
@@ -1799,6 +1816,25 @@ export class AdminApiService {
 
     setBrickItem(brickId: string, item: Record<string, unknown>): Promise<ItemAnswer<{ item: BrickItemView }>> {
         return this.itemCall('post', `api/bots/${encodeURIComponent(brickId)}/brick-items`, item);
+    }
+
+    /**
+     * The rooms this person may enter that match `query` (or the one at `roomUrl`), for their Brick's room card. Undefined when Orbit
+     * cannot say (an older Orbit, or a lookup that failed): no room is shown then. Without `signedIn` Orbit answers as to a guest.
+     */
+    async findPlaces(botId: string, userId: string, ask: { query?: string; roomUrl?: string; signedIn: boolean }): Promise<PlaceView[] | undefined> {
+        try {
+            const response = await this.brickCall<{ places?: PlaceView[] }>('get', `api/bots/${encodeURIComponent(botId)}/places`, undefined, {
+                userId,
+                ...(ask.signedIn ? { signedIn: 'true' } : {}),
+                ...(ask.query !== undefined ? { q: ask.query } : {}),
+                ...(ask.roomUrl ? { roomUrl: ask.roomUrl } : {}),
+            });
+            return Array.isArray(response.data?.places) ? response.data.places : undefined;
+        } catch (error) {
+            console.warn('[AdminApiService] Rooms could not be looked up:', (error as { response?: { status?: number } })?.response?.status ?? (error as Error)?.name);
+            return undefined;
+        }
     }
 
     listBrickItems(brickId: string, userId: string): Promise<ItemAnswer<{ items: BrickItemView[] }>> {

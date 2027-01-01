@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { isOwnUpload, noteOwnUpload } from '../services/OurUploads';
+import { roomPictures } from '../services/RoomPictures';
 import { isOurFileAddress, ourFetch } from '../services/OurAddresses';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
@@ -855,6 +856,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     ) {
         const draw = deps.wokaPicture;
         this.avatars = draw ? new BotWokaAvatar(client, (botConfig) => draw(botConfig)) : undefined;
+        // Room card pictures are copied to this chat server, as the bot that shows the room
+        roomPictures.useUploader((botId, data, mime) => this.client.uploadMedia(this.botUserId(botId), data, mime, 'room.jpg'));
     }
 
     private chatCleared?: (botId: string, roomId: string) => void;
