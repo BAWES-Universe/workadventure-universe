@@ -33,6 +33,14 @@
         );
     }
 
+    // A visible, tapped or dismissed card is proof that display succeeded, even if the
+    // worker stopped before it recorded that delivery. Never move a newer marker back.
+    async function remember(order, job) {
+        if (!order || !job || superseded(order.last, job)) return;
+        const { sequence, state } = job;
+        await order.save({ sequence, state }).catch(() => undefined);
+    }
+
     async function replace(push, closeFirst) {
         const { tag, job } = push;
         const { sequence, state } = job;
@@ -40,8 +48,9 @@
             self.registration.getNotifications({ tag }),
             orderFor(tag).catch(() => undefined),
         ]);
-        const current = showing.find((item) => item.data?.job);
+        const current = showing.find((item) => valid(tag, item.data?.job));
         // The visible card also guards against a previous storage write failing or a worker being replaced.
+        await remember(order, current?.data.job);
         const stale = superseded(order?.last, job) || superseded(current?.data.job, job);
         // If order cannot be checked, avoid painting intermediate work over a result. Retry storage on the next push.
         const uncertain = !order && !current && state === "working";
@@ -73,16 +82,16 @@
         if (!stale && !uncertain) await order?.save({ sequence, state }).catch(() => undefined);
     }
 
-    self.showJobNotice = (push, closeFirst) => {
-        const { tag, job } = push;
-        if (
-            !/^job:[\w-]+$/.test(tag) ||
-            !Number.isSafeInteger(job.sequence) ||
-            job.sequence < 1 ||
-            !["working", "needsYou", "done"].includes(job.state)
-        )
-            return;
-        const run = () => replace(push, closeFirst);
+    function valid(tag, job) {
+        return (
+            /^job:[\w-]+$/.test(tag) &&
+            Number.isSafeInteger(job?.sequence) &&
+            job.sequence > 0 &&
+            ["working", "needsYou", "done"].includes(job.state)
+        );
+    }
+
+    function serial(tag, run) {
         // Hold the lock through showNotification AND the write, including when workers overlap on an update.
         if (self.navigator?.locks) return self.navigator.locks.request(tag, run);
         const next = (pending.get(tag) ?? Promise.resolve()).then(run, run);
@@ -90,5 +99,20 @@
         return next.finally(() => {
             if (pending.get(tag) === next) pending.delete(tag);
         });
+    }
+
+    self.showJobNotice = (push, closeFirst) => {
+        if (valid(push.tag, push.job)) return serial(push.tag, () => replace(push, closeFirst));
     };
+
+    self.rememberJobNotice = (notification) => {
+        const { tag, data } = notification;
+        if (!valid(tag, data?.job)) return;
+        return serial(tag, async () => remember(await orderFor(tag), data.job)).catch(() => undefined);
+    };
+
+    self.addEventListener("notificationclose", (event) => {
+        const saved = self.rememberJobNotice(event.notification);
+        if (saved) event.waitUntil(saved);
+    });
 })();

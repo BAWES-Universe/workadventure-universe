@@ -129,6 +129,8 @@ refused one: map-storage then reports the refusal, and the game server keeps the
 
 The store must honour `If-Match` and `If-None-Match`. One that only refuses a second create still takes new rooms, but
 refuses every change to a room that exists: without `If-Match` an older copy could silently be written over a newer one.
+Ceph stores (Hetzner Object Storage among them) take the `If-Match` ETag only without its quotes; the check finds
+this and sends it that way.
 
 ## Recovery copies
 

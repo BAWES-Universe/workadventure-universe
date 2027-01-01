@@ -113,7 +113,9 @@ self.addEventListener("notificationclick", (event) => {
     event.notification.close();
 
     const { chatRoomId, tabUrl } = event.notification.data ?? {};
-    event.waitUntil(openFromNotification(chatRoomId, tabUrl));
+    event.waitUntil(
+        Promise.all([openFromNotification(chatRoomId, tabUrl), self.rememberJobNotice?.(event.notification)])
+    );
 });
 
 // The tap brings one Universe window forward, or opens one when none is left, and only that window opens the chat.

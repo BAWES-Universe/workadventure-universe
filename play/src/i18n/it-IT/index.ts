@@ -24,8 +24,18 @@ import area from "./area";
 import form from "./form";
 import externalModule from "./externalModule";
 import locate from "./locate";
+import dailyPublishing from "./dailyPublishing";
+import discover from "./discover";
+import discoverShare from "./discoverShare";
+import savedGallery from "./savedGallery";
+import slides from "./slides";
 
 const it_IT = merge(en_US, {
+    savedGallery,
+    slides,
+    discoverShare,
+    discover,
+    dailyPublishing,
     area,
     audio,
     camera,

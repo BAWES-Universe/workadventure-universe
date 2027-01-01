@@ -104,9 +104,13 @@ function device(safari = false) {
         return {
             push: (data: unknown) => dispatch("push", { data: { json: () => data } }),
             tap: (tag: string) => dispatch("notificationclick", { notification: cards.get(tag) }),
+            dismiss: (notification: Card) => {
+                if (cards.get(notification.tag) === notification) cards.delete(notification.tag);
+                return dispatch("notificationclose", { notification });
+            },
         };
     }
-    return { boot, cards, buckets, operations, postMessage, caches };
+    return { boot, cards, buckets, operations, postMessage, caches, registration };
 }
 
 describe("long job push", () => {
@@ -146,6 +150,70 @@ describe("long job push", () => {
         expect(operations).toEqual(["show job:a", "show job:a"]);
     });
 
+    it("retries an interrupted display, then remembers the delivered notice across restarts", async () => {
+        const { boot, cards, operations, registration } = device();
+        const done = notice("done", 7);
+        vi.spyOn(registration, "showNotification").mockRejectedValueOnce(new Error("worker stopped before display"));
+        await expect(boot().push(done)).rejects.toThrow("worker stopped before display");
+        expect(cards.size).toBe(0);
+        await boot().push(done);
+        expect(cards.get(done.tag)).toMatchObject({ body: "done", silent: false });
+        cards.clear();
+        await boot().push(done);
+        expect(operations).toEqual(["show job:a"]);
+        expect(cards.size).toBe(0);
+    });
+
+    it("recovers a visible delivery after a restart before the order was saved, even after later dismissal", async () => {
+        const { boot, cards, operations, caches } = device();
+        const done = notice("done", 7);
+        const open = caches.open;
+        vi.spyOn(caches, "open").mockImplementationOnce(async (name) => ({
+            ...(await open(name)),
+            put: () => Promise.reject(new Error("worker stopped after display")),
+        }));
+        await boot().push(done);
+        expect(cards.get(done.tag)?.body).toBe("done");
+        await boot().push(done);
+        expect(operations).toEqual(["show job:a"]);
+        cards.clear();
+        await boot().push(done);
+        await boot().push(notice("working", 6));
+        expect(cards.size).toBe(0);
+        expect(operations).toEqual(["show job:a"]);
+    });
+
+    it.each(["tap", "dismiss"])(
+        "remembers a delivered notice on %s if the worker stopped after showing it",
+        async (action) => {
+            const { boot, cards, operations, buckets } = device();
+            const done = notice("done", 3);
+            await boot().push(done);
+            // Restart with just the OS card: the order write did not survive.
+            buckets.clear();
+            const delivered = cards.get(done.tag);
+            if (!delivered) throw new Error("Expected a visible notification");
+            if (action === "tap") await boot().tap(done.tag);
+            else await boot().dismiss(delivered);
+            await boot().push(done);
+            expect(cards.size).toBe(0);
+            expect(operations.filter((op) => op.startsWith("show"))).toEqual(["show job:a"]);
+        }
+    );
+
+    it("a late dismissal never rolls back a later delivery", async () => {
+        const { boot, cards, operations } = device();
+        const push = boot().push;
+        await push(notice("working", 1));
+        const progress = cards.get("job:a");
+        if (!progress) throw new Error("Expected a visible notification");
+        await push(notice("done", 2));
+        await boot().dismiss(progress);
+        cards.clear();
+        await boot().push(notice("done", 2));
+        expect(operations).toEqual(["show job:a", "show job:a"]);
+    });
+
     it("remembers the latest shown order after dismissal, midnight and a worker restart", async () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date("2026-12-01T23:59:00Z"));
@@ -179,6 +247,9 @@ describe("long job push", () => {
         await push(notice("needsYou", 1, "job:b"));
         await push(notice("done", 3));
         expect(operations).toEqual(["show job:a", "show job:b", "close job:a", "show job:a"]);
+        await boot().push(notice("done", 3));
+        expect(cards.get("job:a")).toMatchObject({ body: "done", silent: true, renotify: false });
+        expect(cards.size).toBe(2);
         await push(notice("working", 1));
         expect(cards.get("job:a")).toMatchObject({ body: "done", silent: true, renotify: false });
         expect(cards.get("job:b")?.body).toBe("needsYou");
