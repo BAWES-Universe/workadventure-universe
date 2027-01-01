@@ -72,6 +72,7 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
 
     afterEach(() => {
         vi.useRealTimers();
+        vi.restoreAllMocks();
     });
 
     async function onACall() {
@@ -129,6 +130,23 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
 
         expect(devices.asked).toBe(1);
         expect(get(media.localStreamStore).type).toBe("success");
+        unsubscribe();
+    });
+
+    it("is not left off by a browser storage that refuses to be written", async () => {
+        const { media, gate, wait, breakMicrophone, unsubscribe } = await onACall();
+        await breakMicrophone();
+        devices.broken = false;
+        devices.asked = 0;
+        vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+            throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        });
+
+        gate.setCallMicGate(undefined);
+        await wait();
+
+        expect(devices.asked).toBe(1);
+        expect(get(media.requestedMicrophoneState)).toBe(true);
         unsubscribe();
     });
 

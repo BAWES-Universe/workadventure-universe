@@ -87,6 +87,14 @@ function createRequestedMicrophoneState() {
             set(false);
             localUserStore.setRequestedMicrophoneState(false);
         },
+        /**
+         * Off and on again, to have the browser asked anew. Nothing is saved: what the player chose has not changed, and
+         * a storage that refuses the write must not leave the microphone off.
+         */
+        askForMicrophoneAgain: () => {
+            set(false);
+            set(true);
+        },
     };
 }
 
@@ -1311,8 +1319,7 @@ export const obtainedMediaConstraintStore = writable<ObtainedMediaStreamConstrai
 // again": they hear nothing until the browser hands over a working microphone.
 onCallLettingGoOfMicrophone(() => {
     if (get(requestedMicrophoneState) && get(localStreamStore).type === "error") {
-        requestedMicrophoneState.disableMicrophone();
-        requestedMicrophoneState.enableMicrophone();
+        requestedMicrophoneState.askForMicrophoneAgain();
     }
 });
 
