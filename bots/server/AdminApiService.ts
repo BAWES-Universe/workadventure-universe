@@ -20,6 +20,8 @@ import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
+import { wakeChoicesOf, wakePreviewOf, type WakeChoice, type WakePreview } from '../ai/WakeTools';
+import type { WakeOffer, WakeOfferState, WakeStart } from '../../libs/shared-utils/src/WakeOffer';
 import { parseAnswerSetting, type AnswerLength, type AnswerSetting } from '../../libs/shared-utils/src/AnswerSetting';
 import { SAVED_IDS_HEADERS } from '../utils/playerId';
 
@@ -326,6 +328,8 @@ export type ItemAnswer<T extends object> = ({ ok: true } & T) | ItemRefused;
 /** A reminder, schedule, watch or goal as Orbit shows it (the fields a Brick reads). */
 export interface BrickItemView {
     id: string;
+    /** A watch an App wakes: absent for anything else. */
+    wake?: { app: string; atOnce?: boolean; paceMinutes?: number | null; days?: number[]; search?: string | null; looksFor?: string | null };
     /** It waits and its person has no Universe AI usage at all: Orbit then gives no next time. */
     noUsage?: true;
     kind: 'reminder' | 'schedule' | 'watch' | 'goal';
@@ -600,6 +604,8 @@ export type GuestBrickAllowance =
     | { allowed: false; limit: 'guest' | 'universe'; resetsAt: string };
 
 const BRICK_CALL_TIMEOUT_MS = 8_000;
+/** Setting a watch up waits on the App's provider several times over, each up to half a minute. */
+const WAKE_START_TIMEOUT_MS = 90_000;
 /** Claiming due checks reads what each was told before, for a batch of up to fifty. */
 const BRICK_CLAIM_TIMEOUT_MS = 30_000;
 /** What this bot server can do that Orbit must know before it hands the work out. */
@@ -1582,6 +1588,53 @@ export class AdminApiService {
         const brick = brickCardOf(response.data?.brick);
         if (!brick) throw new Error('Orbit answered without a Brick');
         return { made: response.data?.made === true, brick };
+    }
+
+    /** What each of the owner's Apps can do to wake this Brick (approved item 44), asked from its chat (GET /api/bots/:id/wake). */
+    async brickWakeChoices(botId: string, userId: string): Promise<WakeChoice[]> {
+        const response = await this.brickCall<unknown>('get', `api/bots/${encodeURIComponent(botId)}/wake`, undefined, { userId });
+        return wakeChoicesOf(response.data);
+    }
+
+    /** What a watch would do before it is set up: last week's count and the pace picked (POST /api/bots/:id/wake/preview). */
+    async brickWakePreview(botId: string, userId: string, input: { serverId: string; event: string | null; search?: string }): Promise<WakePreview> {
+        const response = await this.brickCall<unknown>('post', `api/bots/${encodeURIComponent(botId)}/wake/preview`, { userId, ...input }, undefined, WAKE_START_TIMEOUT_MS);
+        return wakePreviewOf(response.data);
+    }
+
+    /** How often a watch looks, its days or what it looks for, changed by telling the Brick (PATCH /api/bots/:id/wake). */
+    changeBrickWake(botId: string, userId: string, itemId: string, change: { pace?: number; days?: number[]; search?: string; looksFor?: string }): Promise<ItemAnswer<{ item: BrickItemView }>> {
+        return this.itemCall('patch', `api/bots/${encodeURIComponent(botId)}/wake`, { userId, itemId, change });
+    }
+
+    /** "Start watching" on the card in the chat (POST /api/bots/:id/wake). The words say how it ended; anything unknown is `failed`. */
+    async startBrickWake(botId: string, userId: string, offer: WakeOffer, start: WakeStart): Promise<WakeOfferState> {
+        try {
+            await this.brickCall('post', `api/bots/${encodeURIComponent(botId)}/wake`, {
+                userId,
+                serverId: offer.serverId,
+                event: offer.event,
+                words: offer.words,
+                title: offer.title,
+                does: offer.does,
+                timeZone: start.timeZone,
+                ...(start.pace !== undefined
+                    ? { pace: start.pace }
+                    : offer.event
+                    ? { maxPerDay: start.maxPerDay }
+                    : { cadence: { type: 'daily', time: start.time, days: [0, 1, 2, 3, 4, 5, 6] } }),
+                ...(offer.pick?.search ? { search: offer.pick.search, looksFor: offer.pick.looksFor } : {}),
+            }, undefined, WAKE_START_TIMEOUT_MS);
+            return 'watching';
+        } catch (error: any) {
+            const code = error?.response?.data?.code;
+            if (code === 'no_room' || code === 'too_many' || code === 'too_often') return code;
+            if (code === 'off' || code === 'unavailable' || code === 'not_at_once') return 'unavailable';
+            console.warn(`[AdminApiService] Could not start watching for bot ${botId}:`, error instanceof Error ? error.message : error);
+            // "Nothing was changed" is said only when Orbit said so. No answer, or one from in front of it, may be of a watch that was made
+            const status = error?.response?.status;
+            return !code && (status === undefined || status >= 500) ? 'unsure' : 'failed';
+        }
     }
 
     /** Told when a Brick's settings were just saved from its chat, so no copy read before the change answers the next message. */

@@ -20,6 +20,9 @@ export const KEEP_WORKDAYS_TOOL = 'keep_workdays';
 export const SET_BRIEFING_TOOL = 'set_briefing';
 export const SET_WATCH_TOOL = 'set_watch';
 export const SET_GOAL_TOOL = 'set_goal';
+
+/** How often a watch an App wakes looks, as a Brick says it, in the fewest minutes between two looks (0: as things come). */
+const PACE_OF: Record<string, number> = { as_it_comes: 0, every_hour: 60, every_2_hours: 120, once_a_day: 1440 };
 // Prefixed so that no App tool is likely to share a name (a shared name is refused as a task tool everywhere).
 export const ASK_BRICK_TOOL = 'brick_work_ask';
 export const LIST_BRICK_WORK_TOOL = 'brick_work_list';
@@ -253,6 +256,7 @@ export function taskToolDefinitions(work?: WorkTurn): ToolDefinition[] {
                 description:
                     'Change one the person asked you to keep, when they ask: snooze (a reminder comes back after a while, also right after it went off), run_now (run it once now, an extra run: its schedule is not moved and a pause they chose stays), pause, resume, cancel (stop it for good), or change (its words, its time or how often it checks, a watch\'s condition, a goal\'s outcome). ' +
                     'For a goal that asked them a question (my_tasks shows asking): close (they say it is done, so it stops and is marked done) or keep_going (they say carry on: it goes on as it was and does not ask that again). ' +
+                    'For a watch an App wakes (my_tasks shows woken_by): how_often and look_days change how often and on which days it looks; when they say you missed one, send search and looks_for made wider. ' +
                     'Get its id from my_tasks. Tell them plainly what you did, and when it comes next.',
                 parameters: {
                     type: 'object',
@@ -267,6 +271,10 @@ export function taskToolDefinitions(work?: WorkTurn): ToolDefinition[] {
                         speak_when: { type: 'string', description: 'change, a watch: the new condition it speaks for.' },
                         outcome: { type: 'string', description: 'change, a goal: the new outcome that counts as reached.' },
                         time_zone: { type: 'string', description: 'Only when no time zone is kept for them yet, they told you where they are and the new time is a date and time: a name like "Asia/Kuwait".' },
+                        how_often: { type: 'string', enum: Object.keys(PACE_OF), description: 'change, a watch an App wakes: how often it looks.' },
+                        look_days: { type: 'string', enum: ['every_day', 'workdays'], description: 'change, a watch an App wakes: the days it looks on.' },
+                        search: { type: 'string', description: 'change, a watch an App wakes with a search: the new, wider Gmail search.' },
+                        looks_for: { type: 'string', description: 'With search: the same in a short plain sentence in their language.' },
                     },
                     required: ['id', 'action'],
                 },
@@ -393,7 +401,7 @@ async function askSettings(admin: Pick<AdminApiService, 'brickItemSettings' | 'i
 // --- the tools --------------------------------------------------------------------------------------------------------------------------
 
 export interface TaskToolContext {
-    admin: Pick<AdminApiService, 'brickItemSettings' | 'keepBrickWorkdays' | 'setBrickItem' | 'listBrickItems' | 'changeBrickItem' | 'isConfigured'>;
+    admin: Pick<AdminApiService, 'brickItemSettings' | 'keepBrickWorkdays' | 'setBrickItem' | 'listBrickItems' | 'changeBrickItem' | 'changeBrickWake' | 'isConfigured'>;
     /** The Brick that asks, and the person it belongs to (their game uuid). */
     botId: string;
     userId: string;
@@ -510,9 +518,42 @@ function view(item: BrickItemView, now: number, workdays: number[] | null, zone:
             : {}),
         ...(repeats ? { repeats } : {}),
         ...(item.lastRunAt ? { went_off: sayMoment(item.lastRunAt, zone, now) } : {}),
+        ...(item.wake ? wakeView(item.wake) : {}),
         ...(item.asking ? { asking: item.asking === 'date_passed' ? 'it asked them what to do now that its date passed' : 'it asked them whether it is done, because it could not tell' } : {}),
         time_zone: zone,
     };
+}
+
+/** What a watch an App wakes is, as my_tasks tells it. */
+function wakeView(wake: NonNullable<BrickItemView['wake']>): Record<string, unknown> {
+    const often = Object.entries(PACE_OF).find(([, minutes]) => minutes === wake.paceMinutes)?.[0];
+    return {
+        woken_by: wake.app,
+        ...(often ? { how_often: often } : {}),
+        ...(wake.days?.length ? { only_on: wake.days.map((day) => DAY_NAMES[day]) } : {}),
+        ...(wake.search ? { search: wake.search, looks_for: wake.looksFor ?? undefined } : {}),
+    };
+}
+
+/** How often a watch an App wakes looks, its days and what it looks for. Null when none of them is asked to change. */
+async function changeWake(args: Record<string, unknown>, id: string, settings: TaskSettings, context: TaskToolContext): Promise<Record<string, unknown> | null> {
+    const change: { pace?: number; days?: number[]; search?: string; looksFor?: string } = {};
+    if (typeof args.how_often === 'string' && Object.prototype.hasOwnProperty.call(PACE_OF, args.how_often)) change.pace = PACE_OF[args.how_often];
+    if (args.look_days === 'every_day') change.days = [0, 1, 2, 3, 4, 5, 6];
+    if (args.look_days === 'workdays') {
+        if (!settings.workdays?.length) return { needs: 'workdays', note: 'Their workdays are not kept. Ask once which days they work (Sun to Thu, Mon to Fri, or other), keep them with keep_workdays, then call again.' };
+        change.days = settings.workdays;
+    }
+    const [search, looksFor] = [text(args.search, 500), text(args.looks_for, 300)];
+    if (search) {
+        if (!looksFor) return { error: 'With search, say in looks_for what it finds, in their words.' };
+        change.search = search;
+        change.looksFor = looksFor;
+    }
+    if (Object.keys(change).length === 0) return null;
+    const answer = await context.admin.changeBrickWake(context.botId, context.userId, id, change);
+    if (refused(answer)) return refusal(answer);
+    return { changed: true, ...view(answer.item, context.now?.() ?? Date.now(), settings.workdays) };
 }
 
 /** The reminders just set, for a second identical call (a model that calls twice in one reply gets the first back, set once). */
@@ -934,6 +975,11 @@ async function changeTask(args: Record<string, unknown>, settings: TaskSettings,
     const id = text(args.id, 64);
     if (!id) return { error: 'Which one? Look it up with my_tasks.' };
     const action = args.action;
+    if (action === 'change') {
+        const woken = await changeWake(args, id, settings, context);
+        // Its words or its time may be asked to change in the same call: those go on below
+        if (woken && (!woken.changed || !(text(args.text, 1) || text(args.speak_when, 1) || text(args.outcome, 1)))) return woken;
+    }
     const base = { userId: context.userId };
     let body: Record<string, unknown>;
     // The clock a new date and time was read on, which is the clock the answer is told on

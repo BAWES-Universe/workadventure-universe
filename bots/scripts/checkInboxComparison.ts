@@ -20,7 +20,7 @@ const before = { lastCompleteAt: at, told: [told] };
 interface Sample {
     name: string;
     kind?: 'watch' | 'schedule' | 'goal' | 'reminder';
-    args?: Partial<typeof notice> & { briefing?: string };
+    args?: Partial<typeof notice> & { briefing?: string; held?: typeof old[] };
     records?: HandedRecord[];
     answer?: unknown;
     remind?: boolean;
@@ -72,7 +72,7 @@ export async function comparison() {
         if ('error' in proposed) throw new Error(proposed.error);
         let verdict = '';
         const app = {
-            definitions: [], waiting: () => false, has: () => true,
+            definitions: [], waiting: () => false, fault: () => null, drafts: () => 0, showDrafts: async () => {}, has: () => true,
             // A search for a later receipt finds nothing: its answer is whole and empty
             call: async (_tool: string, call: Record<string, unknown>, source: (id: string) => void) => {
                 source(old.source);

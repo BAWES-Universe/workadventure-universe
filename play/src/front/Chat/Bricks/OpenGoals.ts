@@ -2,6 +2,7 @@ import { writable } from "svelte/store";
 import type { Readable } from "svelte/store";
 import { leaveChat } from "../ChatBack";
 import { bricksPageOpenStore, navChat } from "../Stores/ChatStore";
+import { askWakeMax } from "./WakeMaxRequest";
 
 /**
  * Opening the Goals and tasks page from a chat (game #2002, mock t-1-goal): a Brick that set a goal ends with "Change,
@@ -26,4 +27,15 @@ export function openGoalsPage(): void {
     navChat.switchToChat();
     bricksPageOpenStore.set(true);
     requested.set(true);
+}
+
+/**
+ * "[Change the most](#wake-max=<id>)" under a Brick's line that the day's most was used up (approved 26 Dec 2026): Goals and
+ * tasks opens with that watch's number ready to change. Nothing changes until it is saved there.
+ */
+export const WAKE_MAX_LINK = "#wake-max=";
+
+export function openWakeMax(itemId: string): void {
+    askWakeMax(itemId);
+    openGoalsPage();
 }

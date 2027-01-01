@@ -2267,9 +2267,53 @@ export class BotApiService {
         return await this.brickWrite("/api/bricks/items", {});
     }
 
-    /** Everything one Brick did by itself for its owner, newest first (game #2002): `{ runs, next }`; `before` is the last page's `next`. */
-    async getBrickDid(brickId: string, before?: string): Promise<unknown> {
-        const query = before ? `?before=${encodeURIComponent(before)}` : "";
+    /** What can wake a Brick (approved item 44): `{ apps, shortestRepeat }`, each App with how it can do it and what the Brick may do there. */
+    async getBrickWake(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/wake`, {});
+    }
+
+    /** "Keep watch": the App, the job, and the most times a day or how often to look. Answers `{ item }`. */
+    async makeBrickWake(brickId: string, wake: unknown): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/wake`, {
+            method: "POST",
+            body: JSON.stringify(wake),
+        });
+    }
+
+    /** The most times a day an App may wake the Brick, changed by its owner. Answers `{ item }`. */
+    async setBrickWakeMax(brickId: string, itemId: string, maxPerDay: number): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/wake/${encodeURIComponent(itemId)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ maxPerDay }),
+        });
+    }
+
+    /** How often a watch can look, and what each takes of the owner's usage: `{ pace, paces: [{ pace, use }] }`. */
+    async getBrickWakePaces(brickId: string, itemId: string): Promise<unknown> {
+        return await this.brickWrite(
+            `/api/bricks/${encodeURIComponent(brickId)}/wake/${encodeURIComponent(itemId)}`,
+            {}
+        );
+    }
+
+    /** How often a watch looks, picked by its owner. Answers `{ item }`. */
+    async setBrickWakePace(brickId: string, itemId: string, pace: number): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/wake/${encodeURIComponent(itemId)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ pace }),
+        });
+    }
+
+    /**
+     * Everything one Brick did by itself for its owner, newest first (game #2002): `{ runs, next }`; `before` is the last page's
+     * `next`, and `itemId` keeps one goal's, task's or watch's own runs.
+     */
+    async getBrickDid(brickId: string, before?: string, itemId?: string): Promise<unknown> {
+        const asked = [
+            ...(before ? [`before=${encodeURIComponent(before)}`] : []),
+            ...(itemId ? [`item=${encodeURIComponent(itemId)}`] : []),
+        ];
+        const query = asked.length > 0 ? `?${asked.join("&")}` : "";
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/did${query}`, {});
     }
 

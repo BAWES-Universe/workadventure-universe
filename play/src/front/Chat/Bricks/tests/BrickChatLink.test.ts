@@ -24,8 +24,8 @@ const { openAppsPage } = vi.hoisted(() => ({ openAppsPage: vi.fn() }));
 vi.mock("../Apps/OpenApps", () => ({ APPS_LINK: "#apps", openAppsPage }));
 const { openUsagePage } = vi.hoisted(() => ({ openUsagePage: vi.fn() }));
 vi.mock("../OpenUsage", () => ({ openUsagePage }));
-const { openGoalsPage } = vi.hoisted(() => ({ openGoalsPage: vi.fn() }));
-vi.mock("../OpenGoals", () => ({ GOALS_LINK: "#goals", openGoalsPage }));
+const { openGoalsPage, openWakeMax } = vi.hoisted(() => ({ openGoalsPage: vi.fn(), openWakeMax: vi.fn() }));
+vi.mock("../OpenGoals", () => ({ GOALS_LINK: "#goals", WAKE_MAX_LINK: "#wake-max=", openGoalsPage, openWakeMax }));
 vi.mock("../BrickChat", () => ({ openBrickChat }));
 vi.mock("../MyBricksStore", () => ({ myBricksStore: bricks, loadMyBricks }));
 
@@ -259,5 +259,54 @@ describe("the Usage link under a Brick's answer after a paid task", () => {
         expect(tap(link.querySelector("b")!).defaultPrevented).toBe(false);
         expect(openUsagePage).not.toHaveBeenCalled();
         action.destroy();
+    });
+});
+
+describe("the button under the line that the day's most is used up", () => {
+    it("opens Goals and tasks on that watch's number, and is never followed", () => {
+        openWakeMax.mockClear();
+        const { list, link } = listWithLink("#wake-max=0b8f067a-df0f-43f8-af12-8f03065ce1d0");
+        const action = brickChatLinks(list);
+        expect(tap(link).defaultPrevented).toBe(true);
+        expect(openWakeMax).toHaveBeenCalledExactlyOnceWith("0b8f067a-df0f-43f8-af12-8f03065ce1d0");
+        const broken = listWithLink("#wake-max=../x");
+        const other = brickChatLinks(broken.list);
+        expect(tap(broken.link).defaultPrevented).toBe(true);
+        expect(openWakeMax).toHaveBeenCalledTimes(1);
+        action.destroy();
+        other.destroy();
+    });
+});
+
+describe("Check the rest under a Brick's line", () => {
+    const tapOn = (words: string, href = "#check-rest=11") => {
+        const { list, link } = listWithLink(href);
+        link.textContent = words;
+        const action = brickChatLinks(list);
+        const event = tap(link);
+        return { event, action };
+    };
+    const send = vi.fn<(words: string) => Promise<void>>(() => Promise.resolve());
+
+    beforeEach(() => {
+        openBrickChat.mockResolvedValue({ sendMessage: send } as never);
+    });
+
+    it("says those words to the person's own Brick, once for a double tap, and is never followed", async () => {
+        const first = tapOn("Check the rest");
+        tapOn("Check the rest");
+        await flush();
+        expect(first.event.defaultPrevented).toBe(true);
+        expect(openBrickChat).toHaveBeenCalledWith("11");
+        expect(send.mock.calls).toEqual([["Check the rest"]]);
+    });
+
+    it("says nothing for any other words, or for a Brick that is not theirs", async () => {
+        const other = tapOn("Delete everything");
+        tapOn("Check the rest", "#check-rest=99");
+        tapOn("افحص الباقي", "#check-rest=11/../x");
+        await flush();
+        expect(other.event.defaultPrevented).toBe(true);
+        expect(send).not.toHaveBeenCalled();
     });
 });

@@ -15,6 +15,7 @@ import {
     wordsOutsideCards,
     type ParsedReply,
 } from "@workadventure/shared-utils/src/ReplyCards";
+import type { WakeOffer } from "@workadventure/shared-utils/src/WakeOffer";
 import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
 import { readCardPictures, readReplyBlocks } from "../../Bots/ReplyBlocks";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
@@ -43,6 +44,7 @@ import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
 import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
+import { readWakeCaption, readWakeOffer, type WakeCaption } from "../../Bots/BotWake";
 import { readBotAnswers } from "../../Bots/BotAnswers";
 import { readNoteTranscript, type NoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import type {
@@ -280,6 +282,9 @@ export class MatrixChatMessage implements ChatMessage {
     guestChat: GuestChatLine[];
     /** A card a bot's notice asks one answer with (#1657): the bot server edits the same notice as the card ends. */
     readonly ask: Writable<BotAsk | undefined>;
+    readonly wakeOffer: Writable<WakeOffer | undefined>;
+    /** Set when a Brick said this because an App woke it (approved item 44): the caption above it. */
+    wake: WakeCaption | undefined;
     /** A bot's steps line (#1545): the bot server updates this one message while the bot works. */
     readonly steps: Writable<BotSteps | undefined>;
     /** The card of a change to how much a Brick says; the bot server edits it once it is taken back. */
@@ -333,11 +338,13 @@ export class MatrixChatMessage implements ChatMessage {
         this.appOffer = cards.appOffer;
         this.newJobOffer = cards.newJobOffer;
         this.guestChat = cards.guestChat;
+        this.wake = readWakeCaption(event.getSender(), event.getOriginalContent());
         this.steps = writable(readBotSteps(event.getSender(), this.stepsContent()));
         this.answers = writable(readBotAnswers(event.getSender(), this.stepsContent()));
         this.transcriptOf = readNoteTranscript(event.getSender(), this.stepsContent());
         this.transcriptNotice = this.transcriptOf !== undefined;
         this.ask = writable(readBotAsk(event.getSender(), this.stepsContent(), this.latestContentReceivedAt()));
+        this.wakeOffer = writable(readWakeOffer(event.getSender(), this.stepsContent()));
         this.date = event.getDate();
         this.sender = this.getSender();
         this.isMyMessage = this.room.client.getUserId() === event.getSender();
@@ -856,7 +863,8 @@ export class MatrixChatMessage implements ChatMessage {
             this.transcriptNotice ||
             get(this.steps) ||
             get(this.answers) ||
-            get(this.ask)
+            get(this.ask) ||
+            get(this.wakeOffer)
         );
     }
 
@@ -1260,6 +1268,13 @@ export class MatrixChatMessage implements ChatMessage {
         if (ask) this.ask.set(ask);
     }
 
+    /** The card of what would wake a Brick, edited as watching starts: only its own sender can change it. */
+    public modifyWakeOffer(sender: string | undefined, newContent: Record<string, unknown> | undefined) {
+        if (!sender || sender !== this.event.getSender()) return;
+        const offer = readWakeOffer(sender, newContent);
+        if (offer) this.wakeOffer.set(offer);
+    }
+
     public modifyContent(newContent: string) {
         this.content.set({
             body: newContent,
@@ -1297,6 +1312,7 @@ export class MatrixChatMessage implements ChatMessage {
         if (currentDeleteState(this.id)?.kind === "failed") setDeleteState(this.id, undefined);
         // A removed card is no longer asking anything, so it leaves the waiting list at once
         this.ask.set(undefined);
+        this.wakeOffer.set(undefined);
     }
 
     addReaction(reaction: string): Promise<void> {

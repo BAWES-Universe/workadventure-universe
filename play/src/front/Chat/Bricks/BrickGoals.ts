@@ -1,6 +1,8 @@
 import { get, writable, type Readable } from "svelte/store";
+import { isWakePace, type WakePace } from "@workadventure/shared-utils/src/WakeOffer";
 import type { TranslationFunctions } from "../../../i18n/i18n-types";
 import { botApiService } from "../../external-modules/bots/services/BotApiService";
+import { paceWords } from "./WakePace";
 
 /**
  * Goals and tasks on a Brick's page (game #2002): what a Brick keeps for its owner, in three plain parts the way a
@@ -22,6 +24,26 @@ export type ItemCadence =
     | { type: "daily"; time: string; days: number[] }
     | { type: "every"; minutes: number }
     | { type: "none" };
+
+/** A watch on an App (approved item 44): which App, whether it tells at once, and the owner's most a day. */
+export interface ItemWake {
+    app: string;
+    eventName: string | null;
+    atOnce: boolean;
+    maxPerDay: number | null;
+    /** The fewest minutes between two looks, 0 as things come; absent when the owner's own most a day bounds it. */
+    pace?: WakePace;
+    /** While the day's most is used up: when it can be woken again, in milliseconds. */
+    restingUntil: number | null;
+    /** Nothing that arrives in the App reaches it just now. */
+    cantHear: boolean;
+    /** Which of the Brick's Apps, so it is not suggested again. */
+    serverId?: string;
+    /** The watch's short name and what the Brick does then, as agreed on its card. */
+    title?: string;
+    does?: string;
+    logo?: string;
+}
 
 export interface GoalItem {
     id: string;
@@ -52,6 +74,8 @@ export interface GoalItem {
     doneAt: number | null;
     /** Since when it waits because the person's usage for goals and tasks is used up. */
     heldSince: number | null;
+    /** For a watch on an App: when it was last woken. */
+    lastRunAt?: number;
     /** It waits and the person has no Universe AI usage at all, so nothing says when it carries on. */
     noUsage: boolean;
     /** The one question this goal has open for its person. */
@@ -60,6 +84,8 @@ export interface GoalItem {
     timeZone: string | null;
     /** For a check a goal set for itself: the goal it belongs to. It sits under Scheduled, "by" the Brick. */
     goalId: string | null;
+    /** For a watch on an App; absent for anything else. */
+    wake?: ItemWake;
 }
 
 const time = (value: unknown): number | null => {
@@ -111,6 +137,29 @@ function parseCadence(value: unknown): ItemCadence {
 const groupOf = (state: ItemState, kind: ItemKind): ItemGroup =>
     state === "done" ? "done" : kind === "goal" ? "progress" : "scheduled";
 
+function parseWake(value: unknown): ItemWake | undefined {
+    const wake = (value ?? {}) as Record<string, unknown>;
+    const app = line(wake.app);
+    if (app === null) return undefined;
+    const serverId = line(wake.serverId);
+    const title = line(wake.title);
+    const does = line(wake.does);
+    const logo = line(wake.logo);
+    return {
+        ...(isWakePace(wake.paceMinutes) ? { pace: wake.paceMinutes } : {}),
+        ...(serverId ? { serverId } : {}),
+        ...(title ? { title } : {}),
+        ...(does ? { does } : {}),
+        ...(logo?.startsWith("/api/me/apps/logo/") ? { logo } : {}),
+        app,
+        eventName: line(wake.eventName),
+        atOnce: wake.atOnce === true,
+        maxPerDay: typeof wake.maxPerDay === "number" && wake.maxPerDay > 0 ? wake.maxPerDay : null,
+        restingUntil: time(wake.restingUntil),
+        cantHear: wake.cantHear === true,
+    };
+}
+
 /** The Brick a row is for: its own `brickId`, or the one the list was read for. */
 interface BrickOf {
     brickId: string | null;
@@ -135,7 +184,11 @@ function readItem(one: unknown, goalId: string | null, of: BrickOf): GoalItem | 
                   : [];
           })
         : [];
+    const wake = parseWake(row.wake);
+    const lastRunAt = wake ? time(row.lastRunAt) : null;
     return {
+        ...(wake ? { wake } : {}),
+        ...(lastRunAt !== null ? { lastRunAt } : {}),
         id,
         brickId,
         brickName: line(row.brickName) ?? of.brickName,
@@ -300,6 +353,22 @@ function whenWords(
     viewerZone: string
 ): string {
     const c = item.cadence;
+    // Woken by the App: when it arrives there, and the most a day; there is no time to say
+    if (item.wake?.atOnce && c.type === "none") {
+        const w = ll.chat.brick.wake;
+        const resting = item.wake.restingUntil !== null && item.wake.restingUntil > now;
+        return [
+            w.rowWhen({ app: item.wake.app }),
+            item.wake.maxPerDay !== null ? w.rowMax({ count: item.wake.maxPerDay }) : "",
+            // As things come needs no words past "when it arrives"
+            item.wake.pace ? paceWords(item.wake.pace, ll) : "",
+            resting ? w.rowResting({ when: sayNext(item.wake.restingUntil, now, ll, locale) }) : "",
+            // A rest already says why nothing wakes it
+            !resting && item.wake.cantHear && item.state === "on" ? w.rowCantHear() : "",
+        ]
+            .filter((bit) => bit !== "")
+            .join(" · ");
+    }
     switch (c.type) {
         case "once":
             return `${sayDay(c.at, now, ll, locale)}, ${at(c.at, locale)}`;
@@ -376,7 +445,7 @@ export function sayBrief(items: readonly GoalItem[], now: number, ll: Translatio
 export type GoalsState = "loading" | "ready" | "failed";
 
 /** What a tap does, by the name the screens' route takes. */
-export type GoalTap = "pause" | "resume" | "done" | "reopen" | "snooze" | "keep" | "run";
+export type GoalTap = "pause" | "resume" | "done" | "reopen" | "snooze" | "keep" | "run" | "delete";
 
 /**
  * How a tap ended: Orbit took it and the list is fresh, Orbit refused it, or Orbit took it but the list could not be read again.
