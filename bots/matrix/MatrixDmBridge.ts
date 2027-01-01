@@ -3628,13 +3628,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
                 // A live artifact the bot made or changed: the game shows a card to open it
                 const { body, field } = artifactDirectMessage(card);
-                const content = { msgtype: 'm.text', body, [ARTIFACT_KEY]: field };
                 const txnId = randomUUID();
+                // The card carries its transaction id, so one that got through while both answers were lost can be found in the room
+                const content = { msgtype: 'm.text', body, [ARTIFACT_KEY]: field, [NOTICE_TXN_KEY]: txnId };
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
                     // The card alone is tried once more, under the same id so one whose answer was lost is not posted twice. Nothing is made again
                     .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
                     .then(landed, async (error) => {
+                        const there = await this.noticeInRoom(botUserId, event.room_id, txnId);
+                        if (there) return landed(there);
                         parts.missed = true;
                         console.warn(`[MatrixDmBridge] Could not send an artifact card from bot ${botId}:`, error?.message ?? error);
                         // Said, so what they asked for does not just go missing (#2346)

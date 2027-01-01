@@ -400,6 +400,7 @@ describe('MatrixDmBridge', () => {
             msgtype: 'm.text',
             body: 'Quests board · Mini app · Version 2',
             'universe.artifact': card,
+            'universe.notice_txn': expect.any(String),
         }, expect.any(String));
     });
 
