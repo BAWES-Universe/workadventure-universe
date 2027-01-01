@@ -9,6 +9,7 @@ import {
     parseJobBackgroundStep,
     parseJobAnswer,
     holdsComputer,
+    personHasScreen,
     inLine,
     type BrickComputerView,
     type ComputerStep,
@@ -122,6 +123,23 @@ export async function brickComputerAction(
     confirmedJobIds?: string[]
 ): Promise<boolean> {
     return (await runComputerAction(brickId, action, shown, confirmedJobIds)).ok;
+}
+
+/** The card and the bar replace one another as the person scrolls. Keep a single hand back in flight across both. */
+const handingBack = writable(new Set<string>());
+export const pendingHandBacks: Readable<ReadonlySet<string>> = { subscribe: handingBack.subscribe };
+
+export async function handBackScreen(brickId: string): Promise<boolean | undefined> {
+    if (get(handingBack).has(brickId) || !personHasScreen(get(brickComputers).get(brickId))) return undefined;
+    handingBack.update((ids) => ids.add(brickId));
+    try {
+        return await brickComputerAction(brickId, "hand-back");
+    } finally {
+        handingBack.update((ids) => {
+            ids.delete(brickId);
+            return ids;
+        });
+    }
 }
 
 /**

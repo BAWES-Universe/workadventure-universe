@@ -1940,6 +1940,10 @@ const chat: BaseTranslation = {
             barQueued: "{count} waiting",
             barJobsWaiting: "{line} · {queued}",
             barAskYou: "Waiting for you · {what}",
+            // The screen is the person's (they took over): the bar says so and offers Hand back, never Take over (8 Dec)
+            barYours: "You have the screen · {job} waits for you",
+            barYoursNoJob: "You have the screen",
+            barHandBack: "Hand back",
             barInLine: "Waiting its turn",
             barUsedUp: "Waiting · this month's computer time is used up",
             // A paused job on the bar: "<title> · paused", and why when the month's computer time ran out (decided 23 Nov)
@@ -2063,6 +2067,16 @@ const chat: BaseTranslation = {
             notReady: "Couldn't get the computer ready. Nothing was changed on it. Try again.",
             takeOverShared:
                 "{name} is doing more than one job on this computer. You can take over when it's down to one, or pause the others first.",
+        },
+        // The picture card at the end of a Brick's own chat while its computer works (16 Dec mock, approved). Its other words are the bar's (chat.brick.computer)
+        computerCard: {
+            live: "Live",
+            // Reduce motion: the picture is a still, and says when it was taken
+            stillAt: "At {time}",
+            doneAt: "{name}'s computer · Done at {time}",
+            activity: "Activity",
+            // For screen readers: the picture is hidden, this button says what it is
+            screenLabel: "{name}'s screen: {step}",
         },
         // Usage (#1999): one bar and plain words, never a count and never a price
         usage: {
