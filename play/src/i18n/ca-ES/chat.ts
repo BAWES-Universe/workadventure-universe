@@ -185,6 +185,13 @@ const chat: DeepPartial<Translation["chat"]> = {
                     off: "Ignorar",
                 },
             },
+            keyTapIntro:
+                "Per provar primer la clau, Universe pot enviar aquesta única sol·licitud a {host}, amb la teva clau a {where}. No s'envia res si no toques «Comprova i desa».",
+            keyTapInHeader: "la capçalera «{name}»",
+            keyTapInQuery: "la part «{name}» de l'adreça",
+            keyTapBody: "Amb aquest contingut:",
+            keyCheckSave: "Comprova i desa",
+            keySaveOnly: "Desa sense comprovar",
         },
         computer: {
             screenInControl: "Tens el control · {name} espera",
