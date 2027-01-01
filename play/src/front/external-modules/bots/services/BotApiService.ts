@@ -1848,6 +1848,43 @@ export class BotApiService {
         return await this.appsCall("/api/me/apps");
     }
 
+    /**
+     * The pages of the person's that take payments through one of their apps, with what was paid since `since` (game #2330).
+     * Without an app, their pages on every app.
+     */
+    async getAppPages(appId?: string, since?: string): Promise<unknown> {
+        const query = new URLSearchParams();
+        if (appId) query.set("connectionId", appId);
+        if (since) query.set("since", since);
+        // Never show a partial list as complete, including after a failed continuation or a page moving during the read.
+        const pages: unknown[] = [];
+        const cursors = new Set<string>();
+        const readBatch = async (): Promise<{ pages: unknown[] }> => {
+            const result = (await this.appsCall(`/api/me/apps/pages?${query.toString()}`)) as {
+                pages?: unknown;
+                nextCursor?: unknown;
+            } | null;
+            if (!Array.isArray(result?.pages)) throw new Error("Could not read the pages of this App");
+            const cursor = result.nextCursor;
+            // Older Orbit returned at most 100 rows with no cursor. A full answer could be missing other pages.
+            if (cursor === undefined && (cursors.size > 0 || result.pages.length >= 100))
+                throw new Error("The list of pages may be incomplete");
+            pages.push(...result.pages);
+            if (cursor === null || cursor === undefined) return { pages };
+            if (typeof cursor !== "string" || !cursor.trim() || cursors.has(cursor) || !result.pages.length)
+                throw new Error("Could not read the next page of this App");
+            cursors.add(cursor);
+            query.set("cursor", cursor);
+            return readBatch();
+        };
+        return readBatch();
+    }
+
+    /** Stops one page taking payments, at once. A checkout already open can still finish. */
+    async stopAppPage(jobId: string): Promise<unknown> {
+        return await this.appsCall(`/api/me/apps/pages/${encodeURIComponent(jobId)}`, { method: "DELETE" });
+    }
+
     /** What the safe form for a key shows (game #2044): the service, where the key will be sent, and what is checked. Only for the person it was opened for. */
     async getKeyForm(formId: string): Promise<unknown> {
         return await this.appsCall(`/api/me/apps/key-forms/${encodeURIComponent(formId)}`);
