@@ -62,7 +62,7 @@ describe("watching your Bricks' jobs", () => {
         await vi.advanceTimersByTimeAsync(100);
         game.getBrickComputer.mockResolvedValue(computer(true));
         await vi.advanceTimersByTimeAsync(20_000);
-        expect(get(jobEndedStore)).toEqual({ brickId: "done-brick", jobId: "j1", title: "Visa form", how: "done" });
+        expect(get(jobEndedStore)).toEqual({ brickId: "done-brick", jobId: "j1", how: "done" });
         await vi.advanceTimersByTimeAsync(END_SHOWN_MS);
         expect(get(jobEndedStore)).toBeUndefined();
     });
@@ -139,7 +139,7 @@ describe("watching your Bricks' jobs", () => {
         expect(get(jobEndedStore)).toBeUndefined();
         game.getBrickComputerJobActivity.mockResolvedValue({ job: { status: "done", endedBy: null }, steps: [] });
         await vi.advanceTimersByTimeAsync(20_000);
-        expect(get(jobEndedStore)).toEqual({ brickId: "side-brick", jobId: "j2", title: "Price check", how: "done" });
+        expect(get(jobEndedStore)).toEqual({ brickId: "side-brick", jobId: "j2", how: "done" });
         const asked = game.getBrickComputerJobActivity.mock.calls.length;
         await vi.advanceTimersByTimeAsync(40_000);
         expect(game.getBrickComputerJobActivity).toHaveBeenCalledTimes(asked);

@@ -51,6 +51,14 @@ const room = {
 } as unknown as Room;
 
 describe("a Brick's message decrypted after it was made", () => {
+    it("recognizes a task event on late decryption", () => {
+        const { event, decrypt } = encryptedFromBrick();
+        const message = new MatrixChatMessage(event, room, false, true);
+        expect(message.isTaskUpdate).toBe(false);
+        decrypt({ msgtype: "m.text", body: "Done.", "universe.task": "en" });
+        expect(message.isTaskUpdate).toBe(true);
+    });
+
     it("reads what it carries (ideas, answered nearby, a guest's chat) from the decrypted content", () => {
         const { event, decrypt } = encryptedFromBrick();
         const message = new MatrixChatMessage(event, room, false, true);
@@ -76,5 +84,20 @@ describe("a Brick's message decrypted after it was made", () => {
         decrypt({ msgtype: "m.notice", body: "Here it is", "universe.answered_nearby": true });
 
         expect(message.answeredNearby).toBe(true);
+    });
+
+    it("keeps an owner summary on the original direct event and signals a late decryption exactly once", () => {
+        const { event, decrypt } = encryptedFromBrick();
+        const direct = new MatrixChatMessage(event, room, false, true);
+        const group = new MatrixChatMessage(event, room, false, false);
+        const changed = vi.fn();
+        direct.onCardsChanged = changed;
+        const content = { msgtype: "m.text", body: "Here you are.", "universe.brick_usage": { at: 123 } };
+        decrypt(content);
+        decrypt(content);
+        expect(changed).toHaveBeenCalledOnce();
+        expect(group.brickSummary).toBeUndefined();
+        expect(direct.brickSummary?.usage).toBe(123);
+        expect(new MatrixChatMessage(event, room, false, true).brickSummary?.usage).toBe(123);
     });
 });

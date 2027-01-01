@@ -3,8 +3,12 @@ import type { AvailabilityStatus } from "@workadventure/messages";
 import type { MapStore } from "@workadventure/store-utils";
 import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
-import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
+import type { AnswersCard } from "@workadventure/shared-utils/src/AnswerSetting";
+import type { BrickTellCard } from "../Bots/BrickTellCard";
+import type { AppOffer, BrickChanged, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
+import type { BotHeld } from "../Bots/BotHeld";
+import type { BrickWorkNote } from "../Bricks/BrickWork";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
 import type { BotRoomLink } from "../Bots/BotRoomLink";
 import type { BotReplyLimit } from "../Bots/BotReplyLimit";
@@ -234,8 +238,12 @@ export interface ChatMessage {
     botStatusAt?: number;
     /** Set when a bot's reply names the room it lives in: a card under the message takes you there. */
     roomLink?: BotRoomLink;
+    /** The buttons under something a Brick tells its owner. */
+    tellCard?: BrickTellCard;
     /** Set when a bot did not answer because the person reached a reply limit (#1159): drawn as the fixed card. */
     replyLimit?: BotReplyLimit;
+    /** Set when a Brick says a goal or task of the person's waits for usage: drawn as its short card. */
+    held?: BotHeld;
     /** Set when the owner's own AI key refused a Brick's reply (or three in a row): drawn as the plain-reason card with a way out. */
     keyRefused?: BotKeyRefused;
     /** Set when a bot says a tool's sign-in expired and this person manages it (#1819): drawn as a card pinned above the message box. */
@@ -259,14 +267,26 @@ export interface ChatMessage {
     brickDirect?: boolean;
     /** The cards a Brick's direct-message reply carries (reply cards), when the game draws them and the message is unedited. */
     replyCards?: ParsedReply;
+    /** Set for a message that carries the reply cards field, drawn or not: the only words a link preview may come from. */
+    wordsOutsideCards?: string;
     /** Set on a bot's direct message that is the one copy of an answer it gave this person alone in nearby chat (#1993): a quiet line under it says so. */
     answeredNearby?: boolean;
+    /** The actual Matrix sender of a saved hello, checked against the direct chat partner. */
+    brickHelloFrom?: string;
+    /** The UTC renewal attached to this Brick's computer report. */
+    computerRenewal?: { from: string; at: string };
     /** Set on a Brick's fixed "what I can do" answer (#1995): while it is the newest message, its ideas show above the message box. */
     brickIdeas?: boolean;
     /** The Bricks a Brick made while writing this answer (#1996): each is one tap from its chat, under the answer. */
     brickMade?: MadeBrick[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"): "Sent to the Universe team" under it. */
     brickReports?: BrickReport[];
+    /** What a Brick changed about itself with this answer: the card with what it was and Undo. */
+    brickChanged?: BrickChanged;
+    /** A Brick tried to send a note to the Universe team and never heard back: the line under its answer says so. */
+    brickReportUnconfirmed?: boolean;
+    /** A Brick's job with another Brick that this message made ("start": the card) or ended ("end": the link). */
+    brickWork?: BrickWorkNote;
     /**
      * Set on the one message a Brick leaves when someone signs in with a chat they had with the Brick for guests
      * (#1997): the lines of that chat, which the chat draws as they were said, then the Brick's welcome.
@@ -299,6 +319,10 @@ export interface ChatMessage {
     ask?: Readable<BotAsk | undefined>;
     /** Set when a bot's notice is the steps line of its reply (#1545): drawn as a quiet line that updates in place. */
     steps?: Readable<BotSteps | undefined>;
+    /** Set when a bot's notice is the card of a change to how much it says: drawn as a slim card with Undo. */
+    answers?: Readable<AnswersCard | undefined>;
+    /** "Undo" on that card. */
+    undoAnswers?: () => Promise<void>;
     /** Set when a bot's notice only carries what it heard in a voice note: never drawn, its words show in the note's bubble. */
     transcriptNotice?: boolean;
     /**
@@ -348,6 +372,11 @@ export type ChatMessageType =
     | "video"
     | "gallery";
 export type ChatMessageContent = {
+    thumbnail?: string;
+    fileSize?: number;
+    /** Oversized attachments are held back until the person asks for the file. */
+    loadFile?: () => void;
+    requestedFile?: boolean;
     /**
      * The body can contain HTML. It will be run against DOMPurify before being outputted to the user.
      */
@@ -384,6 +413,8 @@ export type ChatMessageContent = {
      * What each file of a gallery is, in the order of `url` then `urls`, when its address cannot tell (a file kept by
      * the chat server has none). Without it the gallery reads the kind from the end of each address.
      */
+    deferredFiles?: ChatMessageContent[];
+    itemMedia?: Array<Pick<ChatMessageContent, "thumbnail" | "fileSize" | "requestedFile">>;
     itemTypes?: Array<"image" | "video" | "audio" | "file">;
 };
 export const historyVisibilityOptions = ["joined", "invited", "world_readable"] as const;

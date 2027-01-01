@@ -1,43 +1,14 @@
 <script lang="ts">
     import type { Readable } from "svelte/store";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
-    import LL from "../../../../../i18n/i18n-svelte";
-    import { chatFileOpensInViewer } from "../../../../FileViewer/fileKinds";
+    import LL, { locale } from "../../../../../i18n/i18n-svelte";
+    import { detailsOf, reasonLabel } from "../../../../FileViewer/preview/preview";
+    import { formatFileSize } from "../../../../FileViewer/fileKinds";
+    import FilePreview from "../../../../FileViewer/FilePreview.svelte";
+    import { unwrapLinks } from "../../../LinkPreview/ChatLinks";
     import ViewableFileCard from "./ViewableFileCard.svelte";
 
     export let content: Readable<ChatMessageContent>;
-
-    // --- File type icon info (copied from MessageGallery.svelte) ---
-    interface FileTypeInfo {
-        color: string;
-        label: string;
-    }
-
-    function getFileTypeInfo(url: string | undefined): FileTypeInfo {
-        const ext = url?.split("?")[0]?.split(".").pop()?.toLowerCase();
-        switch (ext) {
-            case "pdf":
-                return { color: "#E53935", label: "PDF" };
-            case "doc":
-            case "docx":
-                return { color: "#1976D2", label: "DOC" };
-            case "xls":
-            case "xlsx":
-            case "csv":
-                return { color: "#43A047", label: "XLS" };
-            case "ppt":
-            case "pptx":
-                return { color: "#FB8C00", label: "PPT" };
-            case "zip":
-            case "rar":
-            case "7z":
-            case "tar":
-            case "gz":
-                return { color: "#FDD835", label: "ZIP" };
-            default:
-                return { color: "#757575", label: "FILE" };
-        }
-    }
 
     // --- Extract filename from URL as fallback ---
     function getFilenameFromUrl(url: string | undefined): string {
@@ -53,68 +24,60 @@
     }
 
     // Matrix files load from a blob: URL, so the type and name come from the file name when there is one.
-    $: info = getFileTypeInfo($content.filename ?? $content.url);
     $: displayName = $content.filename ?? getFilenameFromUrl($content.url);
-    // A file the viewer can show opens beside the map when tapped, with a separate Download button. Any other file
-    // keeps the card it always had: a download link.
-    $: viewable = $content.url !== undefined && chatFileOpensInViewer(displayName);
     // A file that no longer exists: no link, and its card says it is gone
     $: gone = $content.mediaGone === true && !$content.url;
     $: hasCaption = $content.body && $content.body.trim() && $content.body !== $content.filename;
 </script>
 
-{#if viewable && $content.url}
-    <ViewableFileCard url={$content.url} name={displayName} />
-{:else}
-    <!-- A link only once the file is ready: until its blob: URL is fetched there is nothing to open. -->
-    <svelte:element
-        this={$content.url ? "a" : "div"}
-        href={$content.url}
-        target={$content.url ? "_blank" : undefined}
-        rel={$content.url ? "noopener noreferrer" : undefined}
-        download={$content.url ? displayName : undefined}
-        aria-busy={$content.url || gone ? undefined : "true"}
-        data-testid={gone ? "messageFileGone" : undefined}
-        class="flex items-center gap-3 p-2 rounded-lg bg-white/5 transition-colors group {$content.url
-            ? 'hover:bg-white/10'
-            : 'opacity-60'}"
+{#if $content.url}
+    {#key $content.url}
+        <ViewableFileCard
+            url={$content.url}
+            name={displayName}
+            size={$content.fileSize}
+            optedIn={$content.requestedFile}
+            thumbnail={$content.thumbnail}
+        />
+    {/key}
+{:else if $content.loadFile}
+    <button
+        type="button"
+        class="block text-start overflow-hidden rounded-xl bg-white/5"
+        style="width:min(280px,100%)"
+        on:click={$content.loadFile}
     >
-        <!-- File type icon badge -->
-        <div
-            class="flex-shrink-0 w-10 h-10 rounded-lg flex items-center justify-center text-white text-[10px] font-bold tracking-wide"
-            style="background: {info.color};"
-        >
-            {info.label}
-        </div>
-        <!-- Filename + open link -->
-        <div class="flex-1 min-w-0">
-            <div class="text-sm text-white/90 truncate">{displayName}</div>
-            <div class="text-[10px] text-white/40">
-                {$content.url ? $LL.chat.file.clickToOpen() : gone ? $LL.chat.file.gone() : $LL.chat.loader()}
-            </div>
-        </div>
-        <!-- Download/open icon -->
-        <div class:hidden={gone} class="flex-shrink-0 opacity-40 group-hover:opacity-80 transition-opacity">
-            <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                stroke="#ffffff"
-                fill="none"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
+        <span class="relative block">
+            <FilePreview name={displayName} thumbnail={$content.thumbnail} />
+            <span class="absolute inset-0 flex items-center justify-center"
+                ><span class="bg-black/60 rounded px-2 py-1 text-sm">{reasonLabel("large", $locale)}</span></span
             >
-                <path d="M21 15v4a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-4" />
-                <path d="M7 10l5 5l5 -5" />
-                <path d="M12 15l0 -12" />
-            </svg>
+        </span>
+        <span dir="auto" class="block truncate px-3 pt-2 text-sm">{displayName}</span>
+        <span class="block truncate px-3 pb-2 text-[11px]"
+            >{detailsOf(displayName, undefined, $locale)} · {formatFileSize($content.fileSize ?? 0)}</span
+        >
+    </button>
+{:else if gone || $content.mediaFailed}
+    <div data-testid={gone ? "messageFileGone" : undefined} class="p-2 rounded-lg bg-white/5">
+        <div dir="auto">{displayName}</div>
+        {gone ? $LL.chat.file.gone() : $LL.chat.audioFile.cantLoad()}
+    </div>
+{:else}
+    <div
+        aria-busy="true"
+        class="overflow-hidden rounded-xl bg-white/5"
+        style="width:min(280px,100%);min-width:min(190px,100%)"
+    >
+        <FilePreview name={displayName} thumbnail={$content.thumbnail} />
+        <div class="min-w-0 py-2 ps-3 pe-12">
+            <div class="text-sm truncate" dir="auto">{displayName}</div>
+            <div class="text-[11px] truncate mt-0.5">{$LL.chat.loader()}</div>
         </div>
-    </svelte:element>
+    </div>
 {/if}
 
 <!-- Caption/text below file card -->
 {#if hasCaption}
-    <div dir="auto" class="px-2 py-1 text-sm text-white/90">{$content.body}</div>
+    <div dir="auto" class="px-2 py-1 text-sm text-white/90">{unwrapLinks($content.body)}</div>
 {/if}

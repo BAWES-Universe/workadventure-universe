@@ -266,7 +266,7 @@ describe("your own Brick's row while a job runs on its computer (decision 36)", 
         setLocale("en-US");
     });
 
-    it("says what it is working on, without the name while the screen is shared", async () => {
+    it("says that it is working", async () => {
         game.getDmStatus.mockResolvedValue(null);
         botApi.getBrickComputer = () =>
             Promise.resolve({
@@ -283,7 +283,7 @@ describe("your own Brick's row while a job runs on its computer (decision 36)", 
         const row = new BrickRow({ target, props: { brick: brick() } });
         await tick();
         const line = () => target.querySelector('[data-testid="roomRowJob"]')?.textContent;
-        expect(line()).toBe("Working on Visa form");
+        expect(line()).toBe("Working");
         screenShared.set(true);
         await tick();
         expect(line()).toBe("Working");

@@ -155,7 +155,7 @@ export function guestLineMessages(
                   (one.heard
                       ? { state: "heard", text: one.heard }
                       : one.unheard
-                      ? { state: "failed", text: undefined }
+                      ? { state: "failed", text: undefined, ...(one.unclear ? { unclear: true } : {}) }
                       : undefined);
         messages.push(
             localMessage({

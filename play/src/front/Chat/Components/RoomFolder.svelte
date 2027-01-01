@@ -1,11 +1,14 @@
 <script lang="ts">
-    import { get } from "svelte/store";
+    import { getContext, hasContext } from "svelte";
+    import { get, readable } from "svelte/store";
+    import type { Readable } from "svelte/store";
     import type { RoomFolder, ChatRoom, ChatRoomModeration } from "../Connection/ChatConnection";
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import { chatSearchBarValue } from "../Stores/ChatStore";
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { areaChatRooms, withoutAreaChatRooms } from "../Stores/AreaPresenceStore";
-    import { myDeletedBrickChatIds } from "../Bricks/MyBricksStore";
+    import { myBricksByChatId, myDeletedBrickChatIds } from "../Bricks/MyBricksStore";
+    import { NAME_BY_CHAT_ID_CONTEXT } from "../Stores/ChatUserWokaStore";
     import Room from "./Room/Room.svelte";
     import CreateRoomOrFolderOption from "./Room/CreateRoomOrFolderOption.svelte";
     import ShowMore from "./ShowMore.svelte";
@@ -14,7 +17,7 @@
     import { formatRowTime, formatUnreadCount } from "./OneList/OneListOrder";
     import type { ActivitySummary } from "./OneList/OneListOrder";
     import { minuteClock } from "./OneList/MinuteClock";
-    import { botChatIdsStore, directRoomsWithStore, roomMatchesSearch } from "./OneList/OneListStore";
+    import { botChatIdsStore, directRoomsWithStore, roomMatchesSearch, shownChatNames } from "./OneList/OneListStore";
     import { IconChevronUp, IconFolder } from "@wa-icons";
 
     export let rootFolder: boolean;
@@ -25,6 +28,12 @@
     let isOpen: boolean = localUserStore.hasFolderOpened(folder.id) ?? false;
     let joinableRoomsOpen = false;
     const isFoldersOpen: { [key: string]: boolean } = {};
+
+    // Search in an open folder goes by the names its rows show, like the one list
+    const nameByChatId: Readable<Map<string, string>> = hasContext(NAME_BY_CHAT_ID_CONTEXT)
+        ? getContext(NAME_BY_CHAT_ID_CONTEXT)
+        : readable(new Map<string, string>());
+    $: shownName = shownChatNames($nameByChatId, new Set($myBricksByChatId.keys()), localUserStore.getChatId());
 
     // Area chat rooms have their own row under the top row and never show in a folder either.
     const hiddenAreaRoomIds = areaChatRooms.hiddenRoomIds;
@@ -38,7 +47,7 @@
     $: botChatIds = botChatIdsStore(rooms);
     $: botChatIdSet = new Set($botChatIds);
     $: filteredRoom = visibleRooms
-        .filter((room) => roomMatchesSearch(room, get(room.name), $chatSearchBarValue, botChatIdSet))
+        .filter((room) => roomMatchesSearch(room, shownName(room, get(room.name)), $chatSearchBarValue, botChatIdSet))
         .sort((a: ChatRoom, b: ChatRoom) => (a.lastMessageTimestamp > b.lastMessageTimestamp ? -1 : 1));
 
     $folders?.forEach((folder) => {

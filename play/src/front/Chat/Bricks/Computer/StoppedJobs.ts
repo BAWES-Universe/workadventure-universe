@@ -1,5 +1,5 @@
 /**
- * What the person's Stop stopped, named until they dismiss it (decision 49, approved 23 Dec). Kept on this device, so it is
+ * What the person's Stop stopped, named until they dismiss it (decision 49, approved 23 Dec). The count is kept on this device, so it is
  * still there after a reload. Only a Stop tapped here is named: it is the answer to that tap.
  */
 import { get, writable } from "svelte/store";
@@ -25,12 +25,7 @@ export interface StoppedRecord {
 const KEY = STOPPED_BRICK_JOBS_KEY;
 
 const jobList = (value: unknown): NamedJob[] =>
-    Array.isArray(value)
-        ? value.filter(
-              (job): job is NamedJob =>
-                  !!job && typeof (job as NamedJob).id === "string" && typeof (job as NamedJob).title === "string"
-          )
-        : [];
+    Array.isArray(value) ? value.filter((id): id is string => typeof id === "string").map((id) => ({ id, title: "" })) : [];
 
 function read(): Map<string, StoppedRecord> {
     try {
@@ -61,7 +56,13 @@ function save(change: (all: Map<string, StoppedRecord>) => void): void {
         change(next);
         try {
             if (next.size === 0) localStorage.removeItem(KEY);
-            else localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(next)));
+            else {
+                const rows = Array.from(next, ([id, row]) => [
+                    id,
+                    { asked: row.asked, stopped: row.stopped.map((job) => job.id), left: row.left.map((job) => job.id) },
+                ]);
+                localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(rows)));
+            }
         } catch (error) {
             console.warn("Could not keep what was stopped", error);
         }
@@ -118,10 +119,13 @@ export const stoppedHere = (brickId: string, jobId: string): boolean =>
         ?.stopped.some((job) => job.id === jobId);
 
 export function dismissStopped(brickId: string): void {
-    save((all) => all.delete(brickId));
+    save((all) => {
+        for (const id of all.get(brickId)?.asked ?? []) titles.delete(id);
+        all.delete(brickId);
+    });
 }
 
-/** For tests. Signing out drops the saved list itself (LocalUserStore.dropStoppedBrickJobs). */
+/** Signing out drops the saved list. */
 export function forgetStoppedJobs(): void {
     titles.clear();
     save((all) => all.clear());
@@ -152,7 +156,7 @@ export function stoppedLine(
         const stopped = record.stopped.filter((job) => record.asked.includes(job.id)).length;
         // Of everything that Stop named: a job that has since finished by itself still counts
         const counts = { stopped, total: record.asked.length };
-        if (sharing) {
+        if (sharing || left.some((job) => !job.title)) {
             return {
                 kind: "partly",
                 line:
@@ -168,7 +172,7 @@ export function stoppedLine(
         };
     }
     const count = record.stopped.length;
-    if (sharing) {
+    if (sharing || record.stopped.some((job) => !job.title)) {
         return {
             kind: "stopped",
             line: count === 1 ? words.stoppedOneUnnamed() : words.stoppedSeveralUnnamed({ count }),

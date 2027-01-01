@@ -36,7 +36,6 @@
     import { brickPicture, myBricksByChatId } from "../../Bricks/MyBricksStore";
     import { brickComputers } from "../../Bricks/Computer/BrickComputerStore";
     import { jobUnderName } from "../../Bricks/Computer/JobPill";
-    import { screenShared } from "../../Bricks/Computer/JobOnScreen";
     import { ownBrickInChat } from "../../Bricks/Brick";
     import { brickHello } from "../../Bricks/BrickHello";
     import RowPreview from "../RowPreview.svelte";
@@ -104,7 +103,8 @@
     $: isSelected = $selectedRoomStore?.id === room.id;
 
     $: typingLine = formatTypingLine(
-        $typingMembers.map((member) => member.name),
+        // The names people go by now, not the ones the chat server still has (a renamed Brick)
+        $typingMembers.map((member) => personName($nameByChatId, member.id, member.name ?? "")),
         {
             one: $LL.chat.topRow.typingOne,
             two: $LL.chat.topRow.typingTwo,
@@ -139,7 +139,7 @@
     // Your own Brick's chat with nothing written yet keeps its hello under its name, as before the chat existed (#1995)
     $: ownBrick = partnerId ? $myBricksByChatId.get(partnerId) : undefined;
     // While a job runs on its computer the row says that instead (decision 36)
-    $: job = ownBrick ? jobUnderName($LL, $brickComputers.get(ownBrick.id), $screenShared) : undefined;
+    $: job = ownBrick ? jobUnderName($LL, $brickComputers.get(ownBrick.id), true) : undefined;
     $: previewLead = latestMessageText && latestMessageSender ? `${latestMessageSender}: ` : "";
     $: previewWords = latestMessageText
         ? latestMessageText

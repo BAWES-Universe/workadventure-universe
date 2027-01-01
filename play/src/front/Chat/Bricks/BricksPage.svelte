@@ -13,6 +13,7 @@
     import BrickPage from "./BrickPage.svelte";
     import { openBrickChat } from "./BrickChat";
     import BrickPicture from "./BrickPicture.svelte";
+    import BricksNow from "./BricksNow.svelte";
     import DeletedBrickFiles from "./DeletedBrickFiles.svelte";
     import {
         loadMyBricks,
@@ -45,6 +46,8 @@
      * deleted Brick waits under Deleted with Undo until the day it is gone for good. Under the list, the Goals and tasks row
      * opens everything the person gave any of their Bricks (#2002), the Apps row the Apps page (#2001), and the Usage row the
      * Usage page (#1999).
+     *
+     * Above the list, "Needs you" and "Working now" (#2277) show only while there is something in them.
      *
      * Drawn like the bots list of the map editor (BotList and BotRow): the same header, sections, rows and switch.
      */
@@ -145,6 +148,14 @@
         hadBrickPage = has;
     }
 
+    /** "Use my own AI key" on the Usage page: that Brick's page, open on its AI. */
+    function openFromUsage(brickId: string, group: "mind" | "goals") {
+        openNextOn(group);
+        usageOpen = false;
+        pageFromChat = false;
+        pageOfId = brickId;
+    }
+
     /** A goal or task tapped on the Goals and tasks page: its Brick's page, open on Goals and tasks. */
     function openGoalOn(brickId: string) {
         openNextOn("goals");
@@ -237,6 +248,7 @@
         receiptId={usageReceiptId}
         receiptRequest={usageReceiptRequest}
         looks={brickLooks}
+        onOpenBrick={openFromUsage}
     />
 {:else if pageOf}
     <BrickPage
@@ -277,6 +289,7 @@
                 <p class="bk-note" data-testid="bricksNone">{$LL.chat.brick.none()}</p>
             {/if}
             <div class="bk-scroll">
+                <BricksNow />
                 {#each sections as section (section.key)}
                     {#if section.bricks.length > 0}
                         <button

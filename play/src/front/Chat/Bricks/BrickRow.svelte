@@ -22,7 +22,6 @@
     import { brickPicture } from "./MyBricksStore";
     import { brickComputers } from "./Computer/BrickComputerStore";
     import { jobUnderName } from "./Computer/JobPill";
-    import { screenShared } from "./Computer/JobOnScreen";
     import { GUEST_BRICK_ID } from "./GuestBrick";
     import { guestBrickOnline, guestBrickRoom } from "./GuestBrickStore";
 
@@ -52,7 +51,7 @@
     $: preview = forGuest
         ? $guestLast?.text ?? $LL.chat.brick.guest.hello()
         : brickHello(brick.name, $LL, gameManager.getPlayerName(), brick.hello);
-    $: job = jobUnderName($LL, $brickComputers.get(brick.id), $screenShared);
+    $: job = jobUnderName($LL, $brickComputers.get(brick.id), true);
     $: chunks = highlightWords({ text: brick.name, query: $chatSearchBarValue });
     $: timeLabel = formatRowTime(brickMadeAt(brick), $minuteClock, $locale, {
         justNow: $LL.chat.oneList.justNow(),

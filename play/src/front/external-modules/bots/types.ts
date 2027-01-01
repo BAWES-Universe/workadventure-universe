@@ -21,6 +21,8 @@ export interface BrickChange {
     behaviorType?: "idle" | "patrol" | "social";
     behaviorConfig?: Record<string, unknown>;
     companionTextureId?: string | null;
+    /** Undo on a "what changed" card: saved only while the Brick still is this (Orbit answers 409 when it is not). */
+    expected?: { name?: string; characterTextureId?: string; chatInstructions?: string };
 }
 
 /** What Delete asks on a Brick's page (game #1996), beside the words every Brick's question has. */
@@ -72,6 +74,8 @@ export interface BotData {
         minTimeBetweenConversations?: number; // For social bots
         showToolCalls?: boolean; // "Show app use": which app the bot used, in chat; on when missing, off only when its owner turned it off
         vision?: VisionPick | null; // Where its images go (the Vision row); nothing = the owner picked nothing
+        // How much it says: "match" follows how much you read, "short", "full" reasons and steps. Nothing (or "any", saved before) = as long as a chat message, as before the setting
+        answerLength?: "match" | "short" | "full" | "any";
         [key: string]: unknown;
     };
     chatInstructions?: string;

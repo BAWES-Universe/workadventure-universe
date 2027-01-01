@@ -19,10 +19,11 @@
     import { jobTitle, refusalWords } from "./ComputerJobWords";
     import { checkStopped, stopJobs, stopTroubleWords, type StopResult } from "./EndComputerJobs";
     import type { BrickRef } from "./BrickScreenStore";
-    import { screenShared } from "./JobOnScreen";
+    import { jobBarsInChat, screenShared } from "./JobOnScreen";
     import { IconLoader2 } from "@wa-icons";
 
     export let brick: BrickRef;
+    $: unnamed = $screenShared || !$jobBarsInChat.has(brick.id) || ("stop" in what && !!what.askOne);
     export let what: EndWhat;
     /** Called once the question is over: `ended` is true when something was stopped or cancelled, false when kept. */
     export let onDone: (ended: boolean) => void;
@@ -214,10 +215,10 @@
                 {#each shown.jobs as job (job.id)}
                     <li>
                         {holdsComputer(job)
-                            ? $LL.chat.brick.computer.askStopsNow({ title: jobTitle($LL, job, $screenShared) })
+                            ? $LL.chat.brick.computer.askStopsNow({ title: jobTitle($LL, job, unnamed) })
                             : isPaused(job)
-                            ? $LL.chat.brick.computer.askEndsTooPaused({ title: jobTitle($LL, job, $screenShared) })
-                            : $LL.chat.brick.computer.askEndsTooWaiting({ title: jobTitle($LL, job, $screenShared) })}
+                            ? $LL.chat.brick.computer.askEndsTooPaused({ title: jobTitle($LL, job, unnamed) })
+                            : $LL.chat.brick.computer.askEndsTooWaiting({ title: jobTitle($LL, job, unnamed) })}
                     </li>
                 {/each}
                 <li>{$LL.chat.brick.computer.askFilesKept()}</li>
@@ -241,7 +242,7 @@
             </div>
         {:else if shown.kind === "stop"}
             <h2 id="computer-end-ask" class="ea-title">
-                {$screenShared || !shown.job.title
+                {unnamed || !shown.job.title
                     ? $LL.chat.brickJob.stopAskUnnamed()
                     : $LL.chat.brickJob.stopAsk({ title: shown.job.title })}
             </h2>
@@ -264,7 +265,7 @@
             </div>
         {:else}
             <h2 id="computer-end-ask" class="ea-title">
-                {$LL.chat.brick.computer.askCancelOne({ title: jobTitle($LL, shown.job, $screenShared) })}
+                {$LL.chat.brick.computer.askCancelOne({ title: jobTitle($LL, shown.job, unnamed) })}
             </h2>
             <p class="ea-line">{$LL.chat.brick.computer.askEndsHere()}</p>
             <div class="ea-btns">

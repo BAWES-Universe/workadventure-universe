@@ -53,7 +53,7 @@
           );
     $: brick = pill ? $myBricksStore?.find((each) => each.id === pill?.brickId) : undefined;
     $: words =
-        pill && brick ? pillWords($LL, pill, brick.name, $brickComputers.get(brick.id), $screenShared) : undefined;
+        pill && brick ? pillWords($LL, pill, brick.name, $brickComputers.get(brick.id)) : undefined;
 
     const MARGIN = 16;
     const WIDTH = 380;

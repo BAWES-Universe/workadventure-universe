@@ -17,11 +17,12 @@
 
 import { randomBytes } from 'node:crypto';
 import * as Sentry from '@sentry/node';
+import { BRICK_ORIGIN_FOR_A_JOB } from '../ai/UniverseGuide';
 import { failureForChat, hasMachinePath, stepForChat } from './ComputerRunnerDetail';
 import type { AdminApiService } from './AdminApiService';
 import type { CloseAttempt, RefusalNotes, Since } from './ComputerRefusals';
 import { readRunnerEvents } from './ComputerTurnStream';
-import { redactSecrets, safeStepLabel } from './redactSecrets';
+import { isTerminalTool, redactSecrets, safeStepLabel } from './redactSecrets';
 
 export type RunnerEvent =
     | { type: 'created'; id: string; sessionId: string | null }
@@ -270,6 +271,17 @@ export function copiesLines(copies: JobCopy[] | undefined): string[] {
     ];
 }
 
+/**
+ * What the agent is told about git (game #2041). When the person connected GitHub to this Brick, Orbit gives the computer a git login as
+ * its owner when it readies the job: `git clone https://github.com/owner/repo` then goes through Orbit, with the owner's name on commits and
+ * no key on the computer. When they did not, git simply has no login and the agent is told not to hunt for one. Orbit refuses a push
+ * that deletes a branch, pushes a tag or overwrites a branch, and a look-only job's pushes: the words only save the agent a refused try.
+ */
+export const GIT_RULE =
+    '- Git: when the person connected their GitHub, git on this computer already works as them. Use plain addresses (git clone https://github.com/OWNER/REPO); your name and email are already set. Push your work to a branch, then open the pull request with: python3 ~/.universe/open-pr OWNER/REPO BRANCH "Title" "What it does" (it prints the address of the pull request; say that address and the branch name in your last reply). A push can only add commits: overwriting a branch (force push), deleting a branch and pushing tags are refused, so use a new branch name instead. Merging is not done from this computer. There is no key or token on this computer to find or use. If git asks for a login, GitHub is not connected: say so.';
+export const GIT_RULE_READ_ONLY =
+    '- Git: when the person connected their GitHub, git on this computer can clone and fetch as them (git clone https://github.com/OWNER/REPO). Pushing is refused in this job. There is no key or token on this computer to find or use.';
+
 /** The first turn of a job: the job in the person's words, and how to say how it ended. */
 export function jobPrompt(job: { jobId: string; title: string; brief: string | null; writes: boolean; copies?: JobCopy[] }): string {
     return [
@@ -283,6 +295,7 @@ export function jobPrompt(job: { jobId: string; title: string; brief: string | n
         'Rules:',
         '- Paying, submitting a form for good, and the person\'s own details (names, numbers, documents, passwords, card numbers) are never yours alone. Stop and ask for them.',
         '- When you need the person (their details, to sign in, to upload a file, to pay, to submit, or an answer), stop and end your reply with one line: [[handover KIND | what | where]]. KIND is one of details, signin, upload, pay, submit, answer. For details, say exactly what you are ready to put in and the site it goes on; for the rest `what` and `where` can be left out.',
+        job.writes ? GIT_RULE : GIT_RULE_READ_ONLY,
         ...(job.writes
             ? [`- If the job makes a file for the person (a receipt, a report, a picture, a document), save it in the folder ${outputFolderOf(job.jobId)} in your home folder, and make that folder if it is not there. Only what is in that folder is given to the person, so put nothing else in it. In a Markdown file, write each paragraph on one line and never wrap lines by hand at a width, and write lines that must stay apart as a list (one item per line) or with two spaces at the end of each line.`]
             : []),
@@ -291,6 +304,7 @@ export function jobPrompt(job: { jobId: string; title: string; brief: string | n
         '- Before ending with [[done]], check each promised result at the requested destination. If you cannot verify it, explain the blocker without claiming delivery. Never repeat a submission to check it.',
         '- If you cannot go on, say why in one plain sentence and end your reply with [[failed]].',
         '- Keep your replies short. Do not repeat what you did or quote commands or local paths. Never write a password, key or number the person gave you in your reply.',
+        `- ${BRICK_ORIGIN_FOR_A_JOB}`,
     ].join('\n');
 }
 
@@ -1002,6 +1016,8 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         const onStop = () => turnController.abort();
         signal.addEventListener('abort', onStop, { once: true });
         let renewTimer: ReturnType<typeof setTimeout> | undefined;
+        // One retry of the background state that was not sent, at the end of the progress interval after a failed report: a step that starts inside the interval is not sent then, and a long command may say nothing more for minutes. Cleared when it is confirmed and when the turn ends
+        let backgroundRetry: ReturnType<typeof setTimeout> | undefined;
         let lost = false;
         // A superseded answer to a request outside this turn's own (the note acknowledgement) stops the reader the same way one to a renew does: the provider turn is the replacement's
         accepted.stop = () => {
@@ -1195,6 +1211,12 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             let words = '';
             let stepDone = 0;
             let label: string | null = null;
+            // Whether the step in hand has no browser page to show: it ran in a terminal or shell (commands, installs, long runs). Said with the label it belongs to, so Watch can name the step instead of showing a blank tab (game #2170)
+            let background: boolean | null = null;
+            // What the last report said about it, so a step that changes it (a first long command, a browser step after one) is reported when it starts, not only when it completes
+            // It is the one Orbit CONFIRMED: a report that did not get through leaves it as it was, so the next step start sends it again (after the progress interval, not in a tight loop)
+            let reportedBackground: boolean | null = null;
+            let backgroundFailedAt = 0;
             let lastReport = 0;
             let reported = -1;
             const report = async (force = false) => {
@@ -1203,9 +1225,21 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                 if (stepDone === reported && !label) return;
                 lastReport = at;
                 reported = stepDone;
+                const sentBackground = background;
                 await orbit
-                    .action(job.botId, job.jobId, fenced({ action: 'progress', stepDone, label }, generation, ids.epoch))
+                    .action(job.botId, job.jobId, fenced({ action: 'progress', stepDone, label, ...(background === null ? {} : { background }) }, generation, ids.epoch))
                     .then((answer) => {
+                        if (answer.ok === false) {
+                            backgroundFailedAt = at;
+                            retryBackground();
+                        } else {
+                            reportedBackground = sentBackground;
+                            backgroundFailedAt = 0;
+                            if (background === reportedBackground && backgroundRetry) {
+                                clearTimeout(backgroundRetry);
+                                backgroundRetry = undefined;
+                            }
+                        }
                         // Another worker owns the job: this turn stops, and nothing is cancelled (the machine and the turn are the replacement's)
                         if (answer.ok === false && runStaleOf(answer) && !turnController.signal.aborted) {
                             superseded.add(ids.run);
@@ -1214,6 +1248,8 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                         }
                     })
                     .catch(async (error) => {
+                        backgroundFailedAt = at;
+                        retryBackground();
                         if (turnController.signal.aborted) return;
                         if (staleForOrbit(error) && runStaleOf(error)) {
                             superseded.add(ids.run);
@@ -1227,6 +1263,18 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                         turnController.abort();
                         await cancelTurn();
                     });
+            };
+
+            const retryBackground = () => {
+                if (backgroundRetry || background === reportedBackground || lost || turnController.signal.aborted) return;
+                backgroundRetry = setTimeout(
+                    () => {
+                        backgroundRetry = undefined;
+                        if (lost || turnController.signal.aborted || background === reportedBackground) return;
+                        void report(true);
+                    },
+                    Math.max(0, timing.progressMs - (Date.now() - backgroundFailedAt))
+                );
             };
 
             // A turn that was stopped here (the pool had no room, the job's room was gone, a stop) before its stream opened, or while it waited to
@@ -1281,7 +1329,12 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                             if (event.id) responseId = event.id;
                         } else if (event.type === 'text') words = (words + event.text).slice(-RUNNER_GUARDS.maxWords);
                         else if (event.type === 'tool') {
-                            if (event.state === 'started' && event.label) label = stepForChat(safeStepLabel(event.label, event.tool));
+                            if (event.state === 'started' && event.label) {
+                                label = stepForChat(safeStepLabel(event.label, event.tool));
+                                background = isTerminalTool(event.tool);
+                                // The panel in Watch follows this: a long first command, or a browser step after one, must not wait for its own end to be said
+                                if (background !== reportedBackground) await report(backgroundFailedAt === 0 || Date.now() - backgroundFailedAt >= timing.progressMs);
+                            }
                             if (event.state === 'completed') {
                                 stepDone += 1;
                                 await report();
@@ -1326,6 +1379,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             }
         } finally {
             if (renewTimer) clearTimeout(renewTimer);
+            if (backgroundRetry) clearTimeout(backgroundRetry);
             if (poolTimer) clearTimeout(poolTimer);
             if (poolWatch) clearTimeout(poolWatch);
             signal.removeEventListener('abort', onStop);

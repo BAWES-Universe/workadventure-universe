@@ -44,6 +44,17 @@ describe("one thing playing at a time", () => {
         expect(third.element.paused).toBe(false);
     });
 
+    it("lets a silent look at a video pass without pausing what plays", () => {
+        first.play();
+        second.element.dataset.peek = "";
+        second.play();
+        expect(first.element.paused).toBe(false);
+        second.element.pause();
+        delete second.element.dataset.peek;
+        second.play();
+        expect(first.element.paused).toBe(true);
+    });
+
     it("leaves an element alone that is not opted in", () => {
         const game = makeElement();
         first.play();

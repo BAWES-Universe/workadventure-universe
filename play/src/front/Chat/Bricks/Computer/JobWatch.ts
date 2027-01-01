@@ -50,7 +50,7 @@ export function watchMyBrickJobs(): () => void {
      * Jobs that left the list and whose end is not known yet. Orbit lists one running job: one running beside it is not in
      * the list, so it is asked about after each read of its computer until it is over.
      */
-    const unlisted = new Map<string, { brickId: string; job: ComputerJob; reading: boolean; failures: number }>();
+    const unlisted = new Map<string, { brickId: string; reading: boolean; failures: number }>();
     /** The endings still to be shown, after the one that shows now. */
     const toSay: JobEnd[] = [];
 
@@ -104,7 +104,7 @@ export function watchMyBrickJobs(): () => void {
     function askHowItEnded(jobId: string): void {
         const entry = unlisted.get(jobId);
         if (!entry || entry.reading) return;
-        const { brickId, job } = entry;
+        const { brickId } = entry;
         entry.reading = true;
         botApiService
             .getBrickComputerJobActivity(brickId, jobId)
@@ -119,7 +119,7 @@ export function watchMyBrickJobs(): () => void {
                 if (stoppedHere(brickId, jobId)) return;
                 const how = endingOf(answer, looked.get(brickId)?.notice?.jobId === jobId);
                 if (!how) return;
-                toSay.push({ brickId, jobId, title: job.title, how });
+                toSay.push({ brickId, jobId, how });
                 if (!saying) sayNext();
             })
             .catch((error) => {
@@ -140,7 +140,7 @@ export function watchMyBrickJobs(): () => void {
             listed.set(brickId, now);
             for (const job of before) {
                 if (!now.some((each) => each.id === job.id)) {
-                    unlisted.set(job.id, { brickId, job, reading: false, failures: 0 });
+                    unlisted.set(job.id, { brickId, reading: false, failures: 0 });
                 }
             }
             for (const [jobId, entry] of unlisted) {

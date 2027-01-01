@@ -6,8 +6,7 @@
  * "Didn't work". A job that waits in line or is paused is not running. It turns amber when the Brick needs its person.
  */
 import type { TranslationFunctions } from "../../../../i18n/i18n-types";
-import { barState, holdsComputer, sentenceStart, type BrickComputerView, type ComputerJob } from "./BrickComputer";
-import { stepLine } from "./ComputerJobWords";
+import { barState, holdsComputer, type BrickComputerView, type ComputerJob } from "./BrickComputer";
 
 /** How a job that ran came to an end, when the pill has something to say about it. */
 export type JobEndHow = "done" | "failed";
@@ -15,7 +14,6 @@ export type JobEndHow = "done" | "failed";
 export interface JobEnd {
     brickId: string;
     jobId: string;
-    title: string;
     how: JobEndHow;
 }
 
@@ -26,7 +24,6 @@ export interface Pill {
     brickId: string;
     /** The job it is about; none only when the computer no longer lists it. */
     job: ComputerJob | null;
-    title: string;
 }
 
 /**
@@ -47,37 +44,29 @@ export function pillFor(
             const state = barState(view);
             const job = view?.job;
             if (!holdsComputer(job) || (state !== "working" && state !== "waking" && state !== "waiting")) return [];
-            return [{ kind: state === "waiting" ? "needs-you" : "working", brickId, job, title: job.title }];
+            return [{ kind: state === "waiting" ? "needs-you" : "working", brickId, job }];
         });
     const needsYou = running.find((pill) => pill.kind === "needs-you");
     if (needsYou) return needsYou;
     if (ended && brickIds.includes(ended.brickId) && !saidElsewhere.has(ended.brickId)) {
-        return { kind: ended.how, brickId: ended.brickId, job: null, title: ended.title };
+        return { kind: ended.how, brickId: ended.brickId, job: null };
     }
     return running[0];
 }
 
-/** The pill's two lines. While the person shares their screen, nothing about what the job is shows: no name, no step's words. */
+/** The two lines of the status pill. */
 export function pillWords(
     texts: TranslationFunctions,
     pill: Pill,
     name: string,
-    view: BrickComputerView | undefined,
-    sharing: boolean
+    view: BrickComputerView | undefined
 ): { head: string; line: string } {
     const words = texts.chat.brickJob;
-    const title = sharing ? "" : pill.title;
-    const head = title ? words.head({ name, job: title }) : name;
-    if (pill.kind === "done") return { head, line: words.done() };
-    if (pill.kind === "failed") return { head, line: words.failed() };
-    const job = pill.job;
-    if (pill.kind === "needs-you") {
-        return { head: words.needsYouHead({ name }), line: needsLine(texts, job, sharing) };
-    }
-    if (barState(view) === "waking") return { head, line: texts.chat.brick.computer.wakingUp() };
-    if (!job) return { head, line: words.working() };
-    if (!sharing) return { head, line: sentenceStart(stepLine(texts, job)) };
-    return { head, line: unnamedStep(texts, job) };
+    if (pill.kind === "done") return { head: name, line: words.done() };
+    if (pill.kind === "failed") return { head: name, line: words.failed() };
+    if (pill.kind === "needs-you") return { head: words.needsYouHead({ name }), line: words.waitingForYou() };
+    if (barState(view) === "waking") return { head: name, line: texts.chat.brick.computer.wakingUp() };
+    return { head: name, line: pill.job ? unnamedStep(texts, pill.job) : words.working() };
 }
 
 /** Where a job is without a word about what it is: "Working · step 2 of 4". For a shared screen. */
@@ -85,27 +74,6 @@ export function unnamedStep(texts: TranslationFunctions, job: ComputerJob): stri
     const working = texts.chat.brickJob.working();
     const step = job.stepTotal ? texts.chat.brick.computer.stepOf({ done: job.stepDone, total: job.stepTotal }) : "";
     return step ? `${working} · ${step}` : working;
-}
-
-/** What the Brick needs from its person, in a line that names the job (never while the screen is shared). */
-function needsLine(texts: TranslationFunctions, job: ComputerJob | null, sharing: boolean): string {
-    const words = texts.chat.brickJob;
-    const title = job?.title ?? "";
-    if (sharing || !title) return words.waitingForYou();
-    switch (job?.waitingFor) {
-        case "submit":
-            return words.needsSubmit({ job: title });
-        case "pay":
-            return words.needsPay({ job: title });
-        case "signin":
-            return words.needsSignin({ job: title });
-        case "upload":
-            return words.needsUpload({ job: title });
-        case "details":
-            return words.needsDetails({ job: title });
-        default:
-            return words.needsAnswer({ job: title });
-    }
 }
 
 /** The line under a Brick's name, in the chat list and at the top of its chat, while a job runs. */

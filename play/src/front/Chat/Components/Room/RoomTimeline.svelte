@@ -38,6 +38,7 @@
     import { nextReplyLimitExpiry, shownReplyLimitIds } from "../../Bots/BotReplyLimit";
     import BotStatusNoteCard from "../Bots/BotStatusNoteCard.svelte";
     import BotReplyLimitCard from "../Bots/BotReplyLimitCard.svelte";
+    import BotHeldCard from "../Bots/BotHeldCard.svelte";
     import BotKeyRefusedCard from "../Bots/BotKeyRefusedCard.svelte";
     import VoiceDraftCard from "../Bots/VoiceDraftCard.svelte";
     import VoiceListeningRow from "../Bots/VoiceListeningRow.svelte";
@@ -113,7 +114,11 @@
     import { loadMyApps } from "../../Bricks/Apps/AppsStore";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import BrickMadeLinks from "../../Bricks/BrickMadeLinks.svelte";
+    import { userIsConnected } from "../../../Stores/MenuStore";
+    import { brickSummarySlots } from "../../Bricks/BrickSummary";
+    import BrickSummarySlot from "../../Bricks/BrickSummarySlot.svelte";
     import BrickReportLine from "../../Bricks/BrickReportLine.svelte";
+    import BrickChangedCard from "../../Bricks/BrickChangedCard.svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
     import PendingBrickTitle from "../../Bricks/PendingBrickTitle.svelte";
@@ -129,8 +134,10 @@
         guestStartersCard,
     } from "../../Bricks/GuestBrick";
     import { guestChatCarrying } from "../../Bricks/GuestBrickCarry";
-    import { drawnGuestChats } from "../../Bricks/GuestBrickMessages";
+    import { drawnGuestChats, localMessage } from "../../Bricks/GuestBrickMessages";
     import { bringGuestChatInto, guestBrickShownAt } from "../../Bricks/GuestBrickStore";
+    import { prepareBrickHello } from "../../Bricks/BrickChat";
+    import { heldBrickWords } from "../../Bricks/BrickFirstOpen";
     import { brickChatLinks } from "../../Bricks/BrickChatLink";
     import KeySheetHost from "../../Bricks/Apps/KeySheetHost.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
@@ -149,10 +156,13 @@
         loadMyBricksAfterPending,
         myBricksByChatId,
         myBricksStore,
+        withMyBrickNames,
         withMyBricks,
     } from "../../Bricks/MyBricksStore";
     import { openDirectChatRoom } from "../../Utils";
     import BrickComputerBar from "../../Bricks/Computer/BrickComputerBar.svelte";
+    import ComputerPictureCard from "../../Bricks/Computer/ComputerPictureCard.svelte";
+    import { barGivesWay } from "../../Bricks/Computer/ComputerPictureCard";
     import { brickComputers } from "../../Bricks/Computer/BrickComputerStore";
     import { jobUnderName } from "../../Bricks/Computer/JobPill";
     import { screenShared } from "../../Bricks/Computer/JobOnScreen";
@@ -190,25 +200,18 @@
     import { IconChevronLeft, IconChevronRight, IconLoader, IconLock, IconMailBox } from "@wa-icons";
 
     export let room: ChatRoom;
+    export let onLeave: (() => void) | undefined = undefined;
+    const merger = gameManager.tryGetCurrentGameScene()?.userProviderMerger;
 
     // Messages show the sender's woka when their chat account has no picture (Matrix users).
     if (!hasContext(WOKA_BY_CHAT_ID_CONTEXT)) {
-        setContext(
-            WOKA_BY_CHAT_ID_CONTEXT,
-            createWokaByChatIdStore(
-                gameManager.getCurrentGameScene().userProviderMerger,
-                withMyBricks(currentChatPeople()?.store)
-            )
-        );
+        setContext(WOKA_BY_CHAT_ID_CONTEXT, createWokaByChatIdStore(merger, withMyBricks(currentChatPeople()?.store)));
     }
     // A direct chat names the other person as they go by in Universe (header and profile).
     if (!hasContext(NAME_BY_CHAT_ID_CONTEXT)) {
         setContext(
             NAME_BY_CHAT_ID_CONTEXT,
-            createNameByChatIdStore(
-                gameManager.getCurrentGameScene().userProviderMerger,
-                withMyBricks(currentChatPeople()?.store)
-            )
+            withMyBrickNames(createNameByChatIdStore(merger, withMyBricks(currentChatPeople()?.store)))
         );
     }
 
@@ -244,7 +247,7 @@
     // In a direct chat and a proximity chat, each person's woka sits on their colour from People (header, profile,
     // messages). Group chats keep the plain circle.
     const showsPeopleColours = writable(false);
-    const colourByChatId = createColourByChatIdStore(gameManager.getCurrentGameScene().userProviderMerger);
+    const colourByChatId = createColourByChatIdStore(merger);
     setContext<Readable<PersonColourOf>>(
         PERSON_COLOUR_CONTEXT,
         derived([showsPeopleColours, colourByChatId], ([$showsPeopleColours, $colourByChatId]) =>
@@ -262,6 +265,9 @@
     // True while the reader is at the newest message (see TimelinePin). While it is, the list stays on the newest
     // message whatever changes size: a picture or GIF that finishes loading, older history coming in above, the sheet.
     let pinnedToBottom = true;
+    // Brick's screen card (a card with Stop and Watch is drawn, and it is on screen): the computer bar gives way to it
+    let computerCardShowing = false;
+    let computerCardOnScreen = false;
     let lastScrollTop = 0;
     // Messages can change height long after they are drawn (pictures, GIFs, link cards, reactions), and none of that
     // re-renders this list, so the sizes are watched instead.
@@ -310,8 +316,7 @@
 
     let messageInputBarRef: MessageInputBar;
 
-    const gameScene = gameManager.getCurrentGameScene();
-    const chatRoomsEnableInAdmin = gameScene.room.isChatEnabled;
+    const chatRoomsEnableInAdmin = gameManager.currentMapRoom.isChatEnabled;
     const direction = document.documentElement.getAttribute("dir") || "ltr";
 
     $: messages = room?.messages;
@@ -540,6 +545,14 @@
     $: firstFillPending = !proximityRoom && !initialLoadDone;
     $: showLoading = !proximityRoom && (!initialLoadDone || ($isLoadingMessages && $messages.length === 0));
 
+    function saySignInBlocked() {
+        warningMessageStore.addWarningMessage($LL.warning.card.signInBlockedDetail(), {
+            title: $LL.warning.card.signInBlocked(),
+            icon: "signIn",
+            stays: true,
+        });
+    }
+
     // A direct chat with a bot shows the bot's state under its name and in the message box. The state comes from the bot
     // server. The bot's account being out of the room does not mean it was deleted: it also leaves when it declines an
     // invite (resting, not ready, no access). So the chat closes only when the state, or the bot's own goodbye note, says
@@ -673,12 +686,31 @@
             return false;
         }
     }
+    $: summarySlots = brickSummarySlots(
+        matrixRoom?.type === "direct" && $userIsConnected,
+        myChatID,
+        $roomMembers,
+        $myBricksByChatId,
+        $messages
+    );
+
     // The person's own Brick (#1995). While its chat is empty the game shows its hello as its first words, with the
     // ways to start on the question card above the message box. Its fixed "what I can do" answer has its ideas there
-    // while it is the newest message. All of it is the game's own words: nothing is sent until the person taps or writes.
+    // while it is the newest message. Only a tap or typed words send a message from the person.
     $: ownBrick = partner ? $myBricksByChatId.get(partner.id) : pendingRoom ? $pendingBrick : guestBrick;
     $: brickAnswers = botState !== "resting" && botState !== "unready" && !botClosed;
-    // A chat that is being brought along from the guest's time says its own words: the hello waits for them
+    // A direct link can bypass BrickChat.reveal. Start the same bounded wait before the first send, even while the other
+    // member, the owner's Brick list or Matrix history is still arriving (a chat can be sendable before its member list is).
+    $: if (matrixRoom && room.type === "direct" && $members && !$messages.length && !$guestChatCarrying) {
+        void prepareBrickHello(matrixRoom);
+    }
+    // What the person says during that wait is shown as being sent, like any message on its way
+    $: heldWords = matrixRoom ? heldBrickWords(matrixRoom) : readable([]);
+    $: heldMessages = $heldWords.map((line) => ({
+        ...localMessage({ id: line.id, sender: undefined, mine: true, text: line.words, at: line.at }),
+        sending: readable(true),
+    }));
+    // Keep the preview and starters while the server joins or is unavailable. The first Matrix event replaces it.
     $: brickChatEmpty =
         ownBrick !== undefined &&
         (matrixRoom !== undefined || guestRoom !== undefined || pendingRoom !== undefined) &&
@@ -687,7 +719,7 @@
         ($messages.length === 0 || pendingRoom !== undefined) &&
         !$guestChatCarrying;
     // The first time the chat with the person's own Brick is open, the chat they had as a guest is brought into it (#1997)
-    $: if (partner && ownBrick && matrixRoom && !showLoading) bringGuestChatInto(ownBrick.id);
+    $: if (partner && ownBrick && matrixRoom && !showLoading) void bringGuestChatInto(ownBrick.id);
     let shownHello: { key: string; message: ChatMessage } | undefined;
     $: showBrickHello(
         brickChatEmpty && ownBrick && (partner || guestRoom || pendingRoom)
@@ -708,11 +740,17 @@
               }
             : undefined
     );
+    $: if (guestRoom && shownHello?.message.date) {
+        guestRoom.rememberHello(get(shownHello.message.content).body, shownHello.message.date);
+    }
     // The hello keeps the time the chat was opened at: it is made once for a chat, a Brick and a language
     function showBrickHello(hello: { key: string; make: () => ChatMessage } | undefined) {
         if (!hello) shownHello = undefined;
         else if (shownHello?.key !== hello.key) shownHello = { key: hello.key, message: hello.make() };
     }
+    // Continue using the same starter card after the saved hello syncs, only for our own exact DM partner.
+    $: savedHello =
+        matrixRoom && ownBrick && partner && partnerBotId === ownBrick.id && newestLive?.brickHelloFrom === partner.id;
     const noneDeleted = readable(false);
     $: newestMessage = $messages.length > 0 ? $messages[$messages.length - 1] : undefined;
     // A deleted message drives no card: its ideas or suggestion went with it
@@ -721,7 +759,7 @@
     $: brickCardKey =
         !ownBrick || (pendingRoom && $messages.length > 0)
             ? undefined
-            : shownHello
+            : shownHello || savedHello
             ? // A guest's chat is empty again after it expires: its starters come back with each visit to the page, not for good
               startersCardKey(guestRoom ? `${room.id}:${guestBrickShownAt}` : room.id)
             : guestRoom
@@ -747,7 +785,7 @@
     $: brickCard =
         brickCardKey === undefined || !brickAnswers || shownAsk || $closedBrickCards.has(brickCardKey)
             ? undefined
-            : shownHello
+            : shownHello || savedHello
             ? guestRoom
                 ? guestStartersCard($LL)
                 : brickStartersCard($LL)
@@ -898,21 +936,36 @@
                 if (result === "connected") closeBrickCard(tappedKey);
                 // Connected and let use it, but the Brick could not be told to carry on: said, and only that is left to ask
                 else if (result === "not_resumed") {
-                    warningMessageStore.addWarningMessage(text.couldNotResume({ name: offer.name }));
+                    warningMessageStore.addWarningMessage($LL.warning.card.appResumeDetail(), {
+                        title: $LL.warning.card.appConnected({ name: offer.name }),
+                        icon: "app",
+                        stays: true,
+                    });
                     closeBrickCard(tappedKey);
                 } else if (result === "stopped")
                     warningMessageStore.addWarningMessage(text.signInStopped({ name: offer.name }));
                 else if (result === "unchecked")
                     warningMessageStore.addWarningMessage(text.signInUnchecked({ name: offer.name }));
-                else if (result === "blocked") warningMessageStore.addWarningMessage(text.signInBlocked());
-                else warningMessageStore.addWarningMessage(text.couldNotLet({ name: offer.name }));
+                else if (result === "blocked") saySignInBlocked();
+                else {
+                    warningMessageStore.addWarningMessage($LL.warning.card.appNotLetDetail(), {
+                        title: $LL.warning.card.appConnected({ name: offer.name }),
+                        icon: "app",
+                        // Straight to the App the card names, where the person finishes
+                        action: {
+                            label: $LL.warning.card.openApps(),
+                            run: () => openAppsPage({ search: offer.name }),
+                        },
+                        stays: true,
+                    });
+                }
                 // Connected but not let: the card goes, the Apps page is where to finish
                 if (result === "not_let") closeBrickCard(tappedKey);
                 return true;
             })
             .catch((error: unknown) => {
                 console.error("Could not connect an App from a card", error);
-                warningMessageStore.addWarningMessage(text.signInBlocked());
+                saySignInBlocked();
                 return true;
             })
             .finally(() => {
@@ -1282,6 +1335,7 @@
     }
 
     function goBackAndClearSelectedChatMessage() {
+        if (onLeave) return onLeave();
         leaveChat();
     }
 
@@ -1665,7 +1719,7 @@
                 <!-- The call bar, at the top of this bot's chat (#2004); with another chat open it floats on screen -->
                 <CallBarHost picture={$roomPicture} />
             {/if}
-            {#if ownBrick}
+            {#if ownBrick && !barGivesWay(computerCardShowing, computerCardOnScreen)}
                 <BrickComputerBar brick={ownBrick} />
             {/if}
             {#if liveElsewhere && proximityRoom}
@@ -1737,8 +1791,7 @@
                             </div>
                         </li>
                     {:else if shownHello}
-                        <!-- A person's own Brick says hello in a chat with nothing in it yet (#1995): fixed words, as
-                             its first message. They give way to the conversation once anything is written. -->
+                        <!-- Until the real event arrives, an empty chat shows one local preview. -->
                         {#key shownHello.key}
                             <li class="run-start last:pb-3" data-testid="brickHello">
                                 {#if shownHello.message.date}
@@ -1795,6 +1848,7 @@
                     {@const index = firstDrawnIndex + drawnIndex}
                     {@const place = runs.get(entry.message.id)}
                     {@const isNotice = noticeFlags[index]}
+                    {@const summary = $summarySlots.get(entry.message.id)}
                     {@const afterNotice = index > 0 && noticeFlags[index - 1]}
                     <li
                         class="last:pb-3"
@@ -1821,6 +1875,8 @@
                             />
                         {:else if entry.message.type === "outcoming" || entry.message.type === "incoming"}
                             <MessageSystem message={entry.message} />
+                        {:else if entry.message.held}
+                            <BotHeldCard held={entry.message.held} deleted={entry.message.isDeleted} />
                         {:else if entry.message.replyLimit}
                             {#if shownReplyLimits.has(entry.message.id)}
                                 <BotReplyLimitCard replyLimit={entry.message.replyLimit} />
@@ -1858,14 +1914,30 @@
                                     message={entry.message}
                                     runStart={place?.runStart ?? true}
                                     plain={entry.message.local === true}
+                                    computerRenewsAt={matrixRoom &&
+                                    ownBrick &&
+                                    partner &&
+                                    partnerBotId === ownBrick.id &&
+                                    entry.message.computerRenewal?.from === partner.id
+                                        ? entry.message.computerRenewal.at
+                                        : undefined}
                                 />
                             {/key}
                             {#if entry.message.brickMade?.length}
                                 <BrickMadeLinks made={entry.message.brickMade} content={entry.message.content} />
                             {/if}
-                            {#if entry.message.brickReports?.length}
+                            {#if matrixRoom && ownBrick && partnerBotId === ownBrick.id && entry.message.brickChanged?.botId === ownBrick.id}
+                                <BrickChangedCard
+                                    changed={entry.message.brickChanged}
+                                    deleted={entry.message.isDeleted}
+                                    edited={entry.message.isModified}
+                                />
+                            {/if}
+                            {#if entry.message.brickReports?.length || entry.message.brickReportUnconfirmed}
                                 <BrickReportLine
                                     reports={entry.message.brickReports}
+                                    unconfirmed={entry.message.brickReportUnconfirmed}
+                                    deleted={entry.message.isDeleted}
                                     messageAt={entry.message.date?.getTime() ?? null}
                                 />
                             {/if}
@@ -1898,8 +1970,25 @@
                                 </div>
                             {/if}
                         {/if}
+                        {#if summary}
+                            <BrickSummarySlot {summary} />
+                        {/if}
                     </li>
                 {/each}
+                {#each heldMessages as message (message.id)}
+                    <li class="last:pb-3" data-testid="brickHeld">
+                        <Message {message} plain />
+                    </li>
+                {/each}
+                {#if ownBrick}
+                    <!-- Brick's screen while its computer works: the last item of the list, not a message (nothing is sent or kept) -->
+                    <ComputerPictureCard
+                        brick={ownBrick}
+                        root={messageListRef}
+                        bind:showing={computerCardShowing}
+                        bind:onScreen={computerCardOnScreen}
+                    />
+                {/if}
                 {#if botLeftLine}
                     <li class="last:pb-3" data-testid="botLeftLine"><MessageSystem message={botLeftLine} /></li>
                 {/if}

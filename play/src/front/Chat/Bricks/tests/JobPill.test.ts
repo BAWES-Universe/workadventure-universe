@@ -43,9 +43,9 @@ describe("which pill shows", () => {
             ["a", working],
             ["b", waiting],
         ]);
-        const ended = { brickId: "c", jobId: "j9", title: "Taxi", how: "done" as const };
+        const ended = { brickId: "c", jobId: "j9", how: "done" as const };
         expect(pillFor(["a", "b", "c"], views, ended)).toMatchObject({ kind: "needs-you", brickId: "b" });
-        expect(pillFor(["a", "c"], views, ended)).toMatchObject({ kind: "done", brickId: "c", title: "Taxi" });
+        expect(pillFor(["a", "c"], views, ended)).toMatchObject({ kind: "done", brickId: "c" });
         expect(pillFor(["a"], views, ended)).toMatchObject({ kind: "working", brickId: "a" });
     });
 
@@ -59,28 +59,23 @@ describe("what it says", () => {
         loadLocale("en-US");
         setLocale("en-US");
     });
-    const words = (v: BrickComputerView, sharing: boolean) => {
+    const words = (v: BrickComputerView) => {
         const pill = pillFor(["a"], new Map([["a", v]]), undefined);
         if (!pill) throw new Error("no pill");
-        return pillWords(get(LL), pill, "Scout", v, sharing);
+        return pillWords(get(LL), pill, "Brick", v);
     };
 
-    it("names the job and its step", () => {
-        expect(words(working, false)).toEqual({ head: "Scout · Visa form", line: "Filling page 2 · step 2 of 4" });
-        expect(words(waiting, false)).toEqual({ head: "Scout needs you", line: "Check Visa form before it goes" });
-    });
-
-    it("names nothing about the job while the screen is shared", () => {
-        expect(words(working, true)).toEqual({ head: "Scout", line: "Working · step 2 of 4" });
-        expect(words(waiting, true)).toEqual({ head: "Scout needs you", line: "Waiting for you" });
+    it("shows the working and waiting states", () => {
+        expect(words(working)).toEqual({ head: "Brick", line: "Working · step 2 of 4" });
+        expect(words(waiting)).toEqual({ head: "Brick needs you", line: "Waiting for you" });
         expect(jobUnderName(get(LL), working, true)).toEqual({ words: "Working", needsYou: false });
     });
 
     it("ends with Done or Didn't work", () => {
         const end = (how: "done" | "failed") =>
-            pillWords(get(LL), { kind: how, brickId: "a", job: null, title: "Visa form" }, "Scout", undefined, false);
-        expect(end("done")).toEqual({ head: "Scout · Visa form", line: "Done" });
-        expect(end("failed")).toEqual({ head: "Scout · Visa form", line: "Didn't work" });
+            pillWords(get(LL), { kind: how, brickId: "a", job: null }, "Brick", undefined);
+        expect(end("done")).toEqual({ head: "Brick", line: "Done" });
+        expect(end("failed")).toEqual({ head: "Brick", line: "Didn't work" });
     });
 
     it("says the job under the Brick's name", () => {

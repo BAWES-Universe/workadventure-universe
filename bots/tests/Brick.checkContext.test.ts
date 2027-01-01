@@ -110,7 +110,7 @@ it('matches a later receipt on the same thing, even in reverse order, and report
 it('requires an actual second read of that invoice from that App before announcing a failure', async () => {
     const bill = { ...news, state: 'failed' };
     const finish = { ...proposed, raised: [bill] };
-    const app = { definitions: [], waiting: () => false, has: () => true, call: async (_name: string, args: { first: boolean }, source: (id: string) => void) => {
+    const app = { definitions: [], waiting: () => false, fault: () => null, has: () => true, call: async (_name: string, args: { first: boolean }, source: (id: string) => void) => {
         source(old.source);
         return args.first ? answer : '{"items":[]}';
     } };
@@ -128,10 +128,30 @@ it('requires an actual second read of that invoice from that App before announci
     expect(await model.run(run(), async () => true)).toMatchObject({ result: { kind: 'tell', records: { raised: [bill] } } });
 });
 
+it('asks for that second read also of a bill listed past what one report keeps', async () => {
+    const paid = Array.from({ length: 60 }, (_one, index) => ({ source: news.source, ref: `inv-${1000 + index}`, state: 'paid' }));
+    const bill = { ...news, state: 'failed' };
+    const finish = { ...proposed, raised: [...paid, bill] };
+    const app = { definitions: [], waiting: () => false, fault: () => null, has: () => true, call: async (_name: string, args: { first?: boolean }, source: (id: string) => void) => {
+        source(old.source);
+        return args.first ? JSON.stringify({ ids: [...paid.map((one) => one.ref), bill.ref] }) : '{"items":[]}';
+    } };
+    const model = new ModelTaskRunner({
+        ai: { runBrickTask: async ({ runTool }) => {
+            await runTool('inbox', { first: true });
+            expect(await runTool('finish_check', finish)).toContain('Look again');
+            await runTool('inbox', { search: 'receipt ' + bill.ref });
+            expect(await runTool('finish_check', finish)).toContain('"ok"');
+            return { ended: 'final' };
+        } }, brick: async () => brick, apps: { open: async () => app }, readPage: async () => ({}),
+    });
+    await model.run(run(), async () => true);
+});
+
 it('does not take a partial empty receipt search for a lookup that found no later receipt', async () => {
     const bill = { ...news, state: 'failed' };
     const finish = { ...proposed, raised: [bill] };
-    const app = { definitions: [], waiting: () => false, has: () => true, call: async (_name: string, args: { first?: boolean; search?: string }, source: (id: string) => void) => {
+    const app = { definitions: [], waiting: () => false, fault: () => null, has: () => true, call: async (_name: string, args: { first?: boolean; search?: string }, source: (id: string) => void) => {
         source(old.source);
         if (args.first) return answer;
         return args.search === 'receipt ' + bill.ref + ' again' ? '{"items":[]}' : '{"items":[],"partial":true}';
@@ -196,7 +216,7 @@ it('treats a rejected App and a later successful page as a partial read even whe
             return { ended: 'final' };
         } },
         brick: async () => brick,
-        apps: { open: async () => ({ definitions: [], has: () => true, call: async () => { throw new Error('offline'); }, waiting: () => false }) },
+        apps: { open: async () => ({ definitions: [], has: () => true, call: async () => { throw new Error('offline'); }, waiting: () => false, fault: () => null }) },
         readPage: async () => ({ items: [] }),
     });
     expect(await model.run(run(), async () => true)).toMatchObject({ result: { kind: 'cannot' } });
@@ -299,7 +319,7 @@ it('does not ask or act around a pending card even when the model says it reache
             await runTool('finish_check', { ...proposed, result: 'reached', evidence: 'Not yet' });
             return { ended: 'final' };
         } }, brick: async () => brick, readPage: async () => ({}),
-        apps: { open: async () => ({ definitions: [], has: () => true, call: async () => '{}', waiting: () => true }) },
+        apps: { open: async () => ({ definitions: [], has: () => true, call: async () => '{}', waiting: () => true, fault: () => null }) },
     });
     expect(await model.run(task, async () => true)).toEqual({ kind: 'result', result: { kind: 'nothing_new', progress: {} } });
 });

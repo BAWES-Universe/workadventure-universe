@@ -101,12 +101,12 @@ describe("what Stop stopped", () => {
         await loadBrickComputer(BRICK);
     }
 
-    it("names one job, kept on the device until dismissed", async () => {
+    it("names one job until dismissed", async () => {
         await show(one);
         game.brickComputerAction.mockResolvedValue({ ...computer(), stopped: ["j1"], left: [] });
         expect(await stopJobs(BRICK, ["j1"])).toBe("stopped");
         expect(line()).toEqual({ kind: "stopped", line: "Stopped “Weekly report”. Its files are kept." });
-        expect(localStorage.getItem(STOPPED_BRICK_JOBS_KEY)).toContain("Weekly report");
+        expect(localStorage.getItem(STOPPED_BRICK_JOBS_KEY)).toContain("j1");
         dismissStopped(BRICK);
         expect(line()).toBeUndefined();
         expect(localStorage.getItem(STOPPED_BRICK_JOBS_KEY)).toBeNull();
@@ -239,7 +239,7 @@ describe("what Stop stopped", () => {
         expect(target.textContent).not.toMatch(named);
         screenShared.set(false);
         await settle();
-        expect(byId("brickComputerStopped")?.textContent).toContain("Weekly report");
+        expect(byId("brickComputerStopped")?.textContent).toContain("Stopped 2 jobs. Their files are kept.");
     });
 
     it("names no job in the card's list, the Stop all and Cancel questions or the jobs sheet while shared", async () => {
@@ -295,10 +295,9 @@ describe("what Stop stopped", () => {
         expect(byId("computerJobActivity")?.textContent).toContain("Your job");
         expect(byId("computerJobActivity")?.textContent).not.toMatch(named);
 
-        // Not shared any more: the titles are back
         screenShared.set(false);
         await settle();
-        expect(byId("computerJobActivity")?.textContent).toContain("Weekly report");
+        expect(byId("computerJobActivity")?.textContent).toContain("Your job");
     });
 
     it("records nothing when nothing stopped", async () => {
@@ -318,7 +317,7 @@ describe("what Stop stopped", () => {
             props: { brick: { id: BRICK, name: "Brick" }, what: { stop: true, askOne: true }, onDone },
         });
         await settle();
-        expect(target.textContent).toContain("Stop “Weekly report”?");
+        expect(target.textContent).toContain("Stop this job?");
         screenShared.set(true);
         await settle();
         expect(target.textContent).toContain("Stop this job?");

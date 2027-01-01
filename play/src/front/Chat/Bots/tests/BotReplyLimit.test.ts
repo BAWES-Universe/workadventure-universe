@@ -23,6 +23,28 @@ describe("readBotReplyLimit", () => {
         });
     });
 
+    it("keeps a private notice's expiry without promising an answer at that time", () => {
+        const replyLimit = readBotReplyLimit(BOT_CHAT_ID, notice({ ...LIMIT, noTime: true }), "Brick");
+        expect(replyLimit).toMatchObject({ noTime: true, resetsAt: LIMIT.resetsAt });
+        const messages = [{ id: "quiet", replyLimit }];
+        const at = Date.parse(LIMIT.resetsAt);
+        expect(nextReplyLimitExpiry(messages, at - 1)).toBe(at);
+        expect(shownReplyLimitIds(messages, at - 1)).toEqual(new Set(["quiet"]));
+        expect(shownReplyLimitIds(messages, at)).toEqual(new Set());
+        expect(parseBotReplyLimit({ ...LIMIT, noTime: true, resetsAt: null }, BOT_ID, "Brick")).toBeUndefined();
+    });
+
+    it("only hides a time for an explicit signed-in Universe AI notice", () => {
+        const parsed = (input: object) => parseBotReplyLimit({ ...LIMIT, ...input }, BOT_ID, "Brick");
+        expect(parsed({ noTime: true, who: "maker" })?.noTime).toBe(true);
+        expect(parsed({ noTime: false })).toEqual(parsed({}));
+        expect(parsed({ noTime: "true" })).toEqual(parsed({}));
+        expect(parsed({ noTime: true, who: "guest" })?.noTime).toBeUndefined();
+        for (const limit of ["bot", "guest", "guests"]) {
+            expect(parsed({ limit, noTime: true })?.noTime).toBeUndefined();
+        }
+    });
+
     it("ignores it from a person, or on anything but a notice", () => {
         expect(readBotReplyLimit("@sara:matrix.bawes.net", notice(LIMIT), "Sara")).toBeUndefined();
         expect(readBotReplyLimit(BOT_CHAT_ID, notice(LIMIT, "m.text"), "Nora")).toBeUndefined();

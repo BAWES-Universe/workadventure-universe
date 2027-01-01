@@ -8,18 +8,19 @@
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import { shortDay } from "../Brick";
+    import { fileSize } from "../fileSize";
     import {
         brickComputerAction,
         brickComputers,
         dismissComputerNotice,
         followBrickComputer,
     } from "./BrickComputerStore";
-    import { canWatch, fileSize, holdsComputer, inLine, monthWord, noticeToTell, pausedJobs } from "./BrickComputer";
+    import { canWatch, holdsComputer, inLine, monthWord, noticeToTell, pausedJobs } from "./BrickComputer";
     import { openBrickScreen, type BrickRef } from "./BrickScreenStore";
+    import ComputerDownloadButton from "./ComputerDownloadButton.svelte";
     import ComputerJobRows from "./ComputerJobRows.svelte";
     import { askToEnd, openComputerJobs } from "./OpenComputerJobs";
     import { dismissStopped, stoppedJobsStore, stoppedLine } from "./StoppedJobs";
-    import { screenShared } from "./JobOnScreen";
     import {
         IconDeviceDesktop,
         IconFileSpreadsheet,
@@ -46,8 +47,6 @@
     $: others = view ? [...inLine(view), ...pausedJobs(view)] : [];
     $: active = holdsComputer(job) ? job : null;
     $: working = active !== null;
-    // Left out while the screen is shared
-    $: activeName = $screenShared ? "" : active?.title ?? "";
     $: brief = !view
         ? ""
         : !view.available
@@ -57,9 +56,7 @@
         : job?.status === "waiting"
         ? $LL.chat.brick.computer.briefWaiting()
         : active
-        ? activeName
-            ? $LL.chat.brick.computer.briefWorking({ job: activeName })
-            : $LL.chat.brick.computer.briefWorkingNoJob()
+        ? $LL.chat.brick.computer.briefWorkingNoJob()
         : $LL.chat.brick.computer.briefResting();
     $: month = view?.month ?? null;
     $: monthText = !month
@@ -75,18 +72,17 @@
     $: filesLine = !view
         ? ""
         : view.files.savedAt
-        ? $LL.chat.brick.computer.filesLine({ size: fileSize(view.files.bytes) })
+        ? // The same units as the files on the page below, so one computer never shows two sizes
+          $LL.chat.brick.computer.filesLine({ size: fileSize(view.files.bytes, $locale) })
         : $LL.chat.brick.computer.filesNone();
     // The line says which step it is on, not what the step is: the bar above the chat says that. It keeps this card to two lines.
     $: stepLine = !active
         ? ""
         : active.stepTotal
         ? $LL.chat.brick.computer.stepOf({ done: active.stepDone, total: active.stepTotal })
-        : $screenShared
-        ? $LL.chat.brickJob.working()
-        : active.stepLabel ?? $LL.chat.brick.computer.gettingReady();
+        : $LL.chat.brickJob.working();
 
-    $: stopped = stoppedLine($LL, $locale, $stoppedJobsStore.get(brick.id), view, $screenShared);
+    $: stopped = stoppedLine($LL, $locale, $stoppedJobsStore.get(brick.id), view, true);
     $: notice = noticeToTell(view);
     $: noticeLine = !notice
         ? ""
@@ -246,9 +242,7 @@
                             >{stopped?.kind === "partly"
                                 ? stopped.line
                                 : working
-                                ? activeName
-                                    ? `${activeName} · ${stepLine}`
-                                    : stepLine
+                                ? stepLine
                                 : $LL.chat.brick.computer.restingLine()}</span
                         >
                     </div>
@@ -305,13 +299,24 @@
                     </svelte:element>
                 {/if}
 
-                <div class="vg-tap">
+                <div class="vg-tap" data-testid="brickComputerFiles">
                     <span class="vg-ico"><IconFolder font-size="20" /></span>
                     <span class="bp-mtx"
                         ><span class="vg-t">{$LL.chat.brick.computer.itsFiles()}</span><span class="bp-cn"
                             >{filesLine}</span
                         ></span
                     >
+                    {#if view.files.savedAt}
+                        <ComputerDownloadButton
+                            brickId={brick.id}
+                            kind="folder"
+                            label={$LL.chat.brick.computerFiles.download()}
+                            ariaLabel={$LL.chat.brick.computerFiles.downloadName({
+                                name: $LL.chat.brick.computer.itsFiles(),
+                            })}
+                            testId="brickComputerFilesDownload"
+                        />
+                    {/if}
                 </div>
                 <div class="vg-tap">
                     <span class="vg-ico"><IconEye font-size="20" /></span>

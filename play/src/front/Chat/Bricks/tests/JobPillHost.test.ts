@@ -41,12 +41,11 @@ vi.mock("../BrickChat", () => ({ openBrickChat: game.openBrickChat }));
 vi.mock("../MyBricksStore", async () => {
     const { readable } = await import("svelte/store");
     return {
-        ...(await made({ myBricksStore: [{ id: "b1", name: "Scout", characterTextureId: null }] })),
+        ...(await made({ myBricksStore: [{ id: "b1", name: "Brick", characterTextureId: null }] })),
         brickPicture: () => readable(undefined),
         loadMyBricks: () => Promise.resolve(),
     };
 });
-vi.mock("../../Components/TopRow/TopRowAvatar.svelte", async () => await import("./JobPillAvatarStub.svelte"));
 vi.mock("../Computer/OpenComputerJobs", () => ({ askToEnd: game.askToEnd }));
 
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
@@ -100,7 +99,7 @@ describe("where the status pill shows", () => {
     const byId = (id: string) => target.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 
     it("shows on the map; Stop asks, and a tap opens the chat", () => {
-        expect(byId("brickJobPill")?.textContent).toContain("Scout · Visa form");
+        expect(byId("brickJobPill")?.textContent).toContain("Brick");
         byId("brickJobPillAction")?.click();
         expect(game.askToEnd).toHaveBeenCalledWith(expect.objectContaining({ id: "b1" }), {
             stop: true,

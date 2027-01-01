@@ -1,18 +1,24 @@
 <script lang="ts">
     import type { Readable } from "svelte/store";
     import { getAttachmentOpenUrl } from "../../../../Utils/AttachmentUrls";
+    import { unwrapLinks } from "../../../LinkPreview/ChatLinks";
     import { getMediaCaption, getSaveableFiles } from "../MessageActions/messageActions";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
+    import FilePreview from "../../../../FileViewer/FilePreview.svelte";
     import Lightbox from "./Lightbox.svelte";
 
     export let content: Readable<ChatMessageContent>;
 
     let showLightbox = false;
+    let imagePreview: string | undefined;
+    let face: FilePreview | undefined;
+    $: filename = getSaveableFiles("image", $content)[0]?.name ?? $content.filename ?? $content.body;
+    $: special = /\.(heic|heif|psd)$/i.test(filename);
 
     function openLightbox(e: MouseEvent) {
         e.preventDefault();
         // Still loading: there's no image to show yet.
-        if (!$content.url) return;
+        if (!$content.url || face?.loadLarge()) return;
         showLightbox = true;
     }
 
@@ -50,8 +56,25 @@
             </svg>
         </div>
     </div>
-    {#if $content.url}
-        <img class="w-full object-cover max-h-52 rounded" src={$content.url} alt={$content.body} draggable="false" />
+    {#if special}
+        <FilePreview
+            optedIn={$content.requestedFile}
+            bind:this={face}
+            name={filename}
+            sizeBytes={$content.fileSize ?? null}
+            href={$content.url}
+            thumbnail={$content.thumbnail}
+            on:ready={(event) => (imagePreview = event.detail.picture)}
+        />
+        <div dir="auto" class="truncate text-sm">{filename}</div>
+    {:else if $content.url}
+        <img
+            class="w-full object-cover max-h-52 rounded"
+            src={$content.url}
+            alt={unwrapLinks($content.body)}
+            draggable="false"
+        />
+    {:else if $content.thumbnail}<img src={$content.thumbnail} class="w-full rounded" alt="" draggable="false" />
     {:else}
         <!-- Matrix images are fetched with the access token first -->
         <div class="w-48 max-w-full h-32 rounded bg-white/10 animate-pulse" data-testid="messageImageLoading" />
@@ -59,12 +82,13 @@
 </a>
 
 {#if caption}
-    <div class="px-2 py-1 text-sm text-white/90">{caption}</div>
+    <div class="px-2 py-1 text-sm text-white/90">{unwrapLinks(caption)}</div>
 {/if}
 
 <Lightbox
     src={$content.url}
-    alt={$content.body}
+    imagePreview={special ? imagePreview ?? $content.thumbnail : undefined}
+    alt={unwrapLinks($content.body)}
     filename={getSaveableFiles("image", $content)[0]?.name}
     show={showLightbox}
     hasPrev={false}
