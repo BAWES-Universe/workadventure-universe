@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { Readable } from "svelte/store";
+    import { v4 as uuid } from "uuid";
     import * as Sentry from "@sentry/svelte";
     import { AvailabilityStatus } from "@workadventure/messages";
     import type { FriendSession } from "@workadventure/messages";
@@ -53,6 +54,7 @@
     /** Tapping their Woka or name, for a friend who is here: show them on the map with their visit card. */
     export let openCard: (entry: PlacedFriend) => void = () => undefined;
 
+    const statusId = `friend-status-${uuid()}`;
     $: friend = entry.friend;
     $: online = isOnline(entry.status);
     $: session = entry.session;
@@ -184,6 +186,7 @@
                 type={canWalk ? "button" : undefined}
                 role={canWalk ? "button" : "presentation"}
                 aria-label={canWalk ? $LL.chat.userList.locateUser({ userName: friend.name }) : undefined}
+                aria-describedby={canWalk ? statusId : undefined}
                 class="m-0 flex min-w-0 flex-col border-0 bg-transparent p-0 text-start text-inherit {canWalk
                     ? 'cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-secondary'
                     : ''}"
@@ -199,7 +202,7 @@
                             aria-hidden="true"
                         />
                     {/if}
-                    <span class="truncate">{line}</span>
+                    <span id={statusId} class="truncate">{line}</span>
                 </span>
             </svelte:element>
             {#if otherSessions.length > 0}
