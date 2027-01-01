@@ -2273,6 +2273,15 @@ export class BotApiService {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/did${query}`, {});
     }
 
+    async slowHeldCheck(brickId: string, itemId: string, waitId: string, minutes: number): Promise<boolean> {
+        const result = (await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ action: "slowHeld", waitId, minutes }),
+        })) as { item?: { id?: string; heldSince?: string; cadence?: { type?: string; minutes?: number } } };
+        const item = result?.item;
+        return item?.id === itemId && item.heldSince === waitId && item.cadence?.type === "every" && item.cadence.minutes === minutes;
+    }
+
     /**
      * The owner's own tap on a goal or task (game #2002): Pause, Resume, Mark done, Reopen, Snooze, Keep going or Run now. Answers `{ item }`
      * (and `{ run }` for Run now). `key` is Run now's own idempotency key: the same tap sent twice is one run. `onKey` is the AI

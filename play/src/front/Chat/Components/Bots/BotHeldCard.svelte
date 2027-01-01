@@ -3,7 +3,7 @@
     import { readable, type Readable } from "svelte/store";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
-    import { newTapKey, readWaitsForWord, type BotHeld, type WaitsForWord } from "../../Bots/BotHeld";
+    import { newTapKey, readWaitsForWord, slowerChoices, type BotHeld, type WaitsForWord } from "../../Bots/BotHeld";
     import { replyLimitTime } from "../../Bots/BotReplyLimit";
     import { openBrickMind, openBrickPage } from "../../Bricks/Templates/OpenBrick";
     import UsedUpButtons from "./UsedUpButtons.svelte";
@@ -54,12 +54,33 @@
     let going: Record<string, boolean> = {};
     let started: Record<string, boolean> = {};
     let problem = "";
+    let choices: number[] = [];
+    let choosing = false;
+    let saving = false;
+    let changed = false;
+    function slow(minutes: number) {
+        if (saving || changed || !choices.includes(minutes) || !held.itemId || !held.waitId || yours || !ahead) return;
+        saving = true;
+        problem = "";
+        botApiService
+            .slowHeldCheck(held.botId, held.itemId, held.waitId, minutes)
+            .then((confirmed) => {
+                changed = confirmed;
+                if (!confirmed) problem = $LL.chat.brick.goals.tapFailed();
+            })
+            .catch(() => (problem = $LL.chat.brick.goals.tapFailed()))
+            .finally(() => {
+                saving = false;
+                readItems();
+            });
+    }
     function readItems() {
         if (!held.itemId) return;
         botApiService
             .getBrickItems(held.botId)
             .then((value) => {
                 forWord = readWaitsForWord(value);
+                choices = slowerChoices(held, value);
                 const first = tasks.find((task) => task.itemId && forWord[task.itemId])?.itemId;
                 if (first) account = forWord[first].account;
             })
@@ -145,7 +166,7 @@
     </p>
 {:else}
     <div class="held mx-3 mb-3 flex flex-col" data-testid="botHeldCard">
-        {#if !ahead && !yours}
+        {#if !ahead && !yours && !held.noUsage}
             <b class="title" dir="auto">{text.waited({ brick: held.botName })}</b>
         {/if}
         {#each tasks as { words, itemId }, index (index)}
@@ -191,12 +212,46 @@
                 </button>
             {/if}
             {#if problem}<p class="line" role="status">{problem}</p>{/if}
+        {:else if held.noUsage}
+            <p class="line" dir="auto">{$LL.chat.replyLimit.titleUniverseAiNoTime()}</p>
+            {#if !ownAccount}
+                <button
+                    class="own"
+                    type="button"
+                    data-testid="botHeldKey"
+                    on:click={() => openBrickMind(held.botId, "pick-model")}
+                >
+                    {$LL.chat.usedUp.ownAccount()}
+                </button>
+            {/if}
         {:else if ahead}
             <p class="line" dir="auto">
                 {text.cardWaiting({ why: why(held.figures, text) })}
                 {#if held.status}<bdi>{sentence(held.status)}</bdi>{/if}
                 {#if !ownAccount}{text.cardNext({ when: replyLimitTime(held.resumesAt, $locale) })}{/if}
             </p>
+            {#if changed}
+                <p class="line" role="status">{text.checkChanged()}</p>
+            {:else if choices.length && !ownAccount}
+                {#if choosing}
+                    {#each choices as minutes (minutes)}
+                        <button
+                            class="own"
+                            type="button"
+                            disabled={saving}
+                            data-testid="botHeldInterval"
+                            on:click={() => slow(minutes)}
+                        >
+                            {minutes === 480 ? text.everyEight() : minutes === 720 ? text.twice() : text.onceDaily()}
+                        </button>
+                    {/each}
+                {:else}
+                    <button class="own" type="button" data-testid="botHeldLess" on:click={() => (choosing = true)}
+                        >{text.checkLess()}</button
+                    >
+                {/if}
+            {/if}
+            {#if problem}<p class="line" role="status">{problem}</p>{/if}
             {#if canAsk}
                 <UsedUpButtons
                     {askedAt}
