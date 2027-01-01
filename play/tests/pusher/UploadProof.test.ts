@@ -48,7 +48,10 @@ function proven(event: NonNullable<SpaceEvent["event"]>, sender: string | undefi
 
 describe("the upload receipts of a nearby chat message", () => {
     it("name the files the sender uploaded, and go no further than the pusher", () => {
-        const out = proven(message([receipt(), receipt({ fid: "b.pdf" })]));
+        const both = message([receipt(), receipt({ fid: "b.pdf", loc: "https://cdn.test/b.pdf" })]);
+        if (both.$case !== "spaceMessage") throw new Error("not a message");
+        both.spaceMessage.galleryUrls = ["https://cdn.test/b.pdf"];
+        const out = proven(both);
         expect(out.provenFileIds).toEqual(["a.png", "b.pdf"]);
         expect(out.uploadReceipts).toEqual([]);
         expect(out.url).toBe("https://cdn.test/a.png");
@@ -82,9 +85,16 @@ describe("the upload receipts of a nearby chat message", () => {
         expect(proven(message([receipt()]), "").provenFileIds).toEqual([]);
     });
 
+    it("prove no file that no link of the message ends in", () => {
+        expect(proven(message([receipt({ fid: "b.pdf", loc: "https://cdn.test/b.pdf" })])).provenFileIds).toEqual([]);
+    });
+
     it("never takes the client's own word for which files are proven", () => {
         expect(proven(message([], ["a.png"])).provenFileIds).toEqual([]);
-        expect(proven(message([receipt({ fid: "b.pdf" })], ["a.png"])).provenFileIds).toEqual(["b.pdf"]);
+        const other = message([receipt({ fid: "b.pdf", loc: "https://cdn.test/b.pdf" })], ["a.png"]);
+        if (other.$case !== "spaceMessage") throw new Error("not a message");
+        other.spaceMessage.url = "https://cdn.test/b.pdf";
+        expect(proven(other).provenFileIds).toEqual(["b.pdf"]);
     });
 
     it("leaves other events as they are", () => {

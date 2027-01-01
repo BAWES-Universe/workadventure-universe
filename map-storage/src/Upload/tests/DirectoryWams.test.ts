@@ -1290,20 +1290,56 @@ describe("folder changes and unsaved edits", () => {
         expect(refresh).not.toHaveBeenCalled();
     });
 
-    it("creates the room's file from a ZIP on S3 although a recovery copy starts with its name", async () => {
-        const objects = new Set([`${key}.unsaved-${"0".repeat(64)}.bak`]);
+    // Returns what an upload removed. The bucket holds another service's files beside those written here.
+    async function uploadToS3(folder: string) {
+        const prefix = folder ? folder + "/" : "";
+        const recovery = `${prefix}map.wam.unsaved-${"0".repeat(64)}.bak`;
+        const ours = { "written-by": "map-storage" };
+        const objects = new Map<string, Record<string, string> | undefined>([
+            [recovery, ours],
+            ["old.png", ours],
+            ["old/floor.png", ours],
+            ["__cache.json", ours],
+            ["avatar.png", undefined],
+            ["/legacy.png", undefined],
+            ["backups/db.sql", { "written-by": "someone-else" }],
+            ["locked/key.bin", undefined],
+            ["own-key.bin", undefined],
+        ]);
+        // Another service's files that these credentials may list and not read.
+        const refused = new Map([
+            ["locked/key.bin", 403],
+            ["own-key.bin", 400],
+        ]);
+        const removed: string[] = [];
+        const written: string[] = [];
         const send = (command: unknown) => {
+            if (command instanceof DeleteObjectsCommand) {
+                for (const { Key = "" } of command.input.Delete?.Objects ?? []) {
+                    removed.push(Key);
+                    objects.delete(Key);
+                }
+            }
             if (command instanceof ListObjectsV2Command) {
-                const found = [...objects].filter((name) => name.startsWith(command.input.Prefix ?? ""));
+                const found = [...objects.keys()].filter((name) => name.startsWith(command.input.Prefix ?? ""));
                 return Promise.resolve({ Contents: found.map((Key) => ({ Key })) });
             }
-            if (command instanceof HeadObjectCommand && !objects.has(command.input.Key ?? "")) {
-                const missing = { name: "NotFound", $fault: "client" as const, $metadata: { httpStatusCode: 404 } };
-                return Promise.reject(new S3ServiceException(missing));
+            if (command instanceof HeadObjectCommand) {
+                const { Key = "" } = command.input;
+                const status = refused.get(Key);
+                if (status) {
+                    const no = { name: "Refused", $fault: "client" as const, $metadata: { httpStatusCode: status } };
+                    return Promise.reject(new S3ServiceException(no));
+                }
+                if (!objects.has(Key)) {
+                    const missing = { name: "NotFound", $fault: "client" as const, $metadata: { httpStatusCode: 404 } };
+                    return Promise.reject(new S3ServiceException(missing));
+                }
+                return Promise.resolve({ ETag: '"v"', Metadata: objects.get(Key) });
             }
             // A bucket that honours conditional writes, as creating a new file requires.
             if (command instanceof PutObjectCommand) {
-                const { Key = "", IfMatch, IfNoneMatch } = command.input;
+                const { Key = "", IfMatch, IfNoneMatch, Metadata } = command.input;
                 if (objects.has(Key) && (IfNoneMatch || (IfMatch && IfMatch !== '"v"'))) {
                     const taken = {
                         name: "PreconditionFailed",
@@ -1312,7 +1348,9 @@ describe("folder changes and unsaved edits", () => {
                     };
                     return Promise.reject(new S3ServiceException(taken));
                 }
-                objects.add(Key);
+                objects.set(Key, Metadata);
+                // The bucket check's scratch keys are not files of the map.
+                if (!Key.includes("-probe-")) written.push(Key);
             }
             if (command instanceof DeleteObjectCommand) objects.delete(command.input.Key ?? "");
             const found = command instanceof GetObjectCommand && objects.has(command.input.Key ?? "");
@@ -1338,14 +1376,27 @@ describe("folder changes and unsaved edits", () => {
         archive.append("tiles", { name: "tileset1.png" });
         await archive.finalize();
         const body = new FormData();
-        body.append("directory", "/rooms/a");
+        body.append("directory", "/" + folder);
         body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
         const upload = await fetch(`http://127.0.0.1:${address.port}/upload`, { method: "POST", body });
         bucket.close();
         bucket.closeAllConnections();
 
         expect(upload.status).toBe(200);
-        expect([...objects]).toContain(key);
+        expect(objects.has(prefix + "map.wam")).toBe(true);
+        expect(objects.has(recovery)).toBe(true);
+        // Everything the upload wrote can be removed by a later one.
+        expect(written).toContain(prefix + "tileset1.png");
+        for (const key of written) expect(objects.get(key)).toEqual(ours);
+        return removed.sort();
+    }
+
+    it("creates the room's file from a ZIP on S3 although a recovery copy starts with its name", async () => {
+        await uploadToS3("rooms/a");
+    });
+
+    it("removes from the root of an S3 bucket only the files written by map-storage", async () => {
+        expect(await uploadToS3("")).toEqual(["old.png", "old/floor.png"]);
     });
 });
 
