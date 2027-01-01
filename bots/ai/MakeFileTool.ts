@@ -472,6 +472,8 @@ export function receiptLine(receipt: unknown): string {
 /** The result as the model reads it. */
 export function formatMakeFileResult(result: Record<string, unknown>): string {
     if (typeof result.error === 'string') return `${MAKE_FILE_TOOL}: ${result.error}`;
+    // A call the turn refused is told as the refusal it is, never as a file that was made
+    if (result.outcome === 'not_sent' && typeof result.note === 'string') return `${MAKE_FILE_TOOL}: Nothing was made or sent. ${result.note}`;
     const tabs = typeof result.tabs === 'number' ? ` with ${result.tabs} ${result.tabs === 1 ? 'tab' : 'tabs'}` : '';
     const receipt = receiptLine(result.receipt);
     return (

@@ -2,6 +2,25 @@ import type { DeepPartial } from "../DeepPartial";
 import type { Translation } from "../i18n-types";
 
 const chat: DeepPartial<Translation["chat"]> = {
+    botAsk: {
+        needsAnswer: "{name} يحتاج إلى ردّك",
+        readFile: "هل أقرأ الملف \u2068{name}\u2069؟",
+        readFiles: "هل أقرأ هذه الملفات وعددها {count}؟",
+        readMoreFiles: "• و{count} ملفات أخرى",
+        readWarning: "يذكر الملف كلمة مرور أو مفتاحًا. سأخفي تلك الأسطر، لكن إذا فاتني سطر فسيظهر في هذه المحادثة.",
+        readWarnings: "تذكر الملفات كلمة مرور أو مفتاحًا. سأخفي تلك الأسطر، لكن إذا فاتني سطر فسيظهر في هذه المحادثة.",
+        readIt: "اقرأه",
+        readThem: "اقرأها",
+        notNow: "ليس الآن",
+        closeCard: "إغلاق دون تنفيذ أي شيء",
+        showAllDetails: "عرض التفاصيل كلها ({count})",
+        showLess: "عرض أقل",
+        picked: "اخترت {label}",
+        typed: "كتبت شيئًا آخر، فلم يُنفَّذ أي شيء",
+        closed: "أغلقت البطاقة، فلم يُنفَّذ أي شيء",
+        expired: "لم يصل رد خلال {minutes} دقيقة، فلم يُنفَّذ أي شيء",
+        sendFailed: "تعذّر إرسال ردّك. حاول مرة أخرى.",
+    },
     fileViewer: {
         from: "من {name}",
         fromYou: "منك",

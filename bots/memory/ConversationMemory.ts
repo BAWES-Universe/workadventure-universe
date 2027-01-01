@@ -42,6 +42,8 @@ import { copyHeard, heardAlso, heardByBoth, mayUse, nothingSaid, type Heard, typ
 /** Recent messages a reply reads until Orbit serves the bot's own number: the recommended "Messages it remembers". */
 const DEFAULT_HISTORY_WINDOW = 20;
 
+const COMPUTER_WORDS_KEPT_MS = 24 * 60 * 60 * 1000;
+
 export interface ConversationMessage {
     message: string;
     sender: 'bot' | 'person';
@@ -59,6 +61,12 @@ export interface ConversationMessage {
     spoken?: true;
     /** A reply of the bot made from a file review's notes (the person's own file material): a later reply that reads this line is made from them too, and is held back from a room someone joined. */
     fromReview?: boolean;
+    /** A line the system wrote in the person's turn (a note about a card they tapped): not words they typed. */
+    notTyped?: boolean;
+    /** A reply of the bot that looked at its computer, or one made while such a reply was in view: when the look was (see ai/ComputerLook). */
+    fromComputer?: number;
+    /** That mark is from computer job reports alone, not from a look: it narrows the same, except that a clear ask still just starts a job. */
+    fromReport?: boolean;
     /** The chat event of something the bot posted on its own: a run tried again, also after a restart, keeps it once. */
     eventId?: string;
 }
@@ -231,6 +239,10 @@ export interface BotPlayerMemory {
      * the job of this title. Nothing is started by it. Runtime only.
      */
     pendingNewJob?: { title: string; running?: string; ask?: boolean };
+    /** When a reply read the Brick's computer, while its words are not kept yet: the next kept reply takes the mark. Not saved. */
+    computerRead?: number;
+    /** The same, when only computer job reports were in view while this reply was made. Not saved. */
+    reportRead?: number;
     /** The line that asked “Start a new job?” in this turn (the start was not made): asked once however often the model calls. Runtime only. */
     newJobAskedLine?: string;
     /** The reply cards (`show_cards`) this turn made: they go out with the reply as its `universe.blocks` field. Runtime only. */
@@ -258,6 +270,12 @@ export interface BotPlayerMemory {
     /** The confirmations of the computer jobs the reply being written names (see `ConfirmationQueue`): sent once that reply is delivered to the person's chat, dropped when it is not or
      * a newer message replaces it. Runtime only. */
     computerConfirmations?: import('../ai/ComputerTools').ConfirmationQueue;
+    /** This turn only (ai/ComputerLook): the files that mention a password which this answer left closed, asked about on one card when it ends. */
+    lookClosed?: import('../mcp/ComputerLookCard').ClosedFile[];
+    /** This turn only: the files they said yes to on that card, each as it was then. */
+    lookAllowed?: import('../mcp/ComputerLookCard').ClosedFile[];
+    /** This turn only: they tapped "Not now", so nothing is asked again in this answer. */
+    lookDeclined?: boolean;
     /** Brick's controls of its computer jobs in this chat (see `ComputerControlTools`): the question it asked before cancelling or stopping, which only the person's next message can
      * answer, and this turn's controls, so a reply asked again never pauses, cancels or passes a message on twice. Runtime only. */
     computerControls?: import('../ai/ComputerControlTools').ControlState;
@@ -495,6 +513,51 @@ export class ConversationMemory {
     }
 
     /**
+     * The computer mark on what this person's reply is made from. From a look (of this answer, or behind a marked line among those it reads): when that look was.
+     * From computer job reports alone: now, since the report stays in the history and what is made from it is as fresh as the reply.
+     */
+    computerMarkInView(botId: string, playerId: number): { at: number; report: boolean } | undefined {
+        const memory = this.getMemory(botId, playerId);
+        if (!memory) return undefined;
+        this.dropOldLook(memory, Date.now());
+        return this.markIn(botId, memory, Date.now());
+    }
+
+    /** A look no kept reply has taken (the answer was only a card, or did not go out) is let go after a day, as the lines made from a look are. */
+    private dropOldLook(memory: BotPlayerMemory, now: number): void {
+        if (memory.computerRead && now - memory.computerRead >= COMPUTER_WORDS_KEPT_MS) delete memory.computerRead;
+    }
+
+    private markIn(botId: string, memory: BotPlayerMemory, now: number): { at: number; report: boolean } | undefined {
+        const marked = memory.conversationHistory.slice(-this.windowFor(botId)).filter((line) => line.fromComputer);
+        const looked = memory.computerRead ?? Math.max(0, ...marked.filter((line) => !line.fromReport).map((line) => line.fromComputer ?? 0));
+        if (looked) return { at: looked, report: false };
+        return memory.reportRead || marked.length > 0 ? { at: now, report: true } : undefined;
+    }
+
+    /**
+     * The mark a reply being kept takes: it looked at the computer, or it was made while a marked line was still in view. The mark is on the line itself, so it
+     * lasts as long as the line is read, also after a restart. It keeps the time of the look, so what was made from a look leaves the history with it (`dropOldComputerWords`).
+     */
+    private computerMark(botId: string, memory: BotPlayerMemory, now: number): Pick<ConversationMessage, 'fromComputer' | 'fromReport'> {
+        const mark = this.markIn(botId, memory, now);
+        delete memory.computerRead;
+        delete memory.reportRead;
+        return mark ? { fromComputer: mark.at, ...(mark.report ? { fromReport: true } : {}) } : {};
+    }
+
+    /**
+     * A day after a look, the lines made from it are no longer read, and with them goes what they held back, so one look does not narrow a chat for ever. The words
+     * never stay in view without their mark. A job report the Brick posted (a marked line with its chat event) stays: it is what the person was told. Done as the
+     * person's next message comes in, never while a reply that reads those lines is being made.
+     */
+    private dropOldComputerWords(memory: BotPlayerMemory, now: number): void {
+        this.dropOldLook(memory, now);
+        const kept = memory.conversationHistory.filter((line) => !line.fromComputer || !!line.eventId || now - line.fromComputer < COMPUTER_WORDS_KEPT_MS);
+        if (kept.length !== memory.conversationHistory.length) memory.conversationHistory = kept;
+    }
+
+    /**
      * Names the file behind a note in the person's newest line, once Orbit has given it its short id (#1508). Asked as the
      * line is written and used later: it holds the line itself, so a reply added meanwhile doesn't move it.
      */
@@ -512,6 +575,12 @@ export class ConversationMemory {
     /** Whether a reply of the bot made from a file review's notes is still in the history this person's next reply reads (it leaves the history with the line itself). */
     holdsReviewWords(botId: string, playerId: number): boolean {
         return this.getMemory(botId, playerId)?.conversationHistory.some((line) => line.fromReview === true) === true;
+    }
+
+    /** Whether words off the Brick's computer were read for the answer being made, or are still in view from an earlier one. */
+    holdsComputerWords(botId: string, playerId: number): boolean {
+        const memory = this.getMemory(botId, playerId);
+        return !!memory?.computerRead || !!memory?.reportRead || !!memory?.conversationHistory.some((line) => !!line.fromComputer);
     }
 
     /**
@@ -553,6 +622,9 @@ export class ConversationMemory {
         // Where it is said and who else is there (#1993): kept with the line, and with what is learned from it
         const heard = arrived ? copyHeard(arrived.heard) : this.heardIn(botId, playerId, spaceName, sender);
 
+        if (sender === 'person') this.dropOldComputerWords(memory, now);
+        const computer = sender === 'bot' ? this.computerMark(botId, memory, now) : {};
+
         // Add message to history
         memory.conversationHistory.push({
             message: cleanedMessage,
@@ -561,6 +633,7 @@ export class ConversationMemory {
             spaceName,
             ...(heard ? { heard } : {}),
             ...(fromReview ? { fromReview: true } : {}),
+            ...computer,
         });
 
         // Trim history if too long: never below what this bot's replies read
@@ -589,12 +662,13 @@ export class ConversationMemory {
      * Something the bot posted on its own in a person's direct chat (a reminder, a goal's news), kept in the conversation so
      * their answer to it is read against it. It is not a talk with them: nothing about how often or how lately they met
      * changes, and nothing is learned about them from it. `at`: when it was posted. A chat event already there is not added again.
+     * `computerWords`: it is a computer job's report with words the computer wrote.
      */
-    addOwnPost(botId: string, playerId: number, message: string, spaceName: string, at: number, eventId: string): void {
+    addOwnPost(botId: string, playerId: number, message: string, spaceName: string, at: number, eventId: string, computerWords = false): void {
         const memory = this.getOrCreateMemory(botId, playerId);
         if (memory.conversationHistory.some((line) => line.eventId === eventId)) return;
         const heard = this.heardIn(botId, playerId, spaceName, 'bot');
-        memory.conversationHistory.push({ message: this.hiddenBotMessage(message), sender: 'bot', timestamp: at, spaceName, eventId, ...(heard ? { heard } : {}) });
+        memory.conversationHistory.push({ message: this.hiddenBotMessage(message), sender: 'bot', timestamp: at, spaceName, eventId, ...(heard ? { heard } : {}), ...(computerWords ? { fromComputer: at, fromReport: true } : {}) });
         const keep = this.historyLimit(botId);
         while (memory.conversationHistory.length > keep) {
             memory.conversationHistory.shift();

@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onDestroy } from "svelte";
     import {
+        computerReadView,
         endedAsk,
         closesSoon,
         looksLikeData,
@@ -76,7 +77,7 @@
         failed = false;
     }
 
-    $: shown = endedAsk(ask, now);
+    $: shown = computerReadView(endedAsk(ask, now), $LL.chat.botAsk);
     $: answer = shown.answer;
     $: open = !answer;
     $: soon = open && closesSoon(shown, now);

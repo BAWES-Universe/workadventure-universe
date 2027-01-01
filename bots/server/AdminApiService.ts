@@ -20,6 +20,7 @@ import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
+import type { ComputerLookAsk } from '../ai/ComputerLook';
 import { parseAnswerSetting, type AnswerLength, type AnswerSetting } from '../../libs/shared-utils/src/AnswerSetting';
 import { SAVED_IDS_HEADERS } from '../utils/playerId';
 
@@ -159,6 +160,10 @@ export interface ArtifactSummary {
     version: number;
     /** Set when this artifact is a copy; a change to another bot's artifact answers with the bot's own copy (Orbit #800). */
     copiedFromId?: string | null;
+    /** Who sees it (Orbit): "me", "chat", "link" or "public"; the kind of chat it was made in; and whether its link shows every change. */
+    openScope?: string;
+    chatKind?: string | null;
+    followsLatest?: boolean;
 }
 
 export interface ArtifactVersionSummary {
@@ -600,6 +605,8 @@ export type GuestBrickAllowance =
     | { allowed: false; limit: 'guest' | 'universe'; resetsAt: string };
 
 const BRICK_CALL_TIMEOUT_MS = 8_000;
+/** A look at a Brick's computer may ask the computer itself, twice for the overview (Orbit ends each on the machine at 15 seconds). */
+const COMPUTER_LOOK_TIMEOUT_MS = 30_000;
 /** Claiming due checks reads what each was told before, for a batch of up to fifty. */
 const BRICK_CLAIM_TIMEOUT_MS = 30_000;
 /** What this bot server can do that Orbit must know before it hands the work out. */
@@ -2121,6 +2128,25 @@ export class AdminApiService {
         } catch (error) {
             console.warn("[AdminApiService] Could not read a Brick's computer:", error instanceof Error ? error.message : error);
             return { on: false, retry: null, available: false, jobs: null, read: false };
+        }
+    }
+
+    /**
+     * The Brick looks at its own computer for its owner (ai/ComputerLook): what Orbit sees on it now, or kept from its last job. Read only; Orbit answers `{ mine: false }`
+     * to anyone but the owner. Null when Orbit cannot be asked (an Orbit without this answers 404).
+     */
+    async computerLook(viaBotId: string, userId: string, ask: ComputerLookAsk, isGuest?: boolean): Promise<Record<string, unknown> | null> {
+        try {
+            // What comes back is read off the computer, and what goes can name the person's files: only over a connection a session may travel on
+            if (!canSendSessionTo(new URL(this.adminApiUrl))) throw new Error('Orbit is not reached over a safe connection');
+            // In the body, never in the address: a file's name and the words searched for are the person's, and addresses are kept in logs and traces
+            const body = { userId, ...(isGuest === undefined ? {} : { isGuest }), ...ask };
+            // Longer than other reads: the computer itself may be asked
+            const response = await this.brickCall<Record<string, unknown>>('post', `api/bots/${encodeURIComponent(viaBotId)}/computer-look`, body, undefined, COMPUTER_LOOK_TIMEOUT_MS);
+            return response.data && typeof response.data === 'object' ? response.data : null;
+        } catch (error) {
+            console.warn("[AdminApiService] Could not look at a Brick's computer:", error instanceof Error ? error.message : error);
+            return null;
         }
     }
 
@@ -3663,7 +3689,7 @@ export class AdminApiService {
     changeArtifact(
         id: string,
         call: ArtifactReachCall,
-        change: { edits?: ArtifactEdit[]; content?: string; line?: string; play?: unknown[]; summary?: string | null; title?: string | null; baseVersion?: number | null; dropMedia?: string[] },
+        change: { edits?: ArtifactEdit[]; content?: string; line?: string; play?: unknown[]; summary?: string | null; title?: string | null; baseVersion?: number | null; dropMedia?: string[]; onlyTheirOwn?: true },
         timeoutMs?: number,
         media: ArtifactMediaUpload[] = []
     ): Promise<{ artifact: ArtifactSummary; version: ArtifactVersionSummary; hidden: boolean }> {

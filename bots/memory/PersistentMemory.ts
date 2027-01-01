@@ -1647,8 +1647,8 @@ export class PersistentMemory extends ConversationMemory {
     }
 
     /** Keeps what the bot posted on its own, and saves the history with it (debounced). */
-    override addOwnPost(botId: string, playerId: number, message: string, spaceName: string, at: number, eventId: string): void {
-        super.addOwnPost(botId, playerId, message, spaceName, at, eventId);
+    override addOwnPost(botId: string, playerId: number, message: string, spaceName: string, at: number, eventId: string, computerWords = false): void {
+        super.addOwnPost(botId, playerId, message, spaceName, at, eventId, computerWords);
         this.scheduleDebouncedSave(botId, playerId);
     }
 
@@ -2716,6 +2716,12 @@ export class PersistentMemory extends ConversationMemory {
             sentAgain: undefined,
             cardsAgain: undefined,
             filesMade: undefined,
+            // What this turn read of the computer, and the yes or "Not now" it answers, never go to another chat
+            computerRead: undefined,
+            reportRead: undefined,
+            lookClosed: undefined,
+            lookAllowed: undefined,
+            lookDeclined: undefined,
         };
     }
 

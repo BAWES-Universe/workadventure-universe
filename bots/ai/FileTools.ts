@@ -304,6 +304,8 @@ function whoLine(file: { source: string }): string {
 /** The line a tool result becomes in the model's next round. */
 export function formatFileResult(name: string, result: Record<string, unknown>): string {
     if (typeof result.error === 'string') return `${name}: ${result.error}`;
+    // A call the turn refused did not look or send: it is never read as "nothing found"
+    if (result.outcome === 'not_sent' && typeof result.note === 'string') return `${name}: Nothing was done. ${result.note}`;
     switch (name) {
         case FIND_FILES_TOOL: {
             const items = (result.items as BotFilesFound['items']) ?? [];

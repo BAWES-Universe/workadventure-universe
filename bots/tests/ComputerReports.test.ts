@@ -433,6 +433,23 @@ describe('saying it, once', () => {
         expect(told).toEqual([{ jobId: 'job-1', kind: 'done', seq: null }, { jobId: 'job-2', kind: 'needs', seq: 1 }]);
     });
 
+    it('marks a report that carries words off the computer, and no other', async () => {
+        const marked: boolean[] = [];
+        const { runner, speaker } = round([
+            report({ key: 'k1' }),
+            report({ key: 'k2', files: ['letter.pdf'] }),
+            report({ key: 'k3', kind: 'failed', why: 'the page would not load' }),
+            report({ key: 'k4', kind: 'needs', waitingFor: 'details', ready: { what: 'your name', where: 'evil.example' } }),
+            report({ key: 'k5', effects: [{ kind: 'submit', state: 'done', where: 'evil.example' }] }),
+        ]);
+        (speaker.say as ReturnType<typeof vi.fn>).mockImplementation(async (...args: unknown[]) => {
+            marked.push((args[4] as { computerWords?: boolean } | undefined)?.computerWords === true);
+            return { ok: true, eventId: '$e' };
+        });
+        await runner.tick();
+        expect(marked).toEqual([false, true, true, true, true]);
+    });
+
     it('puts the “Worked on its computer” line on a finished job only', async () => {
         const { runner, said } = round([report({ kind: 'failed', key: 'k1' }), report({ kind: 'unanswered', key: 'k2' }), report({ kind: 'month', key: 'k3' }), report({ key: 'k4' })]);
         await runner.tick();
