@@ -1,0 +1,51 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { localUserStore } from "./LocalUserStore";
+
+vi.hoisted(() => {
+    // The game reads its settings from window.env when it is loaded.
+    (window as unknown as { env: Record<string, unknown> }).env = {
+        PUSHER_URL: "http://pusher.example.com",
+        PUBLIC_MAP_STORAGE_URL: "http://map-storage.example.com",
+    };
+});
+
+const changes: [string, () => void][] = [
+    ["the camera on or off", () => localUserStore.setRequestedCameraState(false)],
+    ["the microphone on or off", () => localUserStore.setRequestedMicrophoneState(false)],
+    ["the camera picked", () => localUserStore.setPreferredVideoInputDevice("")],
+    ["the microphone picked", () => localUserStore.setPreferredAudioInputDevice("")],
+    ["the speaker picked", () => localUserStore.setSpeakerDeviceId("speaker")],
+    ["the devices seen", () => localUserStore.setKnownMediaDevices([])],
+    ["camera privacy", () => localUserStore.setCameraPrivacySettings(true)],
+    ["microphone privacy", () => localUserStore.setMicrophonePrivacySettings(true)],
+    ["video quality", () => localUserStore.setVideoBandwidth("unlimited")],
+    ["screen share quality", () => localUserStore.setScreenShareBandwidth("unlimited")],
+    ["the noise filter", () => localUserStore.setNoiseFilter("on")],
+    ["the background", () => localUserStore.setBackgroundMode("none")],
+    ["the blur", () => localUserStore.setBackgroundBlurAmount(1)],
+];
+
+describe("a browser storage that refuses to be written", () => {
+    let write: { mock: { calls: unknown[] } };
+    beforeEach(() => {
+        localStorage.clear();
+        write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+            throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        });
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it.each(changes)("does not break off changing %s", (_what, change) => {
+        expect(change).not.toThrow();
+    });
+
+    it("gives the privacy defaults without writing them", () => {
+        expect(localUserStore.getCameraPrivacySettings()).toBe(false);
+        // Not a phone here: the microphone stays on away from the window
+        expect(localUserStore.getMicrophonePrivacySettings()).toBe(true);
+        expect(write).not.toHaveBeenCalled();
+    });
+});
