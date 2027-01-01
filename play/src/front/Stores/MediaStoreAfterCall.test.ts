@@ -244,9 +244,9 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
         }
     );
 
-    it("is not asked for again when the waiting switch succeeds", async () => {
+    it.each(hangUps)("is not asked for again when the switch succeeds after the call is $how", async ({ next }) => {
         const { gate, answer, microphones, unsubscribe } = await switchingMicrophone();
-        gate.setCallMicGate(undefined);
+        gate.setCallMicGate(next);
         await answer("succeed");
 
         expect(devices.asked).toBe(0);
@@ -254,10 +254,10 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
         unsubscribe();
     });
 
-    it("is asked for only once when the failure stays", async () => {
+    it.each(hangUps)("is asked for only once when the failure stays after the call is $how", async ({ next }) => {
         const { gate, answer, microphones, unsubscribe } = await switchingMicrophone();
         devices.broken = true;
-        gate.setCallMicGate(undefined);
+        gate.setCallMicGate(next);
         await answer("fail");
 
         expect(devices.asked).toBe(1);
@@ -273,6 +273,17 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
 
         expect(devices.asked).toBe(0);
         expect(get(media.requestedMicrophoneState)).toBe(false);
+        unsubscribe();
+    });
+
+    it("is not opened once the player is no longer heard there, as after walking away", async () => {
+        const { gate, answer, unsubscribe } = await switchingMicrophone();
+        const { myMicrophoneStore } = await import("./MyMediaStore");
+        gate.setCallMicGate(undefined);
+        myMicrophoneStore.set(false);
+        await answer("fail");
+
+        expect(devices.asked).toBe(0);
         unsubscribe();
     });
 
