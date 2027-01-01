@@ -68,13 +68,14 @@ export interface DeviceAppContext {
     /** The app that was kept: its picture goes to the chat. Never fails the call. */
     made(app: { id: string; name: string; uses: string[]; picture?: Buffer }): Promise<void> | void;
     /** A card in the chat that only a tap answers. False when it could not be shown. */
-    ask(card: { kind: 'room'; device: DeviceRef; app: { id: string; name: string }; on: Array<{ id: string; name: string }> } | { kind: 'clear'; device: DeviceRef; app: { id: string; name: string } }): Promise<boolean>;
+    ask(card: { kind: 'room'; device: DeviceRef; app: { id: string; name: string }; on: Array<{ id: string; name: string }> } | { kind: 'off' | 'clear'; device: DeviceRef; app: { id: string; name: string } }): Promise<boolean>;
 }
 
 type ToolDefinition = { type: 'function'; function: { name: string; description: string; parameters: object } };
 
-export function deviceAppDefinitions(): ToolDefinition[] {
-    return [
+/** The tools offered. Without a device that can run apps, only the one that looks: it says what is missing. */
+export function deviceAppDefinitions(canRun = true): ToolDefinition[] {
+    const all: ToolDefinition[] = [
         {
             type: 'function',
             function: {
@@ -105,8 +106,10 @@ export function deviceAppDefinitions(): ToolDefinition[] {
                 name: DEVICE_APPS_TOOL,
                 description:
                     'Their device apps that you made. do: "guide" (how to write one: read it before writing), "list" (the apps, the devices, and what stopped), "read" (the text of one), ' +
-                    '"old" (bring back the version before), "put" or "take_off" (an app on a device), "make_room" (ask them which app to take off a full device, on a card), ' +
-                    '"clear" (ask them, on a card, to erase what an app has saved on a device). What an app saved is only erased by their tap on that card.',
+                    '"old" (bring back the version before), "put" (an app on a device), "take_off" (off a device, which also erases what it saved there: if it may have saved anything, a card asks them first), ' +
+                    '"make_room" (ask them which app to take off a full device, on a card), "clear" (ask them, on a card, to erase what an app has saved on a device). ' +
+                    'What an app saved is only erased by their tap on a card.' +
+                    (canRun ? '' : ' None of their devices can run apps yet: each needs its update first. If they ask for an app on their device, say so.'),
                 parameters: {
                     type: 'object',
                     properties: {
@@ -119,6 +122,7 @@ export function deviceAppDefinitions(): ToolDefinition[] {
             },
         },
     ];
+    return canRun ? all : all.filter((tool) => tool.function.name !== MAKE_DEVICE_APP_TOOL);
 }
 
 let guide: string | undefined;
@@ -132,6 +136,8 @@ const COLOUR = /^#[0-9a-f]{6}$/;
 const names = (refs: ReadonlyArray<{ name: string }>) => refs.map((ref) => `"${ref.name}"`).join(', ');
 const NOT_NOW = { error: "The device's apps can't be reached just now. Say so in one plain sentence." };
 const NOT_THEIRS = { error: 'No such app or device here.' };
+const CARD_UNSHOWN = { error: 'The card could not be shown, so nothing was changed. Say so in one plain sentence.' };
+const NEEDS_UPDATE = 'None of their devices can run apps yet: it needs its update first. Say so, and you may offer to make it in Universe instead.';
 
 interface Written {
     name: string;
@@ -167,7 +173,7 @@ async function make(args: Record<string, unknown>, context: DeviceAppContext): P
     if (!list) return nothingMade(NOT_THEIRS);
     if (appId && !list.apps.some((app) => app.id === appId)) return nothingMade(NOT_THEIRS);
     if (!appId && !canRun(list)) {
-        return nothingMade({ error: 'None of their devices can run apps yet: it needs its update first. Say so, and you may offer to make it in Universe instead.' });
+        return nothingMade({ error: NEEDS_UPDATE });
     }
     if (context.tries.failed > MAX_MENDS) return nothingMade({ error: "It failed its try four times. Don't try again now. Say in one plain sentence that it didn't work out." });
     const tried = await context.tryApp(written.source, written.uses);
@@ -209,9 +215,9 @@ async function look(args: Record<string, unknown>, context: DeviceAppContext): P
     const list = await context.orbit.deviceAppList(context.botId, context.userId);
     if (!list) return NOT_THEIRS;
     if (what === 'guide') {
-        return { guide: deviceAppGuide(), ...(canRun(list) ? {} : { note: 'None of their devices can run apps yet: it needs its update first. Say so, and you may offer to make it in Universe instead.' }) };
+        return { guide: deviceAppGuide(), ...(canRun(list) ? {} : { note: NEEDS_UPDATE }) };
     }
-    if (what === 'list') return { apps: list.apps, devices: list.devices };
+    if (what === 'list') return { apps: list.apps, devices: list.devices, ...(canRun(list) ? {} : { note: NEEDS_UPDATE }) };
     const app = list.apps.find((one) => one.id === args.app);
     if (!app) return NOT_THEIRS;
     const who = { botId: context.botId, userUuid: context.userId, appId: app.id };
@@ -225,6 +231,21 @@ async function look(args: Record<string, unknown>, context: DeviceAppContext): P
     const device = list.devices.find((one) => one.deviceId === asked);
     if (!device) return { error: list.devices.length ? `Say which device: ${list.devices.map((one) => `"${one.name}" (${one.deviceId})`).join(', ')}.` : 'None of their linked devices has you on it.' };
     const there = device.apps.some((one) => one.id === app.id);
+    if (what === 'take_off') {
+        if (!there) return { done: false, note: `"${app.name}" is not on "${device.name}".` };
+        // Taking it off also erases what it saved there (A8). Only one that never saved comes off without their tap: a
+        // changed app may have saved under an earlier text
+        let saves = app.revision > 1;
+        if (!saves) {
+            const text = await context.orbit.deviceAppCall<DeviceAppSource & Record<string, unknown>>('source', who);
+            if (!text) return NOT_THEIRS;
+            saves = /\bsave\b/.test(text.source);
+        }
+        if (saves) {
+            const shown = await context.ask({ kind: 'off', device, app });
+            return shown ? { asked: true, note: 'The card asks them. Only their tap takes it off. Write one short line and nothing else.' } : CARD_UNSHOWN;
+        }
+    }
     if (what === 'put' || what === 'take_off') {
         const done = await context.orbit.deviceAppCall<{ reason?: string }>('place', { ...who, deviceId: device.deviceId, on: what === 'put' });
         if (!done) return NOT_THEIRS;
@@ -238,12 +259,12 @@ async function look(args: Record<string, unknown>, context: DeviceAppContext): P
     if (what === 'make_room') {
         if (there) return { done: false, note: `"${app.name}" is on "${device.name}" already.` };
         const shown = await context.ask({ kind: 'room', device, app, on: device.apps });
-        return shown ? { asked: true, note: 'The card asks them which app comes off. Write one short line and nothing else.' } : { error: 'The card could not be shown. Ask them in words which app to take off, then use take_off and put.' };
+        return shown ? { asked: true, note: 'The card asks them which app comes off. Write one short line and nothing else.' } : CARD_UNSHOWN;
     }
     if (what === 'clear') {
         if (!there) return { done: false, note: `"${app.name}" is not on "${device.name}", so it has saved nothing there.` };
         const shown = await context.ask({ kind: 'clear', device, app });
-        return shown ? { asked: true, note: 'The card asks them. Only their tap erases it. Write one short line and nothing else.' } : { error: 'The card could not be shown, so nothing was erased.' };
+        return shown ? { asked: true, note: 'The card asks them. Only their tap erases it. Write one short line and nothing else.' } : CARD_UNSHOWN;
     }
     return { error: 'Unknown action.' };
 }

@@ -11,6 +11,20 @@ const MIDDLE = SIZE / 2;
 /** Letter heights of engine 1's text sizes 1 to 4, in points of the glass. */
 const LETTERS = { 1: 18, 2: 26, 3: 40, 4: 72 };
 const KINDS = ['rect', 'pill', 'circle', 'ring', 'line', 'text', 'brick'];
+/** The device's own Brick (its firmware's brick_art.h): 32 rows of 32, from row 9 down, orange, with its eyes at rest. */
+const BRICK_SHADES = { a: '#753708', b: '#f29c5b', c: '#f5b17e', d: '#f0893c', e: '#ed7214' };
+const BRICK_ROWS = [
+    ['....aaaaaaaaaaaaaaaaaaaaaaaa....', 1],
+    ['...abccccccccccccccccccccccba...', 1],
+    ['...abbbbbbbbbbbbbbbbbbbbbbbba...', 7],
+    ['...acccccccccccccccccccccccca...', 1],
+    ['...abddddddddddddddddddddddea...', 8],
+    ['...aeeeeeeeeeeeeeeeeeeeeeeeea...', 3],
+    ['....aaaaaaaaaaaaaaaaaaaaaaaa....', 1],
+];
+const BRICK_EYE = ['o#', '##', '##', '##'];
+const BRICK_EYES_AT = [10, 19];
+const BRICK_EYES_ROW = 22;
 
 async function engine() {
     let memory;
@@ -104,6 +118,24 @@ function* person() {
     yield* idle(30);
 }
 
+/** The Brick at its own 32 by 32, scaled up without smoothing when it is drawn, so its pixels stay square. */
+function brickTile(createCanvas) {
+    const tile = createCanvas(32, 32);
+    const draw = tile.getContext('2d');
+    const cell = (x, y, colour) => {
+        draw.fillStyle = colour;
+        draw.fillRect(x, y, 1, 1);
+    };
+    let y = 9;
+    for (const [row, times] of BRICK_ROWS) {
+        for (let t = 0; t < times; t++, y++) [...row].forEach((shade, x) => BRICK_SHADES[shade] && cell(x, y, BRICK_SHADES[shade]));
+    }
+    for (const left of BRICK_EYES_AT) {
+        BRICK_EYE.forEach((row, down) => [...row].forEach((mark, across) => cell(left + across, BRICK_EYES_ROW + down, mark === 'o' ? '#ffffff' : BRICK_SHADES.a)));
+    }
+    return tile;
+}
+
 /** What the screen shows, as a picture for the chat: near enough to the device to see a wrong result. */
 function picture(frame) {
     const { createCanvas } = require('@napi-rs/canvas');
@@ -137,11 +169,16 @@ function picture(frame) {
             draw.lineTo(w, h);
             draw.stroke();
         } else if (kind === 'brick') {
-            draw.roundRect(x - w / 2, y - w / 2, w, w, w / 5);
-            draw.fillStyle = '#5bc2ef';
-            draw.fill();
+            // Turned about the point the device turns it on, a little below its middle
+            const pivot = y + w / 8;
+            draw.save();
+            draw.translate(x, pivot);
+            draw.rotate(extra);
+            draw.imageSmoothingEnabled = false;
+            draw.drawImage(brickTile(createCanvas), -w / 2, y - w / 2 - pivot, w, w);
+            draw.restore();
         } else if (kind === 'text') {
-            draw.font = `bold ${LETTERS[item.look] || LETTERS[2]}px sans-serif`;
+            draw.font = `bold ${LETTERS[item.look] || LETTERS[2]}px "DejaVu Sans", sans-serif`;
             draw.textAlign = 'center';
             draw.textBaseline = 'middle';
             draw.fillText(item.words, x, y);

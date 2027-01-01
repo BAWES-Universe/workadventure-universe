@@ -2,6 +2,7 @@
  * Small apps a Brick makes for its owner's linked device: the two tools, the try on the device's own engine, the cards that
  * only a tap answers, and the question before a new one is made from the device. Orbit and the model are stand-ins.
  */
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { describe, expect, it, vi } from "vitest";
 import { AIService } from "../ai/AIService";
 import {
@@ -108,6 +109,25 @@ describe("the try of an app on the device's engine", () => {
       []
     );
     expect((small as { notes: string[] }).notes.join(" ")).toContain("middle");
+  });
+
+  it("draws the device's own orange Brick with its eyes", async () => {
+    const tried = await tryDeviceApp(
+      'function draw() clear(0) brick(233, 233, 320, "rest") end',
+      []
+    );
+    const picture = await loadImage((tried as { picture: Buffer }).picture);
+    const draw = createCanvas(466, 466).getContext("2d");
+    draw.drawImage(picture, 0, 0);
+    // The Brick's 32 pixels are 10 points each here, from (73, 73)
+    const at = (column: number, row: number) =>
+      [...draw.getImageData(73 + column * 10 + 5, 73 + row * 10 + 5, 1, 1).data]
+        .slice(0, 3)
+        .map((part) => part.toString(16).padStart(2, "0"))
+        .join("");
+    expect(at(16, 20)).toBe("f0893c");
+    expect(at(10, 22)).toBe("ffffff");
+    expect(at(20, 24)).toBe("753708");
   });
 
   it("has the Brick's guide in one file", () => {
@@ -227,6 +247,62 @@ describe("making an app", () => {
     expect(deviceAppCall).not.toHaveBeenCalled();
   });
 
+  it("takes off at once only an app that never saved, and asks about one that may have", async () => {
+    const there = { apps: [{ id: "app-1", name: "Dice" }] };
+    const takeOff = async (revision: number, source: string) => {
+      const w = world({
+        apps: [{ ...app, revision }],
+        devices: [device(there)],
+      });
+      w.deviceAppCall.mockImplementation(async (op) =>
+        op === "source" ? { source } : { ok: true }
+      );
+      const result = await runDeviceAppTool(
+        DEVICE_APPS_TOOL,
+        { do: "take_off", app: "app-1" },
+        w.context
+      );
+      return { ...w, result };
+    };
+    const plain = await takeOff(1, DICE);
+    expect(plain.result).toMatchObject({ done: true });
+    expect(plain.context.ask).not.toHaveBeenCalled();
+    expect(plain.deviceAppCall).toHaveBeenLastCalledWith(
+      "place",
+      expect.objectContaining({ on: false, deviceId: "dev-1" })
+    );
+    // It saves now, or it was changed and an earlier text may have
+    for (const one of [
+      await takeOff(1, "function tap() save(tostring(1)) end"),
+      await takeOff(2, DICE),
+    ]) {
+      expect(one.result).toMatchObject({ asked: true });
+      expect(one.context.ask).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: "off" })
+      );
+      expect(one.deviceAppCall).not.toHaveBeenCalledWith(
+        "place",
+        expect.anything()
+      );
+    }
+  });
+
+  it("changes nothing when a card can't be shown", async () => {
+    const { context, deviceAppCall } = world({
+      apps: [app],
+      devices: [device()],
+    });
+    context.ask = vi.fn(async () => false);
+    const result = await runDeviceAppTool(
+      DEVICE_APPS_TOOL,
+      { do: "make_room", app: "app-1" },
+      context
+    );
+    expect(result.error).toContain("nothing was changed");
+    expect(result.error).not.toContain("take_off");
+    expect(deviceAppCall).not.toHaveBeenCalled();
+  });
+
   it("says nothing of theirs when Orbit can't be asked", async () => {
     const { context } = world();
     context.orbit.deviceAppList = vi.fn(async () => {
@@ -304,6 +380,37 @@ describe("the cards about a device's apps", () => {
       deviceId: "dev-1",
     });
     expect(yes.said).toEqual(["Erased what Dice saved."]);
+  });
+
+  it("takes an app off only on the tap that says so", async () => {
+    const card = { kind: "off" as const, device: desk, app };
+    const no = cardWorld();
+    await askDeviceAppCard(no.deps, where, card);
+    await no.tap("c2");
+    expect(no.deviceAppCall).not.toHaveBeenCalled();
+    const yes = cardWorld();
+    await askDeviceAppCard(yes.deps, where, card);
+    expect(JSON.stringify(yes.sent[0])).toContain(
+      "Take Dice off Desk? It stays in your account; what it saved on the device is erased."
+    );
+    await yes.tap("c1");
+    expect(yes.deviceAppCall).toHaveBeenCalledWith(
+      "place",
+      expect.objectContaining({ on: false, appId: "app-1", deviceId: "dev-1" })
+    );
+    expect(yes.said).toEqual(["Dice is off Desk now."]);
+  });
+
+  it("claims nothing about a tap that may not have gone through", async () => {
+    const w = cardWorld();
+    w.deviceAppCall.mockRejectedValueOnce(new Error("timed out"));
+    await askDeviceAppCard(w.deps, where, {
+      kind: "clear",
+      device: desk,
+      app,
+    });
+    await w.tap("c1");
+    expect(w.said).toEqual(["That didn't work. Try again."]);
   });
 
   it("lists all eight apps of a full device and swaps the one tapped", async () => {
@@ -404,5 +511,59 @@ describe("a new app asked for on the device", () => {
     expect(
       makeableWith([{ name: MAKE_DEVICE_APP_TOOL, fromApp: false }])
     ).toEqual(["device_app"]);
+  });
+});
+
+describe("which device app tools a reply is offered", () => {
+  type Has = { linked: boolean; canRun: boolean };
+  function asker(deviceAppList: () => Promise<unknown>) {
+    const ai = new AIService(null!, null!, "");
+    (ai as unknown as { conversationMemory: unknown }).conversationMemory = {
+      getMemory: () => ({ userUuid: "uuid-sara" }),
+    };
+    vi.spyOn(ai as never, "deviceAppsOn" as never).mockReturnValue(
+      true as never
+    );
+    const admin = { deviceAppList: vi.fn(deviceAppList) };
+    const has = (): Promise<Has> =>
+      ai["appDevicesOf"]("bot-1", 7, undefined, admin as never);
+    return { admin, has };
+  }
+
+  it("is only the one that looks when none of their devices can run apps", () => {
+    expect(
+      deviceAppDefinitions(false).map((tool) => tool.function.name)
+    ).toEqual([DEVICE_APPS_TOOL]);
+    expect(makeableWith([{ name: DEVICE_APPS_TOOL, fromApp: false }])).toEqual(
+      []
+    );
+  });
+
+  it("waits only shortly for Orbit, and keeps its last answer when it is slow or fails", async () => {
+    vi.useFakeTimers();
+    try {
+      let answer: () => Promise<unknown> = async () => ({
+        apps: [],
+        devices: [device()],
+      });
+      const { admin, has } = asker(() => answer());
+      expect(await has()).toEqual({ linked: true, canRun: true });
+      expect(await has()).toEqual({ linked: true, canRun: true });
+      expect(admin.deviceAppList).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(61_000);
+      answer = () => new Promise(() => undefined);
+      const slow = has();
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(await slow).toEqual({ linked: true, canRun: true });
+
+      vi.advanceTimersByTime(61_000);
+      answer = async () => {
+        throw new Error("down");
+      };
+      expect(await has()).toEqual({ linked: true, canRun: true });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

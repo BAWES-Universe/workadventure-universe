@@ -471,6 +471,10 @@ const OWN_KEY_PREFIX = 'key-';
 const WORK_USAGE_AGAIN_MS = [500, 2_000];
 const WORK_USAGE_LATE_MS = [30_000, 120_000, 600_000];
 const needsBotRoute = (ref: string): boolean => ref === UNIVERSE_AI_REF || ref.startsWith(OWN_KEY_PREFIX);
+/** What someone's linked devices allow of device apps, and how long a reply waits to learn it. */
+type AppDevices = { linked: boolean; canRun: boolean };
+const NO_APP_DEVICE: AppDevices = { linked: false, canRun: false };
+const APP_DEVICES_WAIT_MS = 1_500;
 
 /** Adds a provider-reported cached-token figure to a running total; stays undefined until a provider reports one. */
 function addCachedTokens(total: number | undefined, add: number | undefined): number | undefined {
@@ -2580,9 +2584,11 @@ export class AIService {
                       instantListing,
                       computerOn || (channel === 'dm' && !!botId && playerId !== undefined && this.computerCouldBeOn(botId, playerId))
                   );
-            // Tools: small apps for their linked device (ai/DeviceAppTools). The owner's own direct chat or spoken turn, when they have such a device
-            if (!options?.onlyForThem && channel === 'dm' && (await this.hasAppDevice(botId, playerId, botClient, adminApiService))) {
-                tools.push(...deviceAppDefinitions().filter((tool) => !toolServerMap.has(tool.function.name)));
+            // Tools: small apps for their linked device (ai/DeviceAppTools). The owner's own direct chat or spoken turn, when they
+            // have such a device; making one only when a device of theirs can run it
+            if (!options?.onlyForThem && channel === 'dm') {
+                const theirs = await this.appDevicesOf(botId, playerId, botClient, adminApiService);
+                if (theirs.linked) tools.push(...deviceAppDefinitions(theirs.canRun).filter((tool) => !toolServerMap.has(tool.function.name)));
             }
             if (!botClient && channel === 'dm' && botId && playerId !== undefined) this.applyMakeRules(tools, toolServerMap, botId, playerId);
             // The bot's own tools, by name, at the moment an event is made (the list changes as tools are offered or taken away): the only names analytics may carry
@@ -6295,22 +6301,37 @@ ${toolsOffClosing()}`;
         return !!memory?.userUuid && memory.isGuest === false && this.talkerIsOwner(botId!, memory.userUuid);
     }
 
-    /** Whether they also have a linked device with this Brick. Asked of Orbit at most once a minute. */
-    private async hasAppDevice(botId?: string, playerId?: number, botClient?: BotClient, adminApiService?: AdminApiService): Promise<boolean> {
+    /**
+     * Whether they also have a linked device with this Brick, and whether one of theirs can run apps. Asked of Orbit at most
+     * once a minute, and waited for only shortly: when Orbit is slow or fails, the last answer it gave stands.
+     */
+    private async appDevicesOf(botId?: string, playerId?: number, botClient?: BotClient, adminApiService?: AdminApiService): Promise<AppDevices> {
         const admin = adminApiService ?? this.adminApiService;
-        if (!this.deviceAppsOn(botId, playerId, botClient, admin) || !admin?.deviceAppList) return false;
+        if (!this.deviceAppsOn(botId, playerId, botClient, admin) || !admin?.deviceAppList) return NO_APP_DEVICE;
         const userId = this.conversationMemory!.getMemory(botId!, playerId!).userUuid!;
         const key = `${botId}|${userId}`;
         const seen = this.appDevices.get(key);
         if (seen && Date.now() - seen.at < 60_000) return seen.has;
-        const list = await admin.deviceAppList(botId!, userId).catch(() => null);
-        const has = !!list?.devices.length;
-        if (this.appDevices.size >= 1000) this.appDevices.clear();
-        this.appDevices.set(key, { at: Date.now(), has });
-        return has;
+        const last = seen?.has ?? NO_APP_DEVICE;
+        const keep = (has: AppDevices): AppDevices => {
+            if (this.appDevices.size >= 1000) this.appDevices.clear();
+            this.appDevices.set(key, { at: Date.now(), has });
+            return has;
+        };
+        // An answer that comes after the wait is still kept, for the replies after this one
+        const asked = admin.deviceAppList(botId!, userId).then(
+            (list) => keep({ linked: !!list?.devices.length, canRun: !!list?.devices.some((device) => !!device.engine) }),
+            () => keep(last)
+        );
+        let timer: NodeJS.Timeout | undefined;
+        try {
+            return await Promise.race([asked, new Promise<AppDevices>((resolve) => (timer = setTimeout(() => resolve(keep(last)), APP_DEVICES_WAIT_MS)))]);
+        } finally {
+            clearTimeout(timer);
+        }
     }
 
-    private readonly appDevices = new Map<string, { at: number; has: boolean }>();
+    private readonly appDevices = new Map<string, { at: number; has: AppDevices }>();
     /** The failed tries of each reply, by its notes. */
     private readonly appTries = new WeakMap<object, { failed: number }>();
     private askAppCard?: (where: { botId: string; roomId: string; person: { uuid: string; name?: string }; userUuid: string }, card: Parameters<DeviceAppContext['ask']>[0]) => Promise<boolean>;
