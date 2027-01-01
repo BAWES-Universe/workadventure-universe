@@ -25,6 +25,8 @@ export const ASK_BRICK_TOOL = 'brick_work_ask';
 export const LIST_BRICK_WORK_TOOL = 'brick_work_list';
 export const STOP_BRICK_WORK_TOOL = 'brick_work_stop';
 const WORK_TOOLS = [ASK_BRICK_TOOL, LIST_BRICK_WORK_TOOL, STOP_BRICK_WORK_TOOL];
+/** Asking another of their Bricks, and seeing and stopping what was asked. */
+export const isWorkTool = (name: string): boolean => WORK_TOOLS.includes(name);
 export const TASK_TOOL_NAMES: readonly string[] = [SET_REMINDER_TOOL, SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL, MY_TASKS_TOOL, CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, ...WORK_TOOLS];
 
 export const isTaskTool = (name: string): boolean => TASK_TOOL_NAMES.includes(name);

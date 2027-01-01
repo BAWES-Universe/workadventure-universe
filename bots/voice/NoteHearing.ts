@@ -24,8 +24,8 @@ export interface NoteTimings {
 }
 
 export type HeardNote =
-    | { ok: true; text: string; provider: string; clipSeconds?: number; timings: NoteTimings }
-    /** `language`: for an unclear note, the language most of it was taken for. */
+    | { ok: true; text: string; provider: string; clipSeconds?: number; timings: NoteTimings; language?: string }
+    /** `language`: the language most of the note was taken for, where the provider says. */
     | { ok: false; reason: NoteFailure; status?: number; language?: string };
 
 /** What a hearing tells its caller along the way. */

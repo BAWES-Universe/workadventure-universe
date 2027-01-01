@@ -83,7 +83,9 @@ export function createDeviceTurnRoutes(turns: DeviceTurns, options: { waitMs?: n
         const ticket = ticketOf(req);
         if (!ticket) return refuse(req, res, 404, 'unknown');
         try {
-            const taken = await turns.submit(ticket, (max) => readUpTo(req, max));
+            // How long ago, by the gateway's clock, the board began to speak
+            const held = Number(req.query.held);
+            const taken = await turns.submit(ticket, (max) => readUpTo(req, max), req.query.held !== undefined && Number.isSafeInteger(held) && held >= 0 ? held : undefined);
             if ('reason' in taken) return refuse(req, res, taken.status, taken.reason);
             res.status(202).json({ ok: true });
         } catch {
@@ -117,7 +119,7 @@ export function createDeviceTurnRoutes(turns: DeviceTurns, options: { waitMs?: n
         const turn = turnOf(req, res);
         if (!turn) return;
         req.resume();
-        await turns.delivered(turn).catch(() => undefined);
+        await turns.delivered(turn, req.query.whole === '1').catch(() => undefined);
         res.json({ ok: true });
     });
 

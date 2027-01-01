@@ -9,7 +9,8 @@ import { NoteHearing, type Clip, type HearingSettings, type NoteAllowance } from
 import { NoteLength } from './NoteLength';
 import { UNCLEAR_CONFIDENCE } from './NoteWords';
 import { NoteTurns, needsAll, type GuestNotes, type NoteSender, type SpokenNotes, type TurnHeard } from './NoteTurns';
-import { workerHearUrl } from './HeldTalk';
+import { speechAtWorker, workerHearUrl, workerSpeechUrl } from './HeldTalk';
+import type { SpeechEvidence } from './protocol';
 import { hearingSeconds, OwnServerNotes, pieceSeconds } from './OwnServerNotes';
 import { SonioxNotes } from './SonioxNotes';
 import { ListeningBudget } from './VoiceListening';
@@ -74,6 +75,8 @@ export interface NoteHearingService {
     readonly guest: GuestNotes;
     /** Turns spoken on a linked device, for a bot: the same turns at Orbit, so none with an Orbit from before. */
     readonly spoken: SpokenNotes;
+    /** Whether a voice is in a clip, as the voice worker's detector hears it: no words, no provider, nothing paid. */
+    voiceIn(bytes: Uint8Array): Promise<SpeechEvidence>;
 }
 
 /** Null where hearing can't work: no Orbit set up for voice. */
@@ -216,6 +219,10 @@ export function buildNoteHearing(admin: AdminApiService, env: NodeJS.ProcessEnv 
             answered: (turnId, generation, answer) => turns.answered(turnId, generation, answer),
             answerFailed: (turnId, generation) => turns.answerFailed(turnId, generation),
             delivered: (turnId) => turns.delivered(turnId),
+        },
+        voiceIn: async (bytes) => {
+            const audio = await length.muLaw(bytes, await longestSeconds());
+            return audio ? speechAtWorker(workerSpeechUrl(worker.url), worker.secret, audio) : 'unknown';
         },
     };
 }

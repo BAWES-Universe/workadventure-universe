@@ -42,7 +42,7 @@ async function* says() {
 }
 
 /** One reply to the owner's message in their own chat with their Brick, the model asking Build Brick. */
-async function turn(options: { worker?: boolean; guest?: boolean; request?: boolean; owner?: boolean; model?: string; botId: string }) {
+async function turn(options: { worker?: boolean; guest?: boolean; request?: boolean; owner?: boolean; model?: string; said?: 'device' | 'call'; heard?: string; botId: string }) {
     const { AIService } = await import('../ai/AIService');
     generateStream.mockReset();
     generateStream.mockImplementationOnce(asks).mockImplementation(says);
@@ -63,7 +63,9 @@ async function turn(options: { worker?: boolean; guest?: boolean; request?: bool
         isGuest: options.guest === true,
         dmRoomId: '!owner:test',
         dmEventId: '$asked',
-        ...(options.request === false ? {} : { workRequest: { instruction: 'Ask Build Brick to review the page', files: [] } }),
+        ...(options.request === false ? {} : { workRequest: { instruction: options.heard ?? 'Ask Build Brick to review the page', files: [] } }),
+        // A spoken turn, and the link it came over when it was said into their own device
+        ...(options.said ? { dmSpoken: true, ...(options.said === 'device' ? { dmVia: 'd1:1' } : {}) } : {}),
     };
     const conversationMemory: any = { getMemory: vi.fn(() => memory), getPendingMediaNotice: vi.fn(() => '') };
     const service = new AIService(conversationMemory, admin, 'http://admin.local', { getAreas: vi.fn().mockResolvedValue([]) } as never);
@@ -114,6 +116,25 @@ describe('the owner turn', () => {
         const { memory, offered, command } = await turn(options);
         expect(memory.workTurn).toBeUndefined();
         expect(offered).toBe(false);
+        expect(command).not.toHaveBeenCalled();
+    });
+});
+
+describe('asking another Brick out loud', () => {
+    it('from their own device, asking is the yes: the request is sent as if typed', async () => {
+        const { command, memory } = await turn({ said: 'device', botId: 'mock-7' });
+        expect(command).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ op: 'ask', toName: 'Build Brick', ask: 'review the page', eventId: '$asked' }));
+        expect(memory.pendingWork).toBe('job-1');
+    });
+
+    it('sends nothing when the name they said is not the one the model asks, so a misheard name is never guessed', async () => {
+        const { command, memory } = await turn({ said: 'device', heard: 'Ask Bill Brick to review the page', botId: 'mock-8' });
+        expect(command).not.toHaveBeenCalled();
+        expect(memory.pendingWork).toBeUndefined();
+    });
+
+    it('in a call it still waits for a typed line', async () => {
+        const { command } = await turn({ said: 'call', botId: 'mock-9' });
         expect(command).not.toHaveBeenCalled();
     });
 });
@@ -222,6 +243,24 @@ describe('what a request may be made from', () => {
     });
 
     const persistent = () => new PersistentMemory({ adminApiUrl: 'http://orbit.local', immediateSaveEnabled: false });
+
+    // The mark lets a line from their own device ask another Brick, so it must not stay on for what is said in a call
+    it('takes the device mark off when a call turn follows a device turn', async () => {
+        const said = { outLoud: true, inCall: true };
+        const { dm, conversationMemory } = await replyNow('Ask Build Brick to review the page', { ...said, via: 'd1:1', device: { heard: {} } });
+        const memory = conversationMemory.getMemory('mock', -1)!;
+        expect(memory).toMatchObject({ dmSpoken: true, dmVia: 'd1:1' });
+        let marks: unknown;
+        Object.assign((dm as any).aiService, {
+            generateBotResponseStream: async function* () {
+                marks = [memory.dmSpoken, memory.dmVia];
+                yield { content: 'Type it in the chat.', done: true };
+            },
+        });
+        const who = { matrixUserId: '@fig:test', uuid: 'owner-uuid', name: 'Fig', isGuest: false };
+        await (dm as any).replyNow('mock', who, 'Ask Build Brick to review the page', [], { roomId: '!owner:test', eventId: '$called', ...said });
+        expect(marks).toEqual([true, undefined]);
+    });
 
     it('keeps what was said about the request in the history of that chat', async () => {
         const { dm, conversationMemory } = await replyNow('Ask Build Brick to review the page');

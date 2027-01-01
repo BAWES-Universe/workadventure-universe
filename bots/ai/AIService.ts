@@ -230,7 +230,7 @@ import { brickFollowUpRules } from './brickRules';
 import { knownLookUp, takesAway } from '../mcp/SaidBack';
 import { brickAbilitiesNote } from './BrickYou';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
-import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, keepCancelled, noteCancel, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, ASK_BRICK_TOOL, LIST_BRICK_WORK_TOOL, STOP_BRICK_WORK_TOOL, type TaskSettings, type WorkTurn } from './BrickTasks';
+import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, keepCancelled, noteCancel, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, isWorkTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, ASK_BRICK_TOOL, LIST_BRICK_WORK_TOOL, STOP_BRICK_WORK_TOOL, type TaskSettings, type WorkTurn } from './BrickTasks';
 import { linkOfStore } from '../services/ChatFiles';
 import { addTurnMedia, startTurnMedia, turnMediaNotice, type TurnMedia } from './ArtifactMedia';
 import { keepSongs, makesSongs, songTitle } from './MusicArtifacts';
@@ -5633,7 +5633,7 @@ ${toolsOffClosing()}`;
                 const entry = fileJobEntry(botId, toolName);
                 if (!entry) return { error: 'That could not be asked.' };
                 // In a call the card is asked about out loud too, and a plain yes starts it, as a tap does
-                const askAloud = memory?.dmInCall === true ? { arabic: isArabic(this.conversationMemory?.lastPersonLine?.(botId, where.playerId!)?.message ?? ''), via: memory.dmVia } : undefined;
+                const askAloud = memory?.dmInCall === true ? { arabic: isArabic(this.conversationMemory?.lastPersonLine?.(botId, where.playerId!)?.message ?? ''), via: memory.dmVia, ...(memory.dmTapJobs ? { unread: true as const } : {}) } : undefined;
                 const proposed = await approvals.propose({ botId, roomId: room, person: { uuid: userId, ...(memory?.playerName ? { name: memory.playerName } : {}) }, toolName, ...(entry.title ? { toolTitle: entry.title } : {}), entry, args: { ...shown }, decision: fileJobVerdict(toolName), spoken: this.saidOutLoud(where.botId, where.playerId), ...(askAloud ? { askAloud } : {}) });
                 if (askAloud && proposed.kind === 'waiting' && proposed.line && approvals.isSpokenQuestion?.(proposed.line) && memory) memory.askedAloud ??= proposed.line;
                 return proposed.kind === 'run' ? { error: 'That could not be asked.' } : proposed.result;
@@ -6764,6 +6764,9 @@ ${toolsOffClosing()}`;
             // A private answer was offered no tools: whatever the model asks for anyway would show its steps, cards and files to the whole space
             if (noTools) return { id: toolCall.id, name: toolCall.name, result: { error: 'That cannot be used in an answer for one person alone. Answer in words.' }, endedAt: Date.now() };
             try {
+                // A turn from a linked device that was stopped or unlinked before anything was done: nothing runs
+                const stillOn = botId && playerId !== undefined && !botClient ? this.conversationMemory?.getMemory(botId, playerId)?.dmStillOn : undefined;
+                if (stillOn && !(await stillOn())) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note: 'This was not done: their turn on the device is over.' }, endedAt: Date.now() };
                 // A Universe share address asked of the web reader is read with the artifact reader (see artifactLinkRead). Inside the
                 // call's own try, so arguments it cannot read end this call alone, never the whole round
                 if (!forOthers) toolCall = this.artifactLinkRead(asked, adminApiService, toolServerMap);
@@ -6783,7 +6786,9 @@ ${toolsOffClosing()}`;
                 let acceptedTask: string | undefined;
                 // Said out loud in a call (game #2004): what spends and has no card of its own waits for a typed line (see SpokenTurn)
                 const saidOutLoud = this.saidOutLoud(botId, playerId, botClient);
-                if (saidOutLoud && !toolServerMap?.has(toolCall.name) && waitsForTyping(toolCall.name, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments)) {
+                // From their own device, asking another of their Bricks is the yes, as typed (#2380). The task is still read from their words alone
+                const deviceAsk = saidOutLoud && isWorkTool(toolCall.name) && playerId !== undefined && !!this.conversationMemory?.getMemory(botId!, playerId)?.dmVia;
+                if (saidOutLoud && !deviceAsk && !toolServerMap?.has(toolCall.name) && waitsForTyping(toolCall.name, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments)) {
                     // What can't be undone and has no card when typed waits on one that names it (OwnActions). Only where the typed path would offer the tool
                     const spokenArgs = typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : (toolCall.arguments ?? {});
                     const offered = !forOthers && !botClient && (toolCall.name === FORGET_MEMORY_TOOL ? channel === 'dm' && this.memoryToolsOn(botId, botClient)
@@ -6810,7 +6815,7 @@ ${toolsOffClosing()}`;
                             memory.newJobAskedLine = asked.line ?? '';
                             if (asked.title) memory.pendingNewJob = { title: asked.title, ask: true, ...(asked.running ? { running: asked.running } : {}) };
                             // In a call the question is asked out loud, and a plain yes starts the job the card names
-                            const then: ComputerYes | undefined = asked.title ? { kind: 'newJob', title: asked.title, ...(asked.running ? { running: asked.running } : {}) } : undefined;
+                            const then: ComputerYes | undefined = asked.title ? { kind: 'newJob', title: asked.title, ...(asked.running ? { running: asked.running } : {}), ...(memory.dmTapJobs ? { unread: true } : {}) } : undefined;
                             const aloud = then ? this.askAboutComputer(botId!, playerId, newJobQuestion(hideSecrets(asked.title!), asked.line), then) : undefined;
                             // The card says a yes starts it only where one does (TapOnly.ts)
                             if (aloud && !computerTapKind(then!) && memory.pendingNewJob) memory.pendingNewJob.sayYes = true;
@@ -6843,7 +6848,7 @@ ${toolsOffClosing()}`;
                         if (toolCall.name === COMPUTER_TOOL && args?.try_again === true && request.retry) {
                             const retry = await this.retryFor(botId!, memory.userUuid, adminApiService);
                             // There is no button that tries a job again: where only a tap would do (TapOnly.ts), a yes is told to type it
-                            if (retry && this.askAboutComputer(botId!, playerId, retryQuestion(hideSecrets(retry.title)), { kind: 'retry', id: retry.id, title: retry.title, details: jobWordsOf(retry.id) }, undefined, RETRY_TAP)) {
+                            if (retry && this.askAboutComputer(botId!, playerId, retryQuestion(hideSecrets(retry.title)), { kind: 'retry', id: retry.id, title: retry.title, details: jobWordsOf(retry.id), ...(memory.dmTapJobs ? { unread: true } : {}) }, undefined, RETRY_TAP)) {
                                 return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note: NEW_JOB_ASK_NOTE }, endedAt: Date.now() };
                             }
                         }
@@ -8045,7 +8050,8 @@ ${toolsOffClosing()}`;
         const held = playerId !== undefined && botClient?.answersHeld?.(playerId) === true;
         const inCall = !botClient && playerId !== undefined && this.conversationMemory?.getMemory(botId, playerId)?.dmInCall === true;
         const via = inCall ? this.conversationMemory?.getMemory(botId, playerId!)?.dmVia : undefined;
-        const askAloud = held || inCall ? { arabic: isArabic(this.conversationMemory?.lastPersonLine?.(botId, playerId!)?.message ?? ''), ...(via ? { via } : {}) } : undefined;
+        const unread = inCall && this.conversationMemory?.getMemory(botId, playerId!)?.dmTapJobs;
+        const askAloud = held || inCall ? { arabic: isArabic(this.conversationMemory?.lastPersonLine?.(botId, playerId!)?.message ?? ''), ...(via ? { via } : {}), ...(unread ? { unread } : {}) } : undefined;
         const proposed = await this.approvals.propose({
             botId,
             roomId: chat.chat.ref,

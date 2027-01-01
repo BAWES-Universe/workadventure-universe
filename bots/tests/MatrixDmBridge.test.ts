@@ -114,6 +114,69 @@ describe('MatrixDmBridge', () => {
         expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Typed back.');
     });
 
+    it('answers a line said into a linked device as their message, once, with what was heard and how it is stopped', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValue({ text: 'Noon.', media: [] });
+        const live = async () => true;
+        const stillOn = async () => true;
+        const line = { eventId: '$device-dev:d1:s1:a', words: 'what time is it', via: 'd1:1', heard: { startedAt: 5_000, speech: 'heard' as const }, live, stillOn };
+        const [first, second] = await Promise.all([bridge.answerDeviceLine(ROOM, ALICE, line), bridge.answerDeviceLine(ROOM, ALICE, line)]);
+        expect(first).toMatchObject({ text: 'Noon.' });
+        expect(second).toBeUndefined();
+        expect(deps.reply).toHaveBeenCalledTimes(1);
+        expect(deps.reply.mock.calls[0][2]).toBe('what time is it');
+        expect(deps.reply.mock.calls[0][4]).toMatchObject({ roomId: ROOM, eventId: '$device-dev:d1:s1:a', eventTs: 5_000, outLoud: true, inCall: true, via: 'd1:1', device: { heard: line.heard, live }, stillOn });
+        expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Noon.');
+    });
+
+    it('asks no model for a line said into a device when the Brick cannot answer now, and keeps none for later', async () => {
+        await bridge.onEvent(invite());
+        deps.getBotConfig.mockResolvedValue({ botId: BOT, name: 'Guide', enabled: false, aiProviderRef: 'p' } as never);
+        expect(await bridge.answerDeviceLine(ROOM, ALICE, { eventId: '$device-b', words: 'hello', via: 'd1:1', heard: {} })).toBeUndefined();
+        expect(deps.reply).not.toHaveBeenCalled();
+        expect((bridge as any).localWaiting.size).toBe(0);
+    });
+
+    it('never keeps a line said into a device to be answered later, whatever cannot be looked up', async () => {
+        await bridge.onEvent(invite());
+        deps.rooms.getDmRoomBot.mockRejectedValueOnce(new Error('the store is away'));
+        (bridge as any).directRooms?.clear?.();
+        const fresh = new MatrixDmBridge(config, client as never, deps);
+        expect(await fresh.answerDeviceLine(ROOM, ALICE, { eventId: '$device-c', words: 'hello', via: 'd1:1', heard: {} })).toBeUndefined();
+        expect((fresh as any).unplaced.size).toBe(0);
+        deps.getBotConfig.mockRejectedValue(new Error('Orbit is away'));
+        await bridge.answerDeviceLine(ROOM, ALICE, { eventId: '$device-d', words: 'hello', via: 'd1:1', heard: {} });
+        expect((bridge as any).localWaiting.size).toBe(0);
+        expect(deps.reply).not.toHaveBeenCalled();
+    });
+
+    it('says a failed line may be partly done, and not to send it again, once something was started for it', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValue({ text: '', media: [], failed: true });
+        const notes = () => client.sendMessage.mock.calls.map((call: any[]) => call[2]?.['universe.bot_status']?.state).filter(Boolean);
+        await bridge.answerDeviceLine(ROOM, ALICE, { eventId: '$device-e', words: 'remind me', via: 'd1:1', heard: {}, started: () => true });
+        expect(notes()).toEqual(['unsure']);
+        client.sendMessage.mockClear();
+        await bridge.answerDeviceLine(ROOM, ALICE, { eventId: '$device-f', words: 'remind me', via: 'd1:1', heard: {}, started: () => false });
+        expect(notes()).toEqual(['trouble']);
+    });
+
+    it('hands the line about a spoken yes to the device that waits for that card, and no other line', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValue({ text: 'I sent it.', media: [] });
+        const person = { uuid: 'uuid-alice', matrixUserId: ALICE };
+        const waiting = bridge.nextDeviceFollowUp('act_1');
+        const heard = vi.fn();
+        void waiting.line.then(heard);
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Send email', state: 'done', person });
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Send email', state: 'done', saidYes: true, id: 'act_2', person });
+        expect(heard).not.toHaveBeenCalled();
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Send email', state: 'done', saidYes: true, id: 'act_1', person });
+        expect(await waiting.line).toBe('I sent it.');
+        waiting.cancel();
+        expect((bridge as any).deviceFollowUps.size).toBe(0);
+    });
+
     it('marks a question that names what would be forgotten, apart from what else the reply says', async () => {
         await bridge.onEvent(invite());
         const question = 'I will forget this for good: that you like tea. Shall I go ahead?';
@@ -5773,6 +5836,19 @@ describe('a turn spoken on a linked device, in the chat (device link part 8)', (
         expect(JSON.stringify(sends)).toContain('It is noon.');
     });
 
+    it('writes what was said on the device as a notice of the Brick, marked as the person\'s own, once per turn', async () => {
+        const client = makeClient();
+        const bridge = new MatrixDmBridge(config, client as never, makeDeps());
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        client.sendMessage.mockClear();
+        await bridge.deliverSpokenWords(BOT, ROOM, ALICE, 'turn-1', ' what is the time ');
+        expect(client.sendMessage).toHaveBeenCalledExactlyOnceWith(BOT_USER, ROOM, { msgtype: 'm.notice', body: 'what is the time', 'universe.from_device': true }, 'words-turn-1');
+        client.sendMessage.mockClear();
+        await bridge.deliverSpokenWords(BOT, ROOM, ALICE, 'turn-2', 'what is the time', async () => false);
+        expect(client.sendMessage).not.toHaveBeenCalled();
+    });
+
     it('puts nothing in the chat once the turn is over, also while the name for a card was looked up', async () => {
         const client = makeClient();
         const bridge = new MatrixDmBridge(config, client as never, makeDeps());
@@ -5804,6 +5880,23 @@ describe('a turn spoken on a linked device, in the chat (device link part 8)', (
         expect(stillOn).toHaveBeenCalledTimes(1);
         expect(client.sendText).not.toHaveBeenCalled();
         expect(client.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('writes nothing of what was said once someone else has joined while the turn was asked about', async () => {
+        const client = makeClient();
+        const bridge = new MatrixDmBridge(config, client as never, makeDeps());
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        client.sendText.mockClear();
+        client.sendMessage.mockClear();
+        const stillOn = vi.fn(async () => {
+            await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: '@carol:matrix.test', event_id: '$cj', state_key: '@carol:matrix.test', content: { membership: 'join' } });
+            return true;
+        });
+        await bridge.deliverSpokenWords(BOT, ROOM, ALICE, 'turn-1', 'what is the time', stillOn);
+        expect(stillOn).toHaveBeenCalledTimes(1);
+        expect(client.sendMessage).not.toHaveBeenCalled();
+        expect(client.sendText).not.toHaveBeenCalled();
     });
 
     it('says whether the person may talk to the Brick, or that it cannot tell', async () => {

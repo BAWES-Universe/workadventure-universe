@@ -185,6 +185,8 @@ describe('the computer, asked about on a call', () => {
         ['cancelling a job that cannot be carried on', { kind: 'control' as const, loses: true as const }, 'Tap to confirm.'],
         ['a job that is to buy something', { kind: 'newJob' as const, title: 'Buy flowers' }, 'Tap to start.'],
         ['a retry of a job whose first words are not known here', { kind: 'retry' as const, id: 'j1', title: 'Find flights' }, 'Tap to start.'],
+        ['a new job asked for in a language the words cannot be read in', { kind: 'newJob' as const, title: 'Trouver des vols', unread: true as const }, 'Tap to start.'],
+        ['a retry asked for in such a language', { kind: 'retry' as const, id: 'j1', title: 'Find flights', details: 'Kuwait to Cairo', unread: true as const }, 'Tap to start.'],
     ])('does not take a spoken yes for %s', async (_what, then, line) => {
         const verdict = await ask(then).say('yes');
         expect(verdict).toMatchObject({ again: line });

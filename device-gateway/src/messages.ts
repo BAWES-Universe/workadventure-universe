@@ -38,7 +38,7 @@ export type DeviceMessage =
     | { t: "turn_end"; turn: string }
     | { t: "turn_ask"; turn: string }
     | { t: "turn_stop"; turn: string }
-    // `whole` is what a newer board adds. It is taken and not yet used
+    // `whole`: the voice played to its natural end on a working speaker. A board from before never says it
     | { t: "turn_done"; turn: string; whole?: 1 };
 
 const FIELDS: Record<DeviceMessage["t"], string[]> = {

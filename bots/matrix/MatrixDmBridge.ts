@@ -109,6 +109,22 @@ export const BRICK_OFFER_KEY = 'universe.brick_offer';
 export const GUEST_CHAT_KEY = 'universe.guest_chat';
 /** On a message that holds one part of a chat carried in parts (plan v3 section 7): `{ v: 1, from, to, last }`. */
 export const GUEST_CHAT_PART_KEY = 'universe.guest_chat_part';
+/** On the notice that holds what the owner said to a linked device (the game reads the same key: play/src/front/Chat/Bots/FromDevice.ts). */
+export const FROM_DEVICE_KEY = 'universe.from_device';
+
+/** What goes with a line said into a linked device (answerDeviceLine). */
+export interface DeviceLine {
+    /** The link it was said over: what the Brick asks aloud is answered only there. */
+    via: string;
+    /** When the hold began by the server's clock, and whether a voice was heard in it. */
+    heard: { startedAt?: number; speech?: string; tapJobs?: true };
+    live?: () => Promise<boolean>;
+    stillOn?: () => Promise<boolean>;
+    /** Told which card a yes would approve, before the yes is taken. */
+    expect?: (card: string) => void;
+    /** Whether anything may have been done for this line: a reply that then fails is not one to send again. */
+    started?: () => boolean;
+}
 /** One part of a chat carried in parts: its lines' place in the chat, and whether it is the last. */
 export interface CarriedPart {
     from: number;
@@ -989,6 +1005,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * as spoken). Only this bridge sets it, never the content of a message.
      */
     private connectedNotes = new WeakMap<MatrixEvent, { app: string; name: string; spoken?: false; askedAt?: number }>();
+    /** Lines from linked devices being answered now, by their event id, and who waits for what a spoken yes did. */
+    private readonly deviceLines = new Map<string, DeviceLine & { reply?: DmReply }>();
+    private readonly deviceFollowUps = new Map<string, (words: string) => void>();
     /** Per Connect card (chat, App and card): whether the request it was made for was said out loud, and when. Kept with the offer, however long the sign-in takes. */
     private readonly appOfferSpoken = new Map<string, { spoken: boolean; askedAt?: number }>();
     /** When each person's asked-for Apps were last looked up (a ready App is said at a reply, never on every one) */
@@ -1202,10 +1221,49 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (!sent) return;
                 // The id Matrix gave the event: the job this reply names is confirmed (and a control question counted as asked) by that event, as in an ordinary reply
                 keep?.(typeof sent === 'string' ? sent : undefined);
+                if (outcome.saidYes && outcome.id) this.deviceFollowUps.get(outcome.id)?.(words);
             }
         } catch (error: any) {
             console.warn(`[MatrixDmBridge] Could not say how an approved action ended in ${roomId}:`, error?.message ?? error);
         }
+    }
+
+    /**
+     * A line the owner said into their linked device, answered as a message of theirs in that chat: the same checks, memory,
+     * tools, limits and cards. Only what is heard and how the turn is stopped are added. The words are not sent into the chat
+     * here (deliverSpokenWords shows them). `eventId` is made from the device turn, so what it starts is keyed by it and it is
+     * handled once. Returns what the reply was, or nothing when none was made.
+     */
+    async answerDeviceLine(roomId: string, matrixUserId: string, line: DeviceLine & { eventId: string; words: string }): Promise<DmReply | undefined> {
+        const held: DeviceLine & { reply?: DmReply } = { via: line.via, heard: line.heard, live: line.live, stillOn: line.stillOn, expect: line.expect, started: line.started };
+        if (this.deviceLines.has(line.eventId)) return undefined;
+        this.deviceLines.set(line.eventId, held);
+        try {
+            await this.onMessage({
+                type: 'm.room.message',
+                room_id: roomId,
+                sender: matrixUserId,
+                event_id: line.eventId,
+                origin_server_ts: line.heard.startedAt ?? Date.now(),
+                content: { msgtype: 'm.text', body: line.words },
+            });
+        } finally {
+            this.deviceLines.delete(line.eventId);
+        }
+        return held.reply;
+    }
+
+    /** What this Brick says about what a spoken yes to that card set off. `cancel` once it is no longer waited for. */
+    nextDeviceFollowUp(card: string): { line: Promise<string>; cancel: () => void } {
+        let take!: (words: string) => void;
+        const line = new Promise<string>((resolve) => (take = resolve));
+        this.deviceFollowUps.set(card, take);
+        return {
+            line,
+            cancel: () => {
+                if (this.deviceFollowUps.get(card) === take) this.deviceFollowUps.delete(card);
+            },
+        };
     }
 
     /**
@@ -1665,9 +1723,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
 
     /**
      * Puts the answer to a turn spoken on a linked device into the owner's own chat with the Brick, in a room `roomToSpeakIn`
-     * gave: the words, or the reply limit card. A device turn is talk only, so there is nothing else to send, and the person's
-     * spoken words are not written there. Nothing goes once a purge has begun, or once `stillOn` says the turn is over, or
-     * once the room holds anyone but `ownerId` and the Brick.
+     * gave: the words, or the reply limit card. A device turn is talk only, so there is nothing else to send. Nothing goes once a
+     * purge has begun, once `stillOn` says the turn is over, or once the room holds anyone but `ownerId` and the Brick.
      */
     async deliverSpokenReply(
         botId: string,
@@ -1685,6 +1742,21 @@ export class MatrixDmBridge implements MatrixEventHandler {
             this.say(botId, async () => (this.stillTheirs(roomId, botUserId, ownerId) ? send() : undefined));
         if (card) await toOwnerAlone(() => this.client.sendMessage(botUserId, roomId, card));
         else if (reply.text) await toOwnerAlone(() => this.client.sendText(botUserId, roomId, reply.text));
+    }
+
+    /**
+     * Writes what the owner said to a linked device into their own chat with the Brick, in a room `roomToSpeakIn` gave, so the chat
+     * shows both sides of what was said. The Brick's account sends it, marked so that the game draws it as the person's own words,
+     * "From your device", and lets them delete it. A notice, so it counts nothing unread. Nothing reads it back: it is not part of
+     * the conversation the Brick is given. One per turn, however often it is sent. Nothing goes once a purge has begun, once
+     * `stillOn` says the turn is over, or once the room holds anyone but `ownerId` and the Brick.
+     */
+    async deliverSpokenWords(botId: string, roomId: string, ownerId: string, turnId: string, words: string, stillOn?: () => Promise<boolean>): Promise<void> {
+        const botUserId = this.botUserId(botId);
+        if (stillOn && !(await stillOn())) return;
+        const content = { msgtype: 'm.notice', body: words.trim(), [FROM_DEVICE_KEY]: true };
+        // Asked as the request starts, as for the answer: these are their own words
+        await this.say(botId, async () => (this.stillTheirs(roomId, botUserId, ownerId) ? this.client.sendMessage(botUserId, roomId, content, `words-${turnId}`) : undefined));
     }
 
     /**
@@ -2948,7 +3020,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // since a join that came while the reply was made waits in line behind this very message. A room that cannot be looked at just now gets the plain note
             const forOwner = !!failure?.askerIsOwner && (await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) === true;
             if (!forOwner) failure?.noticeFailed?.();
-            const plainNote = (txnId?: string) => this.sendNote(botId, event.room_id, 'trouble', language, config, txnId);
+            // A line said into a device that failed after something may have been done: the note says so, and not to send it again
+            const state: BotNoteState = this.deviceLines.get(event.event_id ?? '')?.started?.() ? 'unsure' : 'trouble';
+            const plainNote = (txnId?: string) => this.sendNote(botId, event.room_id, state, language, config, txnId);
             const sent = forOwner && failure ? await this.sendKeyRefused(botId, event.room_id, failure, event.sender, plainNote) : await plainNote();
             // A note that didn't get through leaves the next message in the batch to try again.
             if (!sent && batch) batch.troubleSent = false;
@@ -3044,8 +3118,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (!catchUp) {
             // It never throws; a slow Orbit holds the answer back only for a moment (the cards close with the next message)
             // A line said in a call is handed on with its words: only a refusal or a change closes an approval card with it (#2004)
-            if (!callSpokenOf(content[CALL_SPOKEN_KEY])) this.deps.approvals?.typedWords?.(botId, event.room_id, asker, String(content.body ?? ''));
-            const closing = callSpokenOf(content[CALL_SPOKEN_KEY])
+            const saidAloud = !!callSpokenOf(content[CALL_SPOKEN_KEY]) || this.deviceLines.has(event.event_id ?? '');
+            if (!saidAloud) this.deps.approvals?.typedWords?.(botId, event.room_id, asker, String(content.body ?? ''));
+            const closing = saidAloud
                 ? this.deps.approvals?.onPersonMessage(botId, event.room_id, asker, String(content.body ?? ''))
                 : this.deps.approvals?.onPersonMessage(botId, event.room_id, asker);
             if (closing) await withinMs(closing, APPROVALS_WAIT_MS);
@@ -3072,6 +3147,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             await refuseKey();
             return;
         }
+        // What was said into a device is never kept to be answered later: by then nothing would say it was spoken
+        if ((config.enabled === false || !config.aiProviderRef) && this.deviceLines.has(event.event_id ?? '')) return;
         if (config.enabled === false) {
             if (!catchUp) this.notAnswered(botId, content);
             // Resting again is not a failed answer, so a message already tried keeps its count.
@@ -3246,9 +3323,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // A line the person said in a call, sent by their game into this chat (#2004)
             const saidInCall = callSpokenOf(content[CALL_SPOKEN_KEY]);
             const spokenTurn = catchUp ? undefined : saidInCall?.turnId;
+            const device = this.deviceLines.get(event.event_id ?? '');
             const reply = await this.deps.reply(botId, person, text, attachments, {
                 ...(spokenTurn ? { spoken: { turnId: spokenTurn, words: String(content.body ?? '') } } : {}),
                 ...(saidInCall || saidInNote ? { outLoud: true } : {}),
+                // Said into their linked device: held as speech is, asked about aloud, and a yes counts only there
+                ...(device ? { outLoud: true, inCall: true, via: device.via, device: { heard: device.heard, live: device.live, expect: device.expect }, stillOn: device.stillOn } : {}),
                 roomId: event.room_id,
                 answersSaved: (note) => this.oweAnswersCard({ botId, roomId: event.room_id, matrixUserId: person.matrixUserId, card: answersCardOf(note), at: Date.now() }),
                 ...(event.event_id ? { eventId: event.event_id } : {}),
@@ -3334,6 +3414,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     .sendMessage(botUserId, event.room_id, notice)
                     .catch((error) => console.warn(`[MatrixDmBridge] Could not send the GitHub card from bot ${botId}:`, error?.message ?? error));
             };
+            if (device) device.reply = reply ?? undefined;
             // Answered together with the messages that waited with it (#1159): that one answer was sent for all of them
             if (reply?.answeredTogether !== undefined) {
                 answered = reply.answeredTogether;
@@ -3879,7 +3960,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
 
     /** Keep a message whose chat could not be looked up, and try again soon. Only the newest of a chat is kept, as for waiting messages. */
     private keepUnplaced(event: MatrixEvent): void {
-        if (this.stopping) return;
+        // A line said into a device is never kept: answered later it would read as typed, after a stop or an unlink too
+        if (this.stopping || this.deviceLines.has(event.event_id ?? '')) return;
         const kept = this.unplaced.get(event.room_id);
         if (!kept || (event.origin_server_ts ?? 0) >= (kept.event.origin_server_ts ?? 0)) this.unplaced.set(event.room_id, { event, at: event.origin_server_ts ?? Date.now() });
         this.scheduleUnplaced();
@@ -3977,6 +4059,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         where: 'waiting' | 'parked',
         decide?: (prepared: PreparedRecord) => Promise<MatrixEvent | 'skip'>
     ): Promise<{ prepared: PreparedRecord; via: 'shared' | 'local' } | 'skip' | undefined> {
+        // Nor kept to be answered later (keepUnplaced)
+        if (this.deviceLines.has(event.event_id ?? '')) return undefined;
         for (let tries = 0; tries < SEND_KEEP_TRIES; tries++) {
             const prepared = await this.prepareRecord(botId, event, attempts, arrived, where);
             if (!prepared) return undefined;

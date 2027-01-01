@@ -98,10 +98,11 @@ export function jobWordsTap(words: unknown): 'pay' | 'delete' | null {
 /**
  * The Brick's computer, asked about in a call. A spoken yes starts, retries and stops, as before. Tapped: a cancel of a job that
  * could have carried on (`loses`), a job whose words say to pay or delete, and trying again a job whose first words are not
- * known here (`details`): the code can't tell what it would do.
+ * known here (`details`): the code can't tell what it would do. So is a job asked for in a language the words can't be read in.
  */
 export function computerTapKind(then: ComputerYes): TapKind | null {
     if (then.kind === 'control') return then.loses ? 'confirm' : null;
+    if (then.unread) return 'start';
     if (then.kind === 'retry') return then.details === undefined || jobWordsTap(`${then.title}. ${then.details}`) ? 'start' : null;
     return jobWordsTap(then.title) ? 'start' : null;
 }

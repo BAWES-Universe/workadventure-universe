@@ -34,7 +34,8 @@ export type TurnHeard = HeardNote | { ok: false; reason: 'reply-limit'; allowanc
 /** Where a guest's note to the Brick for guests stands. */
 export type GuestNoteTurn =
     /** Heard: the answer stage is held for the caller, with `generation`. */
-    | { kind: 'heard'; turnId: string; generation: number; transcript: string }
+    /** `language`: what the words were taken for, known only where they were heard just now. */
+    | { kind: 'heard'; turnId: string; generation: number; transcript: string; language?: string }
     /** Answered before: the kept answer, sent again without running anything. */
     | { kind: 'answered'; turnId: string; transcript: string; answer: string }
     /** Not heard, and nothing is pending: "This note is over N minutes", or "Couldn't listen to this note". */
@@ -357,7 +358,7 @@ export class NoteTurns {
             await letGo();
             const totalMs = this.now() - started;
             this.log(`heard a ${measured.seconds.toFixed(1)} s note with ${settings.adapter} in ${totalMs} ms (download ${downloadMs}, upload ${heard.uploadMs}, wait ${heard.waitMs})`);
-            return { ok: true, text: heard.text, provider: settings.adapter, clipSeconds: measured.seconds, timings: { downloadMs, uploadMs: heard.uploadMs, waitMs: heard.waitMs, totalMs } };
+            return { ok: true, text: heard.text, provider: settings.adapter, clipSeconds: measured.seconds, timings: { downloadMs, uploadMs: heard.uploadMs, waitMs: heard.waitMs, totalMs }, ...(heard.language ? { language: heard.language } : {}) };
         } catch (error) {
             if (calledOff) {
                 await this.tellSurely(turn.id, { event: 'hearing-failed', generation: lease.generation, charged: 'no' });
@@ -451,9 +452,11 @@ export class NoteTurns {
     ): Promise<Extract<GuestNoteTurn, { kind: 'heard' | 'answered' | 'expired' | 'uncertain' }> | { kind: 'refused'; why: 'busy' | 'failed' | 'unclear' }> {
         const turn = reservation.turn;
         if (reservation.answer?.answer !== undefined) return { kind: 'answered', turnId: turn.id, transcript: reservation.answer.transcript, answer: reservation.answer.answer };
+        let language: string | undefined;
         if (turn.state === 'reserved' || turn.state === 'hearing') {
             const started = this.now();
             const heard = await this.hearStage(turn.id, measured, { started, downloadMs: 0, ...(botId ? { botId } : {}), ...(stillOn ? { stillOn } : {}) });
+            if (heard.ok) language = heard.language;
             if ('reason' in heard) return { kind: 'refused', why: heard.reason === 'busy' || heard.reason === 'unclear' ? heard.reason : 'failed' };
         } else if (turn.state === 'answering') {
             return { kind: 'refused', why: 'busy' };
@@ -468,7 +471,7 @@ export class NoteTurns {
             return reason === 'held' ? { kind: 'refused', why: 'busy' } : reason === 'expired' ? { kind: 'expired' } : { kind: 'uncertain' };
         }
         if (typeof lease.transcript !== 'string') return { kind: 'uncertain' };
-        return { kind: 'heard', turnId: turn.id, generation: lease.generation, transcript: lease.transcript };
+        return { kind: 'heard', turnId: turn.id, generation: lease.generation, transcript: lease.transcript, ...(language ? { language } : {}) };
     }
 
     /**

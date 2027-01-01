@@ -110,9 +110,17 @@ new turn, more after a drop. `seconds` is the recording's length rounded up, and
 plus 16 KB. A recording comes in at most one frame for each 64 bytes of it, and 32 more. `reason` is one of `too-long`, `limit`, `busy`, `no-hearing`, `no-brick`, `unknown`, `failed`. `answer`
 may come with no `sound` after it (no voice, or the voice replies are used up).
 
-A turn spoken on a device is talk only: it runs no App or computer, makes and changes nothing, and reads and adds
-nothing to the Brick's memory. So `made` and `needsOk` are not sent yet. A stop, or a device gone for a minute, ends
-the work at the bot server, and what had already been bought stays counted.
+`whole` is 1, or left out. A board says it only when the voice ran to its natural end on a working speaker with the
+volume above zero, never when a hold, a tap, a button or the screen going off cut it. A question the Brick asked aloud
+counts as heard only then; without it a spoken yes runs nothing, and the card in the chat can be tapped.
+
+A turn spoken on a link that may act (its owner linked it under the warning that says so) is answered like a message of
+theirs in that chat, with the same memory, tools and limits. `needsOk` is true when something waits for their tap on the
+phone, as paying and deleting for good always do. On any other link a turn is talk only: it runs no App or computer,
+makes and changes nothing, and reads and adds nothing to the Brick's memory. `made` is not sent yet.
+
+A stop, or a device gone for a minute, ends the work at the bot server when nothing has been done for that turn yet; once
+something has started it is finished and written in the chat. What had already been bought stays counted.
 
 Before a `turn_state`, an `answer` or a `sound`, Orbit is asked whether the turn is still live. A seat taken off, a
 Brick handed over, a link ended, or Orbit not answering: nothing is sent.
