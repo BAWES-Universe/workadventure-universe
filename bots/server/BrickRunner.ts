@@ -160,6 +160,8 @@ export function heldFieldOf(notices: HeldNotice | HeldNotice[]): Record<string, 
         words: clean(first),
         // Which tasks these are, so the card can ask Orbit whether one waits for its owner's word and take that word for it
         itemId: first.itemId,
+        ...(first.noUsage ? { noUsage: true } : {}),
+        ...(all.length === 1 && first.kind === 'watch' && !first.noUsage ? { waitId: first.waitId } : {}),
         ...(all.length > 1 ? { more: all.slice(1).map(clean), moreIds: all.slice(1).map((one) => one.itemId) } : {}),
         // How far one goal got is said of that goal only, so a card of several has none
         ...(all.length === 1 && first.status ? { status: hideSecrets(first.status.trim()).slice(0, HELD_STATUS_MAX) } : {}),
@@ -439,10 +441,12 @@ const FAILED_WORDS: Record<'no_chat' | 'not_allowed', string> = {
 export function heldText(notices: HeldNotice | HeldNotice[], now: Date = new Date()): string {
     const all = Array.isArray(notices) ? notices : [notices];
     const [first] = all;
-    if (first.noUsage) {
-        return `"${first.words.trim()}" can't run: your account has no Universe AI usage right now. Nothing is lost. To run it, switch me to your own AI key.`;
-    }
     const arabic = writtenInArabic(first.words);
+    if (first.noUsage) {
+        return arabic
+            ? 'مهمة تنتظر. لا يتوفر استخدام ذكاء Universe الاصطناعي حالياً. لم يضِع شيء. يمكنك استخدام حسابك الخاص.'
+            : 'A task is waiting. No Universe AI replies are available right now. Nothing is lost. You can use your own AI account.';
+    }
     const at = timeAndDay(latestOf(all), first.timeZone ?? 'UTC', now, arabic);
     const chat = (first.facts?.chatLeft ?? 0) > 0;
     if (first.again) {
@@ -935,13 +939,11 @@ export class BrickRunner {
             return;
         }
         const transaction = transactionIdOfGroup(group);
-        // With no usage at all there is no time or share for a card to show: the words alone
-        const extra = first.noUsage
-            ? undefined
-            : { fields: { [HELD_KEY]: heldFieldOf(group) }, ...(first.again === 'card' ? { replaces: first.eventId } : {}) };
-        const spoke = extra
-            ? await this.speaker.say(first.brickId, first.matrixUserId, heldText(group), transaction, extra)
-            : await this.speaker.say(first.brickId, first.matrixUserId, heldText(group), transaction);
+        const extra = {
+            fields: { [HELD_KEY]: heldFieldOf(group) },
+            ...(first.again === 'card' && !first.noUsage ? { replaces: first.eventId } : {}),
+        };
+        const spoke = await this.speaker.say(first.brickId, first.matrixUserId, heldText(group), transaction, extra);
         if ('eventId' in spoke) {
             // A changed card stays the message it was
             await told(first.again === 'card' || first.noUsage ? undefined : spoke.eventId);

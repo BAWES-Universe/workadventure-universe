@@ -23,6 +23,8 @@ export interface BotHeld {
     botName: string;
     kind: HeldKind;
     resumesAt: string;
+    noUsage?: true;
+    waitId?: string;
     words: string;
     /** Which task it is, so the card can ask whether it waits for its owner's word */
     itemId?: string;
@@ -83,8 +85,23 @@ export function readBotHeld(
     const botId = botIdFromChatId(sender);
     const value = content[BOT_HELD_KEY];
     if (!botId || content.msgtype !== "m.text" || !value || typeof value !== "object") return undefined;
-    const { v, kind, resumesAt, words, itemId, more, moreIds, status, reason, used, share, held, chatLeft } =
-        value as Record<string, unknown>;
+    const {
+        v,
+        kind,
+        resumesAt,
+        words,
+        itemId,
+        noUsage,
+        waitId,
+        more,
+        moreIds,
+        status,
+        reason,
+        used,
+        share,
+        held,
+        chatLeft,
+    } = value as Record<string, unknown>;
     if (v !== 1 || !KINDS.includes(kind as HeldKind)) return undefined;
     if (typeof resumesAt !== "string" || Number.isNaN(Date.parse(resumesAt)) || typeof words !== "string")
         return undefined;
@@ -102,6 +119,8 @@ export function readBotHeld(
         kind: kind as HeldKind,
         resumesAt,
         words: words.slice(0, WORDS_MAX),
+        ...(noUsage === true ? { noUsage: true as const } : {}),
+        ...(isId(waitId) ? { waitId } : {}),
         ...(isId(itemId) ? { itemId } : {}),
         ...(typeof status === "string" && status.trim() ? { status: status.trim().slice(0, STATUS_MAX) } : {}),
         ...(Array.isArray(more) && more.length > 0
@@ -118,4 +137,27 @@ export function readBotHeld(
             : {}),
         ...(figures ? { figures } : {}),
     };
+}
+
+/** Only a single current, repeating check can offer a longer interval. */
+export function slowerChoices(held: BotHeld, value: unknown): number[] {
+    if (held.kind !== "watch" || !held.waitId || !held.itemId || held.noUsage || held.more?.length) return [];
+    const items = (value as { items?: unknown } | null)?.items;
+    if (!Array.isArray(items)) return [];
+    const row = items.find((item: unknown) => (item as { id?: unknown } | null)?.id === held.itemId) as
+        | {
+              heldSince?: unknown;
+              kind?: unknown;
+              state?: unknown;
+              noUsage?: unknown;
+              goOn?: unknown;
+              cadence?: { type?: unknown; minutes?: unknown };
+          }
+        | undefined;
+    if (!row || row.heldSince !== held.waitId || row.state !== "on" || row.kind !== "watch" || row.noUsage || row.goOn)
+        return [];
+    const minutes = row.cadence?.minutes;
+    if (row.cadence?.type !== "every" || typeof minutes !== "number" || !Number.isSafeInteger(minutes) || minutes <= 0)
+        return [];
+    return [480, 720, 1440].filter((choice) => choice > minutes);
 }

@@ -8,6 +8,7 @@ const api = vi.hoisted(() => ({
     askForMoreUsage: vi.fn(),
     getBrickItems: vi.fn(),
     tapBrickItem: vi.fn(),
+    slowHeldCheck: vi.fn(),
 }));
 vi.mock("../../../src/front/Chat/Bricks/Templates/OpenBrick", () => ({
     openBrickMind: open.mind,
@@ -162,6 +163,50 @@ describe("the card for a check that waits for usage", () => {
         expect(
             [...target.querySelectorAll('[data-testid="botHeldTask"]')].map((one) => one.textContent?.trim())
         ).toEqual(["Check my inbox", "Watch the flight"]);
+    });
+
+    it("shows a zero allocation without a reset time or an offer to request replies", () => {
+        show({ noUsage: true, itemId: "w1" });
+        expect(target.textContent).toContain("titleUniverseAiNoTime");
+        expect(target.textContent).not.toContain("cardNext");
+        expect(byId("botHeldKey")).not.toBeNull();
+        expect(byId("usedUpAsk")).toBeNull();
+        expect(byId("botHeldTask")?.textContent).toContain("Check my inbox");
+    });
+
+    it("offers only slower intervals on the same current check, on an explicit tap", async () => {
+        const waitId = new Date().toISOString();
+        const item = {
+            id: "w1",
+            heldSince: waitId,
+            kind: "watch",
+            state: "on",
+            cadence: { type: "every", minutes: 480 },
+        };
+        api.getBrickItems.mockResolvedValue({ items: [item] });
+        api.slowHeldCheck.mockResolvedValue(true);
+        show({ waitId, itemId: "w1" });
+        await vi.waitFor(() => expect(byId("botHeldLess")).not.toBeNull());
+        byId("botHeldLess")?.click();
+        await tick();
+        expect(target.querySelectorAll('[data-testid="botHeldInterval"]')).toHaveLength(2);
+        expect(api.slowHeldCheck).not.toHaveBeenCalled();
+        byId("botHeldInterval")?.click();
+        await vi.waitFor(() => expect(target.textContent).toContain("checkChanged"));
+        expect(api.slowHeldCheck).toHaveBeenCalledWith("b1", "w1", waitId, 720);
+        expect(api.tapBrickItem).not.toHaveBeenCalled();
+        expect(api.askForMoreUsage).not.toHaveBeenCalled();
+    });
+
+    it("does not offer schedule changes for an earlier wait on the same item", async () => {
+        api.getBrickItems.mockResolvedValue({
+            items: [
+                { id: "w1", heldSince: later, kind: "watch", state: "on", cadence: { type: "every", minutes: 60 } },
+            ],
+        });
+        show({ itemId: "w1", waitId: "older" });
+        await tick();
+        expect(byId("botHeldLess")).toBeNull();
     });
 
     it("offers no ask when it is the runs a day that are used up", () => {

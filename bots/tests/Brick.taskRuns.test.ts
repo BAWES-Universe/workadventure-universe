@@ -18,6 +18,7 @@ import {
     failedText,
     heldNoticeOf,
     heldFieldOf,
+    HELD_KEY,
     heldText,
     type BrickRunnerApi,
     type BrickSpeaker,
@@ -632,9 +633,21 @@ describe('what waits for usage is said once', () => {
         const notice = heldNoticeOf({ ...heldNotice(), noUsage: true })!;
         expect(notice.noUsage).toBe(true);
         expect(heldText(notice)).toBe(
-            '"Visa in hand before 12 Dec" can\'t run: your account has no Universe AI usage right now. Nothing is lost. To run it, switch me to your own AI key.'
+            'A task is waiting. No Universe AI replies are available right now. Nothing is lost. You can use your own AI account.'
         );
+        expect(heldFieldOf(notice)).toMatchObject({ words: notice.words, noUsage: true });
         expect(heldText(notice)).not.toMatch(/carries on|11:20/);
+    });
+
+    it('delivers the Arabic zero-allocation card on the same wait transaction', async () => {
+        const notice = heldNotice({ noUsage: true, words: 'تابع الرحلة غدًا' });
+        const { runner, say, api } = setUp([], result({ kind: 'unsure' }), { held: [notice] });
+        await runner.tick();
+        expect(say).toHaveBeenCalledTimes(1);
+        expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test',
+            'مهمة تنتظر. لا يتوفر استخدام ذكاء Universe الاصطناعي حالياً. لم يضِع شيء. يمكنك استخدام حسابك الخاص.',
+            'brick-held:item-9:wait-1', { fields: { [HELD_KEY]: heldFieldOf(notice) } });
+        expect(api.keepHeldTold).toHaveBeenCalledTimes(1);
     });
 
     it('does not keep it as told when it could not be said just now, so it is handed out again', async () => {
