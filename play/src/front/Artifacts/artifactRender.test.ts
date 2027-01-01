@@ -96,6 +96,47 @@ describe("a receipt stays in the host", () => {
         expect(send).toHaveBeenCalledTimes(1);
     });
 
+    it("recovers a missed draw through the holder without sending the receipt or counting a load", () => {
+        const element = frame();
+        const ask = vi.spyOn(element.contentWindow!, "postMessage").mockImplementation(() => {});
+        const observation = observeArtifactRender(id, opened, () => true);
+        observation?.ask(element);
+        observation?.ask(element);
+        paint();
+        paint();
+        expect(ask).toHaveBeenCalledTimes(1);
+        expect(ask).toHaveBeenCalledWith({ universe: "universe-artifact-drawn?" }, window.location.origin);
+        expect(send).not.toHaveBeenCalled();
+        observation?.said(drawn(element), element);
+        paint();
+        expect(send).not.toHaveBeenCalled();
+        paint();
+        expect(send).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not ask again when a draw is already on the way", () => {
+        const element = frame();
+        const ask = vi.spyOn(element.contentWindow!, "postMessage").mockImplementation(() => {});
+        const observation = observeArtifactRender(id, opened, () => true);
+        observation?.ask(element);
+        observation?.said(drawn(element), element);
+        paint();
+        paint();
+        expect(ask).not.toHaveBeenCalled();
+        expect(send).toHaveBeenCalledTimes(1);
+    });
+
+    it("drops the question if the window closed or switched versions before paint", () => {
+        const element = frame();
+        const ask = vi.spyOn(element.contentWindow!, "postMessage").mockImplementation(() => {});
+        let current = true;
+        observeArtifactRender(id, opened, () => current)?.ask(element);
+        current = false;
+        paint();
+        expect(ask).not.toHaveBeenCalled();
+        expect(send).not.toHaveBeenCalled();
+    });
+
     it("never counts a frame's load, which an error page fires too", () => {
         const receipt = observeArtifactRender(id, opened, () => true);
         const element = frame();
