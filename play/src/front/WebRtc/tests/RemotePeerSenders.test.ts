@@ -151,6 +151,16 @@ describe("what a peer nearby is sent while a call with a Brick has the microphon
         expect(sent()).toContain(microphone);
     });
 
+    it("keeps a second sound playing over the same devices", () => {
+        const local = writable(success(stream(microphone)));
+        const { peer, sent } = nearby(local);
+        peer.dispatchStream(stream({ kind: "audio", id: "sound" }));
+        const second = { kind: "audio", id: "second" };
+        peer.dispatchStream(stream(second));
+        local.set(success(stream(microphone)));
+        expect(sent()).toEqual([second]);
+    });
+
     it("sends the devices again when they change after a sound, and a call still stops them all", () => {
         const local = writable<LocalStreamStoreValue>(success(stream(microphone)));
         const { peer, sent } = nearby(local);

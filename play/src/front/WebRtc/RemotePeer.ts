@@ -836,7 +836,8 @@ export class RemotePeer extends Peer implements Streamable {
                 return;
             }
             // The sound takes the devices' place. All of their senders go, so that a call never has one to miss.
-            const devices = devicesOf(this.localAudioTrack, this.localVideoTrack);
+            // A sound over a sound still stands in for the devices sent before the first one.
+            const devices = this.underSound ?? devicesOf(this.localAudioTrack, this.localVideoTrack);
             this.dropPausedAudioTrack();
             this.stopSending(this.localStream);
             this.underSound = devices;
