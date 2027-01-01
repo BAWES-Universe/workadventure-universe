@@ -18,7 +18,7 @@ vi.mock("../../../../../i18n/i18n-svelte", async () => {
         openInPlayer: () => "Open in player",
     };
     const file = { gone: () => "This file is gone" };
-    return { default: readable({ chat: { voiceNote, audioFile, file } }) };
+    return { locale: readable("en-US"), default: readable({ chat: { voiceNote, audioFile, file } }) };
 });
 
 import type { ChatMessage, ChatMessageContent } from "../../../Connection/ChatConnection";
@@ -200,6 +200,13 @@ describe("an audio file in chat", () => {
         expect(visibleText()).toContain("Can you keep this menu?");
         expect(visibleText()).not.toContain("Loading");
         expect((holder.querySelector(".voice-play") as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it("says under a note that it was not heard well, apart from one it could not listen to", async () => {
+        const note = { isVoice: true, voiceDuration: 4 };
+        const unclear = await show("Voice message", { ...note, transcript: { state: "failed", unclear: true } });
+        expect(unclear.querySelector("[data-testid=voiceTranscriptUnclear]")).not.toBeNull();
+        expect(unclear.querySelector("[data-testid=voiceTranscriptFailed]")).toBeNull();
     });
 
     it("opens in the player from where the card was, and the card stops", async () => {

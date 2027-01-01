@@ -150,7 +150,7 @@
         const start = new Date();
         start.setHours(0, 0, 0, 0);
         try {
-            const parsed = parsePageUses(await botApiService.getAppPages(appId, start.toISOString()));
+            const parsed = parsePageUses(await botApiService.getAppPages(appId, start.toISOString()), appId);
             if (mine !== reading) return;
             if (parsed) pageUses = parsed;
             pageUsesFailed = !parsed;
@@ -212,11 +212,8 @@
             );
             await readSettled();
             if (!failed) {
-                // Gone from a fresh list after a Stop that went through: the page had moved to another app, and the Stop
-                // reached it there
                 const gone = !!pageUses && !pageUses.some((one) => one.id === jobId);
-                if (!loadFailed && !pageUsesFailed && gone)
-                    warningMessageStore.addWarningMessage(text.pages.stoppedElsewhere({ page: stopping.page }));
+                if (!loadFailed && !pageUsesFailed && gone) await warnMoved(jobId, stopping.page);
                 return;
             }
             // With no fresh list nobody can say either way. A page gone from a fresh one may have been moved to another app,
@@ -237,9 +234,27 @@
         }
     }
 
+    /**
+     * A Stop went through and the page is on this app's list no more: it moved to another app, before the Stop or after
+     * it, where a Brick may have set it up again. Only a reading of every app says whether it is still stopped.
+     */
+    async function warnMoved(jobId: string, title: string) {
+        let now: PageUse | undefined;
+        try {
+            now = parsePageUses(await botApiService.getAppPages())?.find((one) => one.id === jobId);
+        } catch (error) {
+            console.warn("Could not read the pages on every app", error);
+        }
+        if (now && !now.active) warningMessageStore.addWarningMessage(text.pages.stoppedElsewhere({ page: title }));
+        else if (left) warningMessageStore.addWarningMessage(text.pages.stopGoneLeft({ page: title }));
+        else warningMessageStore.addWarningMessage(text.pages.stopGone());
+    }
+
     function pageLine(one: PageUse): string {
-        // A page with items has no one price to name
-        const price = one.items ? "" : `${one.amount} ${one.currency}`;
+        const amount = `${one.amount} ${one.currency}`;
+        // Keep the figure and its currency together, apart from a neighbouring payment count in Arabic.
+        // A basket has no single price.
+        const price = one.items ? "" : $locale === "ar-SA" ? `\u2066${amount}\u2069` : amount;
         const opens = one.active && one.takesPayments;
         return [
             opens
@@ -903,6 +918,7 @@
 {#if salesFor}
     <PageSalesScreen
         jobId={salesFor}
+        onStop={stopPage}
         onBack={() => {
             salesFor = undefined;
             // A page stopped there, or paid since: the lines here are read again

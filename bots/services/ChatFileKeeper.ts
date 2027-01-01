@@ -6,10 +6,13 @@
  *
  * Nothing about a file (its name, its text) is ever logged.
  */
+import { createHash } from 'node:crypto';
 import type { AdminApiService, ArtifactCall, BotFileSummary } from '../server/AdminApiService';
 import type { MemoryForgetNotice } from '../memory/ForgetNotice';
 import { FileParser } from './FileParser';
 import { keptTextOf, kindOf, piecesOf, storeOf, TEXT_PIECE_CHARS, type ChatUpload, type FileKind, type MadeWith, type SentMedia } from './ChatFiles';
+import { playerIdOf } from '../utils/playerId';
+import { isOwnUpload } from './OurUploads';
 
 /** Waited before the one retry of an add Orbit did not answer. */
 const RETRY_AFTER_MS = 2_000;
@@ -43,6 +46,8 @@ export interface FileJob {
     maxTextChars: number;
     /** Called with the short id once Orbit gave one. */
     onRef?: (ref: string) => void;
+    /** Orbit did not keep it because the person's Drive is full. */
+    onFull?: () => void;
     /**
      * Everyone else who was in the bubble or meeting room when it was put in the chat (game #1993), by who they are.
      * Left out or empty: nobody else was there, so the file stays with its person.
@@ -99,6 +104,8 @@ export class ChatFileKeeper {
     private applied = new Map<string, number>();
     private reads: (() => Promise<void>)[] = [];
     private reading = 0;
+    /** Fingerprints being taken, in turn. */
+    private prints: Promise<void> = Promise.resolve();
     /** Reads in the file reader or waiting for it, by bot and person, so a Forget can end them (their process is stopped). */
     private inFlight = new Map<string, Set<AbortController>>();
     /** Reads waiting for their retry (the file reader was busy), by bot and person, so a Forget drops them with the file's link they hold. */
@@ -107,7 +114,9 @@ export class ChatFileKeeper {
     constructor(
         private parse: Parse = (url, mimeType, maxChars, options) => FileParser.parseFile(url, mimeType, maxChars, options),
         private retryAfterMs = RETRY_AFTER_MS,
-        private busyRetryAfterMs: number[] = BUSY_RETRY_AFTER_MS
+        private busyRetryAfterMs: number[] = BUSY_RETRY_AFTER_MS,
+        /** The content's fingerprint, which tells the Drive a second copy of a file from another file. */
+        private fingerprint: (url: string, sizeBytes: number | null) => Promise<Fingerprint | null> = () => Promise.resolve(null)
     ) {}
 
     /**
@@ -151,30 +160,32 @@ export class ChatFileKeeper {
         };
         if (notice.rows && notice.rows.length > 0) {
             for (const row of notice.rows) {
-                if (once(`row:${row.id}`, FORGET_ROW_KEEP_MS)) bump(`${botId}|${row.userUuid ?? '*'}`);
+                if (once(`row:${row.id}`, FORGET_ROW_KEEP_MS)) bump(`${botId}|${row.userUuid ? playerIdOf(row.userUuid) : '*'}`);
             }
             return;
         }
         if (notice.everyone && once('*', FORGET_REPEAT_WINDOW_MS)) bump(`${botId}|*`);
-        for (const uuid of notice.userUuids) if (once(`uuid:${uuid}`, FORGET_REPEAT_WINDOW_MS)) bump(`${botId}|${uuid}`);
+        for (const uuid of notice.userUuids) if (once(`uuid:${uuid}`, FORGET_REPEAT_WINDOW_MS)) bump(`${botId}|${playerIdOf(uuid)}`);
     }
 
     private epochOf(botId: string, personRef: string | null): string {
-        return `${this.forgets.get(`${botId}|*`) ?? 0}:${personRef ? (this.forgets.get(`${botId}|${personRef}`) ?? 0) : 0}`;
+        return `${this.forgets.get(`${botId}|*`) ?? 0}:${personRef ? (this.forgets.get(`${botId}|${playerIdOf(personRef)}`) ?? 0) : 0}`;
     }
 
     private async keep(admin: AdminApiService, job: FileJob): Promise<string | null> {
         const epoch = this.epochOf(job.call.botId, job.personRef);
         const wanted = () => this.epochOf(job.call.botId, job.personRef) === epoch;
-        const added = await this.add(admin, job);
+        const added = await this.add(admin, job, wanted);
         if (!added || !wanted()) return added?.ref ?? null;
         job.onRef?.(added.ref);
+        this.keepFingerprint(admin, job, added.ref, wanted);
         // A file with text to keep (null: it could not be read, which Orbit is told)
         if (job.text !== undefined) {
             await this.keepText(admin, job, added.ref, job.text, wanted);
         } else if (job.readAgain) {
             const readAgain = job.readAgain;
-            const flightKey = `${job.call.botId}|${job.personRef ?? ''}`;
+            // A Forget names a person by their saved id, which is never their email (#505)
+            const flightKey = `${job.call.botId}|${playerIdOf(job.personRef ?? '')}`;
             const attempt = (n: number): void =>
                 this.queueRead(async () => {
                     if (!wanted()) return;
@@ -187,6 +198,7 @@ export class ChatFileKeeper {
                     try {
                         const parsed = await this.parse(job.upload.url, readAgain.mimeType, job.maxTextChars, {
                             owner: flightKey,
+                            botId: job.call.botId,
                             priority: 'background',
                             signal: controller.signal,
                         });
@@ -235,8 +247,30 @@ export class ChatFileKeeper {
         return added.ref;
     }
 
-    private async add(admin: AdminApiService, job: FileJob): Promise<BotFileSummary | null> {
+    /** One at a time, after the file is on the list, so no note's id and no reply waits for a download. */
+    private keepFingerprint(admin: AdminApiService, job: FileJob, ref: string, wanted: () => boolean): void {
+        this.prints = this.prints.then(async () => {
+            if (!wanted()) return;
+            const found = await this.fingerprint(job.upload.url, job.upload.sizeBytes ?? null);
+            if (!found || !wanted()) return;
+            try {
+                // Its size goes too: a file that came with none is then counted in the Drive
+                await admin.keepBotFileFingerprint(job.call, ref, found.sha256, found.sizeBytes);
+            } catch {
+                // Only a second copy of it would go unnoticed
+            }
+        });
+    }
+
+    private async add(admin: AdminApiService, job: FileJob, wanted: () => boolean): Promise<BotFileSummary | null> {
         const { upload } = job;
+        // Whether the stored file is known to be theirs, so Orbit may remove it with the row: one the person sent nearby with the
+        // uploader's receipt, or one this server uploaded for what the Brick sent. (A direct chat file they sent needs no saying)
+        const person = job.call.person.identifier;
+        const uploadProven =
+            job.source === 'bot'
+                ? job.call.chat.kind === 'dm' && !!person && isOwnUpload(upload.url, job.call.botId, person)
+                : job.call.chat.kind === 'nearby' && upload.uploadProven === true;
         const file = {
             source: job.source ?? ('person' as const),
             kind: job.kind,
@@ -244,6 +278,7 @@ export class ChatFileKeeper {
             mimeType: upload.mimeType ?? null,
             sizeBytes: upload.sizeBytes ?? null,
             store: storeOf(upload.url),
+            ...(uploadProven ? { uploadProven } : {}),
             lengthSeconds: upload.lengthSeconds != null ? Math.round(upload.lengthSeconds) : null,
             pages: job.pages ?? null,
             // Orbit takes a line up to 2,000 characters, and keeps its first 300
@@ -254,13 +289,26 @@ export class ChatFileKeeper {
             ...(job.call.chat.kind === 'nearby' && job.others?.length ? { others: job.others.slice(0, MAX_OTHERS_SENT) } : {}),
         };
         for (let attempt = 0; attempt < 2; attempt++) {
+            // A Forget during the wait before asking again (the measuring, or an Orbit out of reach) ends it here
+            if (!wanted()) return null;
             try {
                 return (await admin.addBotFile(job.call, file)).file;
             } catch (error) {
                 const code = (error as { code?: string })?.code;
+                // Sent without its size, a file needs room for the largest that can be measured: measured, a small one may still fit
+                if (code === 'drive_full' && !file.sizeBytes) {
+                    const measured = await this.fingerprint(upload.url, null);
+                    if (measured) {
+                        file.sizeBytes = measured.sizeBytes;
+                        // Asked again with its size, which is not one of the tries for an Orbit that could not be reached
+                        attempt--;
+                        continue;
+                    }
+                }
                 // Orbit said no (or has no list yet): trying again gives the same answer
                 if (code !== 'orbit_unavailable' || attempt > 0) {
                     console.warn(`[ChatFileKeeper] A file for bot ${job.call.botId} was not kept (${code ?? 'error'})`);
+                    if (code === 'drive_full' && wanted()) job.onFull?.();
                     return null;
                 }
                 await new Promise((resolve) => setTimeout(resolve, this.retryAfterMs));
@@ -315,4 +363,23 @@ export class ChatFileKeeper {
 }
 
 /** One keeper for the bot server: direct messages and every bubble share it. */
-export const chatFileKeeper = new ChatFileKeeper();
+/** The largest file fingerprinted: the size the file reader takes too. A bigger one is only never counted as a copy. */
+const FINGERPRINT_MAX_BYTES = 25 * 1024 * 1024;
+
+export interface Fingerprint {
+    sha256: string;
+    sizeBytes: number;
+}
+
+export async function fingerprintOf(url: string, sizeBytes: number | null): Promise<Fingerprint | null> {
+    if (sizeBytes !== null && sizeBytes > FINGERPRINT_MAX_BYTES) return null;
+    try {
+        const bytes = await FileParser.fetchBytes(url, FINGERPRINT_MAX_BYTES);
+        if (bytes.byteLength === 0) return null;
+        return { sha256: createHash('sha256').update(Buffer.from(bytes)).digest('hex'), sizeBytes: bytes.byteLength };
+    } catch {
+        return null;
+    }
+}
+
+export const chatFileKeeper = new ChatFileKeeper(undefined, undefined, undefined, fingerprintOf);

@@ -29,7 +29,7 @@ vi.mock("../../../../../i18n/i18n-svelte", async () => {
         new Proxy(() => path, {
             get: (_target, key) => (typeof key === "string" ? labels(`${path}.${key}`) : undefined),
         });
-    return { default: readable(labels("LL")) };
+    return { locale: readable("en-US"), default: readable(labels("LL")) };
 });
 
 import type { ChatMessageContent } from "../../../Connection/ChatConnection";
@@ -120,13 +120,13 @@ describe("a gallery of files kept by the chat server (their addresses have no en
         const html = await draw({});
         // No ending: every address reads as a file, so there are no picture tiles.
         expect(html).not.toContain("<img");
-        expect(html.match(/>FILE</g)).toHaveLength(3);
+        expect(html.match(/data-testid="fileCard"/g)).toHaveLength(3);
     });
 
     it("draws pictures and a video when the content says what each file is", async () => {
         const html = await draw({ itemTypes: ["image", "image", "video"] });
         expect(html.match(/<img/g)).toHaveLength(2);
-        expect(html).toContain("<video");
+        expect(html).toContain('data-testid="filePreview"');
         expect(html).not.toContain(">FILE<");
     });
 });

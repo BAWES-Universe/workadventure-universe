@@ -12,6 +12,11 @@
     export let feeling: BotFeeling | undefined = undefined;
     /** The bot's voice is playing (the same signal the box's level meter and highlight use). */
     export let talking = false;
+    /**
+     * The Brick's own face is drawn on its tile (Living Bricks), and its prop (magnifier, book, pencil) shows the work: the
+     * work emoji then stays for screen readers only. The mood emoji always shows.
+     */
+    export let propStandsIn = false;
 
     /** How long a mood shows for a reply that is only read. */
     const TEXT_REPLY_MS = 2500;
@@ -70,6 +75,7 @@
     {#if shown}
         <span
             class="bot-mood"
+            class:prop-stands-in={!!work && propStandsIn}
             role="img"
             aria-label={label}
             data-testid="botMoodEmoji"
@@ -91,6 +97,15 @@
         line-height: 1;
         pointer-events: none;
         filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
+    }
+
+    /* Said to screen readers, not drawn */
+    .bot-mood.prop-stands-in {
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
     }
 
     @container videomediabox (min-width: 15rem) {

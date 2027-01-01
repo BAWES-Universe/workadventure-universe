@@ -20,6 +20,8 @@
      */
     export let jobId: string | undefined = undefined;
     export let onBack: () => void;
+    /** Only an individual page has Stop. Its parent verifies the outcome against the current App and any move. */
+    export let onStop: ((id: string) => Promise<void>) | undefined = undefined;
 
     type Filter = "all" | "tosend" | "sent" | "refunded";
     const FILTERS: Filter[] = ["all", "tosend", "sent", "refunded"];
@@ -153,7 +155,7 @@
         justSent = justSent;
     }
 
-    const stop = () => change(async () => jobId && (await botApiService.stopAppPage(jobId)));
+    const stop = () => change(async () => jobId && (await onStop?.(jobId)));
     const soldOut = (itemId: string, value: boolean) =>
         change(async () => jobId && (await botApiService.markItemSoldOut(jobId, itemId, value)));
 
@@ -568,7 +570,7 @@
                                         : words.stopped()}</span
                                 >
                             </span>
-                            {#if sales.active}
+                            {#if sales.active && onStop}
                                 <PageButton tall disabled={busy} testId="salesStop" on:click={() => void stop()}
                                     >{text.pages.stop()}</PageButton
                                 >

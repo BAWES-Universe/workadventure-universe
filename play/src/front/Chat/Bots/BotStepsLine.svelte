@@ -62,7 +62,11 @@
                     <circle cx="12" cy="12" r="8.5" />
                 </svg>
                 <span class="bot-steps-words">
-                    <span class="bot-steps-now">{shown.line}</span>
+                    <span class="bot-steps-now"
+                        >{shown.line === "Checking whether it ran" && current?.doing === shown.line
+                            ? $LL.chat.botSteps.checkingRun()
+                            : shown.line}</span
+                    >
                     {#if current?.detail}
                         <small>{current.detail}</small>
                     {/if}

@@ -9,6 +9,9 @@ export interface ArtifactSummary {
     title: string;
     kind: ArtifactKind | undefined;
     makerName: string | undefined;
+    /** The person who asked for it, and whether that is the one reading, once known. */
+    ownerName?: string;
+    yours?: boolean;
 }
 
 /**
@@ -19,6 +22,8 @@ export class ArtifactCoWebsite extends SimpleCoWebsite {
     /** The version being looked at; undefined is the latest. */
     readonly version: Writable<number | undefined>;
     readonly summary: Writable<ArtifactSummary>;
+    /** Opened from its share link: somebody may have sent it, so a refusal can say to ask them. */
+    fromLink = false;
 
     constructor(
         public readonly artifactId: string,

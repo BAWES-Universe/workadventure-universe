@@ -20,6 +20,7 @@ import { fetchFor, providerErrorText, statusFromError } from './ownKeyHttp';
 import { refusalReason } from '../replyProblem';
 import { statedOutputCeiling } from './OpenAIProvider';
 import { linkExternalAbort } from './abortUtils';
+import { flattenToolSchema, withSchemaNotes } from './toolSchema';
 import { tooLongOf, withStepsAsText, type ReplySteps } from '../replySteps';
 import { resolveVisionSupport } from './visionModels';
 import * as Sentry from '@sentry/node';
@@ -37,6 +38,7 @@ const MAX_CACHE_MARKS = 4;
  * markers (unknown minimums are not worth a guess). Names are matched without a date suffix.
  */
 const CACHE_MIN_TOKENS: Record<string, number> = {
+    'claude-opus-5-6': 512, 'claude-sonnet-5-6': 512, 'claude-fable-5-2': 512, 'claude-mythos-5-2': 512,
     'claude-fable-5-1': 512, 'claude-mythos-5-1': 512, 'claude-opus-5-5': 512, 'claude-opus-5': 512,
     'claude-sonnet-5-5': 512, 'claude-fable-5': 512, 'claude-mythos-5': 512, 'claude-haiku-5-5': 512,
     'claude-opus-4-8': 1024, 'claude-sonnet-5': 1024, 'claude-sonnet-4-6': 1024, 'claude-sonnet-4-5': 1024,
@@ -69,6 +71,28 @@ const FIXED_TEMPERATURE_MODEL = /^claude-(?:opus-4-[7-9]|(?:opus|sonnet|haiku|fa
 const EFFORT_MODEL = /^claude-(?:opus-(?:4-[5-9]|[5-9])|sonnet-(?:4-6|[5-9])|haiku-[5-9]|fable|mythos)/i;
 /** Thinking counts toward `max_tokens`, so a model that thinks needs room beyond a short reply cap. */
 const THINKING_ROOM = 1024;
+
+/** How many refused tools one request may lose before the refusal is reported. */
+const MAX_DROPPED_TOOLS = 3;
+
+/**
+ * The request without the one tool Claude named as the reason for a 400 ("tools.3.custom.input_schema: ..."), so a single
+ * bad definition costs the reply that tool and not the whole answer. Undefined when the error names no tool we sent.
+ */
+function withoutRefusedTool(body: Record<string, any>, errorText: string): { body: Record<string, any>; name: string } | undefined {
+    const position = /\btools\.(\d+)\./.exec(errorText)?.[1];
+    if (position === undefined || !Array.isArray(body.tools) || !body.tools[Number(position)]) return undefined;
+    const tools = [...body.tools];
+    const [refused] = tools.splice(Number(position), 1);
+    const next: Record<string, any> = { ...body, tools };
+    if (tools.length === 0) {
+        delete next.tools;
+        delete next.tool_choice;
+    } else if (refused.cache_control) {
+        tools[tools.length - 1] = { ...tools[tools.length - 1], cache_control: refused.cache_control };
+    }
+    return { body: next, name: String(refused.name) };
+}
 
 /** The HTTP status an error stands for. Anthropic reports "out of credit" and "spend limit reached" as a plain 400. */
 function effectiveStatus(status: number, errorText: string): number {
@@ -104,6 +128,13 @@ interface ClaudeUsage {
 function promptTokensOf(usage: ClaudeUsage | undefined): number | undefined {
     if (!usage || typeof usage.input_tokens !== 'number') return undefined;
     return usage.input_tokens + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0);
+}
+
+/** How much of the tool arguments Claude is writing has not been handed on yet. */
+function textPending(blocks: Map<number, { json: string }>): string {
+    let text = '';
+    for (const block of blocks.values()) text += block.json;
+    return text;
 }
 
 /** Cache reads and writes of a reply: both are inside promptTokens (Claude reports them next to `input_tokens`, not in it). */
@@ -201,13 +232,15 @@ export class AnthropicProvider implements AIProvider {
             const definition = tool?.function ?? tool;
             if (!definition?.name) continue;
             // Claude insists on an object schema. A tool server that leaves its schema out (the connector then passes
-            // {}) or leaves out the type would otherwise be refused with a 400 that silences every reply.
+            // {}) or leaves out the type would otherwise be refused with a 400 that silences every reply. So would
+            // oneOf, anyOf or allOf at its top (see toolSchema.ts).
             const schema = definition.parameters ?? definition.input_schema;
             const hasObjectSchema = schema && typeof schema === 'object' && !Array.isArray(schema);
+            const flat = hasObjectSchema ? flattenToolSchema({ type: 'object', ...schema }) : undefined;
             converted.push({
                 name: safeNames.get(definition.name) ?? definition.name,
-                description: definition.description || '',
-                input_schema: hasObjectSchema ? { type: 'object', ...schema } : { type: 'object', properties: {} },
+                description: withSchemaNotes(definition.description || '', flat?.notes ?? []),
+                input_schema: flat ? flat.schema : { type: 'object', properties: {} },
             });
         }
         return converted;
@@ -309,7 +342,7 @@ export class AnthropicProvider implements AIProvider {
 
     /**
      * POST the request. A model that refuses a setting we guessed wrong (a temperature, the effort) is asked again
-     * without it, once each: the answer says which one in its message.
+     * without it, once each: the answer says which one in its message. A tool it refuses by position is left out.
      */
     private async post(
         endpoint: string,
@@ -323,6 +356,7 @@ export class AnthropicProvider implements AIProvider {
         const ceilingKey = `${endpoint} ${config.model}`;
         const known = AnthropicProvider.outputCeilings.get(ceilingKey);
         let body = known !== undefined && requestBody.max_tokens > known ? { ...requestBody, max_tokens: known } : requestBody;
+        let droppedTools = 0;
         for (let attempt = 0; ; attempt++) {
             const controller = new AbortController();
             cleanups.push(linkExternalAbort(externalSignal, controller));
@@ -364,6 +398,16 @@ export class AnthropicProvider implements AIProvider {
                     continue;
                 }
             }
+            if (response.status === 400 && droppedTools < MAX_DROPPED_TOOLS) {
+                const without = withoutRefusedTool(body, errorText);
+                if (without) {
+                    console.warn(`[AnthropicProvider] ${config.model} refused the tool ${without.name}: asking again without it`);
+                    body = without.body;
+                    droppedTools++;
+                    attempt--; // not one of the setting retries
+                    continue;
+                }
+            }
             throw new Error(`Anthropic API error: ${effectiveStatus(response.status, errorText)} ${errorText}`);
         }
     }
@@ -383,6 +427,16 @@ export class AnthropicProvider implements AIProvider {
         let completionTokens = 0;
         let cacheReadTokens = 0;
         let cacheWriteTokens = 0;
+        let freshTokens = 0;
+        // Each input figure is kept as it last arrived and the total summed from them: a later event may repeat only some
+        const takeInput = (usage: ClaudeUsage | undefined): void => {
+            if (typeof usage?.input_tokens === 'number') freshTokens = usage.input_tokens;
+            const cache = cacheTokensOf(usage);
+            cacheReadTokens = cache.read ?? cacheReadTokens;
+            cacheWriteTokens = cache.write ?? cacheWriteTokens;
+            promptTokens = freshTokens + cacheReadTokens + cacheWriteTokens;
+            if (promptTokens > 0) config.onUsageSoFar?.({ promptTokens, cachedPromptTokens: cacheReadTokens, cacheWriteTokens });
+        };
         let streamEnded = false;
         let stopReason: string | undefined;
         let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -436,14 +490,9 @@ export class AnthropicProvider implements AIProvider {
                     }
 
                     switch (event.type) {
-                        case 'message_start': {
-                            const prompt = promptTokensOf(event.message?.usage);
-                            if (prompt !== undefined) promptTokens = prompt;
-                            const cache = cacheTokensOf(event.message?.usage);
-                            cacheReadTokens = cache.read ?? cacheReadTokens;
-                            cacheWriteTokens = cache.write ?? cacheWriteTokens;
+                        case 'message_start':
+                            takeInput(event.message?.usage);
                             break;
-                        }
                         case 'content_block_start': {
                             const block: ClaudeContentBlock | undefined = event.content_block;
                             if (block?.type === 'tool_use') {
@@ -466,6 +515,7 @@ export class AnthropicProvider implements AIProvider {
                             } else if (delta?.type === 'input_json_delta') {
                                 const block = toolBlocks.get(event.index);
                                 if (block) block.json += delta.partial_json || '';
+                                config.onUsageSoFar?.({ pendingText: textPending(toolBlocks) });
                             }
                             break;
                         }
@@ -473,6 +523,8 @@ export class AnthropicProvider implements AIProvider {
                             const block = toolBlocks.get(event.index);
                             if (block) {
                                 toolBlocks.delete(event.index);
+                                // Handed on now, so no longer pending
+                                config.onUsageSoFar?.({ pendingText: textPending(toolBlocks) });
                                 const call: ToolCall = { id: block.id, name: originalNames.get(block.name) ?? block.name, arguments: block.json || '{}' };
                                 yield { content: '', done: false, toolCalls: [call] };
                             }
@@ -480,11 +532,7 @@ export class AnthropicProvider implements AIProvider {
                         }
                         case 'message_delta': {
                             if (event.delta?.stop_reason) stopReason = event.delta.stop_reason;
-                            const prompt = promptTokensOf(event.usage);
-                            if (prompt !== undefined) promptTokens = prompt;
-                            const cache = cacheTokensOf(event.usage);
-                            cacheReadTokens = cache.read ?? cacheReadTokens;
-                            cacheWriteTokens = cache.write ?? cacheWriteTokens;
+                            takeInput(event.usage);
                             if (typeof event.usage?.output_tokens === 'number') completionTokens = event.usage.output_tokens;
                             break;
                         }
