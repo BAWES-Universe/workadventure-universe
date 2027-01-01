@@ -390,7 +390,7 @@ describe('BaseBehavior interruption routing', () => {
         behavior.testStartGeneration(SENDER, SPACE);
         bot.sendStreamMessage.mockClear();
 
-        behavior.testAbortCurrentStream(SENDER, '');
+        behavior.testAbortCurrentStream(SENDER);
 
         expect(bot.sendStreamMessage).not.toHaveBeenCalled();
     });
