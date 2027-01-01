@@ -17,7 +17,6 @@ import { providerFailureLine } from '../../utils/sanitizedError';
 import { stepMessages, tooLongOf, type ReplySteps } from '../replySteps';
 import { refusesStreamOptions, statedContext, statedOutputCeiling } from './OpenAIProvider';
 import { inlineImages } from './inlineImages';
-import { endedWhole } from '../replyEnding';
 
 export class LMStudioProvider implements AIProvider {
     private readonly DEFAULT_TIMEOUT = 30000; // 30 seconds
@@ -175,7 +174,6 @@ export class LMStudioProvider implements AIProvider {
         let responseModel = '';
         let streamEnded = false;
         let finishReason: string | undefined;
-        let thought = false;
         const timeout = config.settings?.timeout || this.DEFAULT_TIMEOUT;
         let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
         let timeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -274,12 +272,6 @@ export class LMStudioProvider implements AIProvider {
                                 responseModel = json.model;
                             }
 
-                            // Said once a call, never with what was thought (#2346)
-                            if (!thought && (delta?.reasoning_content || delta?.reasoning)) {
-                                thought = true;
-                                yield {content: '', done: false, thinking: true};
-                            }
-
                             // YIELD directly per-chunk with event-loop yield so the frontend
                             // can render each token before the next arrives
                             if (delta?.content) {
@@ -320,8 +312,6 @@ export class LMStudioProvider implements AIProvider {
                     latency,
                     error: !streamEnded && !finishReason,
                     truncated: finishReason === 'length',
-                    whole: endedWhole(finishReason),
-                    ...(streamEnded && !finishReason ? { noReason: true } : {}),
                     ...(finishReason ? { finishReason } : {}),
                 },
             };

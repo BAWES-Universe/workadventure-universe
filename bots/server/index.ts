@@ -16,12 +16,11 @@ import { installEmailRedaction } from "./redactEmails";
 import { randomUUID } from 'crypto';
 import { BotManager } from './BotManager';
 import { BotAPI } from './BotAPI';
-import { deliverBudgetWarnings, deliverReports, saidNotices } from './ReportDelivery';
+import { deliverReports, saidNotices } from './ReportDelivery';
 import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
 import { BrickRunner } from './BrickRunner';
-import { BrickTellings } from './BrickTellings';
 import { createBrickWorkService } from './BrickWorkService';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
@@ -45,8 +44,6 @@ import { RedisEvidenceStore, RedisSharedCalls } from './ComputerEvidenceStore';
 import { wireComputerStartKeys } from './ComputerStartKeys';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { RedisToolCallsSettingStore, type ToolCallsRedis } from './ToolCallsSettingStore';
-import { RedisDraftStore } from '../ai/ArtifactDrafts';
-import { createMemoryReplyRecords, createSharedReplyRecords } from './ReplyRecords';
 import { createComputerRunner, probeRelay, relayUrlFromEnv, runnerOrbitFor, type ComputerRunner } from './ComputerRunner';
 import { createScreenGateway, screenOrbitFor, type ScreenGateway } from './ComputerScreenGateway';
 import { stopInOrder } from './stopInOrder';
@@ -116,8 +113,6 @@ let dmCards: CardSurface | undefined;
 const aiService = botManager.getAIService();
 // The key of a computer job's start waits in the shared store while its outcome is open, so a restart between a start and its answer never makes a second job (a second charge)
 wireComputerStartKeys(aiService, () => botRegistry.evidenceClient(), () => botRegistry.sharedStoreExpected());
-// A file written in parts that is not finished yet waits in the shared store, so "Finish it" still finds it after a release (#2346)
-aiService.setArtifactDraftStore(new RedisDraftStore(() => botRegistry.evidenceClient()));
 // A bot whose owner turned "Show app use" off stays off through a restart of this server while Orbit does not answer (game #2173)
 BaseBehavior.setToolCallsSettingStore(new RedisToolCallsSettingStore(() => botRegistry.evidenceClient() as unknown as ToolCallsRedis | null));
 // The address a Brick's computer calls for its AI (OpenAI format, /v1): Orbit checks the key and the room, the provider's key stays here
@@ -238,16 +233,7 @@ const approvals = new ToolApprovals({
         marked: (actionId) => botRegistry.taskCardUnshown(actionId),
         clear: (actionId) => botRegistry.clearTaskCardUnshown(actionId),
     },
-    // A card in a bubble names the Brick only for its owner, who can always ask it directly and reach its Apps there. For anyone else
-    // that can't be asked without Orbit noting a direct message they never wrote (a Brick that stands in a room keeps who did)
-    ownChat: async (botId, personUuid) => {
-        if (!matrixBridge) return undefined;
-        const config = await dmReplies?.getBotConfig(botId).catch(() => null);
-        const brick = config?.brick;
-        if (!config?.name || config.enabled === false || !brick || brick.deleted) return undefined;
-        return brick.ownerUuid === personUuid || brick.ownerId === personUuid ? config.name : undefined;
-    },
-    followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(false),
+    followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(),
     // GitHub said no to a call the owner approved: their card, where the card that asked was
     gitHubCard: async ({ botId, roomId, person, nearby }, card) => {
         if (nearby) return nearbyAsks.gitHub(botId, roomId, person, card);
@@ -283,7 +269,6 @@ const BRICK_WORK_EVERY_MS = 10 * 1000;
 let brickWork: ReturnType<typeof createBrickWorkService>['runner'] | undefined;
 /** Brick tells the person how a computer job went, in their own chat with it (the report back). */
 let computerReports: ComputerReports | undefined;
-let brickTellings: BrickTellings | undefined;
 const COMPUTER_REPORTS_EVERY_MS = 10 * 1000;
 
 /** Turns direct messages on once Synapse accepts this bot server's registration; leaves them off otherwise. */
@@ -353,12 +338,6 @@ async function setupMatrix(): Promise<void> {
     };
     matrixBridge = new MatrixDmBridge(matrixConfig, matrixClient, {
         approvals,
-        // One record for each reply being written, so Stop means that reply on whichever bot server it lands (#2346)
-        replies: botRegistry.sharedStoreExpected()
-            ? createSharedReplyRecords({
-                  eval: (script, options) => botRegistry.evidenceClient()?.eval(script, options) ?? Promise.reject(new Error('The shared store is not connected')),
-              })
-            : createMemoryReplyRecords(),
         getBotConfig: (botId, fresh) => dmReplyService.getBotConfig(botId, fresh),
         checkAccess: (botId, chatId) => adminApiService.checkDmAccess(botId, chatId),
         appConnected: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).some((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected),
@@ -368,13 +347,12 @@ async function setupMatrix(): Promise<void> {
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
         reply: (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks),
-        classify: (botId, person, task, words) => dmReplyService.weighMidReply(botId, person, task, words),
-        noteExchange: (botId, person, asked, said) => dmReplyService.noteExchange(botId, person, asked, said),
         keepPosted: (botId, person, words, at, eventId, posted) => dmReplyService.keepPosted(botId, person, words, at, eventId, posted),
         forgetMark: (botId) => dmReplyService.forgetMark(botId),
         rooms: botRegistry,
         uploadAttachment,
         noteHearing: (noteHearing = sharedNoteHearing(adminApiService)) ?? undefined,
+        noteDone: (botId, eventId) => aiService.noReplyFor(botId, eventId),
         noteLanguages: (botId, person) => dmReplyService.typedLanguagesFor(botId, person),
         restingLine: (config, text, asker) => dmReplyService.restingLine(config, text, asker),
         waiting: botRegistry,
@@ -401,13 +379,15 @@ async function setupMatrix(): Promise<void> {
     }
     const saidReportNotices = saidNotices(() => botRegistry.evidenceClient());
     // Every half minute: the events whose server went away are taken up here, oldest first
-    // What Orbit has waiting is said in the Brick's direct chat with that one person, and nowhere else
-    const sayInDirectChat = async (botId: string, address: string, text: string, key: string) =>
-        'eventId' in (await answersBridge.speakInDirectChat(botId, address, text, key));
     matrixRecoverInterval = setInterval(() => {
         void matrixRouter?.recover();
-        void deliverReports((body) => adminApiService.reportWork(body), sayInDirectChat, undefined, undefined, saidReportNotices);
-        void deliverBudgetWarnings((body) => adminApiService.budgetWarnings(body), sayInDirectChat, saidReportNotices);
+        void deliverReports(
+            (body) => adminApiService.reportWork(body),
+            async (botId, address, text, key) => 'eventId' in (await answersBridge.speakInDirectChat(botId, address, text, key)),
+            undefined,
+            undefined,
+            saidReportNotices
+        );
     }, RECOVER_EVERY_MS);
     matrixRecoverInterval.unref?.();
     // The game shows a bot's state in its chat header and the People list. Same cached lookup the replies use.
@@ -503,9 +483,6 @@ async function setupMatrix(): Promise<void> {
         console
     );
     computerReports.start(COMPUTER_REPORTS_EVERY_MS);
-    // What Orbit wants a person's own Brick to tell them (something stopped, or works again): said in their chat
-    brickTellings = new BrickTellings(adminApiService, { say: (brickId, matrixUserId, text, transactionId, extra) => bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra) }, console);
-    brickTellings.start(COMPUTER_REPORTS_EVERY_MS);
     console.log(`[BotServer] Matrix direct messages on for ${matrixConfig.domain}`);
 }
 // Made in start(), once direct messages are settled: their routes are part of the API.
@@ -550,7 +527,6 @@ async function shutdown(signal: string) {
         brickRunner?.stop();
         brickWork?.stop();
         computerReports?.stop();
-        brickTellings?.stop();
         
         // Stop movement analysis
         stopMovementAnalysis();
@@ -599,10 +575,7 @@ async function start() {
         const replies = dmReplies;
         if (replies) {
             // The stop is kept before the first try ends, so a shutdown meanwhile ends the retries too
-            const listening = listenForBrickChanges(botRegistry, (botId, ownerId) => void replies.forgetBrickOf(botId, ownerId), {
-                // A reply another bot server marked stopped ends here at once (#2346)
-                stopped: (replyId, keepWaiting) => matrixBridge?.stoppedElsewhere(replyId, keepWaiting),
-            });
+            const listening = listenForBrickChanges(botRegistry, (botId, ownerId) => void replies.forgetBrickOf(botId, ownerId));
             stopBrickListening = listening.stop;
             await listening.firstTry;
         }

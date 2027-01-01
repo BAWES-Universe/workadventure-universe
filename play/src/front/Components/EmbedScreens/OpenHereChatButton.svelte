@@ -8,14 +8,21 @@
     import { activeSubMenuStore, menuVisiblilityStore } from "../../Stores/MenuStore";
     import { modalVisibilityStore } from "../../Stores/ModalStore";
     import { cardOverWindowStore } from "../../Stores/CardOverWindowStore";
-    import { openHereListOpenStore, openHereSheetUpStore } from "../../Stores/OpenHereSheetStore";
+    import {
+        openHereListOpenStore,
+        openHereShareOpenStore,
+        openHereSheetUpStore,
+    } from "../../Stores/OpenHereSheetStore";
     import { sideWindowInFrontStore } from "../../Stores/SideWindowInFrontStore";
+    import { activeFromChatStore } from "../../Stores/CoWebsiteStore";
     import LL from "../../../i18n/i18n-svelte";
     import MessageCircleIcon from "../Icons/MessageCircleIcon.svelte";
 
-    // On a phone the window's sheet hides the bar, and with it the chat button: this one floats in its place, so the
-    // chat is one tap away. It opens the chat as the bar's button does, in front of the sheet. The sheet's list of open
-    // items rises over the same corner, so the button waits while it is open.
+    // On a phone the window's sheet hides the bar, and with it the chat button. Over something opened from a chat, this
+    // one floats in its place, so the way back to the conversation is one tap away; Discover, the Drive and pages the
+    // map opens have nothing to go back to. It opens the chat as the bar's button does, in front of the sheet. The
+    // sheet's list of open items rises over the same corner, and an item's Share sheet has its buttons there, so the
+    // button waits while either is open.
     $: behindOrbit = ($modalVisibilityStore && $sideWindowInFrontStore === "orbit") || $cardOverWindowStore;
 
     function openChatOverSheet() {
@@ -33,7 +40,7 @@
     }
 </script>
 
-{#if $openHereSheetUpStore && !$openHereListOpenStore && !$chatVisibilityStore && !behindOrbit}
+{#if $openHereSheetUpStore && $activeFromChatStore && !$openHereListOpenStore && !$openHereShareOpenStore && !$chatVisibilityStore && !behindOrbit}
     <button
         type="button"
         class="open-here-chat u-surface-flat"

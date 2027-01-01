@@ -1,7 +1,3 @@
-import { detectLanguage } from '../matrix/BotStatusNotes';
-import { holdsAKey } from '../matrix/KeyInChat';
-import { hideSecrets } from '../server/hideSecretsInChat';
-
 /**
  * What a linked device shows and says of an answer: its first one or two sentences, as plain words. The whole answer is in the
  * person's chat.
@@ -11,8 +7,6 @@ import { hideSecrets } from '../server/hideSecretsInChat';
 export const CAPTION_MAX = 200;
 /** The most that is read aloud: the first sentences, never a long answer. */
 export const SPOKEN_MAX = 600;
-/** The most of what was heard that a board shows back. */
-export const HEARD_MAX = 120;
 
 // Controls, the marks that change the direction of text, line separators and half characters
 const UNSHOWN = /[\p{Cc}\p{Cs}\u061C\u200E\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069]/gu;
@@ -50,23 +44,6 @@ export function cutAtWord(text: string, max: number, maxUnits = Infinity): strin
     }
     const space = head.lastIndexOf(' ');
     return `${(space > head.length / 2 ? head.slice(0, space) : head).trimEnd()}…`;
-}
-
-/** The language a board words its own labels in: it knows Arabic and English, and is told nothing of any other. */
-export function boardLanguage(text: string): 'ar' | 'en' | undefined {
-    const language = detectLanguage(text);
-    return language === 'ar' || language === 'en' ? language : undefined;
-}
-
-/**
- * What was heard, for the board to show back: one line, cut at a word. No words when they hold a key or anything else that is
- * hidden from a chat: then none of it is shown, not what is left of it.
- */
-export function heardWords(transcript: string): { words?: string; lang?: 'ar' | 'en' } {
-    const lang = boardLanguage(transcript);
-    const line = transcript.replace(UNSHOWN, ' ').replace(/\s+/g, ' ').trim();
-    const secret = holdsAKey(transcript) || hideSecrets(transcript) !== transcript;
-    return { ...(line && !secret ? { words: cutAtWord(line, HEARD_MAX) } : {}), ...(lang ? { lang } : {}) };
 }
 
 export interface Spoken {

@@ -48,9 +48,6 @@ const MAX_STOPPED = 32;
 /** Orbit takes a recording a little over its longest, as the length is only measured later. */
 const SLACK_SECONDS = 5;
 const CAPTION_MAX = 200;
-/** What was heard, and all that is read aloud. */
-const HEARD_MAX = 120;
-const WORDS_MAX = 600;
 const REASONS = new Set(["too-long", "limit", "busy", "no-hearing", "no-brick", "unknown", "failed"]);
 const MADE = new Set(["page", "picture", "file", "brick"]);
 
@@ -59,12 +56,6 @@ export const maxFramesFor = (bytes: number): number => Math.ceil(bytes / 64) + 3
 
 /** As the bot server counts it: 64 kbit/s, far above what the board records at, and the file's own headers. */
 export const maxBytesFor = (seconds: number): number => seconds * 8000 + 16 * 1024;
-
-/** Words for the board with their language, each left out when it is not what a board takes. */
-const wordsFor = (words: unknown, lang: unknown, max: number): { words?: string; lang?: "ar" | "en" } => {
-    const text = cleanText(words, max);
-    return { ...(text ? { words: text } : {}), ...(lang === "ar" || lang === "en" ? { lang } : {}) };
-};
 
 /** The connection a turn talks through. */
 export interface DevicePort {
@@ -104,8 +95,6 @@ interface Turn {
     look: number;
     /** What the board was last told. */
     told?: string;
-    /** Whether the board has been told what was heard. */
-    toldWords?: boolean;
     resubmitted: boolean;
     life: NodeJS.Timeout;
     kept?: NodeJS.Timeout;
@@ -439,7 +428,6 @@ export class Turns {
         if (!turn.port || turn.state === "sending") return;
         const look = ++turn.look;
         turn.told = undefined;
-        turn.toldWords = false;
         void this.watch(turn, look).catch(() => {
             this.counts.add("failed");
             this.end(turn);
@@ -495,17 +483,9 @@ export class Turns {
             }
             const state =
                 view.state === "heard" || view.state === "thinking" || view.state === "working" ? view.state : null;
-            // The bot server may be past "heard" already when it is looked at: the board is still told what was heard
-            const heard = wordsFor(view.words, view.lang, HEARD_MAX);
-            const untold = !turn.toldWords && (heard.words !== undefined || heard.lang !== undefined);
-            if (state && (state !== turn.told || untold) && (await this.live(turn, port)) && current()) {
-                if (untold) {
-                    turn.toldWords = true;
-                    port.send({ t: "turn_state", turn: turn.name, state: "heard", ...heard });
-                }
-                if (state !== turn.told && !(untold && state === "heard"))
-                    port.send({ t: "turn_state", turn: turn.name, state });
+            if (state && state !== turn.told && (await this.live(turn, port)) && current()) {
                 turn.told = state;
+                port.send({ t: "turn_state", turn: turn.name, state });
             }
         }
     }
@@ -520,7 +500,6 @@ export class Turns {
             turn: turn.name,
             caption: cleanText(answer.caption, CAPTION_MAX),
             more: answer.more === true,
-            ...wordsFor(answer.words, answer.lang, WORDS_MAX),
             ...(typeof answer.made === "string" && MADE.has(answer.made) ? { made: answer.made } : {}),
             ...(answer.needsOk === true ? { needsOk: true } : {}),
         });

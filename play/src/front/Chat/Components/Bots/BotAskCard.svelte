@@ -1,21 +1,3 @@
-<script context="module" lang="ts">
-    import { writable, type Writable } from "svelte/store";
-    import type { BotAsk as Question } from "../../Bots/BotAsk";
-
-    // The pinned card may unmount when the chat closes. Keep only the pending choice on the same
-    // message object. A new revision or an answered edit gets its state from the message instead.
-    type PickState = { choices: string[] } | "failed" | undefined;
-    const picks = new WeakMap<Question, Writable<PickState>>();
-    function pickFor(card: Question) {
-        let state = picks.get(card);
-        if (!state) {
-            state = writable<PickState>();
-            picks.set(card, state);
-        }
-        return state;
-    }
-</script>
-
 <script lang="ts">
     import { onDestroy } from "svelte";
     import {
@@ -27,7 +9,6 @@
         type BotAskDecision,
         type BotAskTap,
     } from "../../Bots/BotAsk";
-    import type { TranslationFunctions } from "../../../../i18n/i18n-types";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import {
         IconAlertTriangle,
@@ -77,10 +58,7 @@
     let showAll = false;
     // A question card that lets more than one choice tick: the ids ticked so far
     let ticked: string[] = [];
-    let sendingAction = false;
-    $: pick = pickFor(ask);
-    $: pending = typeof $pick === "object" ? $pick.choices : undefined;
-    $: sending = sendingAction || !!pending;
+    let sending = false;
     let failed = false;
     let seen: BotAsk | undefined;
     // A sent tap waits for the bot server's edit of the card. If none comes (the bot is resting, the tap was refused),
@@ -94,7 +72,7 @@
         // Folded unless the card says its lines are what the person decides on
         showAll = ask.unfolded === true;
         ticked = [];
-        sendingAction = false;
+        sending = false;
         failed = false;
     }
 
@@ -104,36 +82,8 @@
     $: soon = open && closesSoon(shown, now);
     // The order a person reads them in: the action first, then allow more, then "don't"
     const ORDER: BotAskDecision[] = ["approve", "approveAndRemember", "decline"];
-    $: options = shownOptions(shown.options, $LL.chat.botAsk).sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
-    $: picked = answer?.option ? options.find((option) => option.id === answer?.option) : undefined;
-
-    type Words = TranslationFunctions["chat"]["botAsk"];
-
-    // Translate the generic pair together. Keep the App's own labels and the option ids sent on a tap.
-    function shownOptions(options: BotAsk["options"], words: Words) {
-        const generic =
-            options.some((item) => item.id === "approve" && item.label === "Allow") &&
-            options.some((item) => item.id === "decline" && item.label === "Don't allow");
-        if (!generic) return [...options];
-        return options.map((item) => {
-            if (item.id === "approve") return { ...item, label: words.allow() };
-            if (item.id === "decline") return { ...item, label: words.dontAllow() };
-            if (item.label === "Allow, and allow more like this in this chat")
-                return { ...item, label: words.allowSimilar() };
-            const phrase = /^Allow, and allow more with (.+) in this chat$/.exec(item.label)?.[1];
-            return phrase ? { ...item, label: words.allowWith({ phrase }) } : item;
-        });
-    }
-
-    // Only a complete, marked system line can be translated. Keep App answers and older cards as received.
-    function shownResult(line: string, kind: string | undefined, name: string, words: Words): string {
-        if (kind === "worked" && line === "It worked.") return words.worked();
-        if (kind === "failed" && line === "It didn't work.") return words.failed();
-        if (kind === "notSent" && line === "It didn't work, so nothing was done.") return words.notSent();
-        if (kind === "ownChat" && line === `It worked. Ask ${name} in your own chat to read the answer.`)
-            return words.ownChat({ name });
-        return line;
-    }
+    $: options = [...shown.options].sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
+    $: picked = answer?.option ? shown.options.find((option) => option.id === answer?.option) : undefined;
     // Folded, each line keeps to two lines; there is more to show when there are more than three lines or a long one
     $: expandable = shown.lines.length > 3 || shown.lines.some((line) => line.text.length > 90);
     $: shownLines = showAll ? shown.lines : shown.lines.slice(0, 3);
@@ -165,20 +115,7 @@
 
     function tap(action: BotAskTap) {
         if (sending) return;
-        if (action.action === "pick") {
-            const state = pick;
-            failed = false;
-            state.set({ choices: action.choices });
-            onTap(ask, action)
-                .then((sent) => {
-                    if (!sent) state.set("failed");
-                    else setTimeout(() => state.set("failed"), EDIT_WAIT_MS);
-                })
-                .catch(() => state.set("failed"));
-            return;
-        }
-        pick.set(undefined);
-        sendingAction = true;
+        sending = true;
         failed = false;
         const tapped = ask;
         onTap(tapped, action)
@@ -186,18 +123,17 @@
                 // A sent tap waits for the bot server's edit of the card, which brings a new card in; a failed one can be retried
                 if (tapped !== ask) return;
                 if (!sent) {
-                    sendingAction = false;
+                    sending = false;
                     failed = true;
                     return;
                 }
                 editTimer = setTimeout(() => {
-                    sendingAction = false;
+                    sending = false;
                     failed = true;
                 }, EDIT_WAIT_MS);
             })
             .catch(() => {
-                if (tapped !== ask) return;
-                sendingAction = false;
+                sending = false;
                 failed = true;
             });
     }
@@ -312,7 +248,7 @@
             {#if question}
                 <div class="ask-options" role="group" aria-label={shown.title}>
                     {#each question.choices as choice (choice.id)}
-                        {@const isTicked = (pending ?? ticked).includes(choice.id)}
+                        {@const isTicked = ticked.includes(choice.id)}
                         <button
                             type="button"
                             class="ask-choice"
@@ -320,12 +256,11 @@
                             disabled={sending}
                             role={question.multiple ? "checkbox" : undefined}
                             aria-checked={question.multiple ? isTicked : undefined}
-                            aria-pressed={question.multiple ? undefined : isTicked}
                             data-testid="botAskChoice"
                             data-choice={choice.id}
                             on:click={() => choose(choice.id)}
                         >
-                            {#if question.multiple || isTicked}
+                            {#if question.multiple}
                                 <span class="ask-tick" aria-hidden="true"
                                     >{#if isTicked}<IconCheck />{/if}</span
                                 >
@@ -437,9 +372,7 @@
                     </a>
                 {/if}
             {:else if answer?.result && !looksLikeData(answer.result)}
-                <span class="ask-result" dir="auto"
-                    >{shownResult(answer.result, answer.resultKind, botName, $LL.chat.botAsk)}</span
-                >
+                <span class="ask-result" dir="auto">{answer.result}</span>
             {/if}
         {:else if answer?.typed}
             <!-- In nearby chat what the person said may have been spoken, so the line doesn't say "typed" -->
@@ -474,7 +407,7 @@
             <span class="ask-private" data-testid="botAskPrivate"><IconLock />{$LL.chat.botAsk.onlyYouSeeCard()}</span>
         {/if}
         <!-- A tap on an ended card (Review again, Ask me again) can fail too, so this shows in every state -->
-        {#if failed || ($pick === "failed" && open)}
+        {#if failed}
             <span class="ask-warn" role="status" data-testid="botAskSendFailed"
                 ><IconAlertTriangle />{$LL.chat.botAsk.sendFailed()}</span
             >
@@ -682,7 +615,7 @@
         border-color: rgba(167, 139, 250, 0.6);
         background: rgba(134, 41, 252, 0.28);
     }
-    .ask-choice:disabled:not(.ticked) {
+    .ask-choice:disabled {
         opacity: 0.45;
         cursor: default;
     }

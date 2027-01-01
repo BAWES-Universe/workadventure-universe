@@ -21,11 +21,11 @@ import { SPOKEN_TURN } from '../ai/brickRules';
 import { instructionsFor, type DmReply } from '../server/DmReplyService';
 import type { BotConfiguration } from '../server/AdminApiService';
 import { hideSecrets } from '../server/hideSecretsInChat';
-import type { SpokenNotes, SpokenTurn } from '../voice/NoteTurns';
+import { clientTurnIdOf, type SpokenNotes, type SpokenTurn } from '../voice/NoteTurns';
 import { detectLanguage } from '../matrix/BotStatusNotes';
 import { noLongerThan } from '../server/noLongerThan';
 import { holdsAKey, keyInChatReply } from '../matrix/KeyInChat';
-import { boardLanguage, heardWords, spokenFrom } from './spokenText';
+import { spokenFrom } from './spokenText';
 import type { SpeakInput } from './SpokenVoice';
 import type { RedeemedTurn } from './types';
 
@@ -47,7 +47,9 @@ export interface DeviceTurnsPorts {
     notes: SpokenNotes;
     /** What the answer would run on for this person, so the reply is counted against whoever pays. Null when it can't be told. */
     replySource(providerId: string, botId: string, userId: string): Promise<'universe-ai' | 'provider' | 'own-key' | null>;
-    talk(input: { botId: string; providerId: string; instructions: string; words: string; userId: string; signal: AbortSignal; stillOn: () => Promise<boolean> }): Promise<TalkAnswer>;
+    talk(input: { botId: string; providerId: string; instructions: string; words: string; userId: string; signal: AbortSignal; stillOn: () => Promise<boolean>; replyId?: string }): Promise<TalkAnswer>;
+    /** A heard turn has been dealt with, whether or not a reply was asked for it. */
+    noReply?(botId: string, turnId: string): void;
     chat?: SpokenChat;
     speak(input: SpeakInput): Promise<Buffer | null>;
     now?: () => number;
@@ -59,9 +61,6 @@ export type TurnReason = 'too-long' | 'limit' | 'busy' | 'no-hearing' | 'no-bric
 export interface SpokenAnswer {
     caption: string;
     more: boolean;
-    /** All that is read aloud: a newer board shows it in place of the caption. */
-    words?: string;
-    lang?: 'ar' | 'en';
 }
 
 /** What the gateway reads of a turn. `rev` goes up with every change. */
@@ -70,9 +69,6 @@ export interface TurnView {
     state: 'hearing' | 'heard' | 'thinking' | 'working' | 'done' | 'failed';
     reason?: TurnReason;
     resetsAt?: string;
-    /** What was heard, and its language, from the moment it is. */
-    words?: string;
-    lang?: 'ar' | 'en';
     answer?: SpokenAnswer;
     sound?: { bytes: number; sha256: string };
 }
@@ -274,7 +270,8 @@ export class DeviceTurns {
             }, this.limits.deadlineMs);
             deadline.unref?.();
         });
-        const work = this.run(taken, held, bytes);
+        // Whatever happens to it, a heard turn no reply was asked for stops counting as one on its way
+        const work = this.run(taken, held, bytes).finally(() => this.ports.noReply?.(held.botId, held.turnId));
         this.working.add(work);
         const forget = () => void this.working.delete(work);
         void work.then(forget, forget);
@@ -423,7 +420,7 @@ export class DeviceTurns {
             await giveUp();
             return this.fail(turn, 'failed');
         }
-        this.set(turn, { state: 'heard', ...heardWords(words) });
+        this.set(turn, { state: 'heard' });
 
         let answer: TalkAnswer;
         // A key said aloud is treated like one typed: never given to the model
@@ -440,6 +437,7 @@ export class DeviceTurns {
                     userId: held.person.uuid,
                     signal: turn.stop.signal,
                     stillOn,
+                    replyId: clientTurnIdOf(held.turnId),
                 })
                 // The talk call throws only before the model is asked: nothing is bought, so the stage is given back below
                 .catch((error: unknown): TalkAnswer => {
@@ -474,10 +472,9 @@ export class DeviceTurns {
             : null;
         if (turn.stop.signal.aborted) return;
         if (sound) this.keepSound(turn, sound);
-        const lang = boardLanguage(spoken.said);
         this.set(turn, {
             state: 'done',
-            answer: { caption: spoken.caption, more: spoken.more, ...(spoken.said ? { words: spoken.said } : {}), ...(lang ? { lang } : {}) },
+            answer: { caption: spoken.caption, more: spoken.more },
             ...(turn.sound ? { sound: { bytes: turn.sound.byteLength, sha256: digestOf(turn.sound) } } : {}),
         });
     }

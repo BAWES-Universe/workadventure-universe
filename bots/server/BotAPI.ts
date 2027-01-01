@@ -2,7 +2,6 @@
  * BotAPI - REST API server for bot CRUD operations
  */
 
-import { liveWords } from './LiveWords';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { timingSafeEqual } from 'crypto';
 import type { IncomingMessage } from 'http';
@@ -479,19 +478,6 @@ export class BotAPI {
         const identifySummoner = (req: BotAPIRequest, res: Response, next: NextFunction) =>
             identifyPlayer(req, res, next, this.adminApiService);
         const requireOperator = (req: BotAPIRequest, res: Response, next: NextFunction) => requireServiceOperator(req, res, next);
-
-        // Same signed-in identity as direct-chat. These ids select the chat, never the recipient.
-        this.app.post('/api/bots/:botId/live-words', requireSession, (req: BotAPIRequest, res: Response) => {
-            const { sessionUuid, sessionToken } = req;
-            const { botId } = req.params;
-            const room = req.body?.room;
-            if (!this.directChat || !sessionUuid || !sessionToken || typeof room !== 'string' || !room.startsWith('!') || !botId) {
-                res.sendStatus(404);
-                return;
-            }
-            liveWords.connect(sessionUuid, room, botId, res, async () =>
-                (await this.adminApiService.validateSessionToken(sessionToken))?.uuid === sessionUuid);
-        });
 
         // Health check (no auth required)
         this.app.get('/health', (req, res) => {

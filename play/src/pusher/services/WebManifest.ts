@@ -107,19 +107,6 @@ export function buildWebManifest(metaTagsData: RequiredMetaTagsData, pageUrl: st
         related_applications: manifestUrl
             ? [{ platform: "webapp", url: manifestUrl, id: new URL("/", manifestUrl).href }]
             : [],
-        screenshots: [
-            {
-                src: "/static/images/install/room-phone.png",
-                sizes: "780x1580",
-                type: "image/png",
-                form_factor: "narrow",
-            },
-            {
-                src: "/static/images/install/room-wide.png",
-                sizes: "1280x800",
-                type: "image/png",
-                form_factor: "wide",
-            },
-        ],
+        screenshots: [],
     };
 }

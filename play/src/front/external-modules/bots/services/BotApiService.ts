@@ -1821,15 +1821,11 @@ export class BotApiService {
      * Orbit reads none as the computer's). Only a request to the Universe team: no debt. Throws when Orbit refuses or
      * can't be reached.
      */
-    async askForMoreUsage(category?: "apps" | "computer" | "replies"): Promise<unknown> {
+    async askForMoreUsage(category?: "apps" | "computer"): Promise<unknown> {
         const response = await this.fetch("/api/me/usage/ask-for-more", {
             method: "POST",
-            // With their time zone, an answer of "no" can say when it comes back in their time
             ...(category
-                ? {
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ category, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
-                  }
+                ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ category }) }
                 : {}),
         });
         return response.json();
@@ -1845,15 +1841,6 @@ export class BotApiService {
             const body = await response.text();
             return body ? (JSON.parse(body) as unknown) : undefined;
         });
-    }
-
-    /** "Write back" under the team's answer to "Request assistance". Answers whether Orbit has it. */
-    async writeBackToTeam(requestId: string, note: string): Promise<boolean> {
-        const answer = await this.appsCall("/api/me/usage/request-assistance", {
-            method: "POST",
-            body: JSON.stringify({ about: "reply", id: requestId, note }),
-        });
-        return (answer as { sent?: unknown } | null)?.sent === true;
     }
 
     /** The apps the person connected, with the Bricks of theirs that use each, and the Bricks they have. */
@@ -2886,16 +2873,6 @@ export class BotApiService {
             // No session (a guest): the game token alone is enough for them.
         }
         return headers;
-    }
-
-    /** The words of a reply as they are written, for this signed-in person's direct chat alone. Never stored. */
-    liveWords(botId: string, room: string, signal: AbortSignal): Promise<Response> {
-        return this.fetchBotServer(`/api/bots/${encodeURIComponent(botId)}/live-words`, {
-            method: "POST",
-            body: JSON.stringify({ room }),
-            cache: "no-store",
-            signal,
-        });
     }
 
     /**

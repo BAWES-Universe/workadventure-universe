@@ -89,14 +89,7 @@
     // A search looks through every App: the group chips are hidden while searching, so a chip picked before must not narrow it
     $: feed.setGroup(searching || group === "all" || group === "popular" ? undefined : group);
 
-    let receivedGroups: DirectoryGroups | undefined;
-    // The chip, list heading and App page share a label. Only the original key goes back to Orbit.
-    $: groups = receivedGroups && {
-        ...receivedGroups,
-        groups: receivedGroups.groups.map((item) =>
-            item.key === "search" ? { ...item, name: words.chipSearch() } : item
-        ),
-    };
+    let groups: DirectoryGroups | undefined;
     let groupsRead = 0;
     let asks: Ask[] = [];
     let asking = false;
@@ -347,7 +340,7 @@
         try {
             const read = parseDirectoryGroups(await botApiService.getAppDirectoryGroups());
             if (!read) throw new Error("The groups answer could not be read");
-            if (mineRead === groupsRead) receivedGroups = read;
+            if (mineRead === groupsRead) groups = read;
         } catch (error) {
             // The list still works without its chips and its Popular grid
             console.warn("Could not read the groups of Apps", error);

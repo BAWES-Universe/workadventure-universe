@@ -1,5 +1,6 @@
 <script lang="ts">
-    import { roomListActivated } from "../../../Stores/MenuStore";
+    import { getContext } from "svelte";
+    import { exploreShortLabelStore, roomListActivated } from "../../../Stores/MenuStore";
     import { roomListVisibilityStore } from "../../../Stores/ModalStore";
     import { universeNameStore } from "../../../Stores/ExploreStore";
     import ActionBarButton from "../ActionBarButton.svelte";
@@ -8,9 +9,9 @@
     import LL from "../../../../i18n/i18n-svelte";
     import { IconPlanet } from "@wa-icons";
 
-    // "Rooms": the rooms of every world in this universe, listed under "Rooms in {universe}". Its own pill in the action
-    // bar, between Tools and Discover (MenuStore's right items); in the menu when the bar has no room for it. Phones have
-    // it in the zoom column (ExplorerMenu.svelte).
+    // "Explore {Universe}": the rooms of every world in this universe. Its own pill in the action bar, between Tools
+    // and Orbit (MenuStore's right items); in the menu when the bar has no room for it. Phones have it in the zoom
+    // column (ExplorerMenu.svelte).
 
     // Set by the action bar for the right items; the pill draws its own ends and margin.
     // svelte-ignore unused-export-let
@@ -20,12 +21,16 @@
     $: label = $universeNameStore
         ? $LL.actionbar.explore.button({ universe: displayName($universeNameStore) })
         : $LL.actionbar.explore.buttonWithoutName();
+
+    // When the bar is short of room it shows just "Explore" (#1734); the menu always has the full name.
+    const inProfileMenu = getContext("profileMenu");
+    $: shownLabel = $exploreShortLabelStore && !inProfileMenu ? $LL.actionbar.explore.buttonWithoutName() : label;
 </script>
 
 {#if $roomListActivated}
     <ActionBarButton
         on:click={toggleExploreList}
-        label={$LL.actionbar.explore.buttonWithoutName()}
+        label={shownLabel}
         boldLabel={true}
         chevron
         first={true}

@@ -17,7 +17,6 @@ import type { VoiceActiveAnswer, VoiceCredentialsAnswer, VoiceHealthReport, Voic
 import type { CleanupJob, CleanupOutcome, Lease, NoteHearingAnswer, Reservation, ReserveInput, TurnEvent, VoiceNoteCapabilities } from '../voice/VoiceNoteOrbit';
 import { brickLimitFrom } from '../ai/BrickLimit';
 import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './ComputerReports';
-import { brickTellingOf, type BrickTelling } from './BrickTellings';
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
@@ -40,9 +39,8 @@ export type ReplyLimitKind = (typeof REPLY_LIMIT_KINDS)[number];
 /** Who reached it, so the card shows the one button that fits them: Sign in, Ask the maker, or Use my AI key. */
 export const REPLY_ASKERS = ['guest', 'member', 'maker'] as const;
 export type ReplyAsker = (typeof REPLY_ASKERS)[number];
-/** What Orbit answers when asked for budget warnings. */
-type BudgetWarnings = { messages?: import('./ReportDelivery').BudgetWarningMessage[] };
-export type ReplyAllowance = { allowed: true } | { allowed: false; limit: ReplyLimitKind; resetsAt: string; who: ReplyAsker };
+/** `waiting`: only replies still being made are in the way, so asking again shortly may get this one allowed. */
+export type ReplyAllowance = { allowed: true } | { allowed: false; limit: ReplyLimitKind; resetsAt: string; who: ReplyAsker; waiting?: true };
 
 export function resolveAdminApiEndpoint(adminApiUrl: string | URL, endpoint: string): string {
     const baseUrl = new URL(adminApiUrl.toString());
@@ -1686,12 +1684,6 @@ export class AdminApiService {
         return response.data;
     }
 
-    /** The budget warnings waiting to be said to super admins in chat ({ action: 'claim' }), and telling Orbit one was ({ action: 'sent', key }). */
-    async budgetWarnings(body: object): Promise<BudgetWarnings> {
-        const response = await this.brickCall<BudgetWarnings>('post', 'api/bricks/budget-warnings', body);
-        return response.data;
-    }
-
     /** May the suggestion for this topic be shown now? Orbit says yes once per person and topic, on every device (#1996). */
     async claimBrickOffer(viaBotId: string, userId: string, topic: string): Promise<{ show: boolean; topic: string }> {
         const response = await this.brickCall<{ show?: unknown; topic?: unknown }>('post', `api/bots/${encodeURIComponent(viaBotId)}/brick-offers`, { userId, topic });
@@ -2036,23 +2028,6 @@ export class AdminApiService {
             if (axios.isAxiosError(error) && error.response?.status === 404) return true;
             console.warn('[AdminApiService] Could not keep that a computer file was delivered:', error instanceof Error ? error.message : error);
             return false;
-        }
-    }
-
-    /** What people's own Bricks are to tell them now (Orbit keeps it; the bot server says it). Throws when Orbit cannot be asked. */
-    async tellings(): Promise<BrickTelling[]> {
-        const response = await this.brickCall<{ tellings?: unknown }>('get', 'api/brick-tellings');
-        const tellings = Array.isArray(response.data?.tellings) ? response.data.tellings : [];
-        return tellings.map(brickTellingOf).filter((telling): telling is BrickTelling => telling !== null);
-    }
-
-    /** That a telling reached the chat, or never can. Never throws: one Orbit did not take is offered again and said as the same message. */
-    async keepTelling(id: string, outcome: { said: true } | { said: false; why: string }): Promise<void> {
-        try {
-            await this.brickCall('post', 'api/brick-tellings', 'why' in outcome ? { id, outcome: 'undeliverable', why: outcome.why.slice(0, 20) } : { id, outcome: 'said' });
-        } catch (error) {
-            if (axios.isAxiosError(error) && error.response?.status === 404) return;
-            console.warn('[AdminApiService] Could not keep that a telling was said:', error instanceof Error ? error.message : error);
         }
     }
 
@@ -3115,7 +3090,7 @@ export class AdminApiService {
      */
     async checkReplyAllowance(
         botId: string,
-        input: { userId: string; isGuest?: boolean; source: 'universe-ai' | 'provider' | 'own-key'; greeting?: boolean }
+        input: { userId: string; isGuest?: boolean; source: 'universe-ai' | 'provider' | 'own-key'; greeting?: boolean; replyId?: string }
     ): Promise<ReplyAllowance> {
         if (!this.isConfigured()) return { allowed: true };
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
@@ -3126,16 +3101,31 @@ export class AdminApiService {
                 input,
                 { headers: { Authorization: `Bearer ${botServiceToken}` }, timeout: 5000 }
             );
-            const body = response.data as Partial<{ allowed: boolean; limit: string; resetsAt: string; who: string }>;
+            const body = response.data as Partial<{ allowed: boolean; limit: string; resetsAt: string; who: string; waiting: boolean }>;
             if (body?.allowed !== false) return { allowed: true };
             const limit = REPLY_LIMIT_KINDS.find((kind) => kind === body.limit);
             const who = REPLY_ASKERS.find((asker) => asker === body.who);
             if (!limit || !who || typeof body.resetsAt !== 'string' || Number.isNaN(Date.parse(body.resetsAt))) return { allowed: true };
-            return { allowed: false, limit, resetsAt: body.resetsAt, who };
+            return { allowed: false, limit, resetsAt: body.resetsAt, who, ...(body.waiting === true ? { waiting: true as const } : {}) };
         } catch (error) {
             const msg = (axios.isAxiosError(error) && error.response?.status) || (error as Error)?.message || 'Unknown error';
             console.warn(`[AdminApiService] Reply limit check failed, letting the reply through: ${msg}`);
             return { allowed: true };
+        }
+    }
+
+    /**
+     * Tells Orbit which replies are still being made (`renew`, their places in the limits stay held) and which ended with no
+     * usage to report (`ended`, their places are given back). Best effort: Orbit gives up a place nobody renews.
+     */
+    async replyPlaces(body: { renew?: { botId: string; replyId: string }[]; ended?: { botId: string; replyId: string }[] }): Promise<void> {
+        const botServiceToken = process.env.BOT_SERVICE_TOKEN;
+        if (!this.isConfigured() || !botServiceToken) return;
+        try {
+            await axios.post(`${this.adminApiUrl}/api/bots/reply-places`, body, { headers: { Authorization: `Bearer ${botServiceToken}` }, timeout: 5000 });
+        } catch (error) {
+            const msg = (axios.isAxiosError(error) && error.response?.status) || (error as Error)?.message || 'Unknown error';
+            console.warn(`[AdminApiService] Could not tell Orbit about replies being made: ${msg}`);
         }
     }
 
@@ -3856,8 +3846,8 @@ export class AdminApiService {
         greeting?: boolean;
         /** A look Universe AI's vision took at an image (G7): the person's Universe AI use, never counted as a reply. */
         imageRead?: boolean;
-        /** The check of a message sent mid-reply: its cost, never a reply. Always sent with `greeting`, which no reply limit counts. */
-        midReplyCheck?: boolean;
+        /** The reply's id, the same one its limits were asked with: Orbit counts the reply once, in its held place. */
+        replyId?: string;
     }): Promise<boolean> {
         if (!this.isConfigured()) {
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -3897,7 +3887,7 @@ export class AdminApiService {
                 // A look at an image is also marked a greeting, so an Orbit from before image looks still keeps it out of every reply
                 // count; an Orbit that knows `imageRead` stores it as a look at an image and not as a greeting
                 ...(usage.imageRead ? { imageRead: true, greeting: true } : {}),
-                ...(usage.midReplyCheck ? { midReplyCheck: true } : {}),
+                ...(usage.replyId ? { replyId: usage.replyId } : {}),
             };
 
             if (process.env.ENABLE_BOT_DEBUG === 'true') {

@@ -44,7 +44,6 @@ import { ABSOLUTE_PUSHER_URL } from "../Enum/ComputedConst";
 import { openChatRoom } from "../Chat/Utils";
 import { forgetSentRequestBlocks } from "../Chat/Services/UnsentRequestBlocks";
 import LL from "../../i18n/i18n-svelte";
-import { stopAppBadge } from "../Install/AppBadge";
 import { forgetNotSentMessages } from "../Chat/Connection/Matrix/notSentStorage";
 import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
@@ -234,7 +233,6 @@ class ConnectionManager {
      * Logout
      */
     public logout() {
-        stopAppBadge();
         analyticsClient.forgetPerson();
         // save the current token to use it in the redirect logout url
         const tokenTmp = localUserStore.getAuthToken();
