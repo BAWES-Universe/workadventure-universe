@@ -3,17 +3,17 @@ import type { DeepPartial } from "../DeepPartial";
 
 const woka: DeepPartial<Translation["woka"]> = {
     customWoka: {
-        title: "Bouw je WOKA",
+        title: "Bouw je avatar",
         navigation: {
             finish: "Voltooien",
-            backToDefaultWoka: "Terug naar standaard WOKA",
+            backToDefaultWoka: "Terug naar standaard avatar",
         },
         randomize: "Willekeurig",
     },
     selectWoka: {
-        title: "Selecteer je WOKA",
+        title: "Selecteer je avatar",
         continue: "Doorgaan",
-        customize: "Bouw je WOKA",
+        customize: "Bouw je avatar",
         randomize: "Willekeurig",
     },
     menu: {

@@ -298,8 +298,8 @@ const mapEditor: BaseTranslation = {
             custom: "Personalizado",
             standing: "Em pé",
             collision: "Colisão",
-            wokaAbove: "Woka acima",
-            wokaBelow: "Woka abaixo",
+            wokaAbove: "Avatar acima",
+            wokaBelow: "Avatar abaixo",
         },
         buttons: {
             editEntity: "Editar",

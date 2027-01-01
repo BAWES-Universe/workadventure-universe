@@ -34,7 +34,7 @@ const follow: DeepPartial<Translation["follow"]> = {
     },
     question: {
         title: "{leader} co, aby slědował",
-        desc: "Twój Woka źo za {leader}, daniž njepśestanjoš",
+        desc: "Twój awatar źo za {leader}, daniž njepśestanjoš",
         notNow: "Nic něnto",
         follow: "Slědowaś",
     },
