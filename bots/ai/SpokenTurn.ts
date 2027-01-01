@@ -16,6 +16,7 @@ import { isComputerTool } from './ComputerTools';
 import { isReviewTool } from './FileReviewTools';
 import { isFileTool } from './FileTools';
 import { ASK_FOR_KEY_TOOL } from './KeyTools';
+import { ASK_TO_MAKE_TOOL } from './MakeAskTool';
 import { isMakeFileTool } from './MakeFileTool';
 import { WHAT_I_REMEMBER_TOOL } from './MemoryTools';
 import { isShowCardsTool } from './ReplyCards';
@@ -38,6 +39,8 @@ const FROM_SPEECH: readonly string[] = [
     // Work handed to another Brick can be looked at and stopped. Handing it over spends, so that waits for a typed line
     LIST_BRICK_WORK_TOOL, STOP_BRICK_WORK_TOOL,
     OFFER_APP_TOOL, ASK_FOR_KEY_TOOL, ASK_PERSON_TOOL, WHAT_I_REMEMBER_TOOL,
+    // Only asks, and makes nothing
+    ASK_TO_MAKE_TOOL,
     // The first three can be stopped afterwards. A note to the Universe team (ReportTools) goes with the Brick's own words about
     // the product, with “Take it back” under it in the chat for 24 hours; their own words never go without their Send. The file
     // offer only shows a card

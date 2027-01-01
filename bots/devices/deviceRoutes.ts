@@ -115,6 +115,20 @@ export function createDeviceTurnRoutes(turns: DeviceTurns, options: { waitMs?: n
         res.json({ ok: true });
     });
 
+    // Their button under "shall I make it?"
+    router.post(`${DEVICE_TURNS_PATH}/say`, (req, res) => {
+        const turn = turnOf(req, res);
+        if (!turn) return;
+        req.resume();
+        const say = req.query.say;
+        if (say !== 'yes' && say !== 'no' && say !== 'later') {
+            res.status(400).json({ reason: 'failed' });
+            return;
+        }
+        turns.say(turn, say);
+        res.json({ ok: true });
+    });
+
     router.post(`${DEVICE_TURNS_PATH}/done`, async (req, res) => {
         const turn = turnOf(req, res);
         if (!turn) return;

@@ -45,6 +45,7 @@ import { ANSWERS_FIELD, ANSWERS_UNDO_EVENT, ANSWERS_VERSION, answersTitle, parse
 import { toolSignInContent } from '../mcp/ToolSignInCard';
 import { gitHubAccessContent, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { ReadyAppChecks, appReadyLine, readyAnswerOf } from './AppReadyNotice';
+import type { MakeGrant } from '../ai/MakeAskTool';
 import { hideSecretsInContent } from '../server/hideSecretsInChat';
 import { pictureSettlePolicy } from '../services/pictureSettlePolicy';
 import type { Asker, Outcome } from '../mcp/ToolApprovals';
@@ -124,6 +125,8 @@ export interface DeviceLine {
     expect?: (card: string) => void;
     /** Whether anything may have been done for this line: a reply that then fails is not one to send again. */
     started?: () => boolean;
+    /** They said yes to making something on that device: these are their first words, and this is the one thing to make. */
+    make?: MakeGrant;
 }
 /** One part of a chat carried in parts: its lines' place in the chat, and whether it is the last. */
 export interface CarriedPart {
@@ -1235,7 +1238,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * handled once. Returns what the reply was, or nothing when none was made.
      */
     async answerDeviceLine(roomId: string, matrixUserId: string, line: DeviceLine & { eventId: string; words: string }): Promise<DmReply | undefined> {
-        const held: DeviceLine & { reply?: DmReply } = { via: line.via, heard: line.heard, live: line.live, stillOn: line.stillOn, expect: line.expect, started: line.started };
+        const held: DeviceLine & { reply?: DmReply } = { via: line.via, heard: line.heard, live: line.live, stillOn: line.stillOn, expect: line.expect, started: line.started, make: line.make };
         if (this.deviceLines.has(line.eventId)) return undefined;
         this.deviceLines.set(line.eventId, held);
         try {
@@ -1284,6 +1287,31 @@ export class MatrixDmBridge implements MatrixEventHandler {
             });
         } catch (error: any) {
             console.warn(`[MatrixDmBridge] Could not carry on after a pick in ${roomId}:`, error?.message ?? error);
+        }
+    }
+
+    /** The lines their yes on a "shall I make it?" card started, by the event id made for each: what each may make. */
+    private readonly makeLines = new Map<string, MakeGrant>();
+
+    /**
+     * Their yes on the card: answered in their chat as a message of theirs, their first words, with leave to make that one
+     * thing (mcp/MakeAsks). `id`: the ask's, so that it is handled once.
+     */
+    async makeFromCard(roomId: string, person: Asker, id: string, words: string, grant: MakeGrant): Promise<void> {
+        const eventId = `$make-${id}`;
+        if (!person.matrixUserId || this.makeLines.has(eventId)) return;
+        this.makeLines.set(eventId, grant);
+        try {
+            await this.onMessage({
+                type: 'm.room.message',
+                room_id: roomId,
+                sender: person.matrixUserId,
+                event_id: eventId,
+                origin_server_ts: Date.now(),
+                content: { msgtype: 'm.text', body: words },
+            });
+        } finally {
+            this.makeLines.delete(eventId);
         }
     }
 
@@ -3329,6 +3357,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 ...(saidInCall || saidInNote ? { outLoud: true } : {}),
                 // Said into their linked device: held as speech is, asked about aloud, and a yes counts only there
                 ...(device ? { outLoud: true, inCall: true, via: device.via, device: { heard: device.heard, live: device.live, expect: device.expect }, stillOn: device.stillOn } : {}),
+                ...((device?.make ?? this.makeLines.get(event.event_id ?? '')) ? { make: device?.make ?? this.makeLines.get(event.event_id ?? '') } : {}),
                 roomId: event.room_id,
                 answersSaved: (note) => this.oweAnswersCard({ botId, roomId: event.room_id, matrixUserId: person.matrixUserId, card: answersCardOf(note), at: Date.now() }),
                 ...(event.event_id ? { eventId: event.event_id } : {}),

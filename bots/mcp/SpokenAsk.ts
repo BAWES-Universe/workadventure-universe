@@ -417,7 +417,7 @@ const YES_WHOLE = [
 ];
 
 /** The verb of a question, which a yes may repeat ("yes, cancel it"). Alone it is not a yes, and "cancel it" alone stays a no. */
-export type AskVerb = 'cancel' | 'stop' | 'forget' | 'delete' | 'remove' | 'send' | 'pay' | 'buy' | 'order' | 'book' | 'post' | 'publish' | 'start' | 'run';
+export type AskVerb = 'cancel' | 'stop' | 'forget' | 'delete' | 'remove' | 'send' | 'pay' | 'buy' | 'order' | 'book' | 'post' | 'publish' | 'start' | 'run' | 'make';
 
 const VERB_PHRASES: Readonly<Record<AskVerb, readonly string[]>> = {
     cancel: ['cancel', 'cancel it', 'cancel that', 'cancel them', 'الغ', 'الغي', 'الغه', 'الغها', 'الغيه', 'الغيها', 'الغهم'],
@@ -434,6 +434,7 @@ const VERB_PHRASES: Readonly<Record<AskVerb, readonly string[]>> = {
     publish: ['publish it', 'publish that', 'انشره', 'انشرها'],
     start: ['start it', 'start that', 'ابدا', 'شغل', 'شغله', 'شغلها'],
     run: ['run it', 'run that', 'شغله', 'شغلها'],
+    make: ['make it', 'make that', 'سويه', 'اصنعه', 'اصنعها'],
 };
 const PAYING: readonly AskVerb[] = ['pay', 'buy', 'order', 'book'];
 /** Money paid across is also "sent". */
@@ -494,7 +495,8 @@ function wholeYes(words: string, sends: boolean, verbs: readonly AskVerb[]): boo
     if (said.length === 0 || said.length > MAX_YES_WORDS) return false;
     const phrases = (list: readonly string[], kind: 'yes' | 'verb' | 'guarded' | 'polite' | 'link') => list.map((phrase) => ({ kind, words: plainWords(phrase).trim().split(' ') }));
     const known = [
-        ...phrases([...YES_WHOLE, ...YES, ...(sends ? YES_SEND : [])], 'yes'),
+        // "Make it" alone answers "shall I make it?": anything more ("make it a card game") is a change
+        ...phrases([...YES_WHOLE, ...YES, ...(sends ? YES_SEND : []), ...(verbs.includes('make') ? VERB_PHRASES.make : [])], 'yes'),
         ...phrases(verbs.filter((verb) => !AFTER_A_STRONG_YES.includes(verb)).flatMap((verb) => VERB_PHRASES[verb]), 'verb'),
         ...phrases(verbs.filter((verb) => AFTER_A_STRONG_YES.includes(verb)).flatMap((verb) => VERB_PHRASES[verb]), 'guarded'),
         ...phrases(POLITE, 'polite'),
@@ -555,7 +557,12 @@ export function refusesSoFar(words: string, ask: Pick<SpokenAskOf, 'sends' | 've
  * yes or a tap would. `newJob`: the "Start a new job?" card. `retry`: trying a failed job again (`details`: what that job was first told, when known here). `control`: "Cancel …?", "Stop …?".
  * `unread`: asked for in a language the words of paying and deleting can't be read in, so it starts with a tap.
  */
-export type ComputerYes = { kind: 'newJob'; title: string; running?: string; unread?: true } | { kind: 'retry'; id: string; title: string; details?: string; unread?: true } | { kind: 'control'; loses?: true };
+export type ComputerYes =
+    | { kind: 'newJob'; title: string; running?: string; unread?: true }
+    | { kind: 'retry'; id: string; title: string; details?: string; unread?: true }
+    | { kind: 'control'; loses?: true }
+    /** "Shall I make it?" of a device's owner (mcp/MakeAsks): not about the computer, and no card of Orbit's either. */
+    | { kind: 'make'; id: string };
 
 /** How a spoken line reached the bot: when it began, and what the worker heard of it being speech. */
 export interface Heard {
@@ -711,6 +718,11 @@ export class SpokenAsks {
                 // Only the new job has a card to tap. The others are answered as any line, and can be typed
                 return ask.then && ask.then.kind !== 'newJob' ? { kind: 'dropped' } : { kind: 'tap', line: cannotSayLine(ask.arabic === true) };
             }
+        }
+        // A line about something else is answered as usual, not asked again: the card waits in the chat, no longer open aloud
+        if (ask.then?.kind === 'make' && answer === 'unclear') {
+            this.asks.delete(key);
+            return { kind: 'dropped' };
         }
         if (ask.askedAgain) {
             this.asks.delete(key);

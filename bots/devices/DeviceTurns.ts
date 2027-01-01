@@ -7,7 +7,8 @@
  * 3. On a link made on a screen that said so (`canAct`), the words are a message of theirs in their chat with the Brick
  *    (`DeviceActing.answer`): the ordinary reply path, with its memory, tools and limits, held as words said out loud are. What
  *    can't be undone is asked about first; a yes is the next hold, judged before the model is asked (server/CallReplies).
- *    Paying and deleting for good take a tap on the phone.
+ *    Paying and deleting for good take a tap in Universe. Nothing new is made before they say yes (mcp/MakeAsks): the board
+ *    shows the question with two buttons, and after a yes on them the same turn goes on to make it.
  *    On an older link the answer is talk only (`AIService.talkOnly`): no tool, nothing read from or added to the memory.
  *    Either way the words and the Brick's answer go to the owner's own chat with the Brick.
  * 4. The board gets the first sentences, as a caption and as sound.
@@ -26,6 +27,8 @@ import type { TalkAnswer } from '../ai/AIService';
 import { parseEmotionsFromResponse } from '../ai/EmotionParser';
 import { SPOKEN_TURN } from '../ai/brickRules';
 import { instructionsFor, type DmReply } from '../server/DmReplyService';
+import type { Made } from '../ai/MakeAskTool';
+import type { MakeAsk } from '../mcp/MakeAsks';
 import type { BotConfiguration } from '../server/AdminApiService';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import type { SpokenNotes, SpokenTurn } from '../voice/NoteTurns';
@@ -85,8 +88,16 @@ export interface DeviceActing {
     heard(botId: string, roomId: string, person: { uuid: string }, question: string): void;
     /** The question is no longer open out loud: their device moved on to another Brick. */
     drop(botId: string, roomId: string, person: { uuid: string }): void;
-    /** Whether a card waiting for their tap went into the chat since then. */
-    cardSince(roomId: string, at: number): boolean;
+    /** The card waiting for their tap that went into the chat since then, in a line. */
+    cardSince(roomId: string, at: number): string | undefined;
+    /** The questions asked before making something new (mcp/MakeAsks), as the device answers them. */
+    makes?: {
+        get(id: string): MakeAsk | undefined;
+        /** Their yes: the ask, once. Undefined when it was answered or closed already. */
+        yes(id: string): MakeAsk | undefined;
+        no(id: string): void;
+        onEnd(id: string, tell: () => void): () => void;
+    };
 }
 
 export interface DeviceTurnsPorts {
@@ -113,8 +124,14 @@ export type TurnReason = 'too-long' | 'limit' | 'busy' | 'no-hearing' | 'no-bric
 export interface SpokenAnswer {
     caption: string;
     more: boolean;
-    /** Something waits for their tap on the phone. */
+    /** Something waits for their tap in Universe. */
     needsOk?: boolean;
+    /** The question before something new is made. Always with `needsOk`, so that an older board says so. */
+    ask?: { title: string; place: 'universe' };
+    /** What waits for their tap, in a few words. Only with `needsOk`. */
+    tap?: string;
+    /** What was just made. */
+    made?: Made;
 }
 
 /** What the gateway reads of a turn. `rev` goes up with every change. */
@@ -125,6 +142,8 @@ export interface TurnView {
     resetsAt?: string;
     answer?: SpokenAnswer;
     sound?: { bytes: number; sha256: string };
+    /** The question this turn asked was answered somewhere else: its buttons go. */
+    over?: true;
 }
 
 interface Turn {
@@ -145,6 +164,8 @@ interface Turn {
     onDeadline?: () => Promise<void>;
     /** The question this turn's sound asks, whole: once the board says it played to its end, a yes may answer it. */
     asks?: { botId: string; roomId: string; person: { uuid: string }; question: string };
+    /** The question whose buttons may be on the device. `said`: what the device answered, which counts once. */
+    ask?: { id: string; held: RedeemedTurn; tapJobs?: true; said?: 'yes' | 'no' | 'later'; forget: () => void };
 }
 
 export interface DeviceTurnsLimits {
@@ -209,6 +230,16 @@ const ENDED: Record<NoteLanguage, Record<'done' | 'failed' | 'unknown', string>>
     pt: { done: 'Feito.', failed: 'Não funcionou.', unknown: 'Não consigo saber se foi feito.' },
     zh: { done: '完成了。', failed: '没有成功。', unknown: '我无法确认是否已经完成。' },
 };
+
+/** As much of a waiting card as the board shows. */
+const TAP_MAX = 32;
+
+/** A card's title as the board says what waits for a tap: nothing where it holds a key. */
+function tapWords(line: string | undefined): string | undefined {
+    const title = line?.split(' · ')[0].replace(/\s+/g, ' ').trim().replace(/\s*[?؟]+$/, '');
+    if (!title || hideSecrets(title) !== title) return undefined;
+    return cutAtWord(title, TAP_MAX);
+}
 
 const digestOf = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex');
 const finished = (turn: Turn): boolean => turn.view.state === 'done' || turn.view.state === 'failed';
@@ -283,6 +314,7 @@ export class DeviceTurns {
     }
 
     private drop(id: string, turn: Turn): void {
+        turn.ask?.forget();
         this.turns.delete(id);
         for (const ticket of turn.tickets) this.byTicket.delete(ticket);
     }
@@ -395,7 +427,9 @@ export class DeviceTurns {
 
     /** The turn's view once it is newer than `after`, or after `waitMs`. */
     async wait(turn: Turn, after: number, waitMs: number): Promise<TurnView> {
-        if (turn.view.rev <= after && !finished(turn)) {
+        // A turn that asked is still looked at after its answer: its buttons may go
+        const open = !!turn.ask && !turn.ask.said && !turn.view.over;
+        if (turn.view.rev <= after && (!finished(turn) || open)) {
             await new Promise<void>((resolve) => {
                 const done = () => {
                     clearTimeout(timer);
@@ -427,6 +461,117 @@ export class DeviceTurns {
         if (turn.noteTurnId) await this.ports.notes.delivered(turn.noteTurnId);
     }
 
+    /**
+     * Their button under "shall I make it?", once for a question. `later` leaves it to the card in their chat. A yes goes on in
+     * the same turn: working, then one more answer.
+     */
+    say(turn: Turn, say: 'yes' | 'no' | 'later'): void {
+        const asked = turn.ask;
+        const makes = this.ports.acting?.makes;
+        if (!asked || asked.said || !makes) return;
+        asked.said = say;
+        // The device's own answer is not one it needs to be told about
+        asked.forget();
+        if (say === 'later') return;
+        if (say === 'no') return makes.no(asked.id);
+        const ask = makes.yes(asked.id);
+        // Answered in the chat a moment before
+        if (!ask) return this.over(turn);
+        const work = this.make(turn, asked, ask)
+            .catch((error: unknown) => {
+                this.log(`making what was said yes to failed (${error instanceof Error ? error.name : 'unknown'})`);
+                this.fail(turn, 'failed');
+            })
+            .finally(() => {
+                turn.running = false;
+                this.working.delete(work);
+            });
+        this.working.add(work);
+    }
+
+    /** The turn's question was answered somewhere else. */
+    private over(turn: Turn): void {
+        this.change(turn, { ...turn.view, over: true });
+    }
+
+    /** A new view of a turn, over or not, and those who wait for one are told. */
+    private change(turn: Turn, view: TurnView): void {
+        turn.view = { ...view, rev: turn.view.rev + 1 };
+        turn.changedAt = this.now();
+        for (const waiter of [...turn.waiting]) waiter();
+    }
+
+    /**
+     * What they said yes to on the device: a message of theirs in their chat, their first words, with leave to make that one
+     * thing. A stop or a new hold only takes the answer off the board: what they said yes to is still made, as after a yes on
+     * the card. Unlinked by now, nothing is. The answer is read, not heard: Orbit makes one sound for a turn.
+     */
+    private async make(turn: Turn, asked: NonNullable<Turn['ask']>, ask: MakeAsk): Promise<void> {
+        const acting = this.ports.acting!;
+        const { held } = asked;
+        const { botId } = held;
+        const chatId = held.person.matrixUserId;
+        const chat = this.ports.chat;
+        turn.running = true;
+        this.release(turn);
+        const { answer: _asked, over: _over, ...view } = turn.view;
+        this.change(turn, { ...view, state: 'working' });
+        const linked = async (): Promise<boolean> => (await this.stillLinked(held.turnId)) === true;
+        const config = await this.ports.botConfig(botId);
+        if (!config || !chat || !chatId) return this.fail(turn, 'failed');
+        if (!(await linked())) return this.fail(turn, 'unknown');
+        const room = await chat.roomToSpeakIn(botId, chatId);
+        if (!room.ok) return this.fail(turn, 'failed');
+        const language = detectLanguage(ask.words);
+        /** The line on the board, and in their chat unless the reply path has written it there. */
+        const show = async (text: string, written: boolean, extra: Omit<SpokenAnswer, 'caption' | 'more'> = {}): Promise<void> => {
+            if (!written) {
+                await chat
+                    .deliverSpokenReply(botId, room.roomId, chatId, config, { text }, linked)
+                    .catch((error: unknown) => this.log(`could not put a spoken answer in the chat (${error instanceof Error ? error.name : 'unknown'})`));
+            }
+            const first = spokenFrom(text);
+            this.set(turn, { state: 'done', answer: { caption: first.caption, more: first.more, ...extra } });
+        };
+        const late = setTimeout(() => void show(ON_IT[language], false), this.limits.deadlineMs);
+        late.unref?.();
+        let started = false;
+        const began = this.now();
+        let reply: DmReply | undefined;
+        try {
+            reply = await acting.answer(room.roomId, chatId, {
+                eventId: `$make-${ask.id}`,
+                words: ask.words,
+                via: ask.via,
+                heard: { speech: 'unknown', ...(asked.tapJobs ? { tapJobs: true as const } : {}) },
+                live: linked,
+                stillOn: async () => started || (started = await linked()),
+                started: () => started,
+                make: { kind: ask.kind, title: ask.title, ...(ask.artifactId ? { artifactId: ask.artifactId } : {}) },
+            });
+        } catch (error) {
+            clearTimeout(late);
+            this.log(`a reply for what was said yes to failed (${error instanceof Error ? error.name : 'unknown'})`);
+            if (finished(turn)) return;
+            return show(started ? String(statusNoteContent('unsure', language, config.name).body) : ENDED[language].failed, false);
+        }
+        clearTimeout(late);
+        // Past the deadline the board has had its line, and the reply is in the chat
+        if (finished(turn)) return;
+        if (reply?.replyLimit) return this.fail(turn, 'limit', reply.replyLimit.resetsAt);
+        if (!reply || reply.failed || reply.answeredTogether === false) {
+            return show(started ? String(statusNoteContent('unsure', language, config.name).body) : ENDED[language].failed, started && !!reply);
+        }
+        const text = reply.answeredTogether ? '' : hideSecrets(parseEmotionsFromResponse(reply.text).cleanedResponse).trim();
+        const needsOk = !!reply.needsTap || acting.cardSince(room.roomId, began) !== undefined;
+        const tap = needsOk ? tapWords(reply.tapIn ?? acting.cardSince(room.roomId, began)) : undefined;
+        await show(text || (reply.made ? ENDED[language].done : ON_IT[language]), !!text, {
+            ...(needsOk ? { needsOk: true } : {}),
+            ...(tap ? { tap } : {}),
+            ...(reply.made ? { made: reply.made } : {}),
+        });
+    }
+
     /** Lets a turn's sound go, and stops saying there is one. The caption stays. */
     private release(turn: Turn): void {
         turn.sound = undefined;
@@ -448,19 +593,24 @@ export class DeviceTurns {
         this.set(turn, { state: 'failed', reason, ...(resetsAt ? { resetsAt } : {}) });
     }
 
+    /** Whether the link and the Brick are still as the turn began, asked again when Orbit can't say. */
+    private async stillLinked(turnId: string, stopped?: AbortSignal): Promise<boolean | null> {
+        for (let attempt = 0; ; attempt++) {
+            const live = await this.ports.live(turnId);
+            const wait = this.limits.askAgainMs[attempt];
+            if (live !== null || wait === undefined) return live;
+            await new Promise<void>((resolve) => setTimeout(resolve, wait).unref?.());
+            if (stopped?.aborted) return null;
+        }
+    }
+
     /**
      * Asked before every step that costs something or leaves something behind. False ends the turn. A clear no ends it at
      * once; no answer is asked again, so that one missed ask does not throw away an answer that was paid for.
      */
     private async goOn(turn: Turn): Promise<boolean> {
-        let live: boolean | null = null;
-        for (let attempt = 0; ; attempt++) {
-            if (turn.stop.signal.aborted) return false;
-            live = await this.ports.live(turn.turnId);
-            const wait = this.limits.askAgainMs[attempt];
-            if (live !== null || wait === undefined) break;
-            await new Promise<void>((resolve) => setTimeout(resolve, wait).unref?.());
-        }
+        if (turn.stop.signal.aborted) return false;
+        const live = await this.stillLinked(turn.turnId, turn.stop.signal);
         if (turn.stop.signal.aborted) return false;
         if (live) return true;
         // Disconnected, or the Brick is not theirs on that seat any more: over. Orbit still not answering: failed (sent again it
@@ -487,7 +637,7 @@ export class DeviceTurns {
         if (may === false) return this.fail(turn, 'no-brick');
         if (may === null) return this.fail(turn, 'failed');
         const ownRoom = () => chat.roomToSpeakIn(botId, chatId).catch(() => ({ ok: false as const, reason: 'unsure' }));
-        // No chat, or not allowed: saying it again would not help, so the board sends them to their phone. It could not tell: again may
+        // No chat, or not allowed: saying it again would not help, so the board sends them to Universe. It could not tell: again may
         const noRoom = (reason: string) => this.fail(turn, reason === 'unsure' ? 'failed' : 'no-brick');
         const before = await ownRoom();
         if ('reason' in before) return noRoom(before.reason);
@@ -719,14 +869,25 @@ export class DeviceTurns {
             const question = acting.question(botId, roomId, person);
             const asked = question && text.includes(question) ? { botId, roomId, person, question } : undefined;
             // A card that waits for them, unless a spoken yes can answer it
-            const needsOk = !!reply.needsTap || (acting.cardSince(roomId, began) && (!asked || acting.needsTap(botId, roomId, person)));
+            const card = acting.cardSince(roomId, began);
+            const needsOk = !!reply.needsTap || (card !== undefined && (!asked || acting.needsTap(botId, roomId, person)));
+            const tap = needsOk ? tapWords(reply.tapIn ?? card) : undefined;
+            // Asked before making something, and not answered in the chat already: the buttons
+            const making = reply.makeAsk ? acting.makes?.get(reply.makeAsk) : undefined;
             if (!text) {
                 // Answered with no words here (with another message, or a card alone): it is in the chat
                 text = ON_IT[detectLanguage(words)];
                 await post({ text });
             }
             await keep(turn.stop.signal.aborted ? '' : text);
-            await this.answer(turn, held, text, { needsOk, ...(asked ? { asks: asked } : {}) });
+            await this.answer(turn, held, text, {
+                needsOk: needsOk || !!making,
+                ...(asked ? { asks: asked } : {}),
+                ...(tap ? { tap } : {}),
+                ...(making ? { ask: { title: making.title, place: 'universe' as const } } : {}),
+                ...(making ? { open: { id: making.id, held, ...(readsForTapping(heard.language) ? {} : { tapJobs: true as const }) } } : {}),
+                ...(reply.made ? { made: reply.made } : {}),
+            });
         } catch (error) {
             if (started) {
                 this.log(`a spoken turn failed (${error instanceof Error ? error.name : 'unknown'})`);
@@ -740,7 +901,12 @@ export class DeviceTurns {
         }
     }
 
-    private async answer(turn: Turn, held: RedeemedTurn, text: string, extra: { needsOk?: boolean; asks?: Turn['asks'] } = {}): Promise<void> {
+    private async answer(
+        turn: Turn,
+        held: RedeemedTurn,
+        text: string,
+        extra: { asks?: Turn['asks']; open?: Omit<NonNullable<Turn['ask']>, 'said' | 'forget'> } & Omit<SpokenAnswer, 'caption' | 'more'> = {}
+    ): Promise<void> {
         if (finished(turn) || !(await this.goOn(turn))) return;
         const first = spokenFrom(text);
         const asks = extra.asks;
@@ -756,11 +922,23 @@ export class DeviceTurns {
             turn.asks = asks;
             this.askedOn.set(held.deviceId, asks);
         }
+        const open = extra.open;
+        // Before the view goes out, so that a look taken on it waits for the answer to the question
+        if (open) turn.ask = { ...open, forget: () => undefined };
         this.set(turn, {
             state: 'done',
-            answer: { caption: spoken.caption, more: spoken.more, ...(extra.needsOk ? { needsOk: true } : {}) },
+            answer: {
+                caption: spoken.caption,
+                more: spoken.more,
+                ...(extra.needsOk ? { needsOk: true } : {}),
+                ...(extra.ask ? { ask: extra.ask } : {}),
+                ...(extra.tap ? { tap: extra.tap } : {}),
+                ...(extra.made ? { made: extra.made } : {}),
+            },
             ...(turn.sound ? { sound: { bytes: turn.sound.byteLength, sha256: digestOf(turn.sound) } } : {}),
         });
+        // Told at once when it was answered while the sound was made
+        if (turn.ask && open) turn.ask.forget = this.ports.acting!.makes!.onEnd(open.id, () => this.over(turn));
     }
 
     private keepSound(turn: Turn, sound: Buffer): void {

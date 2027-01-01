@@ -75,10 +75,24 @@ export interface AskInput {
     asked: QuestionAsked;
     /** The card names things from the person's own files: it is shown only while the chat is still only theirs and the Brick's, checked right before it goes. */
     onlyWhileAlone?: boolean;
+    /** A card of a direct message that only an answer of its own ends (see CardKept). */
+    keep?: CardKept;
+}
+
+/**
+ * A card that asks for a yes before something is made (mcp/MakeAsks): what they type or say does not end it, it stands beside
+ * other question cards, and its pick goes to the asker instead of to the bot. It cannot be given more time or asked again.
+ */
+export interface CardKept {
+    /** How long it waits. */
+    life: number;
+    picked(choiceId: string, person: Asker): void;
+    /** Closed by them, or its time ran out. */
+    closed(): void;
 }
 
 export type Asked =
-    | { kind: 'waiting'; result: Record<string, unknown>; line?: string }
+    | { kind: 'waiting'; result: Record<string, unknown>; line?: string; id?: string }
     | { kind: 'failed'; result: Record<string, unknown> };
 
 interface Card {
@@ -101,6 +115,7 @@ interface Card {
     alone?: Alone;
     answer?: QuestionAnswer;
     timer?: ReturnType<typeof setTimeout>;
+    keep?: CardKept;
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -138,19 +153,19 @@ export class QuestionCards {
         const turn = privateTurn();
         const alone: Alone | undefined = !nearby || turn?.playerId !== person.playerId ? undefined : heldTurn() ? true : 'typed';
         // One question card at a time for a person in a chat: the same question again is that card, a different one waits for it
-        const open = this.waitingOf(botId, roomId, person, nearby)[0];
+        const open = input.keep ? undefined : this.waitingOf(botId, roomId, person, nearby).find((card) => !card.keep);
         // Asked again while alone: what comes of the card is theirs alone from now on
         if (open && alone && open.alone !== true) open.alone = alone;
         if (open) return { kind: 'waiting', result: nearby ? WAITING_NEARBY_RESULT : WAITING_RESULT };
         // Two questions asked in the same round (parallel tool calls) are one card: the second finds the first still being shown
         const asking = JSON.stringify([botId, roomId, person.uuid, nearby]);
         if (alone && this.showingAlone.get(asking) !== true) this.showingAlone.set(asking, alone);
-        if (this.showing.has(asking)) return { kind: 'waiting', result: nearby ? WAITING_NEARBY_RESULT : WAITING_RESULT };
+        if (!input.keep && this.showing.has(asking)) return { kind: 'waiting', result: nearby ? WAITING_NEARBY_RESULT : WAITING_RESULT };
         this.showing.add(asking);
         try {
-            const waitMinutes = Math.max(1, (await this.deps.waitMinutes(botId)) || 10);
+            const waitMinutes = input.keep ? Math.round(input.keep.life / 60_000) : Math.max(1, (await this.deps.waitMinutes(botId)) || 10);
             const id = `q-${this.now().toString(36)}-${(this.counter++).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-            const card: Card = { botId, roomId, person, nearby, asked, revision: 1, expiresAt: this.now() + waitMinutes * 60_000, waitMinutes, waiting: true, ...(input.onlyWhileAlone && !nearby ? { onlyWhileAlone: true } : {}) };
+            const card: Card = { botId, roomId, person, nearby, asked, revision: 1, expiresAt: this.now() + waitMinutes * 60_000, waitMinutes, waiting: true, ...(input.onlyWhileAlone && !nearby ? { onlyWhileAlone: true } : {}), ...(input.keep ? { keep: input.keep } : {}) };
             try {
                 // Checked right before the card goes (nothing is awaited between): someone who joined while the Brick worked must never read what the card names
                 if (input.onlyWhileAlone && !nearby && !this.deps.onlyTheirs?.(botId, roomId)) return { kind: 'failed', result: { error: 'Someone else is in this chat now, so no card was shown. Say nothing of the files.' } };
@@ -163,7 +178,7 @@ export class QuestionCards {
             card.alone = this.showingAlone.get(asking);
             this.keep(id, card);
             this.schedule(id, card);
-            if (!nearby) return { kind: 'waiting', result: WAITING_RESULT };
+            if (!nearby) return { kind: 'waiting', result: WAITING_RESULT, id };
             return { kind: 'waiting', result: WAITING_NEARBY_RESULT, line: askLine(nameForLine(person.name), asked.before) };
         } catch (error) {
             console.warn('[QuestionCards] Could not ask:', errorText(error));
@@ -233,6 +248,7 @@ export class QuestionCards {
         card.waiting = false;
         card.answer = { expired: true };
         card.revision += 1;
+        card.keep?.closed();
         if (!card.nearby) return this.redraw(id, card);
         // The timer still carries the turn the card was asked in, and its person may have reloaded since: the reader is whoever has
         // their uuid there now, in a turn that lets it reach nobody else. Not there: it comes back ended when they do (personBack)
@@ -273,16 +289,22 @@ export class QuestionCards {
                     clearTimeout(card.timer);
                     card.answer = { closed: true };
                     card.revision += 1;
+                    card.keep?.closed();
                     await this.redraw(id, card);
                     break;
                 case 'moreTime':
-                    if (!card.waiting) break;
+                    if (!card.waiting || card.keep) break;
                     card.expiresAt = this.now() + card.waitMinutes * 60_000;
                     card.revision += 1;
                     this.schedule(id, card);
                     await this.redraw(id, card);
                     break;
                 case 'reviewAgain':
+                    // What it asked about is gone: the tap is answered as for any question no longer open (ToolApprovals)
+                    if (card.keep && !card.waiting) {
+                        this.cards.delete(id);
+                        return false;
+                    }
                     // Only a card that ended without an answer asks again: a pick, or a typed answer, was answered
                     if (card.waiting || !(card.answer?.expired || card.answer?.closed)) break;
                     if (this.waitingOf(botId, roomId, person, card.nearby).length > 0) break;
@@ -315,6 +337,12 @@ export class QuestionCards {
         const ours = { picked: pickedChoices(field, ids).map((choice) => choice.id) };
         card.answer = ours;
         card.revision += 1;
+        if (card.keep) {
+            // Handed on before the card is drawn: the first answer wins, wherever it came from
+            card.keep.picked(ids[0], card.person);
+            await this.redraw(id, card);
+            return;
+        }
         await this.redraw(id, card);
         const taken = await this.deps
             .picked({ botId: card.botId, roomId: card.roomId, person: card.person, nearby: card.nearby, text: answerText(field, ids), ...(card.alone ? { alone: card.alone } : {}) })
@@ -338,6 +366,17 @@ export class QuestionCards {
         await this.redraw(id, card);
     }
 
+    /** Ends a waiting card with an answer that did not come from a tap on it. Nothing when it has ended. Never throws. */
+    async settle(id: string, answer: QuestionAnswer): Promise<void> {
+        const card = this.cards.get(id);
+        if (!card?.waiting) return;
+        card.waiting = false;
+        clearTimeout(card.timer);
+        card.answer = answer;
+        card.revision += 1;
+        await this.redraw(id, card);
+    }
+
     /* ------------------------------- the person writes or speaks ------------------------------- */
 
     /**
@@ -345,7 +384,7 @@ export class QuestionCards {
      * the card ends as such. Their message goes on to the bot as it is. How many cards ended. Never throws.
      */
     async onPersonMessage(botId: string, roomId: string, person: Asker, how: 'typed' | 'spoken'): Promise<number> {
-        const waiting = this.waitingOf(botId, roomId, person, person.playerId !== undefined);
+        const waiting = this.waitingOf(botId, roomId, person, person.playerId !== undefined).filter((card) => !card.keep);
         const ended: Array<[string, Card]> = [];
         for (const card of waiting) {
             const id = [...this.cards.entries()].find(([, held]) => held === card)?.[0];
@@ -367,7 +406,7 @@ export class QuestionCards {
 
     /** Whether this person has a question card waiting in this chat: the next thing they say or type answers it. */
     hasWaiting(botId: string, roomId: string, person: Asker): boolean {
-        return this.waitingOf(botId, roomId, person, person.playerId !== undefined).length > 0;
+        return this.waitingOf(botId, roomId, person, person.playerId !== undefined).some((card) => !card.keep);
     }
 
     /**

@@ -552,3 +552,103 @@ describe("a spoken turn", () => {
         expect(startupProblem(optionsFromEnv({ ...env, BOT_SERVER_URL: "bots.test" }))).toContain("BOT_SERVER_URL");
     });
 });
+
+describe("a turn that asks before something is made", () => {
+    const ASK = { title: "A page about camels", place: "universe" };
+    const question = { caption: "A page about camels. Shall I make it?", more: false, needsOk: true, ask: ASK };
+    const ask = () => {
+        bot.answerSound = MP3;
+        bot.move({
+            state: "done",
+            over: undefined,
+            answer: question,
+            sound: { bytes: MP3.byteLength, sha256: sha(MP3) },
+        });
+    };
+    async function asked(): Promise<TestDevice> {
+        const who = await linked();
+        await spoken(who);
+        ask();
+        expect(await who.next("answer")).toEqual({ t: "answer", turn: TURN, ...question });
+        await who.next("sound");
+        await who.next("sound_end");
+        return who;
+    }
+
+    it("stays open after the question was played, and goes on to one more answer after a yes", async () => {
+        const who = await asked();
+        who.send({ t: "turn_done", turn: TURN, whole: 1 });
+        who.send({ t: "turn_done", turn: TURN, whole: 1 });
+        await until(() => bot.told.length > 0);
+        await wait(50);
+        // Heard, once
+        expect(bot.told).toEqual(["done?whole=1"]);
+        bot.move({ state: "working", answer: undefined, sound: undefined });
+        who.send({ t: "turn_say", turn: TURN, say: "yes" });
+        who.send({ t: "turn_say", turn: TURN, say: "yes" });
+        expect(await who.next("turn_state")).toEqual({ t: "turn_state", turn: TURN, state: "working" });
+        bot.move({ state: "done", answer: { caption: "Your page is ready.", more: false, made: "page" } });
+        expect(await who.next("answer")).toEqual({
+            t: "answer",
+            turn: TURN,
+            caption: "Your page is ready.",
+            more: false,
+            made: "page",
+        });
+        who.send({ t: "turn_done", turn: TURN });
+        await until(() => bot.told.includes("done"));
+        expect(bot.told).toEqual(["done?whole=1", "say?say=yes", "done"]);
+    });
+
+    it("takes the buttons off when it was answered in the chat, and says nothing more", async () => {
+        const who = await asked();
+        bot.move({ over: true });
+        expect(await who.next("ask_over")).toEqual({ t: "ask_over", turn: TURN });
+        who.send({ t: "turn_say", turn: TURN, say: "yes" });
+        await who.quiet();
+        expect(bot.told).not.toContain("say?say=yes");
+    });
+
+    it("passes a no and a later on once, and sends nothing after", async () => {
+        for (const say of ["no", "later"] as const) {
+            bot.told.length = 0;
+            const who = await asked();
+            who.send({ t: "turn_say", turn: TURN, say });
+            who.send({ t: "turn_say", turn: TURN, say: "yes" });
+            await until(() => bot.told.length > 0);
+            bot.move({ over: true });
+            await who.quiet();
+            expect(bot.told).toEqual([`say?say=${say}`]);
+            who.drop();
+        }
+    });
+
+    it("drops the buttons when the bot server that asked was restarted", async () => {
+        const who = await asked();
+        bot.forget();
+        expect(await who.next("ask_over")).toEqual({ t: "ask_over", turn: TURN });
+        expect(bot.submitted.length).toBe(1);
+    });
+
+    it("asks no question that was answered before the board saw it", async () => {
+        const who = await linked();
+        await spoken(who);
+        bot.move({ state: "done", over: true, answer: question });
+        expect(await who.next("answer")).toEqual({ t: "answer", turn: TURN, caption: question.caption, more: false });
+    });
+
+    it("says what waits for a tap in a few words", async () => {
+        const who = await linked();
+        await spoken(who);
+        const answer = { caption: "That needs your tap.", more: false, needsOk: true, tap: `Delete ${"x".repeat(60)}` };
+        bot.move({ state: "done", answer });
+        expect(await who.next("answer")).toMatchObject({ needsOk: true, tap: `Delete ${"x".repeat(25)}` });
+    });
+
+    it("takes only the three answers to a question", () => {
+        const read = (message: unknown) => readDeviceMessage(JSON.stringify(message));
+        for (const say of ["yes", "no", "later"]) expect(read({ t: "turn_say", turn: TURN, say })).not.toBeNull();
+        for (const say of ["maybe", "", 1, null]) expect(read({ t: "turn_say", turn: TURN, say })).toBeNull();
+        expect(read({ t: "turn_say", turn: TURN })).toBeNull();
+    });
+});

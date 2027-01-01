@@ -36,6 +36,7 @@ import { askOrbitAboutAppUse, sayOwnerNote, settleWithOrbit } from '../mcp/AppUs
 import { ToolApprovals, type CardSurface } from '../mcp/ToolApprovals';
 import { NearbyAsks } from '../mcp/NearbyAsks';
 import { QuestionCards } from '../mcp/QuestionCards';
+import { MakeAsks } from '../mcp/MakeAsks';
 import { verifyMatrixRegistration } from '../matrix/verifyMatrixRegistration';
 import { MatrixAppServiceClient } from '../matrix/MatrixAppServiceClient';
 import { MatrixDmBridge, type CarriedPart, type DirectChatAnswer, type GuestChatNote } from '../matrix/MatrixDmBridge';
@@ -264,6 +265,21 @@ const approvals = new ToolApprovals({
 // A call waiting on a card is not a quiet one (#2004): the server's own quiet end asks before it hangs up
 botManager.setCallCards((botId, roomId, account, since) => approvals.shownSince(botId, roomId, { uuid: account } as Parameters<typeof approvals.shownSince>[2], since));
 aiService.useApprovals(approvals);
+// Nothing new is made from a linked device before its owner says yes (mcp/MakeAsks): the card, the button or their voice
+const makes = new MakeAsks({
+    cards: questions,
+    spoken: {
+        ask: (botId, roomId, person, ask) => approvals.askComputer(botId, roomId, person, ask),
+        drop: (botId, roomId, person) => approvals.dropSpokenQuestion(botId, roomId, person),
+    },
+    live: (turnId) => adminApiService.deviceTurnLive(turnId, 5000),
+    fromCard: async (ask, person) => {
+        const grant = { kind: ask.kind, title: ask.title, ...(ask.artifactId ? { artifactId: ask.artifactId } : {}) };
+        await matrixBridge?.makeFromCard(ask.roomId, person, ask.id, ask.words, grant);
+    },
+});
+approvals.useMakes(makes);
+aiService.setMakes(makes);
 approvals.clearPrivateWords();
 aiService.useNearbyAsks(nearbyAsks);
 let dmRoom: ((botId: string) => Promise<DmRoomLink | undefined>) | undefined;
@@ -403,7 +419,7 @@ async function setupMatrix(): Promise<void> {
     if (noteHearing) {
         preRouters.push(
             createDeviceTurnRoutes(
-                (deviceTurns = buildDeviceTurns({ admin: adminApiService, ai: aiService, notes: noteHearing.spoken, replies: dmReplyService, chat: matrixBridge, approvals, cardSince: approvalAsks.since, voiceIn: noteHearing.voiceIn }))
+                (deviceTurns = buildDeviceTurns({ admin: adminApiService, ai: aiService, notes: noteHearing.spoken, replies: dmReplyService, chat: matrixBridge, approvals, makes, cardSince: approvalAsks.since, voiceIn: noteHearing.voiceIn }))
             )
         );
     }

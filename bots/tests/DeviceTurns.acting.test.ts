@@ -118,7 +118,7 @@ function world(over: { model?: Model; limits?: Partial<DeviceTurnsLimits>; speak
         needsTap: (botId, roomId, person) => approvals.spokenQuestionNeedsTap(botId, roomId, person),
         heard: (botId, roomId, person, question) => approvals.questionHeard(botId, roomId, person, question),
         drop: (botId, roomId, person) => approvals.dropSpokenQuestion(botId, roomId, person),
-        cardSince: (roomId, at) => asks.since(roomId, at) !== undefined,
+        cardSince: (roomId, at) => asks.since(roomId, at),
     };
 
     const tickets = new Map<string, RedeemedTurn>();

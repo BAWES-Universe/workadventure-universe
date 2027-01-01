@@ -8,8 +8,17 @@ export interface BotView {
     state: "hearing" | "heard" | "thinking" | "working" | "done" | "failed";
     reason?: string;
     resetsAt?: string;
-    answer?: { caption?: unknown; more?: unknown; made?: unknown; needsOk?: unknown };
+    answer?: {
+        caption?: unknown;
+        more?: unknown;
+        made?: unknown;
+        needsOk?: unknown;
+        ask?: { title?: unknown } | null;
+        tap?: unknown;
+    };
     sound?: { bytes: number; sha256: string };
+    /** The question the turn asked was answered somewhere else. */
+    over?: unknown;
 }
 
 export type Looked =
@@ -89,6 +98,17 @@ export class BotServer {
             await readLimited(response, MAX_VIEW_BYTES);
         } catch {
             // The bot server lets go of the turn by itself in time
+        }
+    }
+
+    /** Their button under a question. False when the bot server did not take it. */
+    async say(ticket: string, say: "yes" | "no" | "later"): Promise<boolean> {
+        try {
+            const response = await this.call(`/say?say=${say}`, ticket, { method: "POST" });
+            await readLimited(response, MAX_VIEW_BYTES);
+            return response.ok;
+        } catch {
+            return false;
         }
     }
 }

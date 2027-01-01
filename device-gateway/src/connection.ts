@@ -250,6 +250,9 @@ export class Connection {
             case "turn_done":
                 if (!this.linked) return this.reject();
                 return this.host.turns.done(this.port, message.turn, message.whole === 1);
+            case "turn_say":
+                if (!this.linked) return this.reject();
+                return this.host.turns.say(this.port, message.turn, message.say);
         }
     }
 

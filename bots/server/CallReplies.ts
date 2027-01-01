@@ -14,7 +14,7 @@ export const SAID_WAIT_MS = 2000;
 type Reply = (botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks) => Promise<DmReply | null>;
 
 /** The questions a Brick asks out loud before an action, and the answers to them (SpokenAsk). */
-export type CallAsks = Pick<ToolApprovals, 'spokenAnswer' | 'spokenQuestion' | 'questionHeard'> & Partial<Pick<ToolApprovals, 'runningOutLoud' | 'spokenCard'>>;
+export type CallAsks = Pick<ToolApprovals, 'spokenAnswer' | 'spokenQuestion' | 'questionHeard'> & Partial<Pick<ToolApprovals, 'runningOutLoud' | 'spokenCard' | 'takeMake'>>;
 
 /**
  * On the words a Brick answers with in a call that wait for the person's OK: what is to be OK'd, in one line. Orbit words the
@@ -66,6 +66,8 @@ export interface SpokenLine {
     carried: Pick<DmReplyHooks, 'saidYes' | 'newJobAsked' | 'runningOutLoud' | 'cardAfter'>;
     /** The new job card their line leaves to a tap: sent again after its answer. */
     offeredAgain?: DmReply['newJob'];
+    /** Their yes to "shall I make it?", asked of their device: the id of what was asked (mcp/MakeAsks). */
+    make?: string;
 }
 
 /** A line said out loud, in a call or into a device. `yes`: it approved what was asked, and nothing else is done with it. */
@@ -79,7 +81,8 @@ export async function takeSpokenLine(asks: CallAsks, botId: string, roomId: stri
         else if ('newJobAgain' in verdict) {
             line.offeredAgain = verdict.newJobAgain;
             line.carried = { cardAfter: true };
-        } else line.carried = { saidYes: verdict.computer, ...(verdict.computer.kind === 'newJob' ? { newJobAsked: { title: verdict.computer.title } } : {}) };
+        } else if (verdict.computer.kind === 'make') line.make = verdict.computer.id;
+        else line.carried = { saidYes: verdict.computer, ...(verdict.computer.kind === 'newJob' ? { newJobAsked: { title: verdict.computer.title } } : {}) };
     }
     const running = asks.runningOutLoud?.(botId, roomId, person) ?? [];
     if (running.length) line.carried.runningOutLoud = running;
@@ -106,6 +109,9 @@ async function deviceLine(botId: string, person: DmPerson, text: string, attachm
         if (taken === 'yes') return { text: '', media: [], answeredTogether: true, spokenYes: true };
         line = taken;
     }
+    // Their yes to making it: made from their first words, and only what was asked about. Already answered: this line goes on
+    const made = line.make ? asks?.takeMake?.(line.make) : undefined;
+    if (made) return reply(botId, person, made.words, [], { ...hooks, make: { kind: made.kind, title: made.title, ...(made.artifactId ? { artifactId: made.artifactId } : {}) } });
     // Said back instead of the model, and not the question once more: it says that only a tap does it
     if (line.askedAgain && line.askedAgain.text !== asks?.spokenQuestion(botId, hooks.roomId!, person)) line.askedAgain.needsTap = true;
     const answer = line.askedAgain ?? (await reply(botId, person, text, attachments, { ...hooks, ...line.carried }));
