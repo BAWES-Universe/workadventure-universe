@@ -39,8 +39,8 @@ export interface AIProviderConfig {
     ownKey?: { addressTyped: boolean; assignment?: number; keyVersion?: string };
     /**
      * Where the part of the system prompt that stays the same from message to message ends, as character offsets into
-     * the system prompt, in order. Only the Claude provider reads this (it marks those ends for Claude's cache); every
-     * other provider ignores it, so their requests are unchanged.
+     * the system prompt, in order. Direct Claude and selected OpenRouter routes can mark these boundaries
+     * for prefix reuse. Other endpoints keep their original request shape.
      */
     promptCacheEnds?: number[];
     /** Called with the cache reads and writes of each finished call (only when there were any), so the caller can total a turn. */
