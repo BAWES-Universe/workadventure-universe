@@ -142,6 +142,7 @@ describe('through the approval machinery', () => {
         const { orbit, sent, propose } = approvalsWith();
         expect((await propose()).kind).toBe('waiting');
         expect(drawn(sent[0])).toMatchObject({ title: 'Read settings.txt?', unfolded: true, options: [{ id: 'approve', label: 'Read it' }, { id: 'decline', label: 'Not now' }] });
+        expect(drawn(sent[0]).computerRead).toEqual({ count: 1, names: ['settings.txt'] });
         expect(drawn(sent[0]).everyTime).toBeUndefined();
         expect(orbit.actions.get('act_1')).toMatchObject({ toolName: READ_CLOSED_TOOL, heading: 'deletesOrSends', rememberScope: null });
     });

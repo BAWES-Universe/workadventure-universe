@@ -11,7 +11,7 @@ import type { RememberScope, SavedAction } from './OrbitActions';
 import type { ToolHeading } from './ToolCatalog';
 import { fitAppAnswer, RUN_ANSWER_MAX } from '../server/BrickAppAnswer';
 import { fileCardWords, isBuiltInFileAction } from './ComputerFileCard';
-import { isReadClosedAction, readClosedWords } from './ComputerLookCard';
+import { isReadClosedAction, readClosedWords, readClosedSummary, READ_CLOSED_FINGERPRINT } from './ComputerLookCard';
 import { batchCalls, batchExtras, describeBatch, plainLabel, plainList, plainWords, readsAsWords, withoutProvider } from './AppBatch';
 
 export const ASK_KEY = 'universe.ask';
@@ -38,6 +38,7 @@ export interface AskAnswer {
 
 export interface AskField {
     v: 1;
+    computerRead?: ReturnType<typeof readClosedSummary>;
     kind: 'approval';
     id: string;
     revision: number;
@@ -260,6 +261,8 @@ export function buildAsk(facts: CardFacts, now: number, answer?: AskAnswer): Ask
         kind: 'approval',
         id: facts.action.id,
         revision: facts.action.revision,
+        ...(facts.action.toolFingerprint === READ_CLOSED_FINGERPRINT && isReadClosedAction(facts.action.toolName, facts.action.connectionRef)
+            ? { computerRead: readClosedSummary(facts.action.arguments) } : {}),
         title: facts.title,
         ...(facts.actsAs ? { actsAs: clip(facts.actsAs, 120) } : {}),
         lines: facts.lines,

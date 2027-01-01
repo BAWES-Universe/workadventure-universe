@@ -55,7 +55,7 @@ describe('a reply for one person alone, over peer-to-peer connections', () => {
         expect(finished('one-1')).toMatchObject({ interrupted: false, reason: 'completed' });
         expect(people.alice.loudFrames).toBeGreaterThan(40);
         expect(r.violations).toEqual([]);
-    }, 30000);
+    });
 
     it('reaches that person and not one packet reaches the other person in the bubble', async () => {
         const { r, people, finished } = await bubble(['alice', 'bob']);
@@ -74,7 +74,7 @@ describe('a reply for one person alone, over peer-to-peer connections', () => {
         await waitFor('the next reply to end', () => !!finished('all-1'), 6000);
         expect(people.bob.loudFrames).toBeGreaterThan(40);
         expect(r.violations).toEqual([]);
-    }, 30000);
+    });
 
     it('goes on for its person when someone walks up while it plays, and they are sent none of it', async () => {
         const { r, people, finished } = await bubble(['alice']);

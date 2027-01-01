@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { get, writable } from "svelte/store";
 import { SearchableArrayStore } from "@workadventure/store-utils";
+import { i18nObject } from "../../../../i18n/i18n-util";
+import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import {
     BOT_ASK_ANSWER_EVENT,
     askBarFits,
     botAskAnswerContent,
     chatAsks,
     closesSoon,
+    computerReadView,
     endedAsk,
     isWaiting,
     nextAskChange,
@@ -39,6 +42,46 @@ const FIELD = {
     waitMinutes: 10,
 };
 const notice = (field: unknown) => ({ msgtype: "m.notice", body: "Create a Linear issue?", "universe.ask": field });
+
+describe("the file read card", () => {
+    const options = [
+        { id: "approve", label: "Read it" },
+        { id: "decline", label: "Not now" },
+    ];
+    const parsed = (computerRead: unknown) =>
+        readBotAsk(BOT_CHAT_ID, notice({ ...FIELD, options, computerRead }), 50_000);
+
+    it("keeps the file and the original tap ids in both languages", () => {
+        loadLocale("en-US");
+        loadLocale("ar-SA");
+        const ask = parsed({ count: 1, names: ["shop-settings.txt"] });
+        if (!ask) throw new Error("Missing card");
+        const en = computerReadView(ask, i18nObject("en-US").chat.botAsk);
+        const ar = computerReadView(ask, i18nObject("ar-SA").chat.botAsk);
+        expect(en.title).toBe("Read shop-settings.txt?");
+        expect(en.options).toEqual(options);
+        expect(ar.title).toContain("shop-settings.txt");
+        expect(ar.lines[0].text).toContain("كلمة مرور");
+        expect(ar.options).toEqual([
+            { id: "approve", label: "اقرأه" },
+            { id: "decline", label: "ليس الآن" },
+        ]);
+        expect(ar.id).toBe(ask.id);
+        expect(ar.revision).toBe(ask.revision);
+    });
+
+    it("names only the three visible files and counts the rest", () => {
+        loadLocale("en-US");
+        const ask = parsed({ count: 5, names: ["a", "b", "c"] });
+        if (!ask) throw new Error("Missing card");
+        const shown = computerReadView(ask, i18nObject("en-US").chat.botAsk);
+        expect(shown.title).toBe("Read these 5 files?");
+        expect(shown.lines.map(({ text }) => text).slice(0, 4)).toEqual(["• a", "• b", "• c", "• and 2 more"]);
+        expect(shown.options[0].label).toBe("Read them");
+        expect(parsed({ count: 4, names: ["a"] })?.computerRead).toBeUndefined();
+        expect(parsed({ count: 41, names: ["a", "b", "c"] })?.computerRead).toBeUndefined();
+    });
+});
 
 describe("a card of a ready-made App's action (Ask, Do, Ignore)", () => {
     it("reads the Brick, its grant of the App and the App's name, and nothing that is not an id", () => {

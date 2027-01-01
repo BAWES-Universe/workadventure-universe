@@ -10,7 +10,7 @@ vi.mock("../MessageActions/availableActions", () => ({ saveMessageFiles: vi.fn()
 vi.mock("../../../../../i18n/i18n-svelte", async () => {
     const { readable } = await import("svelte/store");
     const text = (value: string) => () => value;
-    return { default: readable({ chat: { messageActions: { save: text("Save") } } }) };
+    return { locale: readable("en-US"), default: readable({ chat: { messageActions: { save: text("Save") } } }) };
 });
 
 import type { ChatMessageContent } from "../../../Connection/ChatConnection";

@@ -1,4 +1,5 @@
 import { derived, type Readable } from "svelte/store";
+import type { TranslationFunctions } from "../../../i18n/i18n-types";
 import { botIdFromChatId } from "./BotChatStatus";
 
 /**
@@ -82,6 +83,8 @@ export interface BotAsk {
     notReviewed?: boolean;
     /** Drawn open, not folded to its first lines: its lines are what the person decides on (a file going to the Brick's computer). */
     unfolded?: boolean;
+    /** The visible file names and total on the computer read card. */
+    computerRead?: { count: number; names: string[] };
     /** Where to look when the outcome could not be confirmed. */
     checkAt?: { label: string; url: string };
     /** Only the person who asked sees this card: it came to them alone in nearby chat (#1658), not in a direct message. */
@@ -236,6 +239,41 @@ export function readNearbyBotAsk(body: string, receivedAt: number): BotAsk | und
     return ask ? { ...ask, private: true } : undefined;
 }
 
+function readSummary(value: unknown): BotAsk["computerRead"] {
+    if (!value || typeof value !== "object") return undefined;
+    const { count, names } = value as Record<string, unknown>;
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 1 || count > 40) return undefined;
+    if (!Array.isArray(names) || names.length !== Math.min(count, 3)) return undefined;
+    if (!names.every((name) => typeof name === "string" && name.length <= TITLE_MAX)) return undefined;
+    return { count, names };
+}
+
+/** Translate only this built-in card. The original id, revision and tap options are unchanged. */
+export function computerReadView(ask: BotAsk, labels: TranslationFunctions["chat"]["botAsk"]): BotAsk {
+    if (!ask.computerRead) return ask;
+    const { names, count } = ask.computerRead;
+    const one = count === 1;
+    const lines = one ? [] : names.map((name) => ({ text: `• ${name}` }));
+    if (count > names.length) lines.push({ text: labels.readMoreFiles({ count: count - names.length }) });
+    lines.push({ text: one ? labels.readWarning() : labels.readWarnings() });
+    return {
+        ...ask,
+        title: one ? labels.readFile({ name: names[0] }) : labels.readFiles({ count }),
+        lines,
+        options: ask.options.map(({ id, label }) => ({
+            id,
+            label:
+                id === "approve"
+                    ? one
+                        ? labels.readIt()
+                        : labels.readThem()
+                    : id === "decline"
+                    ? labels.notNow()
+                    : label,
+        })),
+    };
+}
+
 function parseAskField(field: unknown, receivedAt: number): BotAsk | undefined {
     if (!field || typeof field !== "object") return undefined;
     const o = field as Record<string, unknown>;
@@ -262,6 +300,7 @@ function parseAskField(field: unknown, receivedAt: number): BotAsk | undefined {
         question: isQuestion ? { choices, multiple: o.multiple === true } : undefined,
         everyTime: everyTime || undefined,
         notReviewed: o.notReviewed === true || undefined,
+        computerRead: isQuestion ? undefined : readSummary(o.computerRead),
         unfolded: o.unfolded === true || undefined,
         checkAt: parseCheckAt(o.checkAt),
         app: isQuestion ? undefined : parseApp(o.app),

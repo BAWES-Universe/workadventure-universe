@@ -175,6 +175,15 @@ describe("what a message forwards", () => {
     });
 });
 
+describe("a gallery with a file that waits for a tap", () => {
+    it("is not forwarded without it", () => {
+        const ready = { url: "https://f.test/small.pdf", urls: [], fileNames: ["small.pdf"] };
+        const large = content({ filename: "large.pdf", loadFile: () => undefined });
+        expect(forwardMaterialOf(message("gallery"), content(ready))?.files).toHaveLength(1);
+        expect(forwardMaterialOf(message("gallery"), content({ ...ready, deferredFiles: [large] }))).toBeUndefined();
+    });
+});
+
 describe("the forwarded event", () => {
     it("writes the plain form older apps show: that it was forwarded, the words quoted, then the note", () => {
         expect(forwardFallbackBody("My note", "line one\nline two", "")).toBe(

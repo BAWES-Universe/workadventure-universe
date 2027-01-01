@@ -61,6 +61,12 @@ export function shownNames(files: ReadonlyArray<ClosedFile>): string[] {
     return files.map((file, at) => plainName(bases.indexOf(bases[at]) === bases.lastIndexOf(bases[at]) ? bases[at] : file.path));
 }
 
+/** Only the names already shown on the card travel to the game for translation. */
+export function readClosedSummary(args: Record<string, unknown>) {
+    const files = closedFilesOf(args.files);
+    return { count: files.length, names: shownNames(files).slice(0, NAMED) };
+}
+
 export function readClosedWords(args: Record<string, unknown>): CardWords {
     const files = closedFilesOf(args.files);
     const one = files.length === 1;
