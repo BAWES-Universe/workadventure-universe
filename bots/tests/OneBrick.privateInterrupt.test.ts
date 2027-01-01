@@ -118,7 +118,7 @@ async function chat(classify: (words: string) => Promise<Said> | Said, replies: 
         await started(1);
         return writing[0];
     };
-    return { bridge, client, classified, noted, tell, writing, sent, put, say, started, lines, quiet, begin };
+    return { bridge, client, deps, classified, noted, tell, writing, sent, put, say, started, lines, quiet, begin };
 }
 
 beforeEach(() => {
@@ -270,6 +270,62 @@ describe('messages that wait', () => {
         expect(c.writing[1].text).toBe('also add music\nin Arabic please');
         expect(c.sent).toContain('Switching to Arabic.');
         c.writing[1].finish();
+    });
+
+    it('do not close the card their one answer made, when their own turns come', async () => {
+        const t = await scripted();
+        const onPersonMessage = vi.fn(async () => undefined);
+        const newRequest = vi.fn();
+        t.deps.approvals = { onPersonMessage, newRequest };
+        const first = await t.begin();
+        for (const words of ['also add music', 'and a score', 'how long?']) await t.say(words);
+        await vi.waitFor(() => expect(t.classified).toHaveBeenCalledTimes(3));
+        onPersonMessage.mockClear();
+        newRequest.mockClear();
+        first.finish();
+        await t.started(2);
+        t.writing[1].finish('all done');
+        await t.lines('all done');
+        await t.quiet();
+        expect(t.writing).toHaveLength(2);
+        // One request: the turn that answered them both. The grouped one and the one answered at once close nothing
+        expect(newRequest).toHaveBeenCalledTimes(1);
+        expect(onPersonMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('are each answered when their one answer never reached the chat', async () => {
+        const t = await scripted();
+        const first = await t.begin();
+        for (const words of ['and a score', 'and a title']) await t.say(words);
+        await vi.waitFor(() => expect(t.classified).toHaveBeenCalledTimes(2));
+        first.finish();
+        await t.started(2);
+        t.client.sendText.mockImplementationOnce(async () => undefined);
+        t.writing[1].finish('lost answer');
+        await t.started(3);
+        expect(t.writing[2].text).toBe('and a title');
+        t.writing[2].finish();
+    });
+
+    it('ignore an edit from someone else or from another chat', async () => {
+        const t = await chat(() => ({ action: 'queue', message: '' }));
+        const first = await t.begin();
+        const waiting = await t.say('also, book a table');
+        const edit = (sender: string, room: string) =>
+            t.put({
+                type: 'm.room.message',
+                room_id: room,
+                sender,
+                event_id: `$e${++seq}`,
+                content: { msgtype: 'm.text', body: '* pay the bill', 'm.new_content': { msgtype: 'm.text', body: 'pay the bill' }, 'm.relates_to': { rel_type: 'm.replace', event_id: waiting } },
+            });
+        await edit('@mallory:matrix.test', ROOM);
+        await edit(ALICE, '!other:matrix.test');
+        await t.quiet();
+        first.finish();
+        await t.started(2);
+        expect(t.writing[1].text).toBe('also, book a table');
+        t.writing[1].finish();
     });
 
     it('are answered as edited, and not at all when deleted', async () => {

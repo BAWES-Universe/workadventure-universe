@@ -336,7 +336,7 @@ export interface MatrixDmBridgeDeps {
         /** Lets the claim go, only while it is still the invite's. */
         releaseDirectChat?(botId: string, matrixUserId: string, token?: string): Promise<void>;
         /** Tells the other bot servers a reply was stopped that this one is not writing (#2346). */
-        tellReplyStopped?(replyId: string): Promise<void>;
+        tellReplyStopped?(replyId: string, keepWaiting?: boolean): Promise<void>;
     };
     /** The record of each reply being written (#2346), shared by the bot servers. Without it, kept here. */
     replies?: ReplyRecords;
@@ -2517,8 +2517,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /** Another bot server marked a reply stopped: ends it at once when it is being made here (#2346). */
-    stoppedElsewhere(replyId: string): void {
-        this.turns.stoppedElsewhere(replyId);
+    stoppedElsewhere(replyId: string, keepWaiting?: boolean): void {
+        this.turns.stoppedElsewhere(replyId, keepWaiting);
     }
 
     /**
@@ -2568,7 +2568,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const relation = content['m.relates_to'];
         if (relation?.rel_type === 'm.replace') {
             const body = content['m.new_content']?.body;
-            if (typeof relation.event_id === 'string' && typeof body === 'string') this.turns.edited(relation.event_id, ownWordsOf(body, content['m.new_content']));
+            if (typeof relation.event_id === 'string' && typeof body === 'string') this.turns.edited(relation.event_id, ownWordsOf(body, content['m.new_content']), event.room_id, event.sender);
             return;
         }
         // Only the asker's own words are weighed: of something forwarded that is their note, and of a file its caption. A tap, a
@@ -2611,7 +2611,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                                   const botId = await this.botForRoom(chat);
                                   return botId ? { botId, chat, askerId } : null;
                               },
-                              tell: async (replyId: string) => this.deps.rooms?.tellReplyStopped?.(replyId),
+                              tell: async (replyId: string, keepWaiting?: boolean) => (keepWaiting ? this.deps.rooms?.tellReplyStopped?.(replyId, true) : this.deps.rooms?.tellReplyStopped?.(replyId)),
                           },
                       }
                     : {}),
@@ -3071,14 +3071,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // Something typed instead of tapping closes the person's waiting cards (a typed "yes" never approves) and keeps
         // their remembered approvals alive (#1657)
         const asker = { uuid: user.uuid, name: user.name, matrixUserId: event.sender, isGuest: user.isGuest };
+        // One answered while a reply was written (with it, at once, or deleted) is no new request: it must not close the card
+        // that reply made (#315)
+        const nothingAsked = !!event.event_id && (await this.turns.asksNothing(event.event_id));
         // A message answered late is still a new request: what the last one made doesn't count against it. Counted before
         // anything is awaited, so the reply can never start on the old count
         try {
-            this.deps.approvals?.newRequest?.(botId, event.room_id, asker);
+            if (!nothingAsked) this.deps.approvals?.newRequest?.(botId, event.room_id, asker);
         } catch {
             // Never in the way of the reply
         }
-        if (!catchUp) {
+        if (!catchUp && !nothingAsked) {
             // It never throws; a slow Orbit holds the answer back only for a moment (the cards close with the next message)
             const closing = this.deps.approvals?.onPersonMessage(botId, event.room_id, asker);
             if (closing) await withinMs(closing, APPROVALS_WAIT_MS);
@@ -3254,6 +3257,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         };
         let typingTimer: NodeJS.Timeout | undefined = setTimeout(startTyping, TYPING_DELAY_MS);
         let answered = false;
+        // Whether anything of the answer is known to be in the chat: a send a clearing suppressed answers nobody
+        let delivered = false;
         let stepsSent: Promise<void> = Promise.resolve();
         let stepsEventId: string | undefined;
         let live: LiveAnswer | undefined;
@@ -3386,20 +3391,22 @@ export class MatrixDmBridge implements MatrixEventHandler {
             };
             // Answered together with the messages that waited with it (#1159): that one answer was sent for all of them
             if (reply?.answeredTogether !== undefined) {
-                answered = reply.answeredTogether;
+                answered = delivered = reply.answeredTogether;
                 return;
             }
             // A reply limit (#1159): the fixed card instead of an answer, and the message is not tried again
             if (reply?.replyLimit) {
                 const limitEvent = await out.sendMessage(botUserId, event.room_id, replyLimitContent(reply.replyLimit, await this.botName(botId, config)));
                 answered = true;
+                delivered = !!limitEvent;
                 // The card is their answer: the link to it is the proof a server that takes this event over reads (G2)
                 if (typeof limitEvent === 'string' && limitEvent) await hooks?.answered?.(limitEvent);
                 return;
             }
             // Stopped by the person with nothing done or saved to tell of: that is what they asked, so nothing is said and it is not asked again
             if (reply?.stopped && !reply.text && !reply.media.length && !reply.artifacts?.length) {
-                answered = true;
+                // What they asked for: nothing said, and what waited behind it is not asked again
+                answered = delivered = true;
                 return;
             }
             // No reply at all means the bot couldn't be set up to answer (no AI service here), and an empty one leaves the
@@ -3497,6 +3504,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // of that. A send that was suppressed (the chat was cleared meanwhile), or that gave no id, keeps and confirms nothing: the person was told nothing, so no line of that reply (a job's
             // status, say) is in the history as something they were told. The words of every job the reply names are in this one event
             liveDelivered = !!wordsEvent;
+            if (wordsEvent) delivered = true;
             if (reply.text && wordsEvent) reply.keep?.(wordsEvent);
             // The pictures of a reply's cards, after the words are in the chat and never before: looked for in the background and sent as one event of their own that
             // carries no word. A reply made from someone's files (its words are for who they were meant for) gets none, as before: the tiles are enough. None either when
@@ -3617,8 +3625,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 await hooks?.answered?.(parts.landed[parts.landed.length - 1]);
             };
             const landed = async (id: unknown): Promise<void> => {
-                if (typeof id === 'string' && id) parts.landed.push(id);
-                else parts.missed = true;
+                if (typeof id === 'string' && id) {
+                    parts.landed.push(id);
+                    delivered = true;
+                } else parts.missed = true;
                 await proveIfWhole();
             };
             for (const card of reply.artifacts ?? []) {
@@ -3730,7 +3740,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             clearInterval(typingRefresh);
             typingTimer = undefined;
             if (typing) await this.client.setTyping(botUserId, event.room_id, false).catch(() => undefined);
-            if (event.event_id) this.turns.settled(event.event_id, answered);
+            if (event.event_id) this.turns.settled(event.event_id, answered && delivered);
             // The reply is out: what waited to be said after it goes now
             await turn?.end();
             if (!catchUp) {

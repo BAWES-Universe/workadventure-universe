@@ -336,6 +336,8 @@ interface TurnFacts {
      * by a tool): `joined` says whether someone has walked up since. Its words are held until the round is over and checked then (see `heldForGroup`).
      */
     fileDerived?: { joined(): boolean };
+    /** Set when other people read the reply: whether someone has walked up since it began, so a file written in parts is not named to them. */
+    joined?(): boolean;
     /** What this turn did with files written in parts (#2346). */
     drafts?: DraftTurn;
 }
@@ -450,6 +452,8 @@ const NEARBY_ASK_RULE =
 const ARTIFACT_NOT_PLACED = 'The conversation ended before the card could be placed in chat. Say so; do not claim it was shown.';
 /** The card of a saved artifact that nobody was shown yet, by the result its write was kept under: a retry of the turn places it. */
 const unshownCards = new WeakMap<object, ArtifactCard>();
+/** What stands for a file's name where someone has walked up who was not asked about. */
+const unnamedFile = (arabic: boolean): string => (arabic ? 'الملف' : 'the file');
 const SOMEONE_CAME = "Someone else just joined, so it wasn't sent. Say so in one short line; they can ask again.";
 /** The one line everyone reads instead of a reply built from files or pages when someone walked up while it was made (#1993). */
 const SOMEONE_CAME_READING = "Someone else just joined, so I'm not going to say what I found in your files here. Ask me again and I'll answer for everyone who is here now.";
@@ -1883,6 +1887,8 @@ export class AIService {
                 const unfinished = [...(turn.drafts?.open.values() ?? [])];
                 if (unfinished.length) {
                     held.length = 0;
+                    // Someone who walked up while it was written was not asked about: the card and the line say it without its name
+                    if (turn.joined?.()) unfinished.forEach((draft, i) => (unfinished[i] = { ...draft, title: unnamedFile(arabic) }));
                     for (const draft of unfinished) yield { content: '', done: false, build: { ...draft, state: 'unfinished' } };
                     if (abortSignal?.aborted) yield chunk;
                     else {
@@ -2324,9 +2330,11 @@ export class AIService {
             // The newest files line is asked for now, so it comes in while the map context is read
             // With other people reading, only what all of them were shown is named (#1993)
             const present = options?.shared ? options.present ?? [SOMEONE_UNKNOWN] : undefined;
+            const joined = () => this.someoneCameSince(botClient, spaceName, playerId, present);
+            if (present !== undefined && turn) turn.joined = joined;
             const recentFiles = this.recentFilesFor(botId, playerId, botClient, spaceName, adminApiService, present).then((line) => {
                 // Files named in the prompt of a reply others read: who is here is checked again when its words are delivered
-                if (line && present !== undefined && turn) turn.fileDerived = { joined: () => this.someoneCameSince(botClient, spaceName, playerId, present) };
+                if (line && present !== undefined && turn) turn.fileDerived = { joined };
                 return line;
             });
 
@@ -2491,7 +2499,13 @@ export class AIService {
                     // What waits from an earlier visit stays waiting while other people are here (#1993)
                     options?.shared || options?.onlyForThem ? '' : this.conversationMemory.getPendingMediaNotice(botId, playerId),
                     artifactsEnabled() ? turnMediaNotice(turnMedia) : '',
-                    artifactsEnabled() && !options?.onlyForThem ? await this.unfinishedNoteFor(botId, playerId, botClient, spaceName, options?.shared ? options.present ?? [SOMEONE_UNKNOWN] : undefined) : '',
+                    artifactsEnabled() && !options?.onlyForThem
+                        ? await this.unfinishedNoteFor(botId, playerId, botClient, spaceName, present).then((note) => {
+                              // An unfinished file named in the prompt is file context too: who is here is checked again when the words go
+                              if (note && present !== undefined && turn) turn.fileDerived = { joined };
+                              return note;
+                          })
+                        : '',
                     // A person's own first Brick, in their direct messages: it can make Bricks, and what it already suggested (#1996)
                     channel === 'dm' && botId && playerId !== undefined ? await this.brickNoteFor(botId, playerId, adminApiService) : '',
                     // A person's own Brick can lead them to connect an App (game #2001)
@@ -3236,8 +3250,9 @@ export class AIService {
                             for (const tr of toolResults) {
                                 if (!writesArtifact(tr.name)) continue;
                                 const r = tr.result;
-                                if (r?.draft === true && !r.error) yield { content: '', done: false, build: { id: r.id, title: r.title, kind: r.kind, done: r.done, total: r.total, state: 'building' } };
-                                else if (typeof r?.finishedDraft === 'string') yield { content: '', done: false, build: { id: r.finishedDraft, title: r.title, kind: r.kind ?? 'app', done: 0, total: 0, state: 'done' } };
+                                const title = this.someoneCameSince(botClient, spaceName, playerId, present) ? unnamedFile(detectLanguage(message) === 'ar') : r?.title;
+                                if (r?.draft === true && !r.error) yield { content: '', done: false, build: { id: r.id, title, kind: r.kind, done: r.done, total: r.total, state: 'building' } };
+                                else if (typeof r?.finishedDraft === 'string') yield { content: '', done: false, build: { id: r.finishedDraft, title, kind: r.kind ?? 'app', done: 0, total: 0, state: 'done' } };
                             }
                             if (turn) {
                                 // In the order the calls were made: a save makes up for a cut-off write only when it is a NEW save of the same kind and the same thing. One answered from
@@ -6452,7 +6467,7 @@ ${toolsOffClosing()}`;
     private async runArtifactToolCall(
         name: string,
         args: Record<string, unknown>,
-        where: { botClient?: BotClient; adminApiService?: AdminApiService; spaceName?: string; botId?: string; playerId?: number; turnMedia?: TurnMedia[]; present?: readonly string[]; drafts?: DraftTurn }
+        where: { botClient?: BotClient; adminApiService?: AdminApiService; spaceName?: string; botId?: string; playerId?: number; turnMedia?: TurnMedia[]; present?: readonly string[]; drafts?: DraftTurn; abortSignal?: AbortSignal }
     ): Promise<Record<string, unknown>> {
         const { botClient, spaceName, botId, playerId, present } = where;
         const admin = where.adminApiService ?? this.adminApiService;
@@ -6485,7 +6500,9 @@ ${toolsOffClosing()}`;
         // With nothing lasting to know them by (a player number is another person's tomorrow), nothing unfinished is kept
         const known = !!person.identifier;
         // One draft step at a time: two parts written in one round must not overwrite each other
-        const run = await withDraftLock(scope, () => runArtifactTool(name, args, {
+        // Stopped while this write waited its turn behind another: nothing is changed or saved for it
+        const stopped = () => Promise.resolve({ result: { error: 'Stopped: nothing was saved.' } as Record<string, unknown>, card: undefined });
+        const run = await withDraftLock(scope, () => where.abortSignal?.aborted ? stopped() : runArtifactTool(name, args, {
             ...(where.drafts && known ? { drafts: { store: this.artifactDrafts, scope, turn: where.drafts } } : {}),
             ...(where.drafts && !known ? { noDrafts: true } : {}),
             present,
@@ -6949,7 +6966,7 @@ ${toolsOffClosing()}`;
                         result = await this.runArtifactToolCall(
                             toolCall.name,
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
-                            { botClient, adminApiService, spaceName, botId, playerId, turnMedia, present, drafts: draftTurn }
+                            { botClient, adminApiService, spaceName, botId, playerId, turnMedia, present, drafts: draftTurn, abortSignal }
                         );
                         break;
 

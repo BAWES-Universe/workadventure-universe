@@ -604,7 +604,11 @@
             });
         };
     }
-    $: composerStops.set($nearbyReply ?? ($live.stop ? $live.draft?.replyId : undefined));
+    // The steps line keeps its own Stop whenever the composer has none to press
+    let composerShowsStop = false;
+    $: composerStops.set(
+        composerShowsStop ? $nearbyReply ?? ($live.stop ? $live.draft?.replyId : undefined) : undefined
+    );
     $: partnerMembership = partner?.membership ?? readable(undefined);
     $: botLeft = partnerBotId !== undefined && $partnerMembership === "leave";
     $: botAvailability = partnerBotId ? botStatusCache.store(partnerBotId) : readable(undefined);
@@ -2104,6 +2108,7 @@
                         partner={$directPartner}
                         inputHint={botPlaceholder}
                         stopWriting={stopNearby ?? $live.stop}
+                        onStopShown={(shown) => (composerShowsStop = shown)}
                         hasLiveWords={!!$live.draft?.body && $live.draft.state !== "stopped"}
                         allowVoiceNotes={pendingRoom
                             ? false

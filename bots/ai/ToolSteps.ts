@@ -273,6 +273,8 @@ export function tidyName(name: string): string {
 export function resultOf(id: string, result: unknown, name?: string): ToolStepResult {
     if (result && typeof result === 'object' && !Array.isArray(result)) {
         const r = result as Record<string, unknown>;
+        // The part that completed a file: it was saved, which for a new file is no "change" whatever call wrote it
+        if (typeof r.finishedDraft === 'string' && !r.error) return { id, ok: true, done: SAVED_DRAFT_STEP };
         // A step of a file written in parts: what was planned or written, never "Made an artifact" before it is whole (#2346)
         if (r.draft === true && !r.error && typeof r.total === 'number') {
             return { id, ok: true, done: typeof r.written === 'string' ? `Wrote part ${r.done} of ${r.total}` : `Planned ${r.total} parts` };
@@ -504,6 +506,9 @@ function duration(ms: number): string {
     return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
+const SAVED_DRAFT_STEP = 'Saved an artifact';
+const DRAFT_STEP = new RegExp(`^(Planned \\d+ parts|Wrote part \\d+ of \\d+|${SAVED_DRAFT_STEP})$`);
+
 /** "Read 1 page · Used Generate music 6 times": every group that worked at least once, in the order it first ran. */
 export function summaryOf(steps: Array<{ group?: string; done: string; state: StepState }>): string {
     const groups = new Map<string, { done: string; count: number }>();
@@ -512,7 +517,8 @@ export function summaryOf(steps: Array<{ group?: string; done: string; state: St
         // Steps of one group that ended with different words (a memory removal that forgot, and one that found nothing to forget)
         // are counted apart: one label over a count of both would say something that only some of them did
         const base = step.group ?? step.done;
-        const key = OWN_GROUPS[base] ? base : `${base}|${step.done}`;
+        // A step of a file written in parts keeps its own words: counted as "Made an artifact" it would say more than happened
+        const key = OWN_GROUPS[base] && !DRAFT_STEP.test(step.done) ? base : `${base}|${step.done}`;
         const group = groups.get(key);
         if (group) group.count++;
         else groups.set(key, { done: step.done, count: 1 });

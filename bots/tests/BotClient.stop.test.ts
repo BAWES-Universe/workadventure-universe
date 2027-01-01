@@ -474,6 +474,18 @@ describe('the Stop button of the steps line (#2346)', () => {
         expect(t.ai.generateBotResponseStream).toHaveBeenCalledTimes(1);
     });
 
+    it('still ends an answer an older behaviour is writing after the bot was rebuilt', async () => {
+        const t = await answering();
+        const rebuilt = new SocialBehavior(behaviorConfig);
+        rebuilt.setBot(t.bot);
+        rebuilt.setServices(t.ai as never, {} as never, t.storage as never);
+        rebuilt.setConversationMemory(t.memory as never);
+        t.bot.setBehavior(rebuilt);
+        await t.receive(stopPress(KHALID, t.state.replyId));
+        expect(t.signal.aborted).toBe(true);
+        t.release();
+    });
+
     it('from someone else leaves the answer alone', async () => {
         const t = await answering();
         await t.receive(stopPress(SARA, t.state.replyId));
