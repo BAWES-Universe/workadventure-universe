@@ -1,6 +1,7 @@
 import { get } from "svelte/store";
 import type { ExtensionModule, ExtensionModuleOptions } from "../../ExternalModule/ExtensionModule";
 import { localUserStore } from "../../Connection/LocalUserStore";
+import { emailInviteWasOpened, forgetEmailInvite, pendingEmailInvite, type EmailInvite } from "../../Url/emailInvite";
 import { forgetDeviceLink, pendingDeviceLink } from "../../Url/deviceLink";
 import { userIsConnected, adminDashboardActivatedStore, adminDashboardPendingStore } from "../../Stores/MenuStore";
 import { gameSceneIsLoadedStore } from "../../Stores/GameSceneStore";
@@ -34,9 +35,11 @@ import {
     type OrbitAuthWaitMessage,
 } from "./iframeAuth";
 import {
+    ORBIT_EMAIL_INVITATION_CAPABILITY,
     OrbitBridge,
     isOrbitBridgeAckMessage,
     isOrbitBridgeReadyMessage,
+    isOrbitEmailInvitationSettledMessage,
     isOrbitInvitePersonMessage,
     isOrbitMessagePersonMessage,
     isOrbitCheckLinksMessage,
@@ -84,6 +87,11 @@ interface OrbitResumeRequest {
     fullScreen: boolean;
 }
 let resumeRequest: OrbitResumeRequest | null = null;
+/**
+ * The email invitation Orbit was opened on. It stays on the device until Orbit says that it looked it up, however long
+ * that takes, so that a connection that drops meanwhile (which tears Orbit's frame down) opens it again.
+ */
+let handingOver: EmailInvite | null = null;
 /** The options a reopening was started for: both of the module's init timers reach it, only one may go on. */
 let resumeStartedFor: ExtensionModuleOptions | null = null;
 let stopWaitingToResume: (() => void) | null = null;
@@ -286,6 +294,12 @@ function handleAdminAuthMessage(event: MessageEvent<unknown>) {
         // Orbit is up on the link page and keeps the secret itself from here
         finishDeviceLink();
         bridge?.onReady();
+        // An Orbit that never says so: let go now, or the invitation would open again after every reconnect
+        if (!event.data.capabilities.includes(ORBIT_EMAIL_INVITATION_CAPABILITY)) invitationHandedOver();
+        return;
+    }
+    if (isOrbitEmailInvitationSettledMessage(event.data)) {
+        if (bridge && event.data.roomRevision === bridge.roomRevision) invitationHandedOver();
         return;
     }
     if (isOrbitBridgeAckMessage(event.data)) {
@@ -442,6 +456,8 @@ function openAdminModal(
     // Opened by hand (or by the game for a page): whatever was waiting to reopen Orbit is no longer wanted.
     if (source !== "resume") forgetResume();
     if (adminModalOpen && redirect === undefined) return;
+    // Sent to another page: an invitation Orbit had not looked up yet waits for the next time
+    handingOver = null;
 
     const accessToken = getAccessTokenFromJwt(options.userAccessToken);
     if (!accessToken) {
@@ -597,6 +613,7 @@ function closeAdminModal() {
  */
 function onOrbitClosed() {
     clearResumeReadyWait();
+    invitationHandedOver();
     // Closed by the person before the link page was up: they do not want it
     finishDeviceLink();
     bridge?.onClosed();
@@ -766,13 +783,37 @@ function initializeAdminIntegration(options: ExtensionModuleOptions) {
     // room join and reconnect, so opening here would bring Orbit back each time.
     adminDashboardActivatedStore.set(true);
     releaseOrbitButton();
-    // A device's square still waiting comes before the page Orbit was on: a connection lost before the room showed
-    // leaves it waiting
-    if (options.reconnecting && !pendingDeviceLink()) {
-        resumeOrbit(options).catch((error) => console.error("Could not reopen Orbit after the reconnect", error));
-    } else {
+    // A device link for this tab comes first. A pending invitation also survives a reconnect before the room showed.
+    if (pendingDeviceLink()) {
         openDeviceLink(options).catch((error) => console.error("Could not open the device link", error));
+    } else if (pendingEmailInvite()) {
+        openEmailInvitation(options).catch((error) => console.error("Could not open the email invitation", error));
+    } else if (options.reconnecting) {
+        resumeOrbit(options).catch((error) => console.error("Could not reopen Orbit after the reconnect", error));
     }
+}
+
+/** The player came in from an invitation email and is signed in: Orbit opens on it once the room is shown. */
+async function openEmailInvitation(options: ExtensionModuleOptions): Promise<void> {
+    const invite = pendingEmailInvite();
+    if (!invite) return;
+    await whenRoomIsShown();
+    if (extensionOptions !== options || !canOpenOrbit()) return;
+    // Both of the module's init timers reach this
+    if (handingOver?.token === invite.token && handingOver.at === invite.at) return;
+    if (emailInviteWasOpened(invite)) {
+        // In another tab, while this one waited: what is left is Orbit as it was before a reconnect
+        if (options.reconnecting) await resumeOrbit(options);
+        return;
+    }
+    openOrbitPage("/admin/invitations/email", `t=${invite.token}`);
+    if (adminModalOpen) handingOver = invite;
+}
+
+/** Orbit looked the invitation up, or the player closed it: the link in the email opens it again. */
+function invitationHandedOver() {
+    if (handingOver) forgetEmailInvite(handingOver);
+    handingOver = null;
 }
 
 /** The player came in from a device's square and is signed in: Orbit opens on it once the room is shown. */
@@ -845,6 +886,7 @@ const adminExtensionModule: ExtensionModule = {
         stopWaitingToResume = null;
         clearResumeReadyWait();
         cancelPendingTimers();
+        handingOver = null;
         if (unsubscribeUserConnected) {
             unsubscribeUserConnected();
             unsubscribeUserConnected = null;

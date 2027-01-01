@@ -403,6 +403,13 @@ describe("Admin integration lifecycle", () => {
     });
 });
 
+/** The device's storage, held in a map. */
+const asStorage = (stored: Map<string, string>) => ({
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => void stored.set(key, value),
+    removeItem: (key: string) => void stored.delete(key),
+});
+
 describe("Opening Orbit on one of its pages", () => {
     beforeEach(() => {
         vi.useFakeTimers();
@@ -466,6 +473,229 @@ describe("Opening Orbit on one of its pages", () => {
         expect(url.searchParams.get("playUri")).toBe("https://play.example.com/@/room");
         // Counted as the game asking Orbit for a page.
         expect(mocks.orbitOpened).toHaveBeenLastCalledWith({ source: "link" });
+    });
+
+    describe("on an email invitation", () => {
+        const TOKEN = "t".repeat(43);
+        const waiting = (token: string) => JSON.stringify({ token, at: Date.now() });
+        const frame = { postMessage: vi.fn() };
+        let stored: Map<string, string>;
+        let listeners: ((event: MessageEvent<unknown>) => void)[];
+
+        beforeEach(() => {
+            stored = new Map([["emailInvite", waiting(TOKEN)]]);
+            listeners = [];
+            // The game's token is the one stored on the device, as it is after a real join
+            mocks.getAuthToken.mockReturnValue(makeAccessTokenJwt());
+            frame.postMessage.mockClear();
+            mocks.frame = frame;
+            mocks.modalVisibilitySubscribe.mockReset().mockReturnValue(vi.fn());
+            vi.stubGlobal("window", {
+                addEventListener: vi.fn((type: string, listener: (event: MessageEvent<unknown>) => void) => {
+                    if (type === "message") listeners.push(listener);
+                }),
+                removeEventListener: vi.fn((_type: string, listener: (event: MessageEvent<unknown>) => void) => {
+                    listeners = listeners.filter((candidate) => candidate !== listener);
+                }),
+                location: { href: "https://play.example.com/@/room" },
+                localStorage: asStorage(stored),
+            });
+        });
+        afterEach(() => {
+            mocks.frame = undefined;
+            mocks.gameLoaded.reset();
+        });
+
+        const fromOrbit = (data: unknown) =>
+            listeners.forEach((listener) =>
+                listener({ data, origin: "https://admin.example.com", source: frame } as unknown as MessageEvent)
+            );
+        const signInPageIsThere = () => fromOrbit({ type: "orbit-auth-ready-v2", version: 2, nonce: "n".repeat(16) });
+        const pageIsThere = (capabilities = ["navigate", "email-invitation"]) =>
+            fromOrbit({ type: "orbit-bridge-ready", version: 1, capabilities });
+        /** The room revision the game gave Orbit's page last. */
+        const revision = () =>
+            frame.postMessage.mock.calls
+                .map((call) => call[0] as { type: string; roomRevision: string })
+                .filter((message) => message.type === "orbit-bridge-init")
+                .at(-1)?.roomRevision ?? "";
+        const lookedUp = (roomRevision = revision()) =>
+            fromOrbit({ type: "orbit-email-invitation-settled", version: 1, roomRevision });
+        /** The invitations Orbit was opened on, in order (not the times it came back on the page it was on). */
+        const openedOn = () =>
+            mocks.modalIframeSet.mock.calls
+                .map((call) => call[0] as { src: string } | null)
+                .filter((event) => event !== null)
+                .map((event) => new URL(event.src).hash)
+                .filter((hash) => hash !== "");
+        async function join() {
+            const index = await freshIndex();
+            index.default.init({}, makeOptions());
+            await vi.advanceTimersByTimeAsync(3000);
+            return index;
+        }
+        async function reconnect(index: Awaited<ReturnType<typeof freshIndex>>) {
+            index.default.destroy();
+            index.default.init({}, { ...(makeOptions() as object), reconnecting: true });
+            await vi.advanceTimersByTimeAsync(3000);
+        }
+
+        it("keeps this tab's device link separate from an invitation waiting in another tab", async () => {
+            const device = "s".repeat(43);
+            const tab = new Map([["deviceLink", JSON.stringify({ secret: device, at: Date.now() })]]);
+            vi.stubGlobal("sessionStorage", asStorage(tab));
+            const index = await join();
+            expect(openedOn()).toEqual([`#device=${device}`]);
+            signInPageIsThere();
+            pageIsThere();
+            expect(tab.has("deviceLink")).toBe(false);
+            expect(stored.has("emailInvite")).toBe(true);
+            await reconnect(index);
+            expect(openedOn()).toEqual([`#device=${device}`, `#t=${TOKEN}`]);
+        });
+
+        it("opens the one a signed-in player arrived with, once, and lets it go when Orbit has looked it up", async () => {
+            const index = await join();
+            expect(mocks.modalIframeSet).toHaveBeenCalledTimes(1);
+            const url = new URL((mocks.modalIframeSet.mock.calls[0][0] as { src: string }).src);
+            expect(url.searchParams.get("redirect")).toBe("/admin/invitations/email");
+            // The token rides after the #, which no server sees
+            expect(url.hash).toBe(`#t=${TOKEN}`);
+            expect(url.search).not.toContain(TOKEN);
+            expect(stored.has("emailInvite")).toBe(true);
+
+            signInPageIsThere();
+            pageIsThere();
+            lookedUp();
+            expect(stored.has("emailInvite")).toBe(false);
+            await reconnect(index);
+            expect(openedOn()).toEqual([`#t=${TOKEN}`]);
+        });
+
+        it("opens it again when the connection dropped during a long lookup, until that one is done", async () => {
+            const index = await join();
+            signInPageIsThere();
+            pageIsThere();
+            const first = revision();
+            await vi.advanceTimersByTimeAsync(60_000);
+            await reconnect(index);
+            expect(openedOn()).toEqual([`#t=${TOKEN}`, `#t=${TOKEN}`]);
+
+            signInPageIsThere();
+            pageIsThere();
+            // The answer of the frame that is gone, or one from no visit at all
+            lookedUp(first);
+            lookedUp("");
+            expect(revision()).not.toBe(first);
+            expect(stored.has("emailInvite")).toBe(true);
+
+            lookedUp();
+            expect(stored.has("emailInvite")).toBe(false);
+            await reconnect(index);
+            expect(openedOn()).toHaveLength(2);
+        });
+
+        it("does not keep opening it in an Orbit that never says it looked it up", async () => {
+            const index = await join();
+            signInPageIsThere();
+            pageIsThere(["navigate"]);
+            expect(stored.has("emailInvite")).toBe(false);
+            await reconnect(index);
+            expect(openedOn()).toEqual([`#t=${TOKEN}`]);
+        });
+
+        it.each([
+            ["before Orbit's sign-in page showed", () => {}],
+            ["while Orbit signed in", () => signInPageIsThere()],
+            [
+                "just as Orbit's page came",
+                () => {
+                    signInPageIsThere();
+                    pageIsThere();
+                },
+            ],
+            // Orbit was open on something else, which was still loading
+            ["after a last word from the page before", () => pageIsThere()],
+        ])("opens it again when the connection dropped %s", async (_when, before) => {
+            const index = await join();
+            before();
+            await vi.advanceTimersByTimeAsync(2000);
+            await reconnect(index);
+            expect(openedOn()).toEqual([`#t=${TOKEN}`, `#t=${TOKEN}`]);
+        });
+
+        it("does not open it again once the player closed it", async () => {
+            let onVisibility: ((visible: boolean) => void) | undefined;
+            mocks.modalVisibilitySubscribe.mockImplementation(((callback: (visible: boolean) => void) => {
+                onVisibility = callback;
+                return vi.fn();
+            }) as unknown as () => ReturnType<typeof vi.fn>);
+            const index = await join();
+            onVisibility?.(false);
+            expect(stored.has("emailInvite")).toBe(false);
+            await reconnect(index);
+            expect(openedOn()).toEqual([`#t=${TOKEN}`]);
+        });
+
+        it("keeps it for the next time when Orbit is sent to another page before it looked it up", async () => {
+            const index = await join();
+            signInPageIsThere();
+            pageIsThere();
+            index.openOrbitPage("/admin/settings");
+            expect((mocks.modalIframeSet.mock.lastCall?.[0] as { src: string }).src).toContain("settings");
+            signInPageIsThere();
+            pageIsThere();
+            expect(stored.has("emailInvite")).toBe(true);
+            await reconnect(index);
+            expect(openedOn()).toEqual([`#t=${TOKEN}`, `#t=${TOKEN}`]);
+        });
+
+        it.each([
+            ["a first join", false],
+            ["a reconnect, where Orbit comes back as it was", true],
+        ])(
+            "does not open one that another tab opened while this one waited for the room, on %s",
+            async (_when, again) => {
+                const mine = stored.get("emailInvite") ?? "";
+                const index = await freshIndex();
+                if (again) {
+                    stored.clear();
+                    index.default.init({}, makeOptions());
+                    await vi.advanceTimersByTimeAsync(3000);
+                    index.openOrbitPage("/admin/settings");
+                    index.default.destroy();
+                    stored.set("emailInvite", mine);
+                    mocks.modalIframeSet.mockClear();
+                }
+                mocks.gameLoaded.set(false);
+                index.default.init({}, { ...(makeOptions() as object), reconnecting: again });
+                await vi.advanceTimersByTimeAsync(3000);
+                stored.delete("emailInvite");
+                stored.set("emailInviteOpened", `[${mine}]`);
+                mocks.gameLoaded.set(true);
+                await vi.advanceTimersByTimeAsync(3000);
+                expect(openedOn()).toEqual([]);
+                const sources = mocks.modalIframeSet.mock.calls.filter(([event]) => event !== null);
+                expect(sources).toHaveLength(again ? 1 : 0);
+            }
+        );
+
+        it("leaves one opened in another tab while this one waited for the room", async () => {
+            const newer = "n".repeat(43);
+            mocks.gameLoaded.set(false);
+            await join();
+            expect(mocks.modalIframeSet).not.toHaveBeenCalled();
+
+            stored.set("emailInvite", waiting(newer));
+            mocks.gameLoaded.set(true);
+            await vi.advanceTimersByTimeAsync(3000);
+            expect(openedOn()).toEqual([`#t=${TOKEN}`]);
+            signInPageIsThere();
+            pageIsThere();
+            lookedUp();
+            expect(stored.get("emailInvite")).toContain(newer);
+            expect(stored.get("emailInviteOpened")).toContain(TOKEN);
+        });
     });
 
     it("opens the link page for a device's square a signed-in player arrived with, once", async () => {
@@ -664,6 +894,7 @@ describe("The Orbit bridge", () => {
                     "history",
                     "open-artifact",
                     "open-artifacts-list",
+                    "email-invitation",
                 ],
                 view: "compact",
                 maxNameLength: 25,
@@ -2066,6 +2297,26 @@ describe("Orbit opens again after a reconnect", () => {
         expect(mocks.orbitOpened).toHaveBeenCalledTimes(1);
         expect(mocks.orbitOpened).toHaveBeenCalledWith({ source: "resume" });
     });
+
+    it.each([false, true])(
+        "opens a waiting email invitation, once, when the connection dropped before the room showed (Orbit open: %s)",
+        async (open) => {
+            const token = "t".repeat(43);
+            const stored = new Map<string, string>();
+            vi.stubGlobal("window", { ...window, localStorage: asStorage(stored) });
+            const exports = await dropWithOrbitOpen({ open });
+            stored.set("emailInvite", JSON.stringify({ token, at: Date.now() }));
+            exports.default.init({}, reconnected());
+            await vi.advanceTimersByTimeAsync(10_000);
+
+            const openings = mocks.modalIframeSet.mock.calls
+                .map((call) => call[0] as { src: string } | null)
+                .filter((event) => event !== null)
+                .map((event) => new URL(event.src));
+            expect(openings.map((url) => url.hash)).toEqual([`#t=${token}`]);
+            expect(resumeOpenings()).toHaveLength(0);
+        }
+    );
 
     it("keeps Orbit closed when it was closed at the drop (negative control)", async () => {
         const exports = await dropWithOrbitOpen({ open: false });

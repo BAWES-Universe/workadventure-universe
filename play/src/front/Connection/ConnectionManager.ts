@@ -48,6 +48,7 @@ import { forgetNotSentMessages } from "../Chat/Connection/Matrix/notSentStorage"
 import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
 import { gameTokenToJoinWith } from "../external-modules/admin-api/orbitAccessToken";
+import { takeEmailInviteSignIn } from "../Url/emailInvite";
 import { forgetDeviceLink, OptionalSignIn, pendingDeviceLink, takeDeviceLinkSignIn } from "../Url/deviceLink";
 import { axiosToPusher, axiosWithRetry } from "./AxiosUtils";
 import { Room } from "./Room";
@@ -288,7 +289,8 @@ class ConnectionManager {
     /**
      * Tries to login to the node server and return the starting map url to be loaded
      *
-     * @return returns a promise to the Room we are going to load OR a pointer to the URL we must redirect to if authentication is needed.
+     * @return returns a promise to the Room we are going to load OR a pointer to the URL we must redirect to if authentication is needed
+     * OR the sign-in page to show first to someone who may also come in without signing in.
      */
     public async initGameConnexion(): Promise<
         | {
@@ -299,6 +301,7 @@ class ConnectionManager {
               nextScene: "errorScene";
               error: ErrorApiErrorData | ErrorApiRetryData | ErrorApiUnauthorizedData | Error;
           }
+        | { nextScene: "optionalSignIn"; signIn: URL }
         | URL
     > {
         this.connexionType = urlManager.getGameConnexionType();
@@ -525,12 +528,13 @@ class ConnectionManager {
                     }
                 }
             }
-            // Opened from a device's square without an account on this device: to the sign-in page, once
-            // The guest stays as they are, so backing out of the sign-in page finds them unchanged
-            if (pendingDeviceLink() && !localUserStore.storedTokenIsAccounts() && takeDeviceLinkSignIn()) {
-                const redirect = this.signInUrlKeepingGuest();
-                if (redirect !== null) {
-                    return new OptionalSignIn(redirect);
+            // A link for this device belongs to this tab. An email invitation may also be waiting from another tab.
+            // Leave the guest in place so that Back from either sign-in returns to the room.
+            const device = pendingDeviceLink();
+            if (!localUserStore.storedTokenIsAccounts() && (device ? takeDeviceLinkSignIn() : takeEmailInviteSignIn())) {
+                const signIn = this.signInUrlKeepingGuest();
+                if (signIn !== null) {
+                    return device ? new OptionalSignIn(signIn) : { nextScene: "optionalSignIn", signIn };
                 }
             }
             // Todo: Replace with a real typing

@@ -7,6 +7,7 @@ import {
     isOrbitCheckLinksMessage,
     isOrbitOpenArtifactMessage,
     isOrbitOpenArtifactsListMessage,
+    isOrbitEmailInvitationSettledMessage,
     isOrbitOpenLinkMessage,
     isOrbitHistoryMessage,
     isOrbitInvitePersonMessage,
@@ -156,6 +157,16 @@ describe("Orbit's profile link requests", () => {
     });
 });
 
+describe("Orbit's word that it looked up an emailed invitation", () => {
+    it("is taken for a visit, in this version", () => {
+        const settled = { type: "orbit-email-invitation-settled", version: 1, roomRevision: revision };
+        expect(isOrbitEmailInvitationSettledMessage(settled)).toBe(true);
+        expect(isOrbitEmailInvitationSettledMessage({ ...settled, version: 2 })).toBe(false);
+        expect(isOrbitEmailInvitationSettledMessage({ ...settled, roomRevision: "short" })).toBe(false);
+        expect(isOrbitEmailInvitationSettledMessage({ ...settled, type: "orbit-bridge-ready" })).toBe(false);
+    });
+});
+
 describe("Orbit's history steps", () => {
     it("accepts a whole number of steps, and nothing else", () => {
         const message = { type: "orbit-history", version: 1, roomRevision: "rev-0123456789abcdef", step: 2 };
@@ -193,6 +204,7 @@ describe("OrbitBridge", () => {
                 "history",
                 "open-artifact",
                 "open-artifacts-list",
+                "email-invitation",
             ],
             view: "compact",
         });
