@@ -5,14 +5,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 
-import { BaseBehavior, pictureNote, type BehaviorConfig } from '../behaviors/BaseBehavior';
+import { BaseBehavior, type BehaviorConfig } from '../behaviors/BaseBehavior';
 import { startTurnMedia } from '../ai/ArtifactMedia';
 import { formatFileResult, runFileTool, type FileToolContext } from '../ai/FileTools';
 import { FileParser } from '../services/FileParser';
 import { readDocument } from '../services/filereading/DocumentReaders';
 import { inlineExecutor, ParserPool, processExecutor } from '../services/filereading/ParserPool';
 import { pagesToDraw, pageWidth } from '../services/filereading/PdfPages';
-import { forgetPagePictures, isPagePicture, keepPagePictures, pageList, pagePicturesOf, pagesNamed } from '../services/filereading/pageStore';
+import { forgetPagePictures, isPagePicture, keepPagePictures, pageList, pagePicturesOf, pagesNamed, claimsPagePictures, pageShownLine, pictureNote, withoutPageClaims } from '../services/filereading/pageStore';
 import { makePagedPdf } from './helpers/office';
 
 const PDF = 'application/pdf';
@@ -72,6 +72,17 @@ describe('which pages, and how large', () => {
             expect(Math.max(w, h)).toBeLessThanOrEqual(1568);
             expect(Math.ceil(w / 28) * Math.ceil(h / 28)).toBeLessThanOrEqual(1568);
         }
+    });
+
+    it('takes every claim of a page picture back out of the words, and nothing else', () => {
+        const words = `Read this.\n${pictureNote([1, 2], 2, 'PDF page')}\n${pictureNote([3], 40, 'File 2 page')}\n${pageShownLine('f3', 37, 40)}\n[an ordinary note]`;
+        expect(claimsPagePictures(words)).toBe(true);
+        const without = withoutPageClaims(words);
+        expect(without).not.toMatch(/attached as pictures|also attached|is now with the pictures/);
+        expect(without).toContain('Page 37 of 40 is not attached here.');
+        expect(without).toContain('Read this.');
+        expect(without).toContain('[an ordinary note]');
+        expect(claimsPagePictures(without)).toBe(false);
     });
 
     it('tells the model which pages it was and was not given', () => {

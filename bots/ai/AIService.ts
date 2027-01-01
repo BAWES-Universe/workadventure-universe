@@ -220,7 +220,7 @@ import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNo
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, ASK_BRICK_TOOL, LIST_BRICK_WORK_TOOL, STOP_BRICK_WORK_TOOL, type TaskSettings, type WorkTurn } from './BrickTasks';
 import { linkOfStore } from '../services/ChatFiles';
 import { READ_LIMITS } from '../services/filereading/limits';
-import { isPagePicture, PAGES_UNSEEN } from '../services/filereading/pageStore';
+import { claimsPagePictures, isPagePicture, PAGES_UNSEEN, withoutPageClaims } from '../services/filereading/pageStore';
 import { addTurnMedia, startTurnMedia, turnMediaNotice, type TurnMedia } from './ArtifactMedia';
 import { charsToFree, StepRoom, stepOf, stepsAsText, withStepsAsText, type ReplySteps } from './replySteps';
 
@@ -490,6 +490,16 @@ const appsOf = (entry: ToolServerEntry): ToolServerEntry[] => [entry, ...(entry.
  */
 type AppPart = JudgedPart & { entry: ToolServerEntry; whole?: true };
 
+
+const TOKEN_COUNTS = ['tokensUsed', 'promptTokens', 'completionTokens', 'cachedPromptTokens', 'cacheReadTokens', 'cacheWriteTokens', 'reasoningTokens'] as const;
+
+/** A call's figures with another's token counts added, for each count the other one gave. */
+function withTokensOf(metadata: AIStreamChunk['metadata'], other: AIStreamChunk['metadata']): AIStreamChunk['metadata'] {
+    if (!metadata || !other) return metadata;
+    const sum = { ...metadata };
+    for (const count of TOKEN_COUNTS) if (typeof other[count] === 'number' && other[count]! > 0) sum[count] = (sum[count] ?? 0) + other[count]!;
+    return sum;
+}
 
 export class AIService {
     private adminApiService: AdminApiService;
@@ -2214,12 +2224,15 @@ export class AIService {
                 if (visionPlan) return visionPlan.choice === 'this' ? (visionCapable ? 'self' : 'link') : visionPlan.choice;
                 return visionCapable ? 'self' : resolved.source === 'own-key' ? 'link' : 'universe-ai';
             };
+            // A message that waited so long that its pages were let go of still says they are attached
+            if (claimsPagePictures(message) && !visionImages?.some(isPagePicture)) message = `${withoutPageClaims(message)}${PAGES_UNSEEN}`;
             if (visionImages) {
                 const plan = visionPlan;
                 // The pages of a PDF among them: what is said of a look that didn't happen is about the file
                 const pages = visionImages.filter(isPagePicture).length;
                 const photos = visionImages.length - pages;
                 const lookWith = whoLooks();
+                if (pages > 0 && lookWith !== 'self') message = withoutPageClaims(message);
                 if (lookWith === 'unavailable') {
                     // The picked place can't be used: no image goes to the bot's own model or any other provider, and no link to it
                     // stays in the text. The reply is still written, and the owner's pick is kept (the page says to pick again).
@@ -4407,13 +4420,19 @@ ${toolsOffClosing()}`;
      * photos, and so is every later call of that reply. Both calls are in the reply's ledger.
      */
     private async *meteredStream(...[ledger, providerId, systemPrompt, userMessage, config, tools, signal, images, steps]: Parameters<AIService['meteredCall']>): AsyncGenerator<AIStreamChunk> {
-        const call = (words: string, pictures: string[] | undefined) => this.meteredCall(ledger, providerId, systemPrompt, words, config, tools, signal, pictures, steps);
+        const call = (words: string, pictures: string[] | undefined, after = steps) => this.meteredCall(ledger, providerId, systemPrompt, words, config, tools, signal, pictures, after);
         if (!images?.some(isPagePicture)) {
             yield* call(userMessage, images);
             return;
         }
         const photos = images.filter((image) => !isPagePicture(image));
-        const wordsAlone = () => call(`${userMessage}${PAGES_UNSEEN}`, photos.length > 0 ? photos : undefined);
+        // Nothing sent with it may still say a page is there: not the file's note, not what open_file said
+        const wordsAlone = () =>
+            call(
+                `${withoutPageClaims(userMessage)}${PAGES_UNSEEN}`,
+                photos.length > 0 ? photos : undefined,
+                steps && { ...steps, steps: steps.steps.map((step) => ({ ...step, results: step.results.map((result) => ({ ...result, content: withoutPageClaims(result.content) })) })) }
+            );
         if (this.pagesRefused.has(ledger)) {
             yield* wordsAlone();
             return;
@@ -4424,7 +4443,8 @@ ${toolsOffClosing()}`;
             if (!begun && chunk.done && chunk.metadata?.error && (status === 400 || status === 413)) {
                 this.pagesRefused.add(ledger);
                 console.warn(`[AIService] The call was refused with a PDF's pages (${status}); asking again without them`);
-                yield* wordsAlone();
+                // The refused call is in the ledger; what it says it used goes into the reply's token counts as well
+                for await (const next of wordsAlone()) yield next.done ? { ...next, metadata: withTokensOf(next.metadata, chunk.metadata) } : next;
                 return;
             }
             begun = true;

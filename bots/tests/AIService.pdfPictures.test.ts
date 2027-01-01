@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { markedAsPage } from "../services/filereading/pageStore";
+import { markedAsPage, pictureNote } from "../services/filereading/pageStore";
 
 vi.mock("@sentry/node", () => ({
     startSpanManual: vi.fn((_opts: unknown, callback: (span: any) => any) =>
@@ -193,6 +193,35 @@ describe("a PDF's page pictures in a reply", () => {
         expect(sentImages()).toEqual([undefined, [page(37)], undefined]);
         expect(mockGenerateStream.mock.calls[2][2]).toContain("you could read the words but not see the pages");
         expect(chunks.map((chunk) => chunk.content).join("")).toContain("Hi!");
+    });
+
+    it("says nothing is attached once the pages are dropped, and still counts what the refused call used", async () => {
+        const { service } = setUp();
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        mockGenerateStream
+            .mockImplementationOnce(async function* () {
+                yield { content: "", done: true, metadata: { tokensUsed: 120, promptTokens: 120, latency: 10, error: true, errorStatus: 400 } };
+            })
+            .mockImplementation(answer);
+        const words = `look\n${pictureNote([1], 1, "PDF page")}`;
+
+        const chunks = await drain(service.generateBotResponseStream("bot-1", 42, words, "You are a bot.", "key-abc", "space-1", "", undefined, undefined, undefined, [page(1)], "dm"));
+
+        expect(mockGenerateStream.mock.calls[0][2]).toContain("also attached as pictures");
+        expect(mockGenerateStream.mock.calls[1][2]).not.toContain("also attached as pictures");
+        expect(mockGenerateStream.mock.calls[1][2]).toContain("you could read the words but not see the pages");
+        expect(chunks.filter((chunk) => chunk.done).at(-1)!.metadata).toMatchObject({ tokensUsed: 125, promptTokens: 120, error: false });
+    });
+
+    it("takes back a note's promise when the message's pages are no longer there", async () => {
+        const { service } = setUp();
+        mockGenerateStream.mockImplementation(answer);
+        const words = `look\n${pictureNote([1], 1, "PDF page")}`;
+
+        await drain(service.generateBotResponseStream("bot-1", 42, words, "You are a bot.", "key-abc", "space-1", "", undefined, undefined, undefined, [], "dm"));
+
+        expect(mockGenerateStream.mock.calls[0][2]).not.toContain("also attached as pictures");
+        expect(mockGenerateStream.mock.calls[0][2]).toContain("you could read the words but not see the pages");
     });
 
     it("has a describing model read the pages one by one, without their data as words", async () => {

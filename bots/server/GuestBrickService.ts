@@ -19,7 +19,7 @@ import { availableParallelism } from 'node:os';
 import { AIProviderRegistry } from '../ai/AIProviderRegistry';
 import { readBotLimits, type AIProviderConfig, type BotLimits } from '../ai/types';
 import { setZipSizeLimits, zipSizeAsk } from '../services/filereading/limits';
-import { isPagePicture, PAGES_UNSEEN } from '../services/filereading/pageStore';
+import { isPagePicture, PAGES_UNSEEN, withoutPageClaims } from '../services/filereading/pageStore';
 import { priceMetadata, UsageLedger } from '../ai/pricing/ledger';
 import type { AdminApiService, GuestBrickAllowance, GuestBrickSetup } from './AdminApiService';
 import type { CarriedMedia, CarriedPart, GuestChatNote } from '../matrix/MatrixDmBridge';
@@ -138,6 +138,8 @@ export const CARRIED_BYTES_MAX = 20000;
 
 /** The longest the model may take for a guest's answer. The device stops waiting after a little more than this (Orbit round trips on top), so a counted answer always arrives. */
 export const GUEST_REPLY_CEILING_MS = 90_000;
+/** With less time than this left, a refused request is not asked again. */
+const RETRY_FLOOR_MS = 3_000;
 
 /** The most pictures, files and notes one carried chat brings, and what a note's words may hold. */
 export const CARRIED_MEDIA_MAX = 20;
@@ -429,10 +431,12 @@ export class GuestBrickService {
             // Every call is priced into one total: a refused one that says what it used is counted all the same
             const spent = new UsageLedger();
             let tokensUsed = 0;
-            const askModel = async (words: string, pictures: string[]) => {
+            const askModel = async (words: string, pictures: string[], within = config, signal?: AbortSignal) => {
                 const answered = pictures.length
-                    ? await provider.generate(system, guestTurn(history, words), config, undefined, undefined, pictures)
-                    : await provider.generate(system, guestTurn(history, words), config);
+                    ? await provider.generate(system, guestTurn(history, words), within, undefined, signal, pictures)
+                    : signal
+                      ? await provider.generate(system, guestTurn(history, words), within, undefined, signal)
+                      : await provider.generate(system, guestTurn(history, words), within);
                 tokensUsed += answered.tokensUsed || 0;
                 const usage = answered.usage;
                 spent.add(
@@ -456,8 +460,17 @@ export class GuestBrickService {
             // A PDF's pages are extra: a model that takes no pictures, or refuses them, answers from the words (and any photos)
             const photos = images.filter((image) => !isPagePicture(image));
             const pages = images.length - photos.length;
-            let response = pages > 0 && !provider.supportsVision(config) ? await askModel(`${message}${PAGES_UNSEEN}`, photos) : await askModel(message, images);
-            if (response.error && pages > 0 && provider.supportsVision(config)) response = await askModel(`${message}${PAGES_UNSEEN}`, photos);
+            const wordsAlone = `${withoutPageClaims(message)}${PAGES_UNSEEN}`;
+            const sees = pages > 0 && provider.supportsVision(config);
+            // Asking again shares the one deadline: the device stops waiting, and a later answer would be counted but never seen
+            const waits = Number(config.settings?.timeout);
+            const asked = Date.now();
+            const deadline = sees ? AbortSignal.timeout(waits) : undefined;
+            let response = pages > 0 && !sees ? await askModel(wordsAlone, photos) : await askModel(message, images, config, deadline);
+            const left = waits - (Date.now() - asked);
+            if (response.error && sees && left >= RETRY_FLOOR_MS && !deadline!.aborted) {
+                response = await askModel(wordsAlone, photos, { ...config, settings: { ...config.settings, timeout: left } }, deadline);
+            }
             if (response.error || !response.content?.trim()) throw new Error(AI_FAILED);
             // What a guest's Brick says is cleaned before it is read, kept at Orbit or sent: no part of a key, token or login code
             const said = hideSecrets(response.content);

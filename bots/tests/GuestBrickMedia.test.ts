@@ -255,6 +255,34 @@ describe('The Brick for guests reads what a guest sends', () => {
         }
     });
 
+    it('asks a guest’s refused pages again only within the same deadline', async () => {
+        const page = `data:image/jpeg;base64,${markedAsPage(Buffer.from('??a page')).toString('base64')}`;
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+            for (const [took, calls] of [[2_000, 2], [6_000, 1]]) {
+                const { generate, media, service } = makeService();
+                media.readFiles.mockResolvedValueOnce({ text: 'words', images: [page] });
+                Object.assign(service, { providers: { getOrCreateProvider: () => ({ isReady: () => true, generate, supportsVision: () => true }) } });
+                generate.mockImplementationOnce(async () => {
+                    vi.setSystemTime(Date.now() + took);
+                    return { content: '', error: true } as never;
+                });
+
+                await service.reply(ask({ message: 'look', files: ['r1'] }));
+
+                expect(generate).toHaveBeenCalledTimes(calls);
+                const first = generate.mock.calls[0];
+                if (calls === 2) {
+                    const again = generate.mock.calls[1];
+                    expect((again[2] as { settings: { timeout: number } }).settings.timeout).toBe((first[2] as { settings: { timeout: number } }).settings.timeout - took);
+                    expect(again[4]).toBe(first[4]);
+                }
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('has Orbit’s ZIP sizes before the guest’s files are read', async () => {
         setZipSizeLimits({});
         SETUP.credentials.limits = { ...SETUP.credentials.limits, zipTotalBytes: 3 * 1024 * 1024, zipFileBytes: 1024 * 1024 } as never;
