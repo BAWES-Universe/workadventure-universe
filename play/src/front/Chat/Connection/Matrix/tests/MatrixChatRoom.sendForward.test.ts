@@ -43,6 +43,7 @@ function roomSending(
         matrixRoom: {
             client: { sendMessage, uploadContent, resendEvent },
             roomId: "!brick:chat.example.com",
+            hasEncryptionStateEvent: () => false,
             getEventForTxnId: (txnId: string) =>
                 (overrides.pending as { getTxnId(): string }[] | undefined)?.find(
                     (event) => event.getTxnId() === txnId

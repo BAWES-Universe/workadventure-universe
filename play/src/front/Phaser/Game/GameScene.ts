@@ -37,7 +37,8 @@ import Debug from "debug";
 import { userMessageManager } from "../../Administration/UserMessageManager";
 import { connectionManager } from "../../Connection/ConnectionManager";
 import { urlManager } from "../../Url/UrlManager";
-import { openDiscover } from "../../Artifacts/Discover/open";
+import { openDiscover, openShowcase } from "../../Artifacts/Discover/open";
+import { resumeOffer } from "../../Artifacts/Discover/Showcase/state";
 import { mediaManager } from "../../WebRtc/MediaManager";
 import { iceServersManager } from "../../WebRtc/IceServersManager";
 import { UserInputManager } from "../UserInput/UserInputManager";
@@ -3859,8 +3860,14 @@ export class GameScene extends DirtyScene {
 
     /** "#discover=1": a public page's "Explore Discover" link lands here. */
     private tryOpenDiscoverWithParameter(): void {
+        // A guest who signed in to offer their work comes back to the offer
+        resumeOffer();
         if (!urlManager.getHashParameter("discover")) return;
-        openDiscover();
+        // A Showcase's web page sends "#discover=1&showcase=<universe>[&collection=<id>]" to offer work there
+        const universeId = urlManager.getHashParameter("showcase");
+        if (universeId) {
+            openShowcase({ universeId, collectionId: urlManager.getHashParameter("collection"), offer: true });
+        } else openDiscover();
         urlManager.clearHashParameter();
     }
 

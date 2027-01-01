@@ -8,7 +8,7 @@
     import LeftNote from "../Library/LeftNote.svelte";
     import { openTeamCopy } from "../Library/open";
     import { libraryDestination } from "../Library/state";
-    import { destination, inDiscover, yoursAsked } from "./open";
+    import { destination, inDiscover, yoursAsked, type Destination } from "./open";
     import type { DiscoverCard } from "./api";
     import { openCard } from "./target";
     import SavedTabs from "./Saved/SavedTabs.svelte";
@@ -34,7 +34,7 @@
     }
     let shell: DailyPublishing;
     let tab: "yours" | "discover" | "library" = "yours";
-    let focus: { artifactId?: string; maker?: string } | undefined;
+    let focus: Destination | undefined;
     let libraryTeam: string | undefined;
     export function shared(result: ShareResult, creditedDate?: string) {
         return shell.shared(result, creditedDate);

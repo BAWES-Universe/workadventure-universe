@@ -2,6 +2,7 @@
     import { locale } from "../../../i18n/i18n-svelte";
     import { discoverWords } from "../../../i18n/discover";
     import { savedWords } from "../../../i18n/savedGallery";
+    import { showcaseWords } from "../../../i18n/showcase";
     import { creditLine } from "./credit";
     import { measureDiscovery, type DiscoverCard, type Format } from "./api";
     import Actions from "./Actions.svelte";
@@ -11,6 +12,8 @@
 
     export let card: DiscoverCard;
     export let onOpen: (card: DiscoverCard) => void;
+    // On a universe's Showcase, its maker can take their own work out from the card's menu
+    export let takeOut: (() => void) | undefined = undefined;
     $: words = discoverWords($locale);
     let format: Format;
     $: format = card.kind === "brick_template" ? "brick_template" : card.artifactKind ?? "page";
@@ -32,8 +35,9 @@
 
 <article data-testid="discoverCard" class="discover-card ph-no-capture" use:seen>
     <button type="button" class="open" data-testid="discoverOpen" on:click={() => onOpen(card)}>
-        <Cover title={card.title} {format} />
+        <Cover item={card} {format} />
         <strong dir="auto">{card.title}</strong>
+        {#if card.line}<small class="summary" dir="auto">{card.line}</small>{/if}
         <span class="sr">{words[format]}</span>
         {#if card.kind === "brick_template"}<small>{words.make}</small>{/if}
     </button>
@@ -50,7 +54,16 @@
             {:else}<bdi>{credit}</bdi>{/if}
         </div>
     {/if}
-    <Actions {card} compact><AddButton slot="extra" item={card} /></Actions>
+    <Actions {card} compact>
+        <svelte:fragment slot="extra">
+            <AddButton item={card} />
+            {#if takeOut}
+                <button type="button" class="take-out" data-testid="showcaseTakeOut" on:click={takeOut}
+                    >{showcaseWords($locale).takeOut}</button
+                >
+            {/if}
+        </svelte:fragment>
+    </Actions>
 </article>
 
 <style>
@@ -88,6 +101,7 @@
         overflow: hidden;
         clip-path: inset(50%);
     }
+    .summary,
     strong {
         white-space: nowrap;
         overflow: hidden;
@@ -110,6 +124,11 @@
         text-decoration: underline;
         text-underline-offset: 3px;
         min-height: 26px;
+    }
+    .take-out {
+        min-height: 40px;
+        padding: 6px 8px;
+        font-size: 13px;
     }
     .credit {
         overflow: hidden;

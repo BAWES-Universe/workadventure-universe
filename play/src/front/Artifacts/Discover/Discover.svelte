@@ -10,12 +10,18 @@
     import { openCard } from "./target";
     import Card from "./Card.svelte";
     import SavedTabs from "./Saved/SavedTabs.svelte";
+    import ShowcasePage from "./Showcase/ShowcasePage.svelte";
+    import ShowcaseRow from "./Showcase/ShowcaseRow.svelte";
+    import { loadRoomShowcase } from "./Showcase/state";
+    import type { Destination, ShowcaseDestination } from "./open";
     import { IconSearch, IconX } from "@wa-icons";
 
     export let visible: boolean;
-    export let focus: { artifactId?: string; maker?: string } | undefined = undefined;
+    export let focus: Destination | undefined = undefined;
 
     let expanded = false;
+    // A universe's Showcase page, over the home feed
+    let showcase: ShowcaseDestination | undefined;
     let view: HTMLElement;
     let input = "";
     let query = fresh();
@@ -113,6 +119,21 @@
     function remember() {
         scroll = container()?.scrollTop ?? 0;
     }
+    function toTop(top: number) {
+        void tick().then(() => {
+            const list = container();
+            if (list) list.scrollTop = top;
+        });
+    }
+    function showShowcase(to: ShowcaseDestination) {
+        if (!showcase) remember();
+        showcase = to;
+        toTop(0);
+    }
+    function leaveShowcase() {
+        showcase = undefined;
+        toTop(scroll);
+    }
     function show(active: boolean, destination: typeof focus) {
         if (!active) {
             turn++;
@@ -125,10 +146,12 @@
             lastFocus = destination;
             input = "";
             query = { ...fresh(), artifactId: destination?.artifactId };
+            showcase = destination?.showcase;
             pages = 1;
             scroll = 0;
         } else if (wasVisible) return;
         wasVisible = true;
+        void loadRoomShowcase();
         void read(false);
     }
 
@@ -222,7 +245,7 @@
 </script>
 
 <section class="gallery ph-no-capture" bind:this={view} dir={lang === "ar" ? "rtl" : "ltr"} aria-label={words.title}>
-    {#if !expanded}
+    {#if !expanded && !showcase}
         <form role="search" on:submit|preventDefault={search}>
             <button type="submit" aria-label={words.search}><IconSearch font-size="17" /></button>
             <input
@@ -264,65 +287,83 @@
             <button type="button" on:click={retry}>{words.retry}</button>
         </div>
     {/if}
-    <SavedTabs {visible} {focus} home={home(query) && !error} onOpen={open} bind:expanded>
-        {#if home(query) && picks.length}
-            <div class="title">
-                <h3>{words.picks}</h3>
-                <small>{words.pickedBy}</small>
-                <button type="button" on:click={() => select({ ...fresh(), shelf: "picks" })}>{words.seeAll}</button>
-            </div>
-            <div class="rail">
-                {#each picks as card (card.listingId)}
-                    <Card {card} onOpen={open} />
-                {/each}
-            </div>
-        {/if}
-        {#if page.items.length}
-            {#if home(query)}
+    {#if showcase}
+        <!-- Kept while a maker's page covers it, so that its way back leads here -->
+        <div class="showcase" hidden={expanded}>
+            <!-- Another universe's Showcase is another page: nothing of the last one may stay -->
+            {#key showcase.universeId}
+                <ShowcasePage at={showcase} {visible} onOpen={open} show={showShowcase} close={leaveShowcase} />
+            {/key}
+        </div>
+    {:else if home(query) && !error && !expanded}
+        <ShowcaseRow onOpen={open} show={showShowcase} />
+    {/if}
+    <div class="browse" hidden={!!showcase && !expanded}>
+        <SavedTabs {visible} {focus} home={home(query) && !error} onOpen={open} bind:expanded>
+            {#if home(query) && picks.length}
                 <div class="title">
-                    <h3>{newer.length ? words.since.replace("{date}", visitDate(since, $locale)) : heading}</h3>
-                    <button
-                        type="button"
-                        data-testid="discoverAllNew"
-                        on:click={() => select({ ...fresh(), allNew: true })}>{words.seeAll}</button
+                    <h3>{words.picks}</h3>
+                    <small>{words.pickedBy}</small>
+                    <button type="button" on:click={() => select({ ...fresh(), shelf: "picks" })}>{words.seeAll}</button
                     >
                 </div>
-            {:else if heading}<h3>{heading}</h3>{/if}
-            <div class="grid" class:preview={home(query)}>
-                {#each home(query) ? (newer.length ? newer : page.items).slice(0, 6) : page.items as card (card.listingId)}
-                    <Card {card} onOpen={open} />
-                {/each}
-            </div>
-        {:else if !loading && !error && query.search}
-            <p role="status">{words.noResults}</p>
-        {/if}
-        {#if quiet}
-            <div class="new-here" data-testid="discoverQuiet">
-                <p role="status">{words.newHere}</p>
-                <button type="button" data-testid="discoverMake" disabled={making} on:click={makeWithBrick}
-                    >{words.makeWithBrick}</button
+                <div class="rail">
+                    {#each picks as card (card.listingId)}
+                        <Card {card} onOpen={open} />
+                    {/each}
+                </div>
+            {/if}
+            {#if page.items.length}
+                {#if home(query)}
+                    <div class="title">
+                        <h3>{newer.length ? words.since.replace("{date}", visitDate(since, $locale)) : heading}</h3>
+                        <button
+                            type="button"
+                            data-testid="discoverAllNew"
+                            on:click={() => select({ ...fresh(), allNew: true })}>{words.seeAll}</button
+                        >
+                    </div>
+                {:else if heading}<h3>{heading}</h3>{/if}
+                <div class="grid" class:preview={home(query)}>
+                    {#each home(query) ? (newer.length ? newer : page.items).slice(0, 6) : page.items as card (card.listingId)}
+                        <Card {card} onOpen={open} />
+                    {/each}
+                </div>
+            {:else if !loading && !error && query.search}
+                <p role="status">{words.noResults}</p>
+            {/if}
+            {#if quiet}
+                <div class="new-here" data-testid="discoverQuiet">
+                    <p role="status">{words.newHere}</p>
+                    <button type="button" data-testid="discoverMake" disabled={making} on:click={makeWithBrick}
+                        >{words.makeWithBrick}</button
+                    >
+                    {#if makeFailed}<p role="alert">{wordsFor($locale).brickUnavailable}</p>{/if}
+                </div>
+            {/if}
+            {#if loading}
+                <div class="loading" role="status" aria-busy="true" />
+            {:else if page.next && !error && !home(query)}
+                <button type="button" class="more" on:click={() => read(true)}>{words.more}</button>
+            {/if}
+            {#if shelf?.slug === "games" && !query.search && !query.format}
+                <!-- The shelf itself, narrowed to templates. Tapping the shelf's chip shows everything on it again. -->
+                <button
+                    type="button"
+                    class="games"
+                    on:click={() => select({ ...fresh(), shelf: query.shelf, format: "brick_template" })}
+                    ><span aria-hidden="true">＋</span> {words.gameTemplates} · <strong>{words.seeAll}</strong></button
                 >
-                {#if makeFailed}<p role="alert">{wordsFor($locale).brickUnavailable}</p>{/if}
-            </div>
-        {/if}
-        {#if loading}
-            <div class="loading" role="status" aria-busy="true" />
-        {:else if page.next && !error && !home(query)}
-            <button type="button" class="more" on:click={() => read(true)}>{words.more}</button>
-        {/if}
-        {#if shelf?.slug === "games" && !query.search && !query.format}
-            <!-- The shelf itself, narrowed to templates. Tapping the shelf's chip shows everything on it again. -->
-            <button
-                type="button"
-                class="games"
-                on:click={() => select({ ...fresh(), shelf: query.shelf, format: "brick_template" })}
-                ><span aria-hidden="true">＋</span> {words.gameTemplates} · <strong>{words.seeAll}</strong></button
-            >
-        {/if}
-    </SavedTabs>
+            {/if}
+        </SavedTabs>
+    </div>
 </section>
 
 <style>
+    .browse:not([hidden]),
+    .showcase:not([hidden]) {
+        display: contents;
+    }
     .new-here {
         display: flex;
         flex-direction: column;
