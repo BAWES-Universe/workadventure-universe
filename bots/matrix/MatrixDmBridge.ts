@@ -45,6 +45,7 @@ import { ANSWERS_FIELD, ANSWERS_UNDO_EVENT, ANSWERS_VERSION, answersTitle, parse
 import { toolSignInContent } from '../mcp/ToolSignInCard';
 import { gitHubAccessContent, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { ReadyAppChecks, appReadyLine, readyAnswerOf } from './AppReadyNotice';
+import { withCheckReply } from '../ai/BrickCheckChat';
 import { hideSecretsInContent } from '../server/hideSecretsInChat';
 import { pictureSettlePolicy } from '../services/pictureSettlePolicy';
 import type { Asker, Outcome } from '../mcp/ToolApprovals';
@@ -3365,7 +3366,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 throw error;
             }
             paidBegun = true;
-            const reply = await this.deps.reply(botId, person, text, attachments, {
+            const reply = await withCheckReply({
+                botId, botUserId, userId: person.uuid, roomId: event.room_id,
+                replyTo: content['m.relates_to']?.['m.in_reply_to']?.event_id,
+                stillTheirs: () => !person.isGuest && !!person.uuid && person.uuid === config.brick?.ownerUuid &&
+                    !connectedApp && !forwardedOf(content) && this.stillTheirs(event.room_id, botUserId, person.matrixUserId),
+                read: (id) => this.client.getEvent(botUserId, event.room_id, id),
+            }, () => this.deps.reply(botId, person, text, attachments, {
                 roomId: event.room_id,
                 savedHello: config.brick && !user.isGuest && (!config.brick.ownerUuid || config.brick.ownerUuid === user.uuid)
                     ? () =>
@@ -3427,7 +3434,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     if (typing) startTyping();
                     return stepsSent;
                 },
-            });
+            }));
             // The Reconnect card for a manager (#1819): a notice after the reply. Its text is made first, and the room is checked
             // right before it goes: a third person who joined meanwhile must not read App names meant for the manager. How the
             // send went is told back, so a card that did not get out is shown again at the next reply.

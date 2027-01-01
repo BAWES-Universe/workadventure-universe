@@ -16,6 +16,7 @@ import {
     dueRunOf,
     failedNoticeOf,
     failedText,
+    taskTitle,
     heldNoticeOf,
     heldFieldOf,
     HELD_KEY,
@@ -720,6 +721,26 @@ describe('the model of a check', () => {
         expect(readPage).toHaveBeenCalledWith('brick-1', 'https://example.com');
     });
 
+    it('never says nothing new when the last step left something unread', async () => {
+        const { runner } = modelWith(async (opts) => {
+            await opts.runTool(READ_PAGE_TOOL, { url: 'https://example.com' });
+            opts.skipped();
+            await opts.runTool(FINISH_CHECK_TOOL, { result: 'nothing_new' }, true);
+            return { ended: 'final' };
+        });
+        expect(await runner.run(run(), async () => true)).not.toMatchObject({ result: { kind: 'nothing_new' } });
+    });
+
+    it('keeps the existing eight steps even if a due run carries a different step count', async () => {
+        for (const maxRounds of [undefined, 2, 20]) {
+            const { runner, ai } = modelWith(async () => ({ ended: 'no_tool' }));
+            const due = dueRunOf({ ...run(), maxRounds });
+            expect(due).not.toHaveProperty('maxRounds');
+            await runner.run(due!, async () => true);
+            expect(ai.runBrickTask.mock.calls[0][0].maxSteps).toBe(8);
+        }
+    });
+
     it('gives a web page the room a chat reply has, and says when it cut it', async () => {
         const sentence = 'Price list. ';
         for (const [length, cut] of [[60_000, false], [200_000, true]] as const) {
@@ -952,6 +973,33 @@ describe('each model call of a run is on the books, one row each, under the run�
         expect(await ai.runBrickTask({ ...base, permit: async () => true, runTool: async () => '{}' })).toMatchObject({ ended: 'failed', status: 401 });
     });
 
+    it('keeps asking for permission before both the last model call and its finish', async () => {
+        for (const deniedAt of [3, 4]) {
+            const { ai, tracked } = service([
+                [{ content: '', done: false, toolCalls: [{ id: 'c1', name: 'read_web_page', arguments: '{}' }] }, done(45)],
+                [{ content: '', done: false, toolCalls: [{ id: 'c2', name: 'finish_check', arguments: '{}' }] }, done(55)],
+            ]);
+            let calls = 0;
+            const permit = vi.fn(async () => ++calls !== deniedAt);
+            const runTool = vi.fn(async () => '{}');
+            expect(await ai.runBrickTask({ ...base, maxSteps: 2, permit, runTool })).toEqual({ ended: 'not_permitted' });
+            expect(permit).toHaveBeenCalledTimes(deniedAt);
+            expect(tracked).toHaveLength(deniedAt === 3 ? 1 : 2);
+            expect(runTool).toHaveBeenCalledTimes(1);
+        }
+    });
+
+    it('keeps the last tool and the original prompt for work between Bricks', async () => {
+        const { ai, asked } = service([
+            [{ content: '', done: false, toolCalls: [{ id: 'c1', name: 'search', arguments: '{}' }] }, done(55)],
+        ]);
+        const runTool = vi.fn(async () => '{}');
+        const answer = await ai.runBrickTask({ ...base, maxSteps: 1, final: 'answer_work', permit: async () => true, runTool });
+        expect(answer).toEqual({ ended: 'steps' });
+        expect(asked).toEqual([base.user]);
+        expect(runTool).toHaveBeenCalledWith('search', {}, true);
+    });
+
     it('ends at the first finish that was accepted: nothing after it in the same round runs', async () => {
         const { ai } = service([
             [
@@ -962,9 +1010,11 @@ describe('each model call of a run is on the books, one row each, under the run�
             ],
         ]);
         const runTool = vi.fn(async () => '{"ok":true}');
-        expect(await ai.runBrickTask({ ...base, permit: async () => true, runTool })).toEqual({ ended: 'final' });
+        const skipped = vi.fn();
+        expect(await ai.runBrickTask({ ...base, maxSteps: 1, permit: async () => true, runTool, skipped })).toEqual({ ended: 'final' });
+        expect(skipped).toHaveBeenCalledTimes(1);
         expect(runTool).toHaveBeenCalledTimes(1);
-        expect(runTool.mock.calls[0]).toEqual(['finish_check', { result: 'tell_them', message: 'Price dropped' }, false]);
+        expect(runTool.mock.calls[0]).toEqual(['finish_check', { result: 'tell_them', message: 'Price dropped' }, true]);
     });
 
     it('books a call that failed as an error row, and says it did not finish', async () => {
@@ -1012,9 +1062,43 @@ describe('a run Orbit gave up on with no report is told once', () => {
         expect(api.keepTold).toHaveBeenCalledWith('run-77');
     });
 
+    it('uses a short title when present and points to the full task without copying its instructions', () => {
+        const task = run({ title: 'Flight\n    check' });
+        expect(dueRunOf(task)).toMatchObject({ title: task.title });
+        const line = failedText(task, 'The App was unavailable.');
+        expect(line).toContain('"Flight check"');
+        expect(line).toContain('The App was unavailable.');
+        expect(line).toContain('Goals and tasks on my page');
+        expect(line).not.toContain(task.words);
+        expect(failedNoticeOf({ ...failedNotice(), title: 'Bank' })).toMatchObject({ title: 'Bank' });
+        expect(failedNoticeOf({ ...failedNotice(), title: 15 })).not.toHaveProperty('title');
+        expect(failedText(run(), 'Try later')).toContain('"Scheduled check"');
+        expect(failedText(failedNotice(), 'Try later')).toContain('"Reminder"');
+        expect(failedText(failedNotice(), 'Try later')).not.toContain('Call the bank');
+        expect(taskTitle({ title: '   ' })).toBe('Scheduled check');
+        const cut = taskTitle({ title: 'word '.repeat(30) });
+        expect(cut.length).toBeLessThanOrEqual(61);
+        expect(cut.endsWith('…')).toBe(true);
+        expect(taskTitle({ title: '🕐'.repeat(61) })).toBe('🕐'.repeat(60) + '…');
+    });
+
+    it('names a failed check and a one-time reminder in Arabic, with the right next step', () => {
+        const words = 'تابع الرحلة غدًا';
+        const message = failedText({ words, kind: 'watch' }, 'التطبيق غير متاح');
+        expect(message).toContain('فحص مجدول');
+        expect(message).toContain('الأهداف والمهام');
+        expect(message).toContain('في الموعد القادم');
+        expect(message).not.toContain(words);
+        const once = failedText({ words, kind: 'reminder' }, 'التطبيق غير متاح');
+        expect(once).toContain('تذكير');
+        expect(once).toContain('لن أحاول مجددًا');
+        expect(once).not.toContain('في الموعد القادم');
+    });
+
     it('does not promise another try for a reminder Orbit gave up on, but does for something that comes round again', () => {
-        const reminder = failedText({ words: 'Call the bank', kind: 'reminder' }, 'the chat was not there');
+        const reminder = failedText({ words: 'Call the bank tomorrow to discuss my savings', title: 'Call the bank', kind: 'reminder' }, 'the chat was not there');
         expect(reminder).toContain('Call the bank');
+        expect(reminder).not.toContain('savings');
         expect(reminder).not.toMatch(/try again at the next time/);
         expect(reminder).toMatch(/won't try it again on my own/);
         expect(failedText({ words: 'Send the report', kind: 'schedule' }, 'x')).toMatch(/try again at the next time/);

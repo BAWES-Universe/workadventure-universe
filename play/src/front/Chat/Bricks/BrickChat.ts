@@ -19,7 +19,8 @@ import { selectedRoomStore } from "../Stores/SelectRoomStore";
 import { openDirectChatRoom, showRoom } from "../Utils";
 import { withoutBlankEdges } from "../Components/Room/BlankEdges";
 import { wordsAsComposerHtml } from "../Components/Room/ComposerWords";
-import { openBrickChatWith, unopenedBrickIds, type BrickCard, type MakeItMemory } from "./Brick";
+import { isCheckChat } from "../Bots/BotCheck";
+import { brickChatId, openBrickChatWith, unopenedBrickIds, type BrickCard, type MakeItMemory } from "./Brick";
 import { GUEST_BRICK_ID, parseGuestChat } from "./GuestBrick";
 import { startBrickHello } from "./BrickFirstOpen";
 import { bringGuestChatInto, openGuestBrickChat } from "./GuestBrickStore";
@@ -228,6 +229,16 @@ function listed(connection: ChatConnectionInterface, roomId: string): boolean {
         get(connection.rooms).some((room) => room.id === roomId) ||
         inFolders(get(connection.folders), roomId)
     );
+}
+
+/** Only the direct chat already on this device. Reading a check never creates a room or fetches history. */
+export async function loadedBrickChat(brickId: string): Promise<ChatRoom | undefined> {
+    const me = localUserStore.getChatId();
+    const chatId = brickChatId(brickId, me);
+    if (!chatId) return undefined;
+    const room = (await gameManager.getChatConnection()).getDirectRoomFor(chatId);
+    if (me !== localUserStore.getChatId() || get(myBricksByChatId).get(chatId)?.id !== brickId) return undefined;
+    return room?.type === "direct" && isCheckChat(me, chatId, get(room.members)) ? room : undefined;
 }
 
 /** Opens the chat with one of the person's own Bricks: the one chat they have, on every device (see openBrickChatWith). */

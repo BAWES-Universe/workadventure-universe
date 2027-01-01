@@ -14,6 +14,7 @@ import type { ConversationMemory } from '../memory/ConversationMemory';
 import type { AdminApiService, AIProviderCredentials, BotAccessPerson, BotAiCredentialsAnswer, BotVisionPlan, InstantListing } from '../server/AdminApiService';
 import { KEY_NOT_LENT_LINE, reachFor } from '../server/AdminApiService';
 import { BotAccessGate } from '../server/BotAccessGate';
+import { FINISH_CHECK_TOOL } from '../server/BrickTaskRun';
 import { BotClient } from '../client/BotClient';
 import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ReplyLimitReached, ToolCall, UsageSoFar } from './types';
 import { BOT_LIMIT_DEFAULTS, readBotLimits } from './types';
@@ -5654,6 +5655,8 @@ ${toolsOffClosing()}`;
         permit: (paidBy?: 'universe', route?: WorkTurn['route']) => Promise<boolean>;
         runTool: (name: string, args: Record<string, unknown>, last?: boolean) => Promise<string>;
         final: string;
+        /** The last round of a check included a read that could not run. */
+        skipped?: () => void;
         usage: { runId: string; attempt: number; userId?: string };
     }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'failed'; error?: string; status?: number; refusal?: string }> {
         // Asked as the owner, as their own reply is: a Brick that is out visiting is otherwise asked about for nobody, and would be served
@@ -5670,9 +5673,15 @@ ${toolsOffClosing()}`;
         // A model that answers in words instead of calling a tool is asked once more, then it is a no
         let user = opts.user;
         let nudged = false;
+        // The same loop runs work for another Brick. Only checks reserve the last round for their report.
+        const check = opts.final === FINISH_CHECK_TOOL;
         for (let round = 1; round <= opts.maxSteps; round++) {
             if (opts.signal?.aborted) return { ended: 'failed', error: 'stopped' };
             if (!(await opts.permit(paidBy, route))) return { ended: 'not_permitted' };
+            const last = round >= opts.maxSteps;
+            const finishing = check && last;
+            const tools = finishing ? opts.tools.filter((tool) => tool?.function?.name === opts.final) : opts.tools;
+            const asked = finishing ? `${user}\n\nThis is the last step of this check, so end it now by calling ${opts.final}. Say what you found and what you could not get to.` : user;
             // One ledger for each call: each is a usage row of its own
             const ledger = new UsageLedger();
             const startedAt = Date.now();
@@ -5682,7 +5691,7 @@ ${toolsOffClosing()}`;
             const calls = new Map<string, { id: string; name: string; arguments: string }>();
             let failed: string | null = null;
             try {
-                for await (const chunk of this.meteredStream(ledger, config.providerId, opts.system, user, config, opts.tools, opts.signal, undefined, rounds.steps.length > 0 ? rounds : undefined)) {
+                for await (const chunk of this.meteredStream(ledger, config.providerId, opts.system, asked, config, tools, opts.signal, undefined, rounds.steps.length > 0 ? rounds : undefined)) {
                     if (chunk.content) content += chunk.content;
                     for (const call of chunk.toolCalls ?? []) {
                         // A call that only began (its arguments are still being written) is not a call: nothing here shows a steps line, and a
@@ -5743,12 +5752,22 @@ ${toolsOffClosing()}`;
             }
             const results: { id: string; name: string; text: string }[] = [];
             let finished = false;
+            // Calls in one response cannot have seen each other's results, in either order. If a last-round
+            // read was requested, mark the evidence incomplete even if an accepted finish comes before it.
+            const hasRead = check && pending.some((call) => call.name !== opts.final);
+            if (finishing && hasRead) opts.skipped?.();
             for (const call of pending) {
                 if (!(await opts.permit(paidBy, route))) return { ended: 'not_permitted' };
                 const args = this.safeParseToolArgs(call.arguments || '{}');
                 let text: string;
                 try {
-                    text = await opts.runTool(call.name, args, round >= opts.maxSteps);
+                    if (finishing && call.name !== opts.final) {
+                        text = JSON.stringify({ error: `This check is out of steps: call ${opts.final}.` });
+                    } else if (!last && hasRead && call.name === opts.final) {
+                        text = JSON.stringify({ error: `You have not seen the answers to your other calls yet. Look at them, then call ${opts.final} in the next step.` });
+                    } else {
+                        text = await opts.runTool(call.name, args, last);
+                    }
                 } catch (error) {
                     text = JSON.stringify({ error: 'That did not work just now.' });
                     console.warn(`[AIService] A step of a goal or task failed (${call.name}):`, error instanceof Error ? error.message : error);

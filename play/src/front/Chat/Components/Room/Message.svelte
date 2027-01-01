@@ -17,6 +17,7 @@
     import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
     import BrickTellCard from "../../Bots/BrickTellCard.svelte";
+    import CheckMessageItems from "../../Bricks/CheckMessageItems.svelte";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
     import BotAnswersCard from "../../Bots/BotAnswersCard.svelte";
     import BrickWorkCard from "../../Bricks/BrickWorkCard.svelte";
@@ -62,6 +63,7 @@
     export let runStart = true;
     /** Words the game shows itself (a Brick's hello, #1995): drawn as a message, with nothing to do to it. */
     export let plain = false;
+    export let checkSender: string | undefined = undefined;
     export let computerRenewsAt: string | undefined = undefined;
 
     let messageRef: HTMLDivElement | undefined;
@@ -555,6 +557,9 @@
                     {/if}
                     {#if message.tellCard && !$isDeleted}
                         <BrickTellCard card={message.tellCard} />
+                    {/if}
+                    {#if message.check && checkSender && sender?.chatId === checkSender && !isMyMessage && !isQuotedMessage && replyDepth === 0 && !plain && !$isDeleted && !$isModified && !$content.forwarded}
+                        <CheckMessageItems check={message.check} eventId={id} />
                     {/if}
                     {#if message.voiceReply && !$isDeleted}
                         <SpokenReplyControl reply={message.voiceReply} />

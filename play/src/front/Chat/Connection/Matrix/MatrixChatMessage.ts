@@ -48,6 +48,7 @@ import { readBrickWorkNote, type BrickWorkNote } from "../../Bricks/BrickWork";
 import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
 import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
+import { readBotCheck, type BotCheck } from "../../Bots/BotCheck";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
 import { readBotAnswers } from "../../Bots/BotAnswers";
 import { readNoteTranscript, type NoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
@@ -274,6 +275,7 @@ export class MatrixChatMessage implements ChatMessage {
     replyCards: ParsedReply | undefined;
     /** Set for a message that carries the cards field, drawn or not: the only words a link preview may come from. */
     wordsOutsideCards: string | undefined;
+    check: BotCheck | undefined;
     answeredNearby: boolean;
     brickHelloFrom: string | undefined;
     /** A Brick's fixed "what I can do" answer (#1995): shown in the person's language, with its ideas under it. */
@@ -344,6 +346,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.toolSignIn = cards.toolSignIn;
         this.githubAccess = cards.githubAccess;
         this.artifact = cards.artifact;
+        this.check = cards.check;
         this.answeredNearby = cards.answeredNearby;
         this.brickHelloFrom = cards.brickHelloFrom;
         this.brickIdeas = cards.brickIdeas;
@@ -701,6 +704,7 @@ export class MatrixChatMessage implements ChatMessage {
             toolSignIn: readBotToolSignIn(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             githubAccess: readBotGitHubAccess(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             artifact: readArtifactField(sender, content),
+            check: readBotCheck(sender, content, this.isDirect),
             answeredNearby: readAnsweredNearby(sender, content),
             brickHelloFrom: brickHelloSender(sender, content),
             brickIdeas: readBrickIdeas(sender, content),
@@ -767,6 +771,7 @@ export class MatrixChatMessage implements ChatMessage {
             toolSignIn: this.toolSignIn,
             githubAccess: this.githubAccess,
             artifact: this.artifact,
+            check: this.check,
             answeredNearby: this.answeredNearby,
             brickHelloFrom: this.brickHelloFrom,
             brickIdeas: this.brickIdeas,

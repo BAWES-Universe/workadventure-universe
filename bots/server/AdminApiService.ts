@@ -327,6 +327,32 @@ export interface ItemRefused {
 }
 export type ItemAnswer<T extends object> = ({ ok: true } & T) | ItemRefused;
 
+/** References returned only to this check's owner. Names stay in the delivered chat event. */
+export interface DeliveredCheckRecord {
+    lastActionId: string | null;
+    id: string;
+    version: number;
+    index: number;
+    toldRunId: string;
+    toldEventId: string;
+    settlement: 'open' | 'got_it' | 'done' | 'remind';
+    remindAt: string | null;
+    canUndo: boolean;
+}
+
+export interface DeliveredCheck {
+    raisedCount: number;
+    runId: string;
+    itemId: string;
+    words: string;
+    deliveredEventId: string;
+    deliveredAt: string;
+    current: boolean;
+    pendingApproval: boolean;
+    result: string | null;
+    records: DeliveredCheckRecord[];
+}
+
 /** A reminder, schedule, watch or goal as Orbit shows it (the fields a Brick reads). */
 export interface BrickItemView {
     id: string;
@@ -1889,6 +1915,10 @@ export class AdminApiService {
 
     setBrickItem(brickId: string, item: Record<string, unknown>): Promise<ItemAnswer<{ item: BrickItemView }>> {
         return this.itemCall('post', `api/bots/${encodeURIComponent(brickId)}/brick-items`, item);
+    }
+
+    deliveredCheck(brickId: string, userId: string, eventId: string): Promise<ItemAnswer<{ messages: DeliveredCheck[] }>> {
+        return this.itemCall('get', `api/bots/${encodeURIComponent(brickId)}/brick-items/delivered`, undefined, { userId, eventId });
     }
 
     listBrickItems(brickId: string, userId: string): Promise<ItemAnswer<{ items: BrickItemView[] }>> {

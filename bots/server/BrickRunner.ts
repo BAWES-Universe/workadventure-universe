@@ -34,6 +34,8 @@ export interface DueRun {
     matrixUserId: string | null;
     kind: 'reminder' | 'schedule' | 'watch' | 'goal';
     words: string;
+    /** Optional title from the person, separate from the full task. */
+    title?: string;
     /** A watch: what it speaks for. A goal: the outcome the person named, its steps so far and its last status line. */
     condition: string | null;
     outcome: string | null;
@@ -191,6 +193,8 @@ export interface FailedNotice {
     matrixUserId: string | null;
     kind: DueRun['kind'];
     words: string;
+    /** Optional title from the person, separate from the full task. */
+    title?: string;
     timeZone: string | null;
     error: string;
 }
@@ -264,6 +268,7 @@ export function dueRunOf(raw: unknown): DueRun | null {
         matrixUserId: typeof run.matrixUserId === 'string' && run.matrixUserId ? run.matrixUserId : null,
         kind: run.kind as DueRun['kind'],
         words: run.words,
+        ...(text(run.title) ? { title: run.title } : {}),
         condition: typeof run.condition === 'string' && run.condition ? run.condition : null,
         outcome: typeof run.outcome === 'string' && run.outcome ? run.outcome : null,
         steps,
@@ -333,6 +338,7 @@ export function failedNoticeOf(raw: unknown): FailedNotice | null {
         matrixUserId: typeof one.matrixUserId === 'string' && one.matrixUserId ? one.matrixUserId : null,
         kind: one.kind,
         words: one.words,
+        ...(text(one.title) ? { title: one.title } : {}),
         timeZone: typeof one.timeZone === 'string' && one.timeZone ? one.timeZone : null,
         error: typeof one.error === 'string' && one.error.trim() ? one.error.slice(0, ERROR_MAX) : 'it did not work',
     };
@@ -461,12 +467,32 @@ export function heldText(notices: HeldNotice | HeldNotice[], now: Date = new Dat
     return `${what} until ${at}. Nothing is lost.${chat ? ' You can still chat with me as usual.' : ''}`;
 }
 
+/** The short name for a failed check in the owner's chat. Its full instructions remain on the task page. */
+export function taskTitle(item: { title?: string | null; kind?: DueRun['kind'] }, arabic = false): string {
+    const own = typeof item.title === 'string' ? hideSecrets(item.title).replace(/\s+/g, ' ').trim() : '';
+    if (!own) {
+        if (item.kind === 'reminder') return arabic ? 'تذكير' : 'Reminder';
+        return arabic ? 'فحص مجدول' : 'Scheduled check';
+    }
+    const letters = Array.from(own);
+    if (letters.length <= 60) return own;
+    const start = letters.slice(0, 60).join('');
+    return `${start.replace(/\s+\S*$/, '') || start}…`;
+}
+
 /**
  * A run that did not work, said once to the person (Orbit says when): what it was, and why. A reminder happens once and Orbit has
  * given up on it by now, so it is not promised another try; a schedule or a watch has a next time.
  */
-export function failedText(run: Pick<DueRun, 'words'> & { kind?: DueRun['kind'] }, error: string): string {
-    const why = `I couldn't do "${run.words.trim()}": ${error.trim().replace(/[.!?]+$/, '')}.`;
+export function failedText(run: Pick<DueRun, 'words' | 'title'> & { kind?: DueRun['kind'] }, error: string): string {
+    const arabic = writtenInArabic(run.words);
+    const title = taskTitle(run, arabic);
+    const reason = hideSecrets(error.trim()).replace(/[.!?؟]+$/, '');
+    if (arabic) {
+        const why = `تعذّر عليّ تنفيذ «${title}». ${reason}. ستجد المهمة كاملة في «الأهداف والمهام» على صفحتي.`;
+        return run.kind === 'reminder' ? `${why} لن أحاول مجددًا من تلقاء نفسي. اطلب مني أن أحاول مرة أخرى.` : `${why} سأحاول مجددًا في الموعد القادم، أو يمكنك أن تطلب مني ذلك في أي وقت.`;
+    }
+    const why = `I couldn't do "${title}". ${reason}. The full task is under Goals and tasks on my page.`;
     return run.kind === 'reminder' ? `${why} I won't try it again on my own. Ask me and I'll try again.` : `${why} I'll try again at the next time, or ask me any time.`;
 }
 

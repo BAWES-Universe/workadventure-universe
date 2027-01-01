@@ -42,6 +42,7 @@
     import BotKeyRefusedCard from "../Bots/BotKeyRefusedCard.svelte";
     import VoiceDraftCard from "../Bots/VoiceDraftCard.svelte";
     import VoiceListeningRow from "../Bots/VoiceListeningRow.svelte";
+    import { isCheckChat } from "../../Bots/BotCheck";
     import BotAskCard from "../Bots/BotAskCard.svelte";
     import BotToolSignInCard from "../Bots/BotToolSignInCard.svelte";
     import { closeToolSignIn, isToolSignInClosed } from "../../Bots/BotToolSignIn";
@@ -698,6 +699,10 @@
     // ways to start on the question card above the message box. Its fixed "what I can do" answer has its ideas there
     // while it is the newest message. Only a tap or typed words send a message from the person.
     $: ownBrick = partner ? $myBricksByChatId.get(partner.id) : pendingRoom ? $pendingBrick : guestBrick;
+    $: checkSender =
+        matrixRoom && ownBrick && partner && partnerBotId === ownBrick.id && isCheckChat(myChatID, partner.id, $members)
+            ? partner.id
+            : undefined;
     $: brickAnswers = botState !== "resting" && botState !== "unready" && !botClosed;
     // A direct link can bypass BrickChat.reveal. Start the same bounded wait before the first send, even while the other
     // member, the owner's Brick list or Matrix history is still arriving (a chat can be sendable before its member list is).
@@ -1914,6 +1919,7 @@
                                     message={entry.message}
                                     runStart={place?.runStart ?? true}
                                     plain={entry.message.local === true}
+                                    {checkSender}
                                     computerRenewsAt={matrixRoom &&
                                     ownBrick &&
                                     partner &&

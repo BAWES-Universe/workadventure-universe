@@ -15,6 +15,7 @@ import type { BotReplyLimit } from "../Bots/BotReplyLimit";
 import type { BotKeyRefused } from "../Bots/BotKeyRefused";
 import type { BotToolSignIn } from "../Bots/BotToolSignIn";
 import type { BotGitHubAccess } from "../Bots/BotGitHubAccess";
+import type { BotCheck } from "../Bots/BotCheck";
 import type { BotSteps } from "../Bots/BotSteps";
 import type { NoteTranscript } from "../Bots/BotTranscript";
 import type { ArtifactCard } from "../../Artifacts/artifactCard";
@@ -269,6 +270,8 @@ export interface ChatMessage {
     replyCards?: ParsedReply;
     /** Set for a message that carries the reply cards field, drawn or not: the only words a link preview may come from. */
     wordsOutsideCards?: string;
+    /** A delivered check in a direct chat. Only its own event can supply its item names. */
+    check?: BotCheck;
     /** Set on a bot's direct message that is the one copy of an answer it gave this person alone in nearby chat (#1993): a quiet line under it says so. */
     answeredNearby?: boolean;
     /** The actual Matrix sender of a saved hello, checked against the direct chat partner. */
