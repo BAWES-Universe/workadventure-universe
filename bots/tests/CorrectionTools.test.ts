@@ -203,7 +203,7 @@ describe('keeping how the owner likes things done (universe-ux #135)', () => {
         expect(dropForgottenLines(held, [])).toBe(0);
     });
 
-    it('lists them with what it remembers, and forgets one by its id', async () => {
+    it('lists corrections but requires a tap to remove one, including in a mixed request', async () => {
         const memory = new ConversationMemory();
         memory.addMessage('bot', 1, 'my name is Sara', 'person');
         const held = memory.getMemory('bot', 1)!;
@@ -214,11 +214,16 @@ describe('keeping how the owner likes things done (universe-ux #135)', () => {
         expect(JSON.stringify(listed)).toContain('correction:c1');
         expect(JSON.stringify(listed)).toContain('Sara');
         const gone = await runMemoryToolWithCorrections(FORGET_MEMORY_TOOL, { ids: ['correction:c1'] }, { memory: held, forget }, kept);
-        expect(gone.forgotten).toEqual(['Keep answers short.']);
-        expect(drop).toHaveBeenCalledWith('c1');
+        expect(gone).toEqual({ forgotten: [], requiresTap: true });
+        const mixed = await runMemoryToolWithCorrections(FORGET_MEMORY_TOOL, { ids: ['name', 'correction:c1'] }, { memory: held, forget }, kept);
+        expect(mixed).toEqual(gone);
+        expect(drop).not.toHaveBeenCalled();
         expect(forget).not.toHaveBeenCalled();
-        drop.mockRejectedValue(new Error('down'));
-        expect((await runMemoryToolWithCorrections(FORGET_MEMORY_TOOL, { ids: ['correction:c1'] }, { memory: held, forget }, kept)).error).toBeTruthy();
+        expect(kept.items[0].text).toBe('Keep answers short.');
+        const empty = new ConversationMemory();
+        empty.addMessage('bot', 1, 'hello', 'person');
+        const alone = await runMemoryToolWithCorrections(WHAT_I_REMEMBER_TOOL, {}, { memory: empty.getMemory('bot', 1), forget }, kept);
+        expect(alone).toEqual({ things: [{ id: 'correction:c1', what: 'How they like things done: Keep answers short.' }] });
     });
 
     it('claims nothing when Orbit cannot be reached', async () => {

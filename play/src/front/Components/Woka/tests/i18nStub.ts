@@ -12,7 +12,7 @@ function messages(path: string): unknown {
     });
 }
 
-export const i18nStub = { default: readable(messages("")), LL: readable(messages("")) };
+export const i18nStub = { default: readable(messages("")), LL: readable(messages("")), locale: readable("en-US") };
 
 /** What the picker and the popup need from the browser, which jsdom does not have. */
 export function stubBrowser(): void {
