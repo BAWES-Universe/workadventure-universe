@@ -12,7 +12,10 @@ const BOB = '@bob:matrix.test';
 const ROOM = '!dm:matrix.test';
 
 function makeClient(): any {
+    const markers = new Map<string, object>();
     return {
+        getAccountData: vi.fn(async (user: string, key: string) => markers.get(user + key)),
+        setAccountData: vi.fn(async (user: string, key: string, content: object) => { markers.set(user + key, content); }),
         ensureRegistered: vi.fn(async () => undefined),
         setDisplayName: vi.fn(async () => undefined),
         getDisplayName: vi.fn(async (): Promise<string | null> => 'Nora'),
@@ -70,6 +73,7 @@ describe('the card of what would wake a Brick', () => {
         stores.deps.startWake = vi.fn(async () => 'watching');
         bridge = new MatrixDmBridge(config, client as never, stores.deps);
         await bridge.onEvent(invite());
+        client.getRecentMessages.mockImplementation(async () => [card()]);
     });
     afterEach(() => vi.restoreAllMocks());
 
@@ -96,7 +100,7 @@ describe('the card of what would wake a Brick', () => {
     });
 
     const preview = (): MatrixEvent => ({ ...tap(), content: wakeStartContent({ cardEventId: '$card', timeZone: 'Asia/Kuwait', preview: true }) });
-    const pick = { pace: 120, paces: [{ pace: 120, use: 'quarter' }], lastWeek: null, more: false };
+    const pick: NonNullable<WakeOffer['pick']> = { pace: 120, paces: [{ pace: 120, use: 'quarter' }], lastWeek: null, more: false };
 
     it('previews an older card without starting, even when a maximum, time or pace is also sent', async () => {
         stores.deps.previewWake = vi.fn(async () => pick);
@@ -121,7 +125,7 @@ describe('the card of what would wake a Brick', () => {
 
     it('does not restore an offer replaced during its preview', async () => {
         stores.deps.previewWake = vi.fn(async () => {
-            client.getEvent.mockResolvedValue(card({ content: { [WAKE_OFFER_FIELD]: { ...offer, state: 'replaced' } } }));
+            client.getEvent.mockResolvedValue(card({ content: { ...card().content, [WAKE_OFFER_FIELD]: { ...offer, state: 'replaced' } } }));
             return pick;
         });
         await bridge.onEvent(preview());
@@ -150,6 +154,79 @@ describe('the card of what would wake a Brick', () => {
         await bridge.onEvent(tap());
         await bridge.onEvent(message('hello'));
         expect(stores.deps.reply).toHaveBeenCalled();
+    });
+
+    it('after restarts accepts only the newest card per App, even with different events and a missed edit', async () => {
+        const cards = new Map<string, MatrixEvent>();
+        client.sendMessage.mockImplementation(async (_user: string, _room: string, content: MatrixEvent['content']) => {
+            if (!content[WAKE_OFFER_FIELD]) return '$edit';
+            const event_id = '$card' + cards.size;
+            cards.set(event_id, card({ event_id, content }));
+            return event_id;
+        });
+        client.getEvent.mockImplementation(async (_user: string, _room: string, id: string) => cards.get(id));
+        const post = async (change: Partial<WakeOffer>) => {
+            stores.deps.reply.mockResolvedValueOnce({ text: 'Check this.', media: [], bricks: [{ kind: 'wake', offer: { ...offer, ...change } }] });
+            await bridge.onEvent(message('watch my email'));
+            bridge = new MatrixDmBridge(config, client as never, stores.deps);
+        };
+        await post({ pick });
+        await post({ event: 'mail.other', pick });
+        await post({ serverId: 's2' });
+        expect(cards.size).toBe(3);
+        // The old client still sees all the originals. The edit that hides the button never arrived.
+        const accept = async (cardEventId: string, legacy = false) => {
+            await bridge.onEvent({ ...tap(), content: wakeStartContent({ cardEventId, timeZone: 'Asia/Kuwait', ...(legacy ? { maxPerDay: 3 } : { pace: 120 }) }) });
+            await settled();
+        };
+        await accept('$card0');
+        await accept('$card0', true);
+        expect(stores.deps.startWake).not.toHaveBeenCalled();
+        await accept('$card1');
+        await accept('$card2', true);
+        expect(stores.deps.startWake.mock.calls.map((args: any[]) => args[3].cardEventId)).toEqual(['$card1', '$card2']);
+    });
+
+    it('checks older cards against the latest original for that App, ignoring edits and other Apps', async () => {
+        const original = card();
+        const newer = card({ event_id: '$new' });
+        const other = card({ event_id: '$other', content: { ...original.content, [WAKE_OFFER_FIELD]: { ...offer, serverId: 's2' } } });
+        const edit = card({ event_id: '$edit', content: { ...original.content, 'm.relates_to': { rel_type: 'm.replace', event_id: '$card' } } });
+        client.getRecentMessages.mockResolvedValueOnce([original, newer, other, edit]);
+        await bridge.onEvent(tap());
+        await settled();
+        expect(stores.deps.startWake).not.toHaveBeenCalled();
+        client.getRecentMessages.mockResolvedValueOnce([original, other, edit]);
+        await bridge.onEvent(tap());
+        await settled();
+        expect(stores.deps.startWake).toHaveBeenCalledTimes(1);
+    });
+
+    it('checks the stored marker again when an older preview finishes after a replacement', async () => {
+        stores.deps.previewWake = vi.fn(async () => {
+            client.getAccountData.mockResolvedValue({ txnId: 'newer' });
+            return pick;
+        });
+        await bridge.onEvent(preview());
+        await settled();
+        expect(stores.deps.previewWake).toHaveBeenCalledTimes(1);
+        expect(stores.deps.startWake).not.toHaveBeenCalled();
+        expect(sent()).toHaveLength(0);
+    });
+
+    it('leaves a watch alone if the newest card cannot be established', async () => {
+        client.getAccountData.mockRejectedValueOnce(new Error('offline'));
+        await bridge.onEvent(tap());
+        client.getRecentMessages.mockRejectedValueOnce(new Error('offline'));
+        await bridge.onEvent(tap());
+        client.getRecentMessages.mockResolvedValueOnce([]);
+        await bridge.onEvent(tap());
+        await settled();
+        expect(stores.deps.startWake).not.toHaveBeenCalled();
+        client.setAccountData.mockRejectedValueOnce(new Error('offline'));
+        stores.deps.reply.mockResolvedValueOnce({ text: 'Check this.', media: [], bricks: [{ kind: 'wake', offer }] });
+        await bridge.onEvent(message('watch my email'));
+        expect(sent()).toHaveLength(0);
     });
 
     it('takes the button off an earlier card for the same thing, and leaves one already watching', async () => {

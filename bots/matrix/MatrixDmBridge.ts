@@ -739,6 +739,9 @@ export const SOMEONE_JOINED_REVIEW_LINE = "Someone else has joined this chat, so
 /** The card as plain words, for a place that shows only those: asked as a question, so it never reads as something that happened. */
 const wakeCardBody = (offer: WakeOffer): string => `${offer.title}?`;
 const WAKE_CARDS_KEPT = 500;
+/** Scoped to the Brick's own Matrix account. Keep only a send id, never the chat, App name or job. */
+const wakeCardKey = (roomId: string, serverId: string) =>
+    `universe.wake_offer.latest.${createHash('sha256').update(JSON.stringify([roomId, serverId])).digest('hex')}`;
 
 export class MatrixDmBridge implements MatrixEventHandler {
     private roomBots = new Map<string, string>();
@@ -967,7 +970,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private connectedNotes = new WeakMap<MatrixEvent, { app: string; name: string }>();
     /** Watches being set up from a tap, and each chat's newest card of one. */
     readonly wakeStarts = new Set<Promise<void>>();
-    private readonly lastWakeCards = new Map<string, { eventId: string; serverId: string; event: string | null }>();
+    private readonly lastWakeCards = new Map<string, string>();
     /** When each person's asked-for Apps were last looked up (a ready App is said at a reply, never on every one) */
     private readonly readyChecks = new ReadyAppChecks();
 
@@ -1052,17 +1055,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
             if (!mayChat(access)) return;
             // Asked of the chat server, not of memory: a card can be tapped long after a restart
             if ((await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) !== true) return;
-            const offer = await this.wakeCardNow(botUserId, event.room_id, start.cardEventId);
-            // One already watching, or one a newer card replaced, is left alone
-            if (!offer || offer.state === 'watching' || offer.state === 'replaced') return;
+            const offer = await this.currentWakeCard(botUserId, event.room_id, start.cardEventId);
+            if (!offer) return;
             // Setting it up can take a while at the App's provider: what they write meanwhile is not held behind it
             const starting = (async () => {
                 if (start.preview) {
                     if (offer.pick || !this.deps.previewWake) return;
                     const pick = parseWakePick(await this.deps.previewWake(botId, access.user!.uuid, offer).catch(() => undefined));
                     if ((await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) !== true) return;
-                    const current = await this.wakeCardNow(botUserId, event.room_id, start.cardEventId);
-                    if (!current || current.pick || current.state === 'watching' || current.state === 'replaced') return;
+                    const current = await this.currentWakeCard(botUserId, event.room_id, start.cardEventId);
+                    if (!current || current.pick) return;
                     await this.redrawWakeCard(botId, event.room_id, start.cardEventId, { ...current, pick }, pick ? 'offered' : 'failed');
                     return;
                 }
@@ -1076,12 +1078,36 @@ export class MatrixDmBridge implements MatrixEventHandler {
         });
     }
 
-    /** What a card of this bot says now: its newest words when the server sends them with it. */
-    private async wakeCardNow(botUserId: string, roomId: string, eventId: string): Promise<WakeOffer | undefined> {
+    /** Read the original card and any edit of it. Only an original notice names a watch. */
+    private async wakeCardNow(botUserId: string, roomId: string, eventId: string): Promise<{ offer: WakeOffer; txnId: unknown } | undefined> {
         const card = await this.client.getEvent(botUserId, roomId, eventId);
-        if (card?.sender !== botUserId) return undefined;
-        const latest = (card.unsigned as { 'm.relations'?: { 'm.replace'?: { content?: Record<string, unknown> } } } | undefined)?.['m.relations']?.['m.replace']?.content?.['m.new_content'] as Record<string, unknown> | undefined;
-        return parseWakeOffer((latest ?? card.content)?.[WAKE_OFFER_FIELD]);
+        if (card?.sender !== botUserId || card.content?.msgtype !== 'm.notice' || card.content['m.relates_to']?.rel_type === 'm.replace') return undefined;
+        const original = parseWakeOffer(card.content[WAKE_OFFER_FIELD]);
+        const latest = card.unsigned?.['m.relations']?.['m.replace']?.content?.['m.new_content'];
+        const offer = latest ? parseWakeOffer(latest[WAKE_OFFER_FIELD]) : original;
+        if (!offer || original?.serverId !== offer.serverId) return undefined;
+        return { offer, txnId: card.content[NOTICE_TXN_KEY] };
+    }
+
+    /** Check at each tap and after a preview. A restart or a missed edit must never make an earlier offer current. */
+    private async currentWakeCard(botUserId: string, roomId: string, eventId: string): Promise<WakeOffer | undefined> {
+        const card = await this.wakeCardNow(botUserId, roomId, eventId);
+        if (!card || card.offer.state === 'watching' || card.offer.state === 'replaced') return undefined;
+        const { offer, txnId } = card;
+        try {
+            const latest = await this.client.getAccountData(botUserId, wakeCardKey(roomId, offer.serverId));
+            if (latest !== undefined) {
+                return typeof txnId === 'string' && latest && typeof latest === 'object' && 'txnId' in latest && latest.txnId === txnId ? offer : undefined;
+            }
+            // Older cards predate the marker. Require the newest original for this App in the room's recent history.
+            const recent = await this.client.getRecentMessages(botUserId, roomId, NOTICE_LOOK_BACK, { types: ['m.room.message'], senders: [botUserId] });
+            const newest = recent.slice().reverse().find((message) => message.sender === botUserId && message.content?.msgtype === 'm.notice' &&
+                message.content['m.relates_to']?.rel_type !== 'm.replace' && message.content[WAKE_OFFER_FIELD]?.serverId === offer.serverId);
+            return newest?.event_id === eventId ? offer : undefined;
+        } catch {
+            // An unavailable account or unreadable history cannot establish which card is current.
+            return undefined;
+        }
     }
 
     private async redrawWakeCard(botId: string, roomId: string, eventId: string, offer: WakeOffer, state: WakeOfferState): Promise<void> {
@@ -1096,19 +1122,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
     }
 
-    /**
-     * A card was just put up: an earlier one in this chat for the same thing, not started, stops offering to start (they asked
-     * for it to be changed). Remembered by this process only.
-     */
+    /** Best-effort visual update. The durable send id, independent of this cache and edit, decides what can start. */
     private async replaceWakeCard(botId: string, roomId: string, eventId: string, offer: WakeOffer): Promise<void> {
-        const key = `${botId} ${roomId}`;
+        const key = `${botId} ${wakeCardKey(roomId, offer.serverId)}`;
         const earlier = this.lastWakeCards.get(key);
         this.lastWakeCards.delete(key);
-        this.lastWakeCards.set(key, { eventId, serverId: offer.serverId, event: offer.event });
+        this.lastWakeCards.set(key, eventId);
         if (this.lastWakeCards.size > WAKE_CARDS_KEPT) this.lastWakeCards.delete(this.lastWakeCards.keys().next().value!);
-        if (!earlier || earlier.serverId !== offer.serverId || earlier.event !== offer.event) return;
-        const old = await this.wakeCardNow(this.botUserId(botId), roomId, earlier.eventId).catch(() => undefined);
-        if (old && old.state !== 'watching' && old.state !== 'replaced') await this.redrawWakeCard(botId, roomId, earlier.eventId, old, 'replaced');
+        if (!earlier) return;
+        const old = await this.wakeCardNow(this.botUserId(botId), roomId, earlier).catch(() => undefined);
+        if (old && old.offer.state !== 'watching' && old.offer.state !== 'replaced') await this.redrawWakeCard(botId, roomId, earlier, old.offer, 'replaced');
     }
 
     /**
@@ -3526,11 +3549,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
             if (wakeOffer && wakeOffer.kind === 'wake') {
                 const txnId = randomUUID();
                 const content = { msgtype: 'm.notice', body: wakeCardBody(wakeOffer.offer), [WAKE_OFFER_FIELD]: wakeOffer.offer, [NOTICE_TXN_KEY]: txnId };
-                const cardId = await out
-                    .sendMessage(botUserId, event.room_id, content, txnId)
-                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
-                    .catch((error) => console.warn(`[MatrixDmBridge] Could not send the card of what bot ${botId} would watch:`, error?.message ?? error));
-                if (typeof cardId === 'string') await this.replaceWakeCard(botId, event.room_id, cardId, wakeOffer.offer);
+                // Remember the send before posting. Even a lost response or a stop right after delivery leaves the previous card retired.
+                try {
+                    await this.client.setAccountData(botUserId, wakeCardKey(event.room_id, wakeOffer.offer.serverId), { txnId });
+                    if (alone()) {
+                        const cardId = await out.sendMessage(botUserId, event.room_id, content, txnId)
+                            .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId));
+                        if (typeof cardId === 'string') await this.replaceWakeCard(botId, event.room_id, cardId, wakeOffer.offer);
+                    }
+                } catch (error: any) {
+                    console.warn(`[MatrixDmBridge] Could not send the card of what bot ${botId} would watch:`, error?.message ?? error);
+                }
             }
             // Once the Brick carried on after an App was connected, what it may do with it (fixed words)
             const justConnected = reply.text ? connectedApp : null;
