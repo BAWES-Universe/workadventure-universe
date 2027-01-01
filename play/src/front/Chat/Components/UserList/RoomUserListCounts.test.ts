@@ -48,6 +48,12 @@ vi.mock("../../Stores/ChatPeopleLookup", () => ({
     requestChatPerson: () => undefined,
 }));
 // The rows and the footer have their own tests: what is measured here are the numbers above the rows.
+// Map navigation and analytics belong to the game scene. Counts must never invoke them.
+vi.mock("./OpenPersonCard", () => ({
+    openPersonCard: () => {
+        throw new Error("Counting people should not open a card");
+    },
+}));
 vi.mock("./UserList.svelte", async () => await import("./tests/Nothing.svelte"));
 vi.mock("../InviteFooter.svelte", async () => await import("./tests/Nothing.svelte"));
 vi.mock("./FriendsList.svelte", async () => await import("./tests/Nothing.svelte"));

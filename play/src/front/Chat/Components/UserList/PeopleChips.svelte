@@ -36,9 +36,9 @@
     {#each chips as chip (chip.view)}
         <button
             type="button"
-            class="people-chip m-0 flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm font-bold transition-colors {$peopleViewStore ===
+            class="people-chip m-0 flex h-8 [@media(pointer:coarse)]:relative [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:inset-x-0 [@media(pointer:coarse)]:after:-inset-y-[7px] [@media(pointer:coarse)]:after:content-[''] shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm font-bold transition-colors {$peopleViewStore ===
             chip.view
-                ? 'u-cta border border-solid border-transparent text-white'
+                ? 'u-cta [@media(pointer:coarse)]:overflow-visible [@media(pointer:coarse)]:[&::before]:rounded-[inherit] border border-solid border-transparent text-white'
                 : 'u-glass text-white/80 hover:bg-white/10 hover:text-white'}"
             aria-pressed={$peopleViewStore === chip.view}
             data-testid={`peopleChip-${chip.view}`}
