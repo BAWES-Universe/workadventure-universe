@@ -244,6 +244,24 @@ describe('what a request may be made from', () => {
 
     const persistent = () => new PersistentMemory({ adminApiUrl: 'http://orbit.local', immediateSaveEnabled: false });
 
+    // The mark lets a line from their own device ask another Brick, so it must not stay on for what is said in a call
+    it('takes the device mark off when a call turn follows a device turn', async () => {
+        const said = { outLoud: true, inCall: true };
+        const { dm, conversationMemory } = await replyNow('Ask Build Brick to review the page', { ...said, via: 'd1:1', device: { heard: {} } });
+        const memory = conversationMemory.getMemory('mock', -1)!;
+        expect(memory).toMatchObject({ dmSpoken: true, dmVia: 'd1:1' });
+        let marks: unknown;
+        Object.assign((dm as any).aiService, {
+            generateBotResponseStream: async function* () {
+                marks = [memory.dmSpoken, memory.dmVia];
+                yield { content: 'Type it in the chat.', done: true };
+            },
+        });
+        const who = { matrixUserId: '@fig:test', uuid: 'owner-uuid', name: 'Fig', isGuest: false };
+        await (dm as any).replyNow('mock', who, 'Ask Build Brick to review the page', [], { roomId: '!owner:test', eventId: '$called', ...said });
+        expect(marks).toEqual([true, undefined]);
+    });
+
     it('keeps what was said about the request in the history of that chat', async () => {
         const { dm, conversationMemory } = await replyNow('Ask Build Brick to review the page');
         await dm.keepSaid('mock', '@fig:test', 'owner-uuid', 'Build Brick: the page is fine.', { work: 'job-1', unless: () => false });
