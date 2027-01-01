@@ -145,6 +145,19 @@ describe('the fingerprint', () => {
         expect(print(changed, server)).not.toBe(print());
     });
 
+    it('changes with the header a key is sent under, set by Orbit or taken from the address', () => {
+        const key: ToolServerIdentity = { serverUrl: 'https://x.test/mcp', authType: 'api-key', authConfig: 'k' };
+        expect(print(base, { ...key, keyHeader: null })).toBe(print(base, key));
+        expect(print(base, { ...key, keyHeader: 'X-API-Key' })).toBe(print(base, key));
+        const google: ToolServerIdentity = { ...key, serverUrl: 'https://stitch.googleapis.com/mcp' };
+        expect(print(base, { ...google, keyHeader: 'X-Goog-Api-Key' })).toBe(print(base, google));
+        // Google's own header is not the one a key went under before, so what was approved is asked about again
+        expect(print(base, { ...google, keyHeader: 'X-API-Key' })).not.toBe(print(base, google));
+        expect(print(base, { ...key, keyHeader: 'X-Goog-Api-Key' })).not.toBe(print(base, key));
+        expect(print(base, { ...key, keyHeader: 'X-Team-Key' })).not.toBe(print(base, key));
+        expect(print(base, { ...SERVER, keyHeader: 'X-Team-Key' })).toBe(print());
+    });
+
     it('does not carry the credential and is not a plain hash of it', () => {
         expect(print()).toMatch(/^[0-9a-f]{64}$/);
         expect(print()).not.toContain('key-sara');
@@ -263,6 +276,15 @@ describe('saving the list to Orbit', () => {
         // A save that failed is never taken for that
         http.get.mockRejectedValue(new Error('down'));
         expect(await syncCatalog({ orbit: ORBIT, botId: 'bot1', serverId: 'app1', server: SERVER, raw })).not.toHaveProperty('ownedByOrbit');
+    });
+
+    it('does not share a run with a save read under another extra header', async () => {
+        const raw = [tool('a')];
+        const save = (team: string) =>
+            syncCatalog({ orbit: ORBIT, botId: 'bot1', serverId: 'moved', server: { ...SERVER, headers: { 'X-Team': team } }, raw });
+        const [first, second] = [save('one'), save('two')];
+        expect(second).not.toBe(first);
+        await Promise.all([first, second]);
     });
 
     it('shares one run between saves of the same server at once', async () => {

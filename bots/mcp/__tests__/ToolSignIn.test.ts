@@ -88,6 +88,21 @@ describe('ToolHealth', () => {
         expect(h.shouldSkip('bot', server())).toBe(false);
     });
 
+    it('keeps a newer key refusal when Orbit removes the earlier no-answer mark', () => {
+        const { h, clock } = health();
+        const key = server({ authType: 'api-key', authConfig: 'fixture' });
+        h.fail('bot', key, 'no-answer');
+        h.reported('bot', key.id);
+        clock.now += MIN;
+        const refused = { ...key, signInLostAt: new Date(clock.now).toISOString() };
+        expect(h.shouldSkip('bot', refused)).toBe(true);
+        expect(h.issuesFor('bot', new Set([key.id]))[0]).toMatchObject({ state: 'expired', since: refused.signInLostAt });
+        clock.now += 31 * MIN;
+        expect(h.shouldSkip('bot', refused)).toBe(true);
+        expect(h.shouldSkip('bot', key)).toBe(false);
+        expect(h.issuesFor('bot', new Set([key.id]))).toEqual([]);
+    });
+
     it('tries a new sign-in or a new key at once, and keeps the mark until the server answers', () => {
         const { h } = health();
         h.fail('bot', server(), 'expired');
@@ -249,6 +264,15 @@ describe('reports and reads that finish after the server moved on', () => {
         expect(health.isReported('bot', 'srv-1')).toBe(true);
     });
 
+    it('does not count a report sent before a call met the same refusal', () => {
+        const health = new ToolHealth();
+        health.fail('bot', server(), 'expired');
+        const fromList = health.observation('bot', 'srv-1');
+        health.fail('bot', server(), 'expired', true);
+        health.reported('bot', 'srv-1', fromList);
+        expect(health.isReported('bot', 'srv-1')).toBe(false);
+    });
+
     it('does not let a read made with older credentials clear a mark made with newer ones', () => {
         const health = new ToolHealth();
         const old = server();
@@ -324,7 +348,7 @@ describe('reportToolState', () => {
         expect(await reportToolState(orbit, 'bot 1', 'srv/1', 'expired', '2026-11-05T09:54:00.000Z', 401)).toBe(true);
         expect(http.put).toHaveBeenCalledWith(
             'https://orbit.test/api/bots/bot%201/mcp-servers/srv%2F1/sign-in',
-            { state: 'expired', at: '2026-11-05T09:54:00.000Z', status: 401 },
+            { state: 'expired', at: '2026-11-05T09:54:00.000Z', ageMs: expect.any(Number), status: 401 },
             expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer tok' }) })
         );
     });
@@ -332,7 +356,13 @@ describe('reportToolState', () => {
     it('sends no status with anything but an expired sign-in', async () => {
         http.put.mockResolvedValue({ data: {} });
         await reportToolState(orbit, 'b', 's', 'ok', '2026-11-05T10:00:00.000Z', 401);
-        expect(http.put.mock.calls.at(-1)![1]).toEqual({ state: 'ok', at: '2026-11-05T10:00:00.000Z' });
+        expect(http.put.mock.calls.at(-1)![1]).toEqual({ state: 'ok', at: '2026-11-05T10:00:00.000Z', ageMs: expect.any(Number) });
+    });
+
+    it('says back which key or sign-in it was handed', async () => {
+        http.put.mockResolvedValue({ data: {} });
+        await reportToolState(orbit, 'b', 's', 'ok', '2026-11-05T10:00:00.000Z', undefined, { used: true, credential: 'abc' });
+        expect(http.put.mock.calls.at(-1)![1]).toEqual({ state: 'ok', at: '2026-11-05T10:00:00.000Z', ageMs: expect.any(Number), used: true, credential: 'abc' });
     });
 
     it('does not throw when Orbit cannot be reached', async () => {

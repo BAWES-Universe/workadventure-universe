@@ -685,6 +685,15 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "Jenož ty widźiš tutu kartu. {bot} słuša tebi.",
         close: "Začinić",
     },
+    toolSignIn: {
+        titleKeyOne: "{name} je kluč wotpokazał",
+        titleKeyMany: "Nałoženja, kotrež su kluč wotpokazali: {count}",
+        titleMixedMany: "Nałoženja, kotrež trjebaja waš pohlad: {count}",
+        lineKeyOne: "Wot {time}. {bot} wotmołwja bjez {name}, doniž so kluč njenarunuje.",
+        lineKeyMany: "{bot} wotmołwja bjez nich, doniž so kluče njenarunuja.",
+        lineMixedMany: "{bot} wotmołwja bjez nich, doniž so njeporjedźa.",
+        rowKeyBack: "{name} zaso funguje",
+    },
     emojiPicker: {
         title: "Wuběr emojijow",
         search: "Emojije pytać",

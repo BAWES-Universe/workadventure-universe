@@ -198,6 +198,44 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             },
         },
     },
+    edit: {
+        bots: {
+            page: {
+                tools: {
+                    keyRefused: "Kluč wotpokazany",
+                    keyRefusedAt: "Kluč wotpokazany {time}",
+                    keyRefusedSince: "Kluč wotpokazany · wot {time}",
+                    keyWorking: "Funguje · ličba wěcow: {count}",
+                    keyWorkingNoList: "Funguje",
+                    keyNotChecked: "Akcije su k dispoziciji · kluč njepřepruwowany",
+                    keyPressTest: "Tłóčće na „Testować“, zo byšće kluč přepruwował.",
+                    keyCantTell:
+                        "{server} nalicuje swoje akcije bjez toho, zo by kluč přepruwował. Přepruwujemy jón, hdyž {bot} wužiwa akciju, kotraž jón trjeba.",
+                    untilKeyReplaced:
+                        "Doniž so kluč njenarunuje, {bot} wotmołwja bjez {server} a praji to tym, kotřiž so za tym prašeja.",
+                    keyDidntWork: "{server} je nowy kluč wotpokazał. Waš prjedawši kluč je hišće składowany.",
+                    keyOnAppPage: "Wočińće nałoženje w Apps a wubjerće „Kluč narunać“.",
+                    replaceKey: "Kluč narunać",
+                    testServer: "Testować",
+                    testingServer: "Testuje so…",
+                    editServer: "Serwer wobdźěłać",
+                    notSortedYet: "Nastroje {server} hišće njejsu zrjadowane. Tłóčće na „Testować“, zo byšće je čitał.",
+                    asksForSignIn:
+                        "{server} žada sej nětko přizjewjenje. Tłóčće na „Serwer wobdźěłać“, zo byšće je přidał.",
+                    extraHeaderRejectedAt: "Přidatny header {time} wotpokazany",
+                    extraHeaderRejectedSince: "Přidatny header wotpokazany · wot {time}",
+                    extraHeaderWhy:
+                        "{server} je přidatny header wotpokazał. Tłóčće na „Serwer wobdźěłać“, zo byšće jón změnił.",
+                    borrowedReconnect:
+                        "{server} dyrbi so znowa zwjazać. Proś wosobu, kotraž je ći nałoženje dźěliła, zo by je w Apps znowa zwjazała.",
+                    borrowedHeader:
+                        "{server} je přidatny header wotpokazał. Proś wobsedźerja, zo by serwerowe nastajenja zaktualizował.",
+                    headersForNewAddress:
+                        "Adresa je so změniła. Zapodajće přidatne header hišće raz abo wotstrońće je.",
+                },
+            },
+        },
+    },
 };
 
 export default mapEditor;

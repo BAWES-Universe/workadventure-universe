@@ -18,6 +18,7 @@ import video from "./video";
 import form from "./form";
 import say from "./say";
 import locate from "./locate";
+import mapEditor from "./mapEditor";
 import dailyPublishing from "./dailyPublishing";
 import discover from "./discover";
 import discoverShare from "./discoverShare";
@@ -48,6 +49,7 @@ const zh_CN = merge(en_US, {
     form,
     say,
     locate,
+    mapEditor,
 });
 
 export default zh_CN;

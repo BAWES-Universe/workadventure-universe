@@ -547,6 +547,15 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "Solo tú ves esta tarjeta. {bot} es tuyo.",
         close: "Cerrar",
     },
+    toolSignIn: {
+        titleKeyOne: "{name} rechazó la clave",
+        titleKeyMany: "{count} aplicaciones rechazaron su clave",
+        titleMixedMany: "{count} aplicaciones necesitan tu atención",
+        lineKeyOne: "Desde: {time}. {bot} responde sin {name} hasta que se sustituya la clave.",
+        lineKeyMany: "{bot} responde sin ellas hasta que se sustituyan las claves.",
+        lineMixedMany: "{bot} responde sin ellas hasta que se arreglen.",
+        rowKeyBack: "{name} vuelve a funcionar",
+    },
     emojiPicker: {
         title: "Selector de emojis",
         search: "Buscar emojis",
