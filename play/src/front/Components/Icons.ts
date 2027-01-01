@@ -240,6 +240,7 @@ export { default as IconPlugConnectedX } from "~icons/tabler/plug-connected-x";
 export { default as IconBolt } from "~icons/tabler/bolt";
 // Goals and tasks on a Brick's page (game #2002)
 export { default as IconTargetArrow } from "~icons/tabler/target-arrow";
+export { default as IconReceipt } from "~icons/tabler/receipt";
 export { default as IconCalendarRepeat } from "~icons/tabler/calendar-repeat";
 export { default as IconRadar } from "~icons/tabler/radar";
 export { default as IconPackage } from "~icons/tabler/package";
@@ -253,3 +254,4 @@ export { default as IconBallFootball } from "~icons/tabler/ball-football";
 export { default as IconBulb } from "~icons/tabler/bulb";
 export { default as IconCat } from "~icons/tabler/cat";
 export { default as IconPlane } from "~icons/tabler/plane";
+export { default as IconBuildingStore } from "~icons/tabler/building-store";

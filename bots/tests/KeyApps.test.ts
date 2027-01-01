@@ -301,6 +301,20 @@ describe('the two tools of a Brick for keys', () => {
         expect(http.post).toHaveBeenCalledWith(`${ORBIT}/api/bots/bot-1/key-apps/grant-1/page-jobs`, { requesterKey: 'sara-uuid', artifactId: 'art-1', amount: '4.500', currency: 'KWD' }, expect.anything());
     });
 
+    it('set up a shop with a few items, and call it done only when every item is saved at its price', async () => {
+        const items = [{ name: 'Cedar', amount: '3' }, { name: 'Sea salt', amount: '4.500' }];
+        const job = saved({ amount: '3.000', amountMinor: 3000, items: [{ id: 'i1', name: 'Cedar', amountMinor: 3000, soldOut: false }, { id: 'i2', name: 'Sea salt', amountMinor: 4500, soldOut: false }] });
+        http.post.mockResolvedValueOnce({ status: 200, data: { job } });
+        expect(await runKeyTool(PAYMENT_TOOL, { artifact: 'art-1', app: 'example', items, currency: 'KWD' }, context)).toMatchObject({ done: true, items: 'Cedar 3 KWD, Sea salt 4.500 KWD' });
+        expect(http.post.mock.calls[0][1]).toEqual({ requesterKey: 'sara-uuid', artifactId: 'art-1', items, currency: 'KWD' });
+        // One price saved, or another price for an item, is not what was asked for
+        for (const wrong of [saved(), saved({ items: [{ name: 'Cedar', amountMinor: 3000 }, { name: 'Sea salt', amountMinor: 1 }] })]) {
+            http.post.mockResolvedValueOnce({ status: 200, data: { job: wrong } });
+            http.get.mockResolvedValueOnce({ status: 200, data: { job: wrong } });
+            expect(await runKeyTool(PAYMENT_TOOL, { artifact: 'art-1', app: 'example', items, currency: 'KWD' }, context)).toHaveProperty('error');
+        }
+    });
+
     it('tell the owner the price goes live when they publish, when the page\'s link still shows an older published version', async () => {
         http.post.mockResolvedValueOnce({ status: 200, data: { job: saved(), replaced: false, waitsForPublish: true } });
         const waiting = (await runKeyTool(PAYMENT_TOOL, { artifact: 'art-1', app: 'example', amount: '4.500', currency: 'KWD' }, context)) as { done: boolean; waitsForPublish?: boolean; note: string };

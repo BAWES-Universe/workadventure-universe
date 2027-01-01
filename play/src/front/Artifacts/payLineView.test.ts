@@ -71,6 +71,12 @@ describe("the line under a paying page says what the approved mock says", () => 
         ]);
     });
 
+    it('tells a signed-in buyer what the seller sees; a guest is shown as "Buyer", so is told nothing', () => {
+        const said = "The seller sees your name and avatar, and can message you.";
+        expect(view({ checking: true, named: true, buyer: "account" })?.sub).toContain(said);
+        expect(view({ checking: true, named: true, buyer: "guest" })?.sub).not.toContain("seller sees");
+    });
+
     it("a guest who paid on a page with no receipt link is not told it is saved to an account", () => {
         const guest = view({ paid: { test: false }, buyer: "guest" });
         expect(guest?.title).toBe("Paid. Thank you.");

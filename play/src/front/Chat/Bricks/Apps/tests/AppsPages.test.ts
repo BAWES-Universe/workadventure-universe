@@ -47,6 +47,10 @@ const game = vi.hoisted(() => ({
     stopAppShare: vi.fn<(id: string, botId: string) => Promise<unknown>>(),
     getAppPages: vi.fn<(id?: string, since?: string) => Promise<unknown>>(),
     stopAppPage: vi.fn<(jobId: string) => Promise<unknown>>(),
+    getPageSales: vi.fn<(jobId: string, ask?: unknown) => Promise<unknown>>(),
+    checkPageRefunds: vi.fn<(jobId: string) => Promise<unknown>>(),
+    markSale: vi.fn<(orderId: string, sent: boolean) => Promise<unknown>>(),
+    markItemSoldOut: vi.fn<(jobId: string, itemId: string, soldOut: boolean) => Promise<unknown>>(),
     warn: vi.fn<(message: string) => void>(),
     appLogoUrl: vi.fn<(path: string) => string | null>(),
 }));
@@ -94,6 +98,10 @@ vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({
         stopAppShare: game.stopAppShare,
         getAppPages: game.getAppPages,
         stopAppPage: game.stopAppPage,
+        getPageSales: game.getPageSales,
+        checkPageRefunds: game.checkPageRefunds,
+        markSale: game.markSale,
+        markItemSoldOut: game.markItemSoldOut,
     },
 }));
 // A Brick wearing a WOKA is drawn by the game's picture loader, which has nothing to do with these pages
@@ -1135,6 +1143,276 @@ describe("the Apps pages (#2001)", () => {
             ]);
         });
 
+        const sale = (over: Record<string, unknown> = {}) => ({
+            id: "o1",
+            state: "paid",
+            amount: "4.500",
+            currency: "KWD",
+            at: new Date().toISOString(),
+            note: "Please leave it at reception",
+            contact: "dana@example.com",
+            number: 1002,
+            ref: "chg_1002",
+            app: "Tap",
+            buyer: { name: "Dana", chatId: null, woka: [] },
+            ...over,
+        });
+        const stats = {
+            today: { count: 2, totals: [{ currency: "KWD", amount: "9.000" }] },
+            week: { count: 5, totals: [{ currency: "KWD", amount: "22.500" }] },
+            toSend: { count: 1, oldest: new Date().toISOString() },
+        };
+        const salesView = (over: Record<string, unknown> = {}) => ({
+            page: { title: "Cookie box", status: "active", takesPayments: true, app: "Tap", currency: "KWD" },
+            live: {
+                orders: [sale(), sale({ id: "o2", number: 1003, state: "checking", note: null, contact: null })],
+                next: null,
+            },
+            test: { orders: [sale({ id: "t1", number: 1001, note: null, contact: null, buyer: null })], next: null },
+            refundsReported: true,
+            stats,
+            ...over,
+        });
+        const openSales = async () => {
+            await open();
+            await click("appRowGo", 0);
+            await settle();
+        };
+        /** The names are wrapped in direction marks, which nobody sees */
+        const read = (id: string) => words(byId(id)).replace(/[\u2068\u2069]/g, "");
+        const typeSearch = async (value: string) => {
+            const input = byId("salesSearch") as HTMLInputElement;
+            input.value = value;
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            await new Promise<void>((resolve) => {
+                setTimeout(resolve, 350);
+            });
+            await settle();
+        };
+        const lastAsked = () => game.getPageSales.mock.calls[game.getPageSales.mock.calls.length - 1];
+
+        it("checks all Apps after Stop from Sales when the page moved", async () => {
+            game.getPageSales.mockResolvedValue(salesView({ refundsReported: false }));
+            await openSales();
+            game.getAppPages
+                .mockResolvedValueOnce({ pages: [both[1]] })
+                .mockResolvedValue({ pages: [pageUse({ connectionId: "another" }), both[1]] });
+            await click("salesStop");
+            expect(game.stopAppPage).toHaveBeenCalledWith("job-cookie");
+            expect(game.getAppPages).toHaveBeenLastCalledWith();
+            expect(game.warn).toHaveBeenCalledWith(
+                "Couldn't confirm the page stopped. It may use another App now, so check your other Apps."
+            );
+        });
+
+        it("checks the page again after a lost Stop reply from Sales", async () => {
+            const stopped = { title: "Cookie box", status: "stopped", takesPayments: false, app: "Tap", currency: "KWD" };
+            game.getPageSales
+                .mockResolvedValueOnce(salesView({ refundsReported: false }))
+                .mockResolvedValue(salesView({ page: stopped, refundsReported: false }));
+            game.stopAppPage.mockRejectedValueOnce(new Error("lost"));
+            await openSales();
+            game.getAppPages.mockResolvedValue({ pages: [pageUse({ status: "stopped" }), both[1]] });
+            await click("salesStop");
+            expect(game.stopAppPage).toHaveBeenCalledTimes(1);
+            expect(game.getAppPages).toHaveBeenCalledTimes(2);
+            expect(byId("salesStop")).toBeNull();
+            expect(game.warn).not.toHaveBeenCalled();
+        });
+
+        it("opens Sales from a page's row: the totals, each order, and the first one open beside them", async () => {
+            game.getPageSales.mockResolvedValue(salesView());
+            game.checkPageRefunds.mockResolvedValue({ refunded: [] });
+            await openSales();
+            const [jobId, asked] = lastAsked() as [string, { today: string; week: string }];
+            expect(jobId).toBe("job-cookie");
+            expect(new Date(asked.today).getHours()).toBe(0);
+            expect(new Date(asked.week).getTime()).toBeLessThanOrEqual(new Date(asked.today).getTime());
+            expect(game.checkPageRefunds).toHaveBeenCalledWith("job-cookie");
+            expect(words(byId("salesStats-today"))).toBe("Today 9.000 KWD 2 orders");
+            expect(words(byId("salesStats-week"))).toBe("This week 22.500 KWD 5 orders");
+            expect(read("salesStats-tosend")).toContain("To send 1 oldest from today");
+            expect(words(byId("salesFilter-tosend"))).toBe("To send 1");
+            expect(words(byId("salesPage"))).toBe("Cookie box Taking payments Stop");
+            const [live, checking, test] = allById("sale");
+            expect(words(live)).toContain("Dana Cookie box 4.500 KWD To send");
+            expect(words(checking)).toContain("Being checked");
+            expect(words(test)).toContain("Buyer");
+            expect([live, checking, test].map((one) => one.dataset.kind)).toEqual(["live", "live", "test"]);
+            expect(words(byId("salesGroup-test"))).toBe("Test payments No money moved.");
+            expect(read("saleDetail")).toContain("Order 1002, today");
+            expect(words(byId("saleNote"))).toContain("Please leave it at reception");
+            expect(words(byId("saleContact"))).toContain("dana@example.com");
+            expect(byId("saleMarkSent")).not.toBeNull();
+            expect(words(byId("salesFoot"))).toBe(
+                "Refunds are made in your payment service. Paid means the service itself confirmed it."
+            );
+
+            // An order being checked has no next step yet
+            checking.click();
+            await settle();
+            expect(byId("saleMarkSent")).toBeNull();
+            expect(byId("saleRefund")).toBeNull();
+        });
+
+        it("narrows the list by a filter and by what is typed", async () => {
+            game.getPageSales.mockResolvedValue(salesView());
+            game.checkPageRefunds.mockResolvedValue({ refunded: [] });
+            await openSales();
+            await click("salesFilter-sent");
+            await settle();
+            expect(lastAsked()?.[1]).toMatchObject({ filter: "sent" });
+            game.getPageSales.mockResolvedValue(
+                salesView({ live: { orders: [], next: null }, test: { orders: [], next: null } })
+            );
+            await typeSearch("zzz");
+            expect(lastAsked()?.[1]).toMatchObject({ filter: "sent", q: "zzz" });
+            expect(words(byId("salesNone"))).toBe("Nothing matches.");
+        });
+
+        it("marks a sale as sent with an Undo, and reads again when a refund is found", async () => {
+            game.getPageSales
+                .mockResolvedValueOnce(salesView())
+                .mockResolvedValue(salesView({ live: { orders: [sale({ state: "sent" })], next: null } }));
+            game.checkPageRefunds.mockResolvedValue({ refunded: [] });
+            game.markSale.mockResolvedValue({});
+            await openSales();
+            await click("saleMarkSent", 0);
+            await settle();
+            expect(game.markSale).toHaveBeenCalledWith("o1", true);
+            expect(words(allById("sale")[0])).toContain("Sent");
+            await click("saleUndoSent", 0);
+            expect(game.markSale).toHaveBeenLastCalledWith("o1", false);
+        });
+
+        it("says where to refund and which payment it is, and moves no money itself", async () => {
+            game.getPageSales.mockResolvedValue(salesView());
+            game.checkPageRefunds.mockResolvedValue({ refunded: [] });
+            await openSales();
+            await click("saleRefund");
+            await settle();
+            expect(read("refundSheet")).toContain("The money went through Tap, so you refund it there.");
+            expect(words(byId("refundRef"))).toBe("chg_1002");
+            expect(game.markSale).not.toHaveBeenCalled();
+        });
+
+        it("names no App to refund in when the one the money went through is no longer connected", async () => {
+            game.getPageSales.mockResolvedValue(salesView({ live: { orders: [sale({ app: null })], next: null } }));
+            game.checkPageRefunds.mockResolvedValue({ refunded: [] });
+            await openSales();
+            await click("saleRefund");
+            await settle();
+            expect(read("refundSheet")).toContain("The money went through an App that is no longer connected");
+            expect(read("refundSheet")).not.toContain("Tap");
+        });
+
+        it("shows the way to reach a buyer who has no chat here, and offers no message when there is none", async () => {
+            game.getPageSales.mockResolvedValue(
+                salesView({
+                    live: { orders: [sale(), sale({ id: "o2", note: null, contact: null })], next: null },
+                })
+            );
+            game.checkPageRefunds.mockResolvedValue({ refunded: [] });
+            await openSales();
+            await click("saleMessage");
+            await settle();
+            expect(words(byId("contactSheet"))).toContain("dana@example.com");
+            await click("contactClose");
+            allById("sale")[1].click();
+            await settle();
+            expect((byId("saleMessage") as HTMLButtonElement).disabled).toBe(true);
+            expect(words(byId("saleNoWay"))).toBe("They didn’t leave a way to reach them.");
+        });
+
+        it("lists what was bought, and marks an item sold out", async () => {
+            game.getPageSales.mockResolvedValue(
+                salesView({
+                    page: {
+                        title: "Dana's candles",
+                        status: "active",
+                        takesPayments: true,
+                        currency: "KWD",
+                        items: [{ id: "i1", name: "Cedar", amount: "3.000", soldOut: false }],
+                    },
+                    live: {
+                        orders: [
+                            sale({
+                                lines: [
+                                    { name: "Cedar", qty: 1, amount: "3.000" },
+                                    { name: "Sea salt", qty: 2, amount: "1.500" },
+                                ],
+                            }),
+                        ],
+                        next: null,
+                    },
+                    refundsReported: false,
+                })
+            );
+            game.markItemSoldOut.mockResolvedValue({});
+            await openSales();
+            expect(read("saleLines")).toBe("Cedar, 2 Sea salt");
+            expect(read("saleDetail")).toContain("2 Sea salt 1.500 KWD");
+            expect(words(byId("salesItem"))).toBe("Cedar 3.000 KWD Mark sold out");
+            await click("salesItemSoldOut", 0);
+            expect(game.markItemSoldOut).toHaveBeenCalledWith("job-cookie", "i1", true);
+        });
+
+        it("says when only part of a sale was refunded, and it can still be marked as sent", async () => {
+            game.getPageSales.mockResolvedValue(
+                salesView({
+                    live: {
+                        orders: [
+                            sale({ state: "partly_refunded", sent: false }),
+                            sale({ id: "o2", state: "partly_refunded", sent: true }),
+                            sale({ id: "o3", state: "refunded", sent: false }),
+                        ],
+                        next: null,
+                    },
+                    test: { orders: [], next: null },
+                })
+            );
+            game.checkPageRefunds.mockResolvedValue({ refunded: [] });
+            game.markSale.mockResolvedValue({});
+            await openSales();
+            const [unsent, sent, whole] = allById("sale");
+            expect(words(unsent)).toContain("Partly refunded");
+            for (const one of [sent, whole]) {
+                one.click();
+                // eslint-disable-next-line no-await-in-loop
+                await settle();
+                expect(byId("saleMarkSent")).toBeNull();
+            }
+            unsent.click();
+            await settle();
+            await click("saleMarkSent", 0);
+            expect(game.markSale).toHaveBeenCalledWith("o1", true);
+        });
+
+        it("says to check the amount where money was given back and could not be read", async () => {
+            const orders = (refundUnread: boolean) =>
+                salesView({ live: { orders: [sale({ refundUnread })], next: null }, test: { orders: [], next: null } });
+            game.getPageSales.mockResolvedValueOnce(orders(false)).mockResolvedValue(orders(true));
+            game.checkPageRefunds.mockResolvedValue({ refunded: [], unread: ["o1"] });
+            await openSales();
+            expect(words(byId("saleRefundUnread"))).toContain("Check the amount in your payment App");
+            expect(game.getPageSales).toHaveBeenCalledTimes(2);
+        });
+
+        it("says when the payment service tells nothing about refunds, and asks it nothing", async () => {
+            game.getPageSales.mockResolvedValue(salesView({ refundsReported: false }));
+            await openSales();
+            expect(game.checkPageRefunds).not.toHaveBeenCalled();
+            expect(byId("salesNoRefunds")).not.toBeNull();
+        });
+
+        it("says the sales could not be read, never that there are none", async () => {
+            game.getPageSales.mockRejectedValue(new Error("no"));
+            await openSales();
+            expect(byId("salesFailed")).not.toBeNull();
+            expect(byId("salesPage")).toBeNull();
+            expect(byId("salesNone")).toBeNull();
+        });
+
         it("keeps the amount and currency together in Arabic, apart from the paid count", async () => {
             loadLocale("ar-SA");
             try {
@@ -1267,6 +1545,9 @@ describe("the Apps pages (#2001)", () => {
             expect(sheet).toContain("Cookie box stays up, and tapping Pay there says “Payments unavailable”.");
             expect(sheet).toContain("A checkout someone already opened at Tap may still go through.");
             expect(sheet).toContain("Your key still works at Tap.");
+            expect(sheet).toContain(
+                "Your past sales are kept. You'll see a page's sales again once it takes payments."
+            );
         });
 
         it("does not bring the old list back while a retry is still reading it", async () => {

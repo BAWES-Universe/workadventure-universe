@@ -34,6 +34,7 @@
     import { keySaves, replaceKey } from "./KeyForm";
     import { mayLine, thingLabel } from "./AppWords";
     import LendSheet from "./LendSheet.svelte";
+    import PageSalesScreen from "./PageSales.svelte";
     import ShareBlock from "./ShareBlock.svelte";
     import { reconnectApp } from "./Reconnect";
     import {
@@ -87,6 +88,8 @@
     let signingIn = false;
     // A Brick of the person's whose way of using this app is open (right away, asks first or off), over the page
     let brickScreen: { botId: string; botName: string; serverId: string } | undefined;
+    // The page whose "Your sales" screen is open, over this one
+    let salesFor: string | undefined;
 
     $: app = page?.app;
     // The Brick whose Ask, Do or Ignore is shown under the list: the one the person tapped, else the first that uses the App
@@ -250,11 +253,14 @@
     function pageLine(one: PageUse): string {
         const amount = `${one.amount} ${one.currency}`;
         // Keep the figure and its currency together, apart from a neighbouring payment count in Arabic.
-        const price = $locale === "ar-SA" ? `\u2066${amount}\u2069` : amount;
+        // A basket has no single price.
+        const price = one.items ? "" : $locale === "ar-SA" ? `\u2066${amount}\u2069` : amount;
         const opens = one.active && one.takesPayments;
         return [
             opens
-                ? text.pages.opens({ app: app?.name ?? "", amount: price })
+                ? one.items
+                    ? text.sales.sells({ count: one.items, app: app?.name ?? "" })
+                    : text.pages.opens({ app: app?.name ?? "", amount: price })
                 : one.active
                 ? text.pages.notTaking()
                 : text.pages.stopped(),
@@ -300,6 +306,8 @@
             ...(of.kind === "direct" && unread && !hadPages
                 ? [{ text: text.pages.disconnectOpenMaybe({ app: of.name }), bold: [] }]
                 : []),
+            // The pages' sales lists are reached from here, so they are out of sight until a page takes payments again
+            ...(of.kind === "direct" && (hadPages || unread) ? [{ text: text.pages.disconnectSales(), bold: [] }] : []),
             // The key itself outlasts Disconnect, pages or none. One the app already refused is not said to work
             ...(of.kind === "direct"
                 ? [
@@ -764,7 +772,14 @@
                 {#if listRead && pageUses && pageUses.length > 0}
                     <AppSection title={text.pages.title()} testId="appPages" />
                     {#each pageUses as one (one.id)}
-                        <AppRow title={one.title} hint={pageLine(one)} icon={IconFileText} testId="appPageUse">
+                        <AppRow
+                            title={one.title}
+                            hint={pageLine(one)}
+                            icon={IconFileText}
+                            onOpen={() => (salesFor = one.id)}
+                            openLabel={text.sales.open({ page: one.title })}
+                            testId="appPageUse"
+                        >
                             {#if one.active}
                                 <PageButton
                                     tall
@@ -897,6 +912,19 @@
             </div>
         {/if}
     </AppsShell>
+{/if}
+
+<!-- Over everything, not instead of this page: the panel on a computer, a sheet on a phone -->
+{#if salesFor}
+    <PageSalesScreen
+        jobId={salesFor}
+        onStop={stopPage}
+        onBack={() => {
+            salesFor = undefined;
+            // A page stopped there, or paid since: the lines here are read again
+            load().catch((error) => console.error(error));
+        }}
+    />
 {/if}
 
 {#if app && sheet?.kind === "lend"}

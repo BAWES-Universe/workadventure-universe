@@ -127,7 +127,11 @@ describe("a page that takes payments, in the game's window", () => {
             1,
             "a1",
             undefined,
-            { start: true, intentId: expect.stringMatching(/^0+1$/), recoveryCode: expect.stringMatching(/^0+\d$/) },
+            {
+                start: true,
+                intentId: expect.stringMatching(/^0+1$/),
+                recoveryCode: expect.stringMatching(/^0+\d$/),
+            },
             expect.any(AbortSignal)
         );
         expect(popup.location.href).toBe("https://checkout.examplepay.com/c1");
@@ -1055,6 +1059,7 @@ describe("buying, checking and getting a purchase back, in the game's window (th
         await flush();
         const sent = pay.mock.calls[0][2] as { start: boolean; intentId: string; recoveryCode: string };
         // The wish and the code are the window's: whatever the page put in its message is not used
+        // One price, started by the page's own tap: the buyer was not told first, so is not named
         expect(sent).toEqual({ start: true, intentId: WISH_1, recoveryCode: CODE(2) });
         expect(storage.kept.get("universe-pay-recovery:a1")).toBe(CODE(2));
         first.destroy();
@@ -2867,6 +2872,198 @@ describe("buying, checking and getting a purchase back, in the game's window (th
             paid: { test: false },
             restored: { paidAt: "2026-11-19T08:00:00.000Z" },
         });
+        payments.destroy();
+    });
+});
+
+describe("a page with items, in the game's window", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.clearAllMocks();
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    const menu = {
+        currency: "KWD",
+        exponent: 3,
+        seller: "Dana",
+        items: [
+            { id: "i1", name: "Cedar", amount: "3.000", amountMinor: 3000, soldOut: false },
+            { id: "i2", name: "Sea salt", amount: "4.500", amountMinor: 4500, soldOut: false },
+        ],
+    };
+    const make = (start: () => Promise<ArtifactPay>, order?: ArtifactPay) => {
+        const pay = vi.fn(
+            (_id: string, _chat: unknown, request: { start?: boolean; reach?: unknown; order?: string }) =>
+                request.start
+                    ? start()
+                    : Promise.resolve(
+                          (request.order && order) ||
+                              ((request.reach ? { saved: true } : { enabled: true, menu }) as ArtifactPay)
+                      )
+        );
+        const payments = pagePayments({
+            artifactId: "a1",
+            chat: () => undefined,
+            frame: () => frameWindow,
+            loaded: () => true,
+            pay: pay as never,
+            storage: memoryStorage(),
+            randomId: counting(),
+        });
+        const say = async (data: Record<string, unknown>) => {
+            ask(payments, frameWindow, { universe: "use-app", app: "examplepay", session: "s1", ...data });
+            await flush();
+        };
+        const starts = () => pay.mock.calls.filter((call) => call[2].start);
+        const reaches = () => pay.mock.calls.filter((call) => call[2].reach);
+        return { payments, say, starts, reaches };
+    };
+    const last = () => toldAll().at(-1);
+
+    it("tells the page what it sells, with prices and what is sold out, and starts nothing", async () => {
+        const { say, starts } = make(() => Promise.resolve({}));
+        await say({ request: "m1", menu: true });
+        expect(last()).toEqual({
+            universe: "app-result",
+            status: "menu",
+            request: "m1",
+            session: "s1",
+            currency: "KWD",
+            items: [
+                { id: "i1", name: "Cedar", price: "3.000", soldOut: false },
+                { id: "i2", name: "Sea salt", price: "4.500", soldOut: false },
+            ],
+        });
+        expect(starts()).toHaveLength(0);
+    });
+
+    it("shows the order first, and starts only on Continue to pay with the total the buyer saw", async () => {
+        const { payments, say, starts } = make(() =>
+            Promise.resolve({ orderId: "o1", checkoutUrl: "https://checkout.examplepay.com/c1", app: "Example" })
+        );
+        await say({
+            request: "r1",
+            items: [
+                { id: "i1", qty: 1 },
+                { id: "i2", qty: 2 },
+            ],
+        });
+        expect(get(payments.line).basket?.picked).toHaveLength(2);
+        expect(starts()).toHaveLength(0);
+        payments.confirmBasket(" Reception ", "");
+        await flush();
+        expect(starts()[0][2]).toMatchObject({
+            // "Your order" says the seller sees their name, above its button
+            named: true,
+            basket: {
+                items: [
+                    { id: "i1", qty: 1 },
+                    { id: "i2", qty: 2 },
+                ],
+                total: 12000,
+                currency: "KWD",
+                note: "Reception",
+            },
+        });
+        expect(last()).toMatchObject({ status: "started", request: "r1" });
+        expect(get(payments.line).basket).toBeFalsy();
+        payments.destroy();
+    });
+
+    it("shows what went with the order after paying, and sends a contact cleared then as empty", async () => {
+        const { payments, say, reaches } = make(() =>
+            Promise.resolve({ orderId: "o1", checkoutUrl: "https://checkout.examplepay.com/c1", app: "Example" })
+        );
+        await say({ request: "r1", items: [{ id: "i1", qty: 1 }] });
+        payments.confirmBasket("Reception", "maya@example.test");
+        await flush();
+        expect(payments.savedWords()).toEqual({ note: "Reception", contact: "maya@example.test" });
+        expect(await payments.leaveContact("", "Reception")).toBe(true);
+        expect(reaches().map((call) => call[2].reach)).toEqual([{ contact: "", note: "Reception" }]);
+        payments.destroy();
+    });
+
+    it("keeps what an earlier order was given when the next one is left blank, so it can still be taken back", async () => {
+        const { payments, say, reaches } = make(
+            () => Promise.resolve({ orderId: "o1", checkoutUrl: "https://checkout.examplepay.com/c1", app: "Example" }),
+            { status: "paid", testPayment: false }
+        );
+        const buy = async (request: string, note: string, contact: string) => {
+            await say({ request, items: [{ id: "i1", qty: 1 }] });
+            payments.confirmBasket(note, contact);
+            await vi.advanceTimersByTimeAsync(5_000);
+            expect(get(payments.line).paid).toBeTruthy();
+        };
+        await buy("r1", "Reception", "maya@example.test");
+        await buy("r2", "", "");
+        expect(payments.savedWords()).toEqual({ note: "Reception", contact: "maya@example.test" });
+        expect(await payments.leaveContact("", "")).toBe(true);
+        expect(reaches().map((call) => call[2].reach)).toEqual([{ contact: "", note: "" }]);
+        payments.destroy();
+    });
+
+    it("writes nothing removed into the next order by itself", async () => {
+        const { payments, say } = make(
+            () => Promise.resolve({ orderId: "o1", checkoutUrl: "https://checkout.examplepay.com/c1", app: "Example" }),
+            { status: "paid", testPayment: false }
+        );
+        await say({ request: "r1", items: [{ id: "i1", qty: 1 }] });
+        payments.confirmBasket("Reception", "maya@example.test");
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(get(payments.line).paid).toBeTruthy();
+        expect(payments.hasSent()).toBe(true);
+        expect(await payments.removeSent()).toBe(true);
+        expect(payments.hasSent()).toBe(false);
+        expect(payments.savedWords()).toEqual({ note: "", contact: "" });
+        await say({ request: "r2", items: [{ id: "i2", qty: 1 }] });
+        expect(get(payments.line).basket).toMatchObject({ note: "", contact: "" });
+        payments.destroy();
+    });
+
+    it("tells the page cancelled when the buyer goes back, and makes nothing", async () => {
+        const { payments, say, starts } = make(() => Promise.resolve({}));
+        await say({ request: "r1", items: [{ id: "i1", qty: 1 }] });
+        payments.cancelBasket();
+        expect(last()).toMatchObject({ status: "cancelled", request: "r1" });
+        expect(get(payments.line).basket).toBeFalsy();
+        expect(starts()).toHaveLength(0);
+    });
+
+    it.each([[[{ id: "i9", qty: 1 }]], [[{ id: "i1", qty: 0 }]], [[{ id: "i1", qty: 1.5 }]], ["all"]])(
+        "never opens an order for %j",
+        async (items) => {
+            const { payments, say } = make(() => Promise.resolve({}));
+            await say({ request: "r1", items });
+            expect(get(payments.line).basket).toBeFalsy();
+            expect(last()).toMatchObject({ status: "unavailable" });
+        }
+    );
+
+    it("shows the order again when a price changed meanwhile", async () => {
+        const { payments, say } = make(() => Promise.reject(new ArtifactRequestError(409, "price_changed")));
+        await say({ request: "r1", items: [{ id: "i1", qty: 1 }] });
+        payments.confirmBasket("", "");
+        await flush();
+        expect(get(payments.line).basket?.problem).toBe("price_changed");
+    });
+
+    it("has what the buyer wrote there again when the order is shown again", async () => {
+        const { payments, say } = make(() => Promise.reject(new ArtifactRequestError(409, "price_changed")));
+        await say({ request: "r1", items: [{ id: "i1", qty: 1 }] });
+        payments.confirmBasket("Reception", "maya@example.test");
+        await flush();
+        expect(get(payments.line).basket).toMatchObject({
+            problem: "price_changed",
+            note: "Reception",
+            contact: "maya@example.test",
+        });
+        // Back to change the order: the next one still has it
+        payments.cancelBasket("Ring twice", "maya@example.test");
+        await say({ request: "r2", items: [{ id: "i2", qty: 1 }] });
+        expect(get(payments.line).basket).toMatchObject({ note: "Ring twice", contact: "maya@example.test" });
         payments.destroy();
     });
 });
