@@ -520,6 +520,9 @@ const chat: DeepPartial<Translation["chat"]> = {
                 start_expired: "De taak heeft te lang op de start gewacht",
             },
             update: "Kijk of er nieuws is",
+            checking: "Bezig met controleren…",
+            noNews: "Nog niets nieuws",
+            checkFailed: "We konden niet controleren. Probeer het opnieuw.",
             progress: {
                 new: "Ontvangen",
                 working: "Wordt aan gewerkt",

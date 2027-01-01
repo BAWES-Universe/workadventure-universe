@@ -260,6 +260,9 @@ const chat: DeepPartial<Translation["chat"]> = {
                 start_expired: "任务等待启动的时间过长",
             },
             update: "查看最新进展",
+            checking: "正在查看…",
+            noNews: "暂无变化",
+            checkFailed: "无法查看，请重试。",
             progress: {
                 new: "已收到",
                 working: "处理中",

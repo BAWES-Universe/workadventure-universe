@@ -27,6 +27,7 @@ import type { BrickPort } from '../server/BrickGuides';
 import { COME_ALONG_TOOL, END_VISIT_TOOL, TAKE_ME_TO_TOOL, VISIT_TOOLS, isVisitTool, resolveGuideTarget, runVisitTool, staysWithOwner, visitTools, visitToolsNote } from './VisitTools';
 import * as Sentry from '@sentry/node';
 import { sanitizedError } from '../utils/sanitizedError';
+import { runToolRound } from './ToolRound';
 import { MCPConnector, REQUEST_TIMEOUT, narrowedToInputs, signInRefusalOf, toolTimeoutMs, type ToolServerEntry } from '../mcp/MCPConnector';
 import { toolIssueNote, type ToolIssue } from '../mcp/ToolSignIn';
 import { ToolSignInShown, toolSignInCard, type ToolSignInCard, type ToolSignInDelivery } from '../mcp/ToolSignInCard';
@@ -7090,9 +7091,6 @@ ${toolsOffClosing()}`;
             }
         }
         
-        // A note to the Universe team can be about a step of this same round: it waits until the round's other calls ended and were recorded
-        let othersRecorded: () => void = () => undefined;
-        const othersRan = new Promise<void>((resolve) => (othersRecorded = resolve));
         // Which App ran each call (its connection), by call: the note names that App, not the first one listed under the tool's name
         const ranOn = new Map<string, string | null | string[]>();
         // The calls that sent GitHub something (a GitHub tool, or a batch's GitHub action), marked as each is sent: never one the gate
@@ -7585,7 +7583,6 @@ ${toolsOffClosing()}`;
                         break;
 
                     case REPORT_TOOL:
-                        await othersRan;
                         result = await this.runReportToolCall(
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
                             { adminApiService, botId, playerId, channel, source, turn: reportTurn }
@@ -7844,30 +7841,36 @@ ${toolsOffClosing()}`;
                 return {
                     id: toolCall.id,
                     name: toolCall.name,
-                    result: { error: error.message || 'Tool execution failed' },
+                    result: { error: error?.message || 'Tool execution failed' },
                     endedAt: Date.now(),
                     ...(sentGitHub.has(toolCall.id) ? { gitHubSent: true as const } : {}),
                 };
             }
         };
 
-        // Settle the source of the steps first, even when a model returns its whole plan in one round.
-        // Other calls still run in parallel and their results remain in the original order.
-        const reads = new Map(validToolCalls.filter((call) => call.name === READ_SKILL_TOOL).map((call) => [call, runCall(call)] as const));
-        if (reads.size) await Promise.all(reads.values());
-        const toolPromises = validToolCalls.map((call) => reads.get(call) ?? runCall(call));
-
-        // Each step this round ran (never a note itself), kept for a note later in this round or this reply
-        const recorded = Promise.all(toolPromises.filter((_, index) => validToolCalls[index].name !== REPORT_TOOL))
-            .then((results) => {
-                if (reportTurn && reportSources) noteWhatRan(reportTurn, results.map((ran) => (ranOn.has(ran.id) ? { ...ran, ranOn: ranOn.get(ran.id) } : ran)), reportSources);
-            })
-            .finally(othersRecorded);
-
-        // Wait for all tool calls to complete in parallel
-        const results = await Promise.all(toolPromises);
-        await recorded.catch(() => undefined);
-        return results;
+        // Only independent built-in reads may overlap. An App can reuse a familiar name.
+        const independent = new Set<string>([
+            'get_people_on_map', 'get_bot_position', 'get_areas_on_map',
+            READ_WEB_PAGE_TOOL, READ_ARTIFACT_TOOL, LIST_ARTIFACTS_TOOL, FIND_FILES_TOOL, OPEN_FILE_TOOL,
+            READ_REVIEW_TOOL, LIST_BRICK_WORK_TOOL, TEAM_READ_TOOL, TEAM_CHAT_READ_TOOL,
+        ]);
+        return runToolRound(
+            validToolCalls,
+            (call) => {
+                if (call.name === REPORT_TOOL) return 'report';
+                if (call.name === READ_SKILL_TOOL && !toolServerMap?.has(call.name)) return 'skill';
+                return independent.has(call.name) && !toolServerMap?.has(call.name) ? 'read' : 'ordered';
+            },
+            runCall,
+            (results) => {
+                if (!reportTurn || !reportSources) return;
+                try {
+                    noteWhatRan(reportTurn, results.map((ran) => (ranOn.has(ran.id) ? { ...ran, ranOn: ranOn.get(ran.id) } : ran)), reportSources);
+                } catch {
+                    // A failed recording cannot take away completed tool outcomes.
+                }
+            }
+        );
     }
 
     /**

@@ -906,6 +906,9 @@ const chat: DeepPartial<Translation["chat"]> = {
                 start_expired: "La tâche a attendu trop longtemps avant de démarrer",
             },
             update: "Voir s'il y a du nouveau",
+            checking: "Vérification…",
+            noNews: "Rien de nouveau pour l'instant",
+            checkFailed: "Impossible de vérifier. Réessayez.",
             progress: {
                 new: "Reçu",
                 working: "En cours",

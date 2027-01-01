@@ -7,6 +7,7 @@
     export let read: typeof loadProfile = loadProfile;
     export let words: Words;
     export let onOpen: (item: Item) => void;
+    export let byPerson = false;
 
     // This is a fresh read even when the owner previews their own profile.
     let attempt = 0;
@@ -17,7 +18,7 @@
         <progress aria-label={words.profilePins} />
     {:then result}
         {#if result.pins.length}
-            <ProfilePins pins={result.pins} {words} {onOpen} />
+            <ProfilePins pins={result.pins} {words} {onOpen} {byPerson} />
         {:else}
             <p>{words.unavailable}</p>
         {/if}

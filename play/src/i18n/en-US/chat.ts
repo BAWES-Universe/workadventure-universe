@@ -1608,6 +1608,9 @@ const chat: BaseTranslation = {
                 start_expired: "Job waited too long to start",
             },
             update: "Check for updates",
+            checking: "Checking…",
+            noNews: "No change yet",
+            checkFailed: "We couldn’t check. Try again.",
             progress: {
                 new: "Received",
                 working: "In progress",
