@@ -155,9 +155,19 @@ describe("a spoken turn", () => {
             lang: "en",
         });
         expect(await who.next("turn_state")).toEqual({ t: "turn_state", turn: TURN, state: "thinking" });
-        bot.move({ state: "done", answer: { caption: "It is noon.", more: true, words: "n".repeat(700), lang: "fr" } });
+        bot.move({
+            state: "done",
+            answer: { caption: "It is noon.", more: true, words: "n".repeat(700), rest: "and \u202eso on", lang: "fr" },
+        });
         const answer = await who.next("answer");
-        expect(answer).toEqual({ t: "answer", turn: TURN, caption: "It is noon.", more: true, words: "n".repeat(600) });
+        expect(answer).toEqual({
+            t: "answer",
+            turn: TURN,
+            caption: "It is noon.",
+            more: true,
+            words: "n".repeat(600),
+            rest: "and so on",
+        });
         expect(written.join("\n")).not.toContain("time is it");
     });
 

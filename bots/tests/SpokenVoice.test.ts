@@ -3,14 +3,14 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { SpokenVoice, wavToMp3, type SpokenVoicePorts } from '../devices/SpokenVoice';
-import { CAPTION_MAX, spokenFrom } from '../devices/spokenText';
+import { CAPTION_MAX, REST_MAX, spokenFrom } from '../devices/spokenText';
 import type { HelloPreviewAnswer } from '../voice/VoiceHello';
 
 vi.mock('../ai/encryption', () => ({ decryptApiKey: (value: string) => `key-of-${value}` }));
 
 describe('what a device shows and says of an answer', () => {
     it('is its first two sentences, as plain words', () => {
-        expect(spokenFrom('**Sure!** Here is the [plan](https://x.test/p). It has three parts.')).toEqual({ said: 'Sure! Here is the plan.', caption: 'Sure! Here is the plan.', more: true });
+        expect(spokenFrom('**Sure!** Here is the [plan](https://x.test/p). It has three parts.')).toEqual({ said: 'Sure! Here is the plan.', caption: 'Sure! Here is the plan.', rest: 'It has three parts.', more: true });
         expect(spokenFrom('Yes.')).toEqual({ said: 'Yes.', caption: 'Yes.', more: false });
     });
     it('says there is more when a link, picture or code is all that is left out', () => {
@@ -26,7 +26,34 @@ describe('what a device shows and says of an answer', () => {
         expect(Array.from(caption).length).toBeLessThanOrEqual(CAPTION_MAX);
         expect(caption.endsWith('word…')).toBe(true);
         expect(said.length).toBeGreaterThan(caption.length);
+        // All of it is in what is said, which a board that shows `words` shows
+        expect(more).toBe(false);
+    });
+    it('keeps what comes after the spoken sentences to be read', () => {
+        expect(spokenFrom('Two eggs and flour. Mix them well. Then fry it\nin a pan.')).toEqual({
+            said: 'Two eggs and flour. Mix them well.',
+            caption: 'Two eggs and flour. Mix them well.',
+            rest: 'Then fry it in a pan.',
+            more: false,
+        });
+        expect(spokenFrom('البيض والطحين جاهزان. اخلطهما جيدًا. ثم اقلِه في المقلاة؟').rest).toBe('ثم اقلِه في المقلاة؟');
+    });
+    it('cuts what is read at the end of a sentence, and then says there is more', () => {
+        const { rest, more } = spokenFrom(`Yes. Here it is. ${'This line is read. '.repeat(40)}`);
+        expect(Array.from(rest!).length).toBeLessThanOrEqual(REST_MAX);
+        expect(rest!.endsWith('This line is read.')).toBe(true);
         expect(more).toBe(true);
+    });
+    it('cuts at a word when no sentence ends in time', () => {
+        const { rest, more } = spokenFrom(`Yes. Here it is. ${'word '.repeat(200)}`);
+        expect(rest!.endsWith('word…')).toBe(true);
+        expect(more).toBe(true);
+    });
+    it('starts what is read after what was said, also when one sentence was too long to say', () => {
+        const { said, rest, more } = spokenFrom(`${'word '.repeat(160)}end.`);
+        expect(said.endsWith('word…')).toBe(true);
+        expect(`${said.slice(0, -1)} ${rest}`).toBe(`${'word '.repeat(160)}end.`);
+        expect(more).toBe(false);
     });
     it('drops code, addresses and marks that turn text around', () => {
         expect(spokenFrom('Run this:\n```\nrm -rf /\n```\nSee https://x.test/a now‮.').said).toBe('Run this: See now .');

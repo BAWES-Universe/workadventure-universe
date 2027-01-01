@@ -521,12 +521,14 @@ export class Turns {
         }
         turn.state = "answered";
         this.counts.add("turn_answered");
+        const rest = cleanText(answer.rest, WORDS_MAX);
         port.send({
             t: "answer",
             turn: turn.name,
             caption: cleanText(answer.caption, CAPTION_MAX),
             more: answer.more === true,
             ...wordsFor(answer.words, answer.lang, WORDS_MAX),
+            ...(rest ? { rest } : {}),
             ...(typeof answer.made === "string" && MADE.has(answer.made) ? { made: answer.made } : {}),
             ...(answer.needsOk === true ? { needsOk: true } : {}),
         });

@@ -61,6 +61,8 @@ export interface SpokenAnswer {
     more: boolean;
     /** All that is read aloud: a newer board shows it in place of the caption. */
     words?: string;
+    /** What comes after it, to be read on the device and not heard. */
+    rest?: string;
     lang?: 'ar' | 'en';
 }
 
@@ -477,7 +479,7 @@ export class DeviceTurns {
         const lang = boardLanguage(spoken.said);
         this.set(turn, {
             state: 'done',
-            answer: { caption: spoken.caption, more: spoken.more, ...(spoken.said ? { words: spoken.said } : {}), ...(lang ? { lang } : {}) },
+            answer: { caption: spoken.caption, more: spoken.more, ...(spoken.said ? { words: spoken.said } : {}), ...(spoken.rest ? { rest: spoken.rest } : {}), ...(lang ? { lang } : {}) },
             ...(turn.sound ? { sound: { bytes: turn.sound.byteLength, sha256: digestOf(turn.sound) } } : {}),
         });
     }

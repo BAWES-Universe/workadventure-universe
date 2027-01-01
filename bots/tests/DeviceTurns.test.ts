@@ -110,7 +110,9 @@ describe('a turn spoken on a linked device', () => {
     it('is heard, answered by talk alone, put in the owner chat and said back in its first sentences', async () => {
         const h = harness();
         const view = await run(h);
-        expect(view).toMatchObject({ state: 'done', answer: { caption: 'It is noon. Have a good day.', more: true }, sound: { bytes: MP3.byteLength, sha256: sha(MP3) } });
+        expect(view).toMatchObject({ state: 'done', answer: { caption: 'It is noon. Have a good day.', words: 'It is noon. Have a good day.', rest: 'Anything else?', more: false }, sound: { bytes: MP3.byteLength, sha256: sha(MP3) } });
+        // What is only read is never bought as speech
+        expect(h.speak).toHaveBeenCalledWith(expect.objectContaining({ text: 'It is noon. Have a good day.' }));
         expect(view.answer).not.toHaveProperty('made');
         expect(view.answer).not.toHaveProperty('needsOk');
         expect(h.notes.spokenNote).toHaveBeenCalledWith(expect.objectContaining({ botId: BOT, userId: 'uuid-sara', deviceId: 'd1', contentHash: sha(SOUND) }));

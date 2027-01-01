@@ -104,7 +104,7 @@ at a time per device.
 | `turn` { turn, seat, bytes, sha256, seconds }        | `turn_go` { turn, have } or `turn_no` { turn, reason, resetsAt? }                   |
 | binary frames of at most 4 KB, in order, from `have` |                                                                                     |
 | `turn_end` { turn }                                  | `turn_state` { turn, state, words?, lang? }: `heard`, `thinking`, `working`, as it goes|
-|                                                      | `answer` { turn, caption, more, words?, lang?, made?, needsOk? }                    |
+|                                                      | `answer` { turn, caption, more, words?, rest?, lang?, made?, needsOk? }             |
 |                                                      | `sound` { turn, bytes, sha256, format: "mp3" }, binary frames, `sound_end` { turn } |
 | `turn_ask` { turn }, after a reconnect               | how it stands and the answer again, or `turn_no` { reason: "unknown" }              |
 | `turn_stop` { turn }                                 | nothing more for that turn                                                          |
@@ -116,6 +116,8 @@ plus 16 KB. A recording comes in at most one frame for each 64 bytes of it, and 
 may come with no `sound` after it (no voice, or the voice replies are used up).
 `words` is what was heard (in `turn_state` heard, at most 120 characters, never when it holds a key) and all that is read
 aloud (in `answer`, at most 600, shown in place of `caption`). `lang` is `ar` or `en`.
+`rest` is what comes after `words`, to be read and not heard, at most 600 characters; it is cut shorter when the frame
+would pass 4 KB. `more` is true when something of the answer is in neither.
 
 A turn spoken on a device is talk only: it runs no App or computer, makes and changes nothing, and reads and adds
 nothing to the Brick's memory. So `made` and `needsOk` are not sent yet. A stop, or a device gone for a minute, ends
