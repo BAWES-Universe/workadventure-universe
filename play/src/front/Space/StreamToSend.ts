@@ -57,8 +57,13 @@ export function streamToSend(
             }
             if ($isStreaming) {
                 // While a call is live, what each space may carry follows the call (never the microphone in two places)
-                if (name === undefined || !$callGate || $localStream.type !== "success" || !$localStream.stream) {
+                if (name === undefined || !$callGate) {
                     return $localStream;
+                }
+                if ($localStream.type !== "success" || !$localStream.stream) {
+                    // Devices in error leave the old tracks on their senders: a space the call keeps the microphone
+                    // from is sent nothing at all
+                    return microphoneAllowedIn(name, $callGate) ? $localStream : undefined;
                 }
                 return gated(
                     $localStream.stream,

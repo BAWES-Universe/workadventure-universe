@@ -37,6 +37,9 @@ const ICE_RECOVERY_TIMEOUT_MS = 15_000;
 
 const debug = Debug("webrtc:RemotePeer");
 
+const devicesOf = (audio: MediaStreamTrack | undefined, video: MediaStreamTrack | undefined) =>
+    `${audio?.id}|${video?.id}`;
+
 /**
  * A peer connection used to transmit video / audio signals between 2 peers.
  */
@@ -282,6 +285,10 @@ export class RemotePeer extends Peer implements Streamable {
      * The audio track whose sender was emptied by a mute (the sender is kept, see localStreamStoreSubscribe).
      */
     private pausedAudioTrack: MediaStreamAudioTrack | undefined;
+    /** Every local stream sent so far. */
+    private readonly sentStreams = new WeakSet<MediaStream>();
+    /** The devices a script's sound took the place of: they are sent again once they differ, or after a stop. */
+    private underSound: string | undefined;
 
     constructor(
         public user: UserSimplePeerInterface,
@@ -462,7 +469,7 @@ export class RemotePeer extends Peer implements Streamable {
             if (streamValue === undefined) {
                 this.dropPausedAudioTrack();
                 if (this.localStream) {
-                    this.removeStream(this.localStream);
+                    this.stopSending(this.localStream);
                 }
                 this.localStream = undefined;
                 return;
@@ -471,6 +478,14 @@ export class RemotePeer extends Peer implements Streamable {
                 let newVideoTrack: MediaStreamVideoTrack | undefined;
                 let newAudioTrack: MediaStreamAudioTrack | undefined;
                 if (streamValue.stream) {
+                    // Nothing changed since a script's sound took their place: the sound plays on
+                    if (
+                        this.underSound ===
+                        devicesOf(streamValue.stream.getAudioTracks()[0], streamValue.stream.getVideoTracks()[0])
+                    ) {
+                        return;
+                    }
+                    this.underSound = undefined;
                     if (this.localStream) {
                         newVideoTrack = streamValue.stream.getVideoTracks()[0];
 
@@ -535,8 +550,14 @@ export class RemotePeer extends Peer implements Streamable {
                         }
                     } else {
                         debug("Adding stream in P2P connection");
-                        this.addStream(streamValue.stream);
-                        this.localStream = streamValue.stream;
+                        // simple-peer refuses a removed track in the same stream (a call takes it from the people
+                        // nearby, then gives it back), so a stream sent before goes out under a new one.
+                        const stream = this.sentStreams.has(streamValue.stream)
+                            ? new MediaStream(streamValue.stream.getTracks())
+                            : streamValue.stream;
+                        this.sentStreams.add(streamValue.stream);
+                        this.addStream(stream);
+                        this.localStream = stream;
                         newAudioTrack = streamValue.stream.getAudioTracks()[0];
                         newVideoTrack = streamValue.stream.getVideoTracks()[0];
                     }
@@ -712,7 +733,7 @@ export class RemotePeer extends Peer implements Streamable {
             return;
         }
         this.dropPausedAudioTrack();
-        this.removeStream(this.localStream);
+        this.stopSending(this.localStream);
         this.localStream = undefined;
         this.write(
             new Buffer(
@@ -768,6 +789,26 @@ export class RemotePeer extends Peer implements Streamable {
         }
     }
 
+    /**
+     * Stops sending a stream. simple-peer's removeStream only removes the tracks the stream lists, and a microphone turned
+     * on or swapped since it was first sent is not one of them: those are removed by name, or they would stay heard.
+     */
+    private stopSending(stream: MediaStream): void {
+        const tracks = new Set([...stream.getTracks(), this.localAudioTrack, this.localVideoTrack]);
+        for (const track of tracks) {
+            if (!track) continue;
+            try {
+                this.removeTrack(track, stream);
+            } catch (e) {
+                // Listed by the stream but never sent on it
+                debug("Nothing to remove for a track", e);
+            }
+        }
+        this.localAudioTrack = undefined;
+        this.localVideoTrack = undefined;
+        this.underSound = undefined;
+    }
+
     private sendContraintsForLocalStream = () => {
         if (this.localStream) {
             this.write(
@@ -794,8 +835,11 @@ export class RemotePeer extends Peer implements Streamable {
                 console.warn("RemotePeer::dispatchStream called with the same MediaStream as already set. Ignoring.");
                 return;
             }
+            // The sound takes the devices' place. All of their senders go, so that a call never has one to miss.
+            const devices = devicesOf(this.localAudioTrack, this.localVideoTrack);
             this.dropPausedAudioTrack();
-            this.removeStream(this.localStream);
+            this.stopSending(this.localStream);
+            this.underSound = devices;
             this.localStream.removeEventListener("addtrack", this.sendContraintsForLocalStream);
             this.localStream.removeEventListener("removetrack", this.sendContraintsForLocalStream);
         }
