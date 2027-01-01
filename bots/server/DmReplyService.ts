@@ -930,6 +930,8 @@ export class DmReplyService extends BaseBehavior {
         }
         // The system-note marker goes to every model call of this turn, a retry for repetition included
         const live = hooks.live;
+        // A Stop freezes the words on their screen at once, before the reply has wound down
+        hooks.signal?.addEventListener('abort', () => live?.freeze(), { once: true });
         const turnInstructions = hooks.note ? `${chatInstructions}${SYSTEM_NOTE_TURN}` : chatInstructions;
         const ran = new ReplySteps();
         const stopSteps = async (byPerson = false) => {
@@ -1050,6 +1052,8 @@ export class DmReplyService extends BaseBehavior {
         let goneLines = '';
         const endAsStopped = async () => {
             stopped = true;
+            // Already aborted when it was handed over: no listener heard it
+            live?.freeze();
             cutWords = live?.words ?? '';
             goneLines = wentOutLines(ran.wentOut(), text);
             await stopSteps(true);

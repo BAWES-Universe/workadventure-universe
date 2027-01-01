@@ -202,6 +202,22 @@ describe('a card that cannot be posted in the chat', () => {
         expect(out.said).not.toContain(cardNotShownLine('Snake game', false));
     });
 
+    it('is not sent again once someone else may have joined a chat it was private to', async () => {
+        const made = makeBridge(async () => ({ text: 'Here it is.', media: [], artifacts: [card], usedReviewNotes: true }));
+        let theirs = true;
+        vi.spyOn(made.bridge as any, 'stillTheirs').mockImplementation(() => theirs);
+        await made.bridge.onEvent(invite);
+        let sends = 0;
+        made.client.sendMessage.mockImplementation(async (...args: any[]) => {
+            if (!args[2]?.['universe.artifact']) return '$evt';
+            sends++;
+            theirs = false;
+            throw new Error('refused');
+        });
+        await made.bridge.onEvent({ ...ask, content: { msgtype: 'm.text', body: 'make me a game' } });
+        expect(sends).toBe(1);
+    });
+
     it('is not called missing when it is in the chat and only the answers were lost', async () => {
         const out = await run('make me a game', 2, true);
         expect(out.said).not.toContain(cardNotShownLine('Snake game', false));

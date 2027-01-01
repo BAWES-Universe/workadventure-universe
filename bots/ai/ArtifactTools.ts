@@ -778,7 +778,7 @@ async function savedAlready(draft: ArtifactDraft, context: ArtifactContext): Pro
             (one) =>
                 !draft.sent!.before.includes(one.id) &&
                 one.kind === draft.kind &&
-                titleOf(one.title) === titleOf(draft.title) &&
+                titleOf(one.title) === titleOf(draft.sent!.title ?? draft.title) &&
                 (!draft.of || one.copiedFromId === draft.of.id)
         );
         // Every one of them, the newest first: a save that landed is never missed for being one of many with its title
@@ -791,6 +791,19 @@ async function savedAlready(draft: ArtifactDraft, context: ArtifactContext): Pro
         console.warn('[ArtifactDrafts] Could not check whether a draft was already saved:', error instanceof Error ? error.message : error);
         return 'unknown';
     }
+}
+
+/** What a call is told when something else, another server perhaps, wrote to the draft between its reading and its writing. */
+const changedElsewhere = (id: string): ArtifactToolRun => ({
+    result: { error: `Something else wrote to this unfinished file just now. Nothing was saved from this call. Read it with read_artifact (id ${id}), then write what is still missing.` },
+});
+
+/** A title or summary sent with a call is kept on the draft, for the save. */
+function keepNames(args: Record<string, unknown>, draft: ArtifactDraft): void {
+    const title = argString(args.title).trim().slice(0, ARTIFACT_TITLE_MAX);
+    if (title) draft.title = title;
+    const summary = argString(args.summary);
+    if (summary) draft.summary = summary;
 }
 
 /** What a draft that changes an artifact is told when that artifact moved on while it was being written. */
@@ -809,7 +822,7 @@ async function movedOn(draft: ArtifactDraft, context: ArtifactContext): Promise<
 async function saveDraft(draft: ArtifactDraft, context: ArtifactContext): Promise<ArtifactToolRun> {
     const drafts = context.drafts!;
     const keep = async (why: string): Promise<ArtifactToolRun> => {
-        await drafts.store.save(drafts.scope, draft);
+        if (!(await drafts.store.save(drafts.scope, draft))) return changedElsewhere(draft.id);
         drafts.turn.open.set(draft.id, progressOf(draft));
         return missed(context, draft.id, why);
     };
@@ -824,13 +837,18 @@ async function saveDraft(draft: ArtifactDraft, context: ArtifactContext): Promis
         if (landed) {
             const card = cardOf(landed.artifact, landed.version);
             const changedSince = hashOf(draft.content) !== draft.sent.from;
+            const renamed = titleOf(draft.title) !== titleOf(draft.sent.title ?? draft.title);
+            const owed = [
+                ...(changedSince ? [`It was already saved, without what you just sent. Make that change with change_artifact on id ${card.id}.`] : []),
+                ...(renamed ? [`It is still titled "${card.title}": to rename it "${draft.title}", send that title with change_artifact on id ${card.id}.`] : []),
+            ];
             return finished({
                 result: {
                     success: true,
                     id: card.id,
                     title: card.title,
                     version: card.version,
-                    ...(changedSince ? { note: `It was already saved, without what you just sent. Make that change with change_artifact on id ${card.id}.` } : {}),
+                    ...(owed.length ? { note: owed.join(' ') } : {}),
                 },
                 card,
             });
@@ -842,8 +860,9 @@ async function saveDraft(draft: ArtifactDraft, context: ArtifactContext): Promis
         sending: async (text) => {
             // Taken before anything is sent: without it a lost answer could not be told from an older artifact with the same text
             const before = (await context.admin.listArtifactsInChat(reachOf(context).list)).artifacts.map((one) => one.id);
-            draft.sent = { text: hashOf(text), from: hashOf(draft.content), before, ...(draft.of ? { base: draft.of.baseVersion } : {}) };
-            await drafts.store.save(drafts.scope, draft);
+            draft.sent = { text: hashOf(text), from: hashOf(draft.content), title: draft.title, before, ...(draft.of ? { base: draft.of.baseVersion } : {}) };
+            // Refused when something else wrote to the draft since it was read: then this older copy of it is not sent
+            if (!(await drafts.store.save(drafts.scope, draft))) throw new Error('The unfinished file changed elsewhere.');
         },
         media: { turn: [...draft.media, ...(context.media?.turn ?? [])], maxBytes: context.media?.maxBytes ?? 0, fetch: context.media?.fetch },
     };
@@ -957,13 +976,12 @@ async function draftStep(name: string, args: Record<string, unknown>, context: A
         // Moved to a newer version only together with the whole file: the text held here was written on the older one
         const baseVersion = argVersion(args.baseVersion);
         if (next.of && baseVersion && !part && content?.trim()) next.of = { id: next.of.id, baseVersion };
-        const title = argString(args.title).trim().slice(0, ARTIFACT_TITLE_MAX);
-        if (title) next.title = title;
+        keepNames(args, next);
         keepPreview(args, next);
         if (!part) keepMedia(args.media, next, context);
         keepDrops(args.dropMedia, next);
         if (partsOf(next.content).length === 0) return saveDraft(next, context);
-        await drafts.store.save(drafts.scope, next);
+        if (!(await drafts.store.save(drafts.scope, next))) return changedElsewhere(id);
         drafts.turn.open.set(id, progressOf(next));
         return draftResult(next);
     }
@@ -988,12 +1006,13 @@ async function draftStep(name: string, args: Record<string, unknown>, context: A
     }
     if (written.length > DRAFT_MAX_CHARS) return missed(context, id, 'That is too large.');
     const next: ArtifactDraft = { ...draft, content: written, done: draft.done + (whole ? 1 : 0), media: [...draft.media], mediaNames: [...draft.mediaNames], updatedAt: Date.now() };
+    keepNames(args, next);
     keepPreview(args, next);
     keepMedia(args.media, next, context);
     keepDrops(args.dropMedia, next);
     drafts.turn.misses.delete(id);
     if (partsOf(written).length === 0) return saveDraft(next, context);
-    await drafts.store.save(drafts.scope, next);
+    if (!(await drafts.store.save(drafts.scope, next))) return changedElsewhere(id);
     drafts.turn.open.set(id, progressOf(next));
     return draftResult(next, part || undefined);
 }

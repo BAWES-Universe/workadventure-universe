@@ -11,8 +11,43 @@ export const LIVE_ID = 'universe.live_reply';
 /** On the saved words of a reply the person stopped: the chat marks them "Stopped". */
 export const STOPPED_KEY = 'universe.stopped';
 
+/** What one bot server tells the others: that a tab is open here (or no longer), or a piece of a reply for a tab open there. */
+export type LiveRelayed = { to: string; open?: boolean; packet?: LiveWordsMessage };
+/** A tab another server holds is forgotten when it stops saying so (it says so on every heartbeat). */
+const ELSEWHERE_MS = 45_000;
+
 export class LiveWords {
     private readonly readers = new Map<string, { reader: Reader; writing?: string }>();
+    /** Chats whose tab is open on another bot server, and when that server last said so. */
+    private readonly elsewhere = new Map<string, number>();
+    private relay?: (message: LiveRelayed) => void;
+
+    /** With several bot servers, a chat's tab may be open on another one than its reply is written on: this is how they tell each other. */
+    relayThrough(relay: (message: LiveRelayed) => void): void {
+        this.relay = relay;
+    }
+
+    /** What another server said. */
+    heard({ to, open, packet }: LiveRelayed): void {
+        if (typeof to !== 'string') return;
+        if (packet) {
+            const subscription = this.readers.get(to);
+            if (!subscription) return;
+            try {
+                this.give(to, subscription, packet);
+            } catch {
+                // Losing a reader never stops generation or affects the saved message.
+            }
+        } else if (open) this.elsewhere.set(to, Date.now());
+        else this.elsewhere.delete(to);
+    }
+
+    private give(key: string, subscription: { reader: Reader; writing?: string }, packet: LiveWordsMessage): boolean {
+        if (this.readers.get(key) !== subscription || !subscription.reader(packet)) return false;
+        if (packet.state === 'writing') subscription.writing = packet.replyId;
+        else if (subscription.writing === packet.replyId) delete subscription.writing;
+        return true;
+    }
 
     listen(person: string, room: string, brick: string, reader: Reader): () => void {
         const key = address(person, room, brick);
@@ -28,8 +63,11 @@ export class LiveWords {
         }
         const subscription = { reader };
         this.readers.set(key, subscription);
+        this.relay?.({ to: key, open: true });
         return () => {
-            if (this.readers.get(key) === subscription) this.readers.delete(key);
+            if (this.readers.get(key) !== subscription) return;
+            this.readers.delete(key);
+            this.relay?.({ to: key, open: false });
         };
     }
 
@@ -40,13 +78,14 @@ export class LiveWords {
     start(person: string, room: string, brick: string, replyId: string, stillAlone: () => boolean): LiveAnswer | undefined {
         const key = address(person, room, brick);
         const subscription = this.readers.get(key);
-        if (!person || !room || !brick || !subscription || !stillAlone()) return;
-        const send = (packet: LiveWordsMessage) => {
-            if (this.readers.get(key) !== subscription || !subscription.reader(packet)) return false;
-            if (packet.state === 'writing') subscription.writing = packet.replyId;
-            else if (subscription.writing === packet.replyId) delete subscription.writing;
-            return true;
-        };
+        const relay = Date.now() - (this.elsewhere.get(key) ?? -ELSEWHERE_MS) < ELSEWHERE_MS ? this.relay : undefined;
+        if (!person || !room || !brick || (!subscription && !relay) || !stillAlone()) return;
+        const send: Reader = subscription
+            ? (packet) => this.give(key, subscription, packet)
+            : (packet) => {
+                  relay!({ to: key, packet });
+                  return true;
+              };
         const answer = new LiveAnswer(replyId, send, stillAlone);
         answer.begin();
         return answer;
@@ -80,6 +119,7 @@ export class LiveWords {
             void valid()
                 .then((ok) => {
                     if (!ok || !write(': connected\n\n')) response.end();
+                    else this.relay?.({ to: address(person, room, brick), open: true });
                 })
                 .catch(() => response.end())
                 .finally(() => {
@@ -117,6 +157,7 @@ export class LiveAnswer {
     private shown = '';
     private safe = '';
     private connected = true;
+    private frozen = false;
     private committed = false;
     private withheld = false;
 
@@ -146,7 +187,7 @@ export class LiveAnswer {
     }
 
     append(piece: string, withhold: (words: string) => boolean): void {
-        if (!this.connected || this.committed || this.withheld) return;
+        if (!this.connected || this.committed || this.withheld || this.frozen) return;
         batchAppend(this.batch, piece, (delta) => {
             try {
                 if (!this.stillAlone()) return this.discard();
@@ -162,6 +203,12 @@ export class LiveAnswer {
                 this.discard();
             }
         });
+    }
+
+    /** A Stop landed: what was shown stays as it is, and what waited to be shown never is. */
+    freeze(): void {
+        this.frozen = true;
+        this.clear();
     }
 
     private clear(): void {

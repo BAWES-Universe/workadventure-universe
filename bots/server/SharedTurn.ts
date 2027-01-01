@@ -36,6 +36,8 @@ export function wentOutLines(out: { done: string[]; maybe: string[] } | undefine
 export const ACKED_WAITING = 3;
 /** A message taken in that never had its turn here is let go of after this long (the inbox gives up on it after a day). */
 const ARRIVAL_KEPT_MS = 24 * 60 * 60 * 1000;
+/** How many replies' order is kept. */
+const REPLIES_KEPT = 5000;
 
 /** The one shortcut in front of the classifier (#315, phase 2): these words with nothing else. Never instead of it. */
 const BARE_STOP = /^\s*(?:stop|cancel|never ?mind)\s*[.!]*\s*$/i;
@@ -58,9 +60,10 @@ export interface WeighHooks {
     classify(task: string, words: string): Promise<{ action: MidReplyAction; message: string }>;
     /**
      * Says the Brick's words to this person here, with the checks every send has. `asked` is what they had written, when these
-     * words are all it gets: both are then remembered. Empty when the message still has its own turn.
+     * words are all it gets: both are then remembered. Empty when the message still has its own turn. False when the words are not
+     * known to have reached the chat.
      */
-    say(words: string, asked: string): Promise<void>;
+    say(words: string, asked: string): Promise<boolean | void>;
     /** Only where another server may be writing the reply: whose it would be, and how that server is told of a Stop. */
     elsewhere?: { owner(): Promise<ReplyOwner | null>; tell(replyId: string, keepWaiting?: boolean): Promise<void> };
 }
@@ -73,6 +76,8 @@ export interface Verdict {
     lead?: string;
     /** Said now: the reply it was about was on another server, so it could not be said as that one ended. */
     say?: string;
+    /** `say` is the answer to the message: when it does not reach the chat, the message still wants one. */
+    answers?: boolean;
     /** Its words as edited while it waited. */
     edited?: string;
 }
@@ -83,10 +88,14 @@ interface Arrived {
     at: number;
     words: string;
     plain: boolean;
+    /** The reply being written when it arrived; unknown while another server's is looked up. */
+    replyId?: string;
     action?: MidReplyAction;
     verdict: Promise<Verdict>;
     /** Stopped with the reply, or deleted while it waited. */
     removed?: boolean;
+    /** Its quick answer did not reach the chat: it is answered at its own turn like any other. */
+    unsaid?: boolean;
     edited?: string;
     /** The message whose reply also answers this one; `answered` once that reply got out. */
     together?: string;
@@ -157,6 +166,9 @@ export class SharedTurns {
     private readonly turns = new Map<string, Turn>();
     /** Messages weighed and not yet at their turn, in the order they arrived. */
     private readonly arrivals = new Map<string, Arrived>();
+    /** The order replies were first seen in here: a Stop of an earlier one takes nothing that waits for a later one. */
+    private readonly order = new Map<string, number>();
+    private replies = 0;
 
     constructor(
         private readonly records: ReplyRecords,
@@ -172,6 +184,7 @@ export class SharedTurns {
             if (this.turns.get(key) === ended) this.turns.delete(key);
         });
         this.turns.set(key, turn);
+        this.seen(turn.running.replyId);
         return turn;
     }
 
@@ -190,6 +203,7 @@ export class SharedTurns {
             at: Date.now(),
             words: arrival.words ?? '',
             plain: !!arrival.plain,
+            replyId: turn?.running.replyId,
             verdict: Promise.resolve<Verdict>({ take: 'reply' }),
         };
         this.arrivals.set(arrival.id, entry);
@@ -213,6 +227,8 @@ export class SharedTurns {
             this.arrivals.delete(entry.id);
             return { take: 'reply' };
         }
+        entry.replyId = replyId;
+        this.seen(replyId);
         entry.action = 'queue';
         if (words === undefined) return { take: 'reply' };
 
@@ -226,8 +242,16 @@ export class SharedTurns {
         const writing = turn ? turn.writing : (await this.records.taskOf(replyId)) !== null;
         const stop = (keepWaiting = false) => this.stop(arrival.chat, arrival.askerId, replyId, hooks.elsewhere?.tell, { before: entry.id, keepWaiting });
         const said = async (text: string): Promise<Verdict> => {
-            if (!turn) return { take: 'done', say: text };
-            await turn.later(entry.id, () => hooks.say(text, words));
+            const answers = action === 'answer';
+            if (!turn) return { take: 'done', say: text, ...(answers ? { answers } : {}) };
+            await turn.later(entry.id, async () => {
+                let reached = false;
+                try {
+                    reached = (await hooks.say(text, words)) !== false;
+                } finally {
+                    if (!reached && answers) entry.unsaid = true;
+                }
+            });
             return { take: 'done' };
         };
 
@@ -269,9 +293,10 @@ export class SharedTurns {
         const turn = this.turns.get(key);
         // What waits now, not what arrives while the store is asked
         const waiting: Arrived[] = [];
+        const its = this.waitsFor(replyId);
         for (const entry of this.arrivals.values()) {
             if (keepWaiting || entry.id === before) break;
-            if (entry.key === key) waiting.push(entry);
+            if (entry.key === key && its(entry)) waiting.push(entry);
         }
         const settle = async () => {
             const where = await this.running.stop(replyId, askerId);
@@ -297,7 +322,20 @@ export class SharedTurns {
         this.running.stoppedElsewhere(replyId);
         if (keepWaiting) return;
         const turn = [...this.turns.values()].find((candidate) => candidate.running.replyId === replyId);
-        if (turn) this.takeBack(turn, [...this.arrivals.values()].filter((entry) => entry.key === turn.key));
+        const its = this.waitsFor(replyId);
+        if (turn) this.takeBack(turn, [...this.arrivals.values()].filter((entry) => entry.key === turn.key && its(entry)));
+    }
+
+    private seen(replyId: string): void {
+        if (this.order.has(replyId)) return;
+        this.order.set(replyId, ++this.replies);
+        if (this.order.size > REPLIES_KEPT) this.order.delete(this.order.keys().next().value as string);
+    }
+
+    /** What a Stop of this reply takes: what waits for it or for one before it, never for one that began later (a repeated Stop). */
+    private waitsFor(replyId: string): (entry: Arrived) => boolean {
+        const upTo = this.order.get(replyId);
+        return (entry) => upTo === undefined || entry.replyId === undefined || (this.order.get(entry.replyId) ?? 0) <= upTo;
     }
 
     /**
@@ -308,7 +346,7 @@ export class SharedTurns {
         const entry = this.arrivals.get(id);
         if (!entry) return false;
         const verdict = await entry.verdict;
-        return !!entry.removed || !!entry.answered || (verdict.take === 'done' && entry.action !== 'cancel');
+        return !!entry.removed || !!entry.answered || (verdict.take === 'done' && !entry.unsaid && entry.action !== 'cancel');
     }
 
     /** A message's own turn has come. Undefined when it was never weighed. */
@@ -318,6 +356,7 @@ export class SharedTurns {
         const verdict = await entry.verdict;
         this.arrivals.delete(id);
         if (entry.removed || entry.answered) return { take: 'done' };
+        if (entry.unsaid) return { take: 'reply', ...(entry.edited === undefined ? {} : { edited: entry.edited }) };
         return entry.edited === undefined ? verdict : { ...verdict, edited: entry.edited };
     }
 

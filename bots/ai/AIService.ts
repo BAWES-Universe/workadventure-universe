@@ -1678,7 +1678,7 @@ export class AIService {
         const cutOff: CutOffOutcome = { dropped: false };
         const answers = this.heldForGroup(attempt(message, isRetry, turn, first), turn, abortSignal);
         const arabic = detectLanguage(message) === 'ar';
-        for await (const chunk of isRetry ? answers : this.heldWhenCutOff(answers, turn, cutOff, abortSignal, arabic)) {
+        for await (const chunk of isRetry ? answers : this.heldWhenCutOff(answers, turn, cutOff, abortSignal, arabic, true)) {
             // Callers stop at the first done: it is held until the reply is known to be honest
             if (chunk.done) {
                 done = chunk;
@@ -1870,8 +1870,9 @@ export class AIService {
      *
      * A file written in parts is held the same way while a part is left (#2346). A turn that ends with one unfinished says so in one fixed
      * line, in Arabic for an Arabic message, and its card says how far it got; a reply the person stopped says nothing.
+     * With `sayMissingFile`, that line also says a file (make_file) cut off in the same turn was not sent: such a turn is not tried again.
      */
-    private async *heldWhenCutOff(chunks: AsyncIterable<AIStreamChunk>, turn: TurnFacts, outcome: CutOffOutcome, abortSignal?: AbortSignal, arabic = false): AsyncGenerator<AIStreamChunk> {
+    private async *heldWhenCutOff(chunks: AsyncIterable<AIStreamChunk>, turn: TurnFacts, outcome: CutOffOutcome, abortSignal?: AbortSignal, arabic = false, sayMissingFile = false): AsyncGenerator<AIStreamChunk> {
         const held: AIStreamChunk[] = [];
         const holding = () => {
             const now = cutOffs(turn);
@@ -1891,7 +1892,8 @@ export class AIService {
                     for (const draft of unnamed ? [] : unfinished) yield { content: '', done: false, build: { ...draft, state: 'unfinished' } };
                     if (abortSignal?.aborted) yield chunk;
                     else {
-                        const lines = unnamed ? namelessUnfinishedLine(arabic) : unfinished.map((draft) => unfinishedLine(draft, arabic)).join(' ');
+                        const noFile = sayMissingFile && cutOffs(turn).file ? ` ${NO_FILE_SENT_LINE}` : '';
+                        const lines = (unnamed ? namelessUnfinishedLine(arabic) : unfinished.map((draft) => unfinishedLine(draft, arabic)).join(' ')) + noFile;
                         yield { content: spoke ? `\n\n${lines}` : lines, done: false };
                         // A provider that failed part-way still leaves this to say: the reply did not fail for the person
                         yield chunk.metadata?.error ? { ...chunk, metadata: { ...chunk.metadata, error: false } } : chunk;

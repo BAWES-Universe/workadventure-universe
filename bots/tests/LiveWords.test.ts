@@ -158,3 +158,53 @@ describe('Live direct answers', () => {
         expect(next.commit('Testing again')).toEqual({});
     });
 });
+
+describe('Live direct answers with several bot servers', () => {
+    /** Two servers that hear each other; `sent` is what passed between them. */
+    function servers() {
+        vi.useFakeTimers();
+        const holds = new LiveWords();
+        const writes = new LiveWords();
+        const sent: unknown[] = [];
+        holds.relayThrough((message) => writes.heard(message));
+        writes.relayThrough((message) => {
+            sent.push(message);
+            holds.heard(message);
+        });
+        return { holds, writes, sent };
+    }
+
+    it('shows the words in a tab open on another server, until that tab closes', () => {
+        const { holds, writes, sent } = servers();
+        const mine: LiveWordsMessage[] = [];
+        const close = holds.listen('violet', 'cove', 'scout', (packet) => !!mine.push(packet));
+        const turn = writes.start('violet', 'cove', 'scout', 'reply-1', () => true)!;
+        turn.append('Three ', () => false);
+        vi.advanceTimersByTime(BATCH_INTERVAL_MS);
+        expect(mine.map((packet) => packet.body)).toEqual(['', 'Three']);
+        expect(turn.words).toBe('Three');
+        close();
+        expect(writes.start('violet', 'cove', 'scout', 'reply-2', () => true)).toBeUndefined();
+        expect(sent).toHaveLength(2);
+    });
+
+    it('sends nothing between servers where no tab is open', () => {
+        const { writes, sent } = servers();
+        expect(writes.start('violet', 'cove', 'scout', 'reply-1', () => true)).toBeUndefined();
+        expect(sent).toEqual([]);
+    });
+});
+
+describe('a Stop while words wait to be shown', () => {
+    it('shows nothing more, and keeps what was shown', () => {
+        const { turn, next, mine } = chat();
+        next('Three ');
+        turn.append('ideas.', () => false);
+        turn.freeze();
+        vi.advanceTimersByTime(BATCH_INTERVAL_MS);
+        turn.append(' More.', () => false);
+        vi.advanceTimersByTime(BATCH_INTERVAL_MS);
+        expect(turn.words).toBe('Three');
+        expect(mine[mine.length - 1].body).toBe('Three');
+    });
+});

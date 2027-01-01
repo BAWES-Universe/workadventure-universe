@@ -35,4 +35,11 @@ describe('arguments with single-quoted text, which the repair reads too', () => 
     it.each(["{'content':'<div", "{'content':'a'", "{'content':'a}"])('%s needed closing', (raw) => {
         expect(neededClosing(raw)).toBe(true);
     });
+
+    it('reads nothing into a whole comment, whatever it holds', () => {
+        expect(neededClosing('{"a": 1 /* { [ " */ }')).toBe(false);
+        expect(neededClosing('{"a": 1, // {\n "b": "/* not a comment"}')).toBe(false);
+        expect(neededClosing('{"a": 1} // {')).toBe(false);
+        expect(neededClosing('{"a": 1 /* } */')).toBe(true);
+    });
 });
