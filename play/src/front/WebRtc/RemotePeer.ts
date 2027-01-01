@@ -37,8 +37,16 @@ const ICE_RECOVERY_TIMEOUT_MS = 15_000;
 
 const debug = Debug("webrtc:RemotePeer");
 
-const devicesOf = (audio: MediaStreamTrack | undefined, video: MediaStreamTrack | undefined) =>
-    `${audio?.id}|${video?.id}`;
+type Devices = { audio: string | undefined; video: string | undefined };
+
+const devicesOf = (audio: MediaStreamTrack | undefined, video: MediaStreamTrack | undefined): Devices => ({
+    audio: audio?.id,
+    video: video?.id,
+});
+
+/** A microphone or camera was turned on or swapped, as opposed to left alone or turned off. */
+const turnedOn = (now: Devices, before: Devices) =>
+    (now.audio !== undefined && now.audio !== before.audio) || (now.video !== undefined && now.video !== before.video);
 
 /**
  * A peer connection used to transmit video / audio signals between 2 peers.
@@ -287,8 +295,8 @@ export class RemotePeer extends Peer implements Streamable {
     private pausedAudioTrack: MediaStreamAudioTrack | undefined;
     /** Every local stream sent so far. */
     private readonly sentStreams = new WeakSet<MediaStream>();
-    /** The devices a script's sound took the place of: they are sent again once they differ, or after a stop. */
-    private underSound: string | undefined;
+    /** The devices under a script's sound: they are sent again once one is turned on or swapped, or after a stop. */
+    private underSound: Devices | undefined;
 
     constructor(
         public user: UserSimplePeerInterface,
@@ -478,14 +486,24 @@ export class RemotePeer extends Peer implements Streamable {
                 let newVideoTrack: MediaStreamVideoTrack | undefined;
                 let newAudioTrack: MediaStreamAudioTrack | undefined;
                 if (streamValue.stream) {
-                    // Nothing changed since a script's sound took their place: the sound plays on
-                    if (
-                        this.underSound ===
-                        devicesOf(streamValue.stream.getAudioTracks()[0], streamValue.stream.getVideoTracks()[0])
-                    ) {
-                        return;
+                    const underSound = this.underSound;
+                    if (underSound) {
+                        const now = devicesOf(
+                            streamValue.stream.getAudioTracks()[0],
+                            streamValue.stream.getVideoTracks()[0]
+                        );
+                        // Muting does not cut the sound (a script's stream can run long), and counts for the unmute
+                        if (!turnedOn(now, underSound)) {
+                            this.underSound = now;
+                            return;
+                        }
+                        // The devices take their place back in a stream of their own: a browser plays only the first
+                        // microphone track of a stream, so one added beside the sound would not be heard
+                        if (this.localStream) {
+                            this.stopSending(this.localStream);
+                        }
+                        this.localStream = undefined;
                     }
-                    this.underSound = undefined;
                     if (this.localStream) {
                         newVideoTrack = streamValue.stream.getVideoTracks()[0];
 
@@ -560,6 +578,10 @@ export class RemotePeer extends Peer implements Streamable {
                         this.localStream = stream;
                         newAudioTrack = streamValue.stream.getAudioTracks()[0];
                         newVideoTrack = streamValue.stream.getVideoTracks()[0];
+                        if (underSound) {
+                            // The sound told them there was no camera
+                            this.writeConstraints(get(this._apparentMediaContraintStore));
+                        }
                     }
                     this.localAudioTrack = newAudioTrack;
                     this.localVideoTrack = newVideoTrack;
@@ -567,22 +589,26 @@ export class RemotePeer extends Peer implements Streamable {
             }
         });
 
-        this.apparentMediaConstraintStoreSubscribe = this._apparentMediaContraintStore.subscribe((constraints) => {
-            this.write(
-                new Buffer(
-                    JSON.stringify({
-                        type: "constraint",
-                        message: constraints,
-                    } as ConstraintMessage)
-                )
-            );
-        });
+        this.apparentMediaConstraintStoreSubscribe = this._apparentMediaContraintStore.subscribe((constraints) =>
+            this.writeConstraints(constraints)
+        );
 
         const showVoiceIndicator = this.space.getSpaceUserBySpaceUserId(this._spaceUserId)?.reactiveUser
             .showVoiceIndicator;
         if (showVoiceIndicator && this.type === "video") {
             this.showVoiceIndicatorStore.forward(showVoiceIndicator);
         }
+    }
+
+    private writeConstraints(constraints: ObtainedMediaStreamConstraints) {
+        this.write(
+            new Buffer(
+                JSON.stringify({
+                    type: "constraint",
+                    message: constraints,
+                } as ConstraintMessage)
+            )
+        );
     }
 
     private sendBlockMessage(blocking: boolean) {
@@ -830,20 +856,20 @@ export class RemotePeer extends Peer implements Streamable {
      * Will also dispatch the correct constraint message.
      */
     public dispatchStream(mediaStream: MediaStream): void {
+        if (this.localStream === mediaStream) {
+            console.warn("RemotePeer::dispatchStream called with the same MediaStream as already set. Ignoring.");
+            return;
+        }
+        // The devices the sound takes the place of: a sound over a sound still stands in for the first ones
+        const devices = this.underSound ?? devicesOf(this.localAudioTrack, this.localVideoTrack);
         if (this.localStream) {
-            if (this.localStream === mediaStream) {
-                console.warn("RemotePeer::dispatchStream called with the same MediaStream as already set. Ignoring.");
-                return;
-            }
-            // The sound takes the devices' place. All of their senders go, so that a call never has one to miss.
-            // A sound over a sound still stands in for the devices sent before the first one.
-            const devices = this.underSound ?? devicesOf(this.localAudioTrack, this.localVideoTrack);
+            // All of their senders go, so that a call never has one to miss
             this.dropPausedAudioTrack();
             this.stopSending(this.localStream);
-            this.underSound = devices;
             this.localStream.removeEventListener("addtrack", this.sendContraintsForLocalStream);
             this.localStream.removeEventListener("removetrack", this.sendContraintsForLocalStream);
         }
+        this.underSound = devices;
         this.localStream = mediaStream;
 
         const sendConstraints = () => {
