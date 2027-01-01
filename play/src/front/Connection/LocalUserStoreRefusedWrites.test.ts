@@ -38,14 +38,36 @@ describe("a browser storage that refuses to be written", () => {
         vi.restoreAllMocks();
     });
 
-    it.each(changes)("does not break off changing %s", (_what, change) => {
-        expect(change).not.toThrow();
-    });
-
     it("gives the privacy defaults without writing them", () => {
         expect(localUserStore.getCameraPrivacySettings()).toBe(false);
         // Not a phone here: the microphone stays on away from the window
         expect(localUserStore.getMicrophonePrivacySettings()).toBe(true);
         expect(write).not.toHaveBeenCalled();
+    });
+
+    it.each(changes)("does not break off changing %s", (_what, change) => {
+        expect(change).not.toThrow();
+    });
+
+    it("keeps a choice it could not save for as long as the page is open", () => {
+        localUserStore.setNotification(true);
+        expect(localUserStore.getNotification()).toBe(true);
+        expect(localUserStore.getNotificationChoice()).toBe(true);
+        localUserStore.setRequestedMicrophoneState(false);
+        expect(localUserStore.getRequestedMicrophoneState()).toBe(false);
+        localUserStore.setMicrophonePrivacySettings(false);
+        expect(localUserStore.getMicrophonePrivacySettings()).toBe(false);
+        localUserStore.setPreferredAudioInputDevice("headset");
+        expect(localUserStore.getPreferredAudioInputDevice()).toBe("headset");
+        localUserStore.setPreferredAudioInputDevice(undefined);
+        expect(localUserStore.getPreferredAudioInputDevice()).toBeFalsy();
+    });
+
+    it("goes back to what is saved once the storage takes it again", () => {
+        localUserStore.setNotification(true);
+        vi.restoreAllMocks();
+        localUserStore.setNotification(false);
+        expect(localStorage.getItem("notificationPermission")).toBe("false");
+        expect(localUserStore.getNotification()).toBe(false);
     });
 });
