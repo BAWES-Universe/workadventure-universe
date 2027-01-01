@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { isOwnUpload, noteOwnUpload } from '../services/OurUploads';
+import { roomPictures } from '../services/RoomPictures';
 import { isOurFileAddress, ourFetch } from '../services/OurAddresses';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
@@ -878,6 +879,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     ) {
         const draw = deps.wokaPicture;
         this.avatars = draw ? new BotWokaAvatar(client, (botConfig) => draw(botConfig)) : undefined;
+        // Room card pictures are copied to this chat server, as the bot that shows the room
+        roomPictures.useUploader((botId, data, mime, signal) => this.client.uploadMedia(this.botUserId(botId), data, mime, 'room.jpg', signal));
     }
 
     private chatCleared?: (botId: string, roomId: string) => void;
@@ -1700,9 +1703,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
         try {
             // A "Worked on its computer" line above what is said (a computer job that finished): a notice, so it never notifies on its own, under its own
             // transaction id so a retry is the same line. A lost line must not cost the person the message.
+            let stepsEventId: string | null = null;
             if (extra?.steps) {
                 try {
-                    await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.notice', body: extra.steps!.text, [STEPS_KEY]: extra.steps!.field }, `${transactionId}:steps`));
+                    stepsEventId = (await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.notice', body: extra.steps!.text, [STEPS_KEY]: extra.steps!.field }, `${transactionId}:steps`))) ?? null;
                 } catch (error: any) {
                     console.warn(`[MatrixDmBridge] Could not show the steps line in the direct chat of bot ${botId}:`, error?.message ?? error);
                 }
@@ -1735,12 +1739,32 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Not another Brick's outcome: that one is written down by whoever hands it over, once, and only when nothing was forgotten meanwhile
             if (!extra?.work && (!extra?.again || words !== null)) this.keepPost(botId, matrixUserId, room.person, eventId, words ?? text, postedAt, forgets);
             // The files follow the message as file cards (the file card of a finished computer job). The message is out either way: what did not go is said back
-            const files = extra?.files && extra.files.length > 0 ? await this.sendComputerFiles(botId, room.roomId, matrixUserId, transactionId, extra.files) : undefined;
+            let firstFile: string | undefined;
+            const files = extra?.files && extra.files.length > 0 ? await this.sendComputerFiles(botId, room.roomId, matrixUserId, transactionId, extra.files, (id) => (firstFile ??= id)) : undefined;
+            if (stepsEventId && firstFile && extra?.steps) await this.openStepTo(botId, room.roomId, matrixUserId, stepsEventId, extra.steps, firstFile, `${transactionId}:steps:open`);
             return { ok: true, eventId, ...(earlier ? { earlier } : {}), ...(files ? { files } : {}) };
         } catch (error: any) {
             console.warn(`[MatrixDmBridge] Could not speak in the direct chat of bot ${botId}:`, error?.message ?? error);
             // The chat turned the message down for good (the bot may no longer speak there): trying it again will not change that. A server that did not answer is not this.
             return { ok: false, reason: chatRefusedForGood(error) ? 'refused' : 'unsure' };
+        }
+    }
+
+    /** Changes a one-step line already in the chat so its step opens to the file it made. A lost change costs nothing else. */
+    private async openStepTo(botId: string, roomId: string, matrixUserId: string, stepsEventId: string, steps: { field: StepsField; text: string }, fileEventId: string, transactionId: string): Promise<void> {
+        if (steps.field.steps.length !== 1 || !this.roomStillTheirs(botId, roomId, matrixUserId)) return;
+        const content = { msgtype: 'm.notice', body: steps.text, [STEPS_KEY]: { ...steps.field, steps: [{ ...steps.field.steps[0], open: fileEventId }] } };
+        try {
+            await this.say(botId, () =>
+                this.client.sendMessage(
+                    this.botUserId(botId),
+                    roomId,
+                    { msgtype: 'm.notice', body: `* ${steps.text}`, 'm.new_content': content, 'm.relates_to': { rel_type: 'm.replace', event_id: stepsEventId } },
+                    transactionId
+                )
+            );
+        } catch (error: any) {
+            console.warn(`[MatrixDmBridge] Could not link the steps line to its file in the direct chat of bot ${botId}:`, error?.message ?? error);
         }
     }
 
@@ -1750,7 +1774,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * gone from Orbit, or the chat refusing it for what it is (too big, not allowed), will not; a chat or Orbit that did not answer may. Nothing here
      * says a file's name in a log.
      */
-    private async sendComputerFiles(botId: string, roomId: string, matrixUserId: string, transactionId: string, files: AttachedFile[]): Promise<FilesAnswer> {
+    private async sendComputerFiles(botId: string, roomId: string, matrixUserId: string, transactionId: string, files: AttachedFile[], onSent?: (eventId: string) => void): Promise<FilesAnswer> {
         const botUserId = this.botUserId(botId);
         const attached: string[] = [];
         const missed: FilesAnswer['missed'] = [];
@@ -1786,6 +1810,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 );
                 if (!sent) throw new Error('The chat server did not say the file was sent');
                 attached.push(file.id);
+                onSent?.(sent);
                 // Said at once, file by file: a restart between two files never uploads the first one again. A mark that is lost is made again when the report is done.
                 await file.delivered().catch((error: any) => console.warn(`[MatrixDmBridge] Could not keep that a computer file reached the chat of bot ${botId}:`, error?.message ?? error));
             } catch (error: any) {
@@ -3408,13 +3433,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     }
                     if (typing) startTyping();
                 },
-                onSteps: (field, text, fromReview) => {
+                onSteps: (field, text, fromReview, answered) => {
                     // One notice per reply, updated in place: notices and updates don't notify (#1545). In order, and
                     // never throwing: a lost steps line must not cost the person the answer.
                     stepsSent = stepsSent
                         .then(async () => {
                             // A step can name what was made from a review's notes (a file's name): asked right before each notice or change is sent, so someone who joined meanwhile reads none of it
-                            if (fromReview && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) return;
+                            if (answered && !stepsEventId) return;
+                            if ((fromReview || answered) && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) return;
                             const content = { msgtype: 'm.notice', body: text, [STEPS_KEY]: field };
                             if (!stepsEventId) {
                                 stepsEventId = await out.sendMessage(botUserId, event.room_id, content);
@@ -3431,7 +3457,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                             // What the homeserver said (M_BAD_JSON and its reason), so a refused update is never only "400"
                             console.warn(`[MatrixDmBridge] Could not show the steps in ${event.room_id}:`, error?.message ?? error, error?.response?.data?.errcode ?? '', error?.response?.data?.error ?? '')
                         );
-                    if (typing) startTyping();
+                    if (typing && !answered) startTyping();
                     return stepsSent;
                 },
             }));
@@ -3493,6 +3519,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     await sendGitHubAccess();
                 }
                 return;
+            }
+            // Orbit checks the destination for the person we answered. A room card is only for that pair.
+            if (reply.roomLink) {
+                const members = await this.readMembers(botUserId, event.room_id).catch(() => undefined);
+                if (!members || members.size !== 2 || !members.has(botUserId) || !members.has(person.matrixUserId)) reply.roomLink = undefined;
             }
             // A reply made from a file review's notes (the person's own file material) is checked right before it goes: a third person who joined while the Brick
             // wrote must not read it. Their words are then one fixed line, and nothing the reply carried goes with them
@@ -3558,7 +3589,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const reportField = { ...ownerFields, ...changedField, ...(reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {}), ...(unconfirmed ? { [BRICK_REPORT_UNCONFIRMED_KEY]: true } : {}) };
             // The request this reply made to another Brick: on the words from the start, since the game never reads it from a later edit
             const workField = reply.work ? { [BRICK_WORK_KEY]: { v: 1, id: reply.work, at: 'start' } } : {};
-            if (reply.roomLink && reply.text) {
+            if (reply.roomLink && reply.text && this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) {
                 // A reply that names the bot's room carries it, so the game shows a card to go there.
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, {
                     msgtype: 'm.text',
@@ -3714,7 +3745,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
                 // A live artifact the bot made or changed: the game shows a card to open it
                 const { body, field } = artifactDirectMessage(card);
-                await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body, [ARTIFACT_KEY]: field }).then(landed, (error) => {
+                await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body, [ARTIFACT_KEY]: field }).then(async (id) => {
+                    if (typeof id === 'string' && id) reply.fileSent?.([`artifact:${card.id}`], id);
+                    await landed(id);
+                }, (error) => {
                     parts.missed = true;
                     console.warn(`[MatrixDmBridge] Could not send an artifact card from bot ${botId}:`, error?.message ?? error);
                 });
@@ -3748,6 +3782,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
             }
             const filesSend = ready.size >= 2 && ready.size <= SEND_TOTAL_MAX ? { id: `brick-${randomUUID()}`, total: ready.size } : undefined;
+            // Files sent as one send show as one gallery, under its first file: a step of any of them opens there
+            let galleryEvent: string | undefined;
             for (const item of files) {
                 if (files.length >= 2 && !ready.has(item) && !later.has(item)) continue;
                 if (!alone()) {
@@ -3774,6 +3810,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // The list keeps our own copy (#1572), so a tool link that expires or is signed cannot lose the file.
                 // A file Matrix did not accept (or gave no id for) leaves the answer unproved; one it accepted was counted already
                 if (!fileEvent) parts.missed = true;
+                else {
+                    const together = ready.has(item) && filesSend !== undefined;
+                    if (together) galleryEvent ??= fileEvent;
+                    const keys = [item.originalUrl, item.url].filter((key): key is string => !!key);
+                    reply.fileSent?.(keys, together ? galleryEvent! : fileEvent);
+                }
                 if (sent) {
                     try {
                         reply.mediaSent?.(sent.copy ? { ...item, originalUrl: item.originalUrl ?? item.url, url: sent.copy } : item);
@@ -3784,6 +3826,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             await proveIfWhole();
             answered = true;
+            // The steps line again, now that the files it made have their places in the chat
+            await reply.showFileLinks?.();
             // The GitHub card comes after the Brick's own line about it (permission card mock: words first, then the card)
             await sendGitHubAccess();
             // An App they asked for is ready: said once, in whichever chat they are in when Orbit has it due. After every part of the answer

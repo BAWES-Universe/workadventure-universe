@@ -506,6 +506,7 @@ function view(item: BrickItemView, now: number, workdays: number[] | null, zone:
         says: item.words,
         ...(item.condition ? { speaks_when: item.condition } : {}),
         ...(item.outcome ? { done_when: item.outcome } : {}),
+        ...(item.kind === 'goal' && item.steps?.length ? { has_steps: true } : {}),
         state: item.state,
         ...(item.noUsage ? { waiting: 'Their account has no Universe AI usage right now, so this is not running. Say so plainly, with no time it comes back. They can switch you to their own AI key.' } : {}),
         ...(item.nextDueAt ? { next: sayMoment(item.nextDueAt, zone, now) } : {}),

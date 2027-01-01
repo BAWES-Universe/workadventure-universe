@@ -29,6 +29,7 @@ import { cutWithNote } from './BrickAppAnswer';
 import { withoutNoteIds, type ChatUpload } from '../services/ChatFiles';
 import { chatFileKeeper, sentMediaJob } from '../services/ChatFileKeeper';
 import type { BotConfiguration } from './AdminApiService';
+import { roomPictures } from '../services/RoomPictures';
 import { BrickLimitReached } from '../ai/BrickLimit';
 import { BRICK_CHAT_LINK } from '../ai/BrickTools';
 import { withJobLines } from '../ai/JobStatusLine';
@@ -155,8 +156,9 @@ export interface DmReplyHooks {
     /**
      * The reply's steps line changed (#1545): the bot started tools, they finished, or the reply ended. The first call
      * sends the line, later ones update that same message. `text` is the line for chat apps that can't draw it.
+     * `answered` marks an edit after the reply is already in the chat.
      */
-    onSteps?: (field: StepsField, text: string, fromReview?: boolean) => Promise<void>;
+    onSteps?: (field: StepsField, text: string, fromReview?: boolean, answered?: boolean) => Promise<void>;
     /** The Matrix room the message came in. Live artifacts made in this chat belong to it. */
     roomId?: string;
     /** The Matrix event of the message (its id): the key of a computer start made for it is made from it, so the same event delivered again makes no second job. */
@@ -205,6 +207,10 @@ export interface DmReply {
     keepWarning?: (words: string, eventId?: string) => void;
     /** Puts a file in `media` on the person's list of files (#1508). Call it once it reached them. */
     mediaSent?: (item: PendingMedia) => void;
+    /** A file or card of this reply is in the chat as `eventId`: the step that made it opens to it (`keys` are what it is known by). */
+    fileSent?: (keys: string[], eventId: string) => void;
+    /** Sends the steps line again once the files are in, when a step now opens to one. Never throws. */
+    showFileLinks?: () => Promise<void>;
     /** The bot's room, when the text names it: the game shows a card under the message to go there. */
     roomLink?: DmRoomLink;
     /** Live artifacts the bot made or changed in this turn: a card for each, sent after the text. */
@@ -262,6 +268,10 @@ export interface DmRoomLink {
     room: string;
     world: string;
     universe: string;
+    /** The room's picture, already copied to our chat server (`mxc://`). Without one the card shows a plain tile. */
+    picture?: string;
+    /** They will go there later: the card does not count who is there now. */
+    later?: boolean;
 }
 
 /** How a resting bot words "not now", so it still sounds like itself. */
@@ -887,6 +897,7 @@ export class DmReplyService extends BaseBehavior {
             delete turnMemory.pendingNewJob;
             // Cards of a turn that failed are never sent with a later reply
             delete turnMemory.pendingCards;
+            delete turnMemory.pendingRoom;
             // What the web lookups of an earlier turn showed is not this turn's
             delete turnMemory.linksSeen;
             delete turnMemory.newJobAskedLine;
@@ -1160,6 +1171,8 @@ export class DmReplyService extends BaseBehavior {
         // Reply cards the turn made (`show_cards`): taken whatever the words turned out to be, so none is left for the next reply
         const pendingCards = playerMemory?.pendingCards;
         if (playerMemory) delete playerMemory.pendingCards;
+        const pendingRoom = playerMemory?.pendingRoom;
+        if (playerMemory) delete playerMemory.pendingRoom;
         let bricks = playerMemory?.pendingBricks?.splice(0) ?? [];
         const work = playerMemory?.pendingWork;
         if (playerMemory) delete playerMemory.pendingWork;
@@ -1216,10 +1229,12 @@ export class DmReplyService extends BaseBehavior {
         const releaseOffer = this.offerRelease(bricks, botId, person.uuid);
         const releaseApp = this.appRelease(bricks, botId, person.uuid);
         const reportsDelivered = this.reportReceipts(bricks, botId);
-        // Someone already standing in the bot's room gets no card asking them to come visit it
-        const roomLink = this.isInBotRoom(botId, person.uuid)
-            ? undefined
-            : await this.roomLinkFor(config.roomUrl, replyText, askedForRoom, `${botId}:${person.matrixUserId}`);
+        // A room the Brick chose to show wins; else its own. Someone already standing in the bot's room gets no card asking them to come visit it
+        const roomLink = pendingRoom
+            ? replyText.trim() ? await this.permittedRoom(pendingRoom.roomUrl, botId, person, pendingRoom.later) : undefined
+            : this.isInBotRoom(botId, person.uuid)
+              ? undefined
+              : await this.roomLinkFor(config.roomUrl, replyText, askedForRoom, botId, person);
         // Each file the tools made goes on this person's list once it reached them, with the tool that made it
         const mediaSent = (item: PendingMedia) => {
             const admin = this.adminApiService;
@@ -1256,6 +1271,7 @@ export class DmReplyService extends BaseBehavior {
             },
             keepWarning,
             mediaSent,
+            ...(steps ? this.fileLinks(steps, async () => hooks.onSteps?.(steps!.field(), steps!.text(), usedReviewNotes, true)) : {}),
             ...(replyText.trim() ? {} : silent),
             ...(roomLink ? { roomLink } : {}),
             ...(cardsOutcome.cards ? { cards: cardsOutcome.cards } : {}),
@@ -1323,6 +1339,21 @@ export class DmReplyService extends BaseBehavior {
         // A first message creates the memory after the uuid was set, so it is named again
         if (memory.getMemory(botId, playerId)?.userUuid !== userId) withUuid.setUserUuid?.(botId, playerId, userId, true);
         return playerId;
+    }
+
+    /** What the bridge tells back as it sends the reply's files, so each step can open to its own (nothing is sent twice for one file). */
+    private fileLinks(steps: ReplySteps, send: () => Promise<void>): { fileSent: (keys: string[], eventId: string) => void; showFileLinks: () => Promise<void> } {
+        let changed = false;
+        return {
+            fileSent: (keys, eventId) => {
+                if (steps.link(keys, eventId)) changed = true;
+            },
+            showFileLinks: async () => {
+                if (!changed) return;
+                changed = false;
+                await send().catch((error) => console.warn('[DmReplyService] Could not link the steps to their files:', (error as Error)?.message ?? error));
+            },
+        };
     }
 
     /** Why the reply that just failed did, when it ran on the person's own key; nothing otherwise (read once). */
@@ -1432,16 +1463,30 @@ export class DmReplyService extends BaseBehavior {
      * The bot's room as a link. A reply that answers where the bot is (the person asked) always gets it. A reply that
      * only names the room (in any case) gets it when the chat had no card in the last day, so it never repeats.
      */
-    private async roomLinkFor(roomUrl: string | undefined, text: string, asked: boolean, chat: string): Promise<DmRoomLink | undefined> {
+    private async roomLinkFor(roomUrl: string | undefined, text: string, asked: boolean, botId: string, person: DmPerson): Promise<DmRoomLink | undefined> {
         if (!roomUrl || !text || !this.adminApiService) return undefined;
+        const chat = `${botId}:${person.matrixUserId}`;
         const lastCard = this.roomCards.get(chat);
         if (!asked && lastCard !== undefined && Date.now() - lastCard < PASSING_ROOM_CARD_EVERY_MS) return undefined;
         const link = await this.readRoomLink(roomUrl);
         if (!link || (!asked && !text.toLocaleLowerCase().includes(link.room.toLocaleLowerCase()))) return undefined;
+        const permitted = await this.permittedRoom(link.url, botId, person);
+        if (!permitted) return undefined;
         this.roomCards.delete(chat);
         this.roomCards.set(chat, Date.now());
         if (this.roomCards.size > MAX_TRACKED_PEOPLE) this.roomCards.delete(this.roomCards.keys().next().value!);
-        return link;
+        return permitted;
+    }
+
+    /** Recheck the exact destination for this person, whether selected by the Brick or its home room. */
+    private async permittedRoom(roomUrl: string, botId: string, person: DmPerson, later?: boolean): Promise<DmRoomLink | undefined> {
+        if (!person.uuid || !roomUrl || !this.adminApiService?.findPlaces) return undefined;
+        const places = await this.adminApiService.findPlaces(botId, person.uuid, { roomUrl, signedIn: person.isGuest === false }).catch(() => undefined);
+        const place = places?.find((one) => one.roomUrl === roomUrl);
+        if (!place) return undefined;
+        const picture = place.pictureUrl ? roomPictures.ready(place.pictureUrl) : undefined;
+        if (place.pictureUrl && !picture) void roomPictures.warm(botId, place.pictureUrl);
+        return { url: place.roomUrl, room: place.room, world: place.world, universe: place.universe, ...(picture ? { picture } : {}), ...(later ? { later: true } : {}) };
     }
 
     /** The room a bot lives in, for the Visit button on its profile. Undefined for a bot without a room. */

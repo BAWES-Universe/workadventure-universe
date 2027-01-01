@@ -44,10 +44,11 @@ export interface BotFeeling {
     quietSeq?: number;
 }
 
-const feelings = writable<ReadonlyMap<string, BotFeeling>>(new Map());
+type FeelingState = BotFeeling & { writing?: boolean };
+const feelings = writable<ReadonlyMap<string, FeelingState>>(new Map());
 let seq = 0;
 
-function change(id: string, update: (feeling: BotFeeling) => BotFeeling | undefined): void {
+function change(id: string, update: (feeling: FeelingState) => FeelingState | undefined): void {
     feelings.update((all) => {
         const next = new Map(all);
         const changed = update(all.get(id) ?? { moodSeq: 0 });
@@ -57,8 +58,8 @@ function change(id: string, update: (feeling: BotFeeling) => BotFeeling | undefi
     });
 }
 
-function worthKeeping(feeling: BotFeeling): boolean {
-    return !!(feeling.mood || feeling.work || feeling.waiting || feeling.cue || feeling.quietSeq);
+function worthKeeping(feeling: FeelingState): boolean {
+    return !!(feeling.mood || feeling.work || feeling.writing || feeling.waiting || feeling.cue || feeling.quietSeq);
 }
 
 /** A bot's reply came with this mood, or with none (a reply without one clears the last). */
@@ -78,8 +79,22 @@ export function setBotWork(id: string, work: BotStepKind | undefined): void {
     });
 }
 
+/** A nearby reply can be in progress between two tool steps. */
+export function setBotWriting(id: string, writing: boolean): void {
+    change(id, (feeling) => {
+        const next = { ...feeling, writing };
+        return worthKeeping(next) ? next : undefined;
+    });
+}
+
 export function botFeeling(id: string): Readable<BotFeeling | undefined> {
-    return derived(feelings, (all) => all.get(id));
+    return derived(feelings, (all) => {
+        const state = all.get(id);
+        if (!state) return undefined;
+        const { writing, ...feeling } = state;
+        if (writing && !feeling.work) feeling.work = "write";
+        return feeling;
+    });
 }
 
 /**

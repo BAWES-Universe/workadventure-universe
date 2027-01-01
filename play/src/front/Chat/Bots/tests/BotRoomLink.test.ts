@@ -35,4 +35,17 @@ describe("readBotRoomLink", () => {
             universe: "",
         });
     });
+
+    it("keeps a room picture only when it is a file on a chat server", () => {
+        const picture = "mxc://matrix.bawes.net/abc";
+        expect(readBotRoomLink(BOT_CHAT_ID, reply({ ...LINK, picture }), GAME)).toEqual({ ...LINK, picture });
+        for (const bad of ["https://tracker.example/x.png", "mxc://matrix.bawes.net/a/b", "mxc://", 7])
+            expect(readBotRoomLink(BOT_CHAT_ID, reply({ ...LINK, picture: bad }), GAME)).toEqual(LINK);
+    });
+
+    it("keeps that the meeting is later only when the bot says so plainly", () => {
+        expect(readBotRoomLink(BOT_CHAT_ID, reply({ ...LINK, later: true }), GAME)).toEqual({ ...LINK, later: true });
+        for (const bad of [false, "true", 1])
+            expect(readBotRoomLink(BOT_CHAT_ID, reply({ ...LINK, later: bad }), GAME)).toEqual(LINK);
+    });
 });

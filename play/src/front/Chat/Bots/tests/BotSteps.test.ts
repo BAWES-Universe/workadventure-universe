@@ -270,6 +270,24 @@ describe("msUntilStale", () => {
     });
 });
 
+describe("where a step can be tapped to", () => {
+    const field = (step: Record<string, unknown>) => ({
+        v: 1,
+        state: "done",
+        line: "x",
+        startedAt: 0,
+        steps: [{ doing: "a", done: "b", state: "done", ...step }],
+    });
+
+    it("links a completed step to its message in a direct chat", () => {
+        const made = field({ open: "$abc-1" });
+        expect(readBotSteps(BOT_CHAT_ID, notice(made), true)?.steps[0].open).toBe("$abc-1");
+        expect(readBotSteps(BOT_CHAT_ID, notice(made))?.steps[0].open).toBeUndefined();
+        expect(parseBotSteps(field({ open: "$abc-1", state: "failed" }), true)?.steps[0].open).toBeUndefined();
+        expect(parseBotSteps(field({ open: "https://example.test/" }), true)?.steps[0].open).toBeUndefined();
+    });
+});
+
 describe("stepSignals (Living Bricks)", () => {
     const line = (state: "working" | "done" | "stopped", ...states: string[]) =>
         parseBotSteps({

@@ -361,7 +361,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.appOffer = cards.appOffer;
         this.newJobOffer = cards.newJobOffer;
         this.guestChat = cards.guestChat;
-        this.steps = writable(readBotSteps(event.getSender(), this.stepsContent()));
+        this.steps = writable(readBotSteps(event.getSender(), this.stepsContent(), this.isDirect));
         this.answers = writable(readBotAnswers(event.getSender(), this.stepsContent()));
         this.transcriptOf = readNoteTranscript(event.getSender(), this.stepsContent());
         this.transcriptNotice = this.transcriptOf !== undefined;
@@ -694,7 +694,7 @@ export class MatrixChatMessage implements ChatMessage {
             botStatus,
             // The homeserver's clock can differ from ours: the SDK's local timestamp is the send time on our clock.
             botStatusAt: botStatus ? this.event.localTimestamp : undefined,
-            roomLink: readBotRoomLink(sender, content, window.location.origin),
+            roomLink: this.isDirect ? readBotRoomLink(sender, content, window.location.origin) : undefined,
             tellCard: readBrickTellCard(sender, content),
             replyCards: this.readReplyCards(sender, content),
             wordsOutsideCards: this.readWordsOutsideCards(content),
@@ -1283,7 +1283,7 @@ export class MatrixChatMessage implements ChatMessage {
     /** An update of a bot's steps line: only its own sender can change it. */
     public modifySteps(sender: string | undefined, newContent: Record<string, unknown> | undefined) {
         if (!sender || sender !== this.event.getSender()) return;
-        const steps = readBotSteps(sender, newContent);
+        const steps = readBotSteps(sender, newContent, this.isDirect);
         if (steps) this.steps.set(steps);
     }
 

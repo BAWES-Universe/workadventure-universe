@@ -31,6 +31,8 @@ export interface BotStep {
     secs?: number;
     /** What it sent and got back, only in a direct message (#2061). */
     shows?: BotStepLine[];
+    /** The message of the file it made, which tapping the step goes to. */
+    open?: string;
 }
 
 export type BotStepKind = "read" | "search" | "write";
@@ -52,19 +54,22 @@ const STATES = ["working", "done", "stopped"];
 const STEP_STATES = ["running", "done", "failed", "unknown", "waiting"];
 /** A step opens to at most this many lines. */
 const SHOWS_MAX = 8;
+/** A chat message's id. */
+const MESSAGE_ID = /^\$[A-Za-z0-9+/_=:.-]{1,254}$/;
 /** Each text is one short line from the bot server; a longer one is cut so it can't stretch the chat. */
 const TEXT_MAX = 200;
 
 /** The steps a bot's notice carries, or undefined when it is anything else, or not sent by a bot. */
 export function readBotSteps(
     sender: string | null | undefined,
-    content: Record<string, unknown> | undefined
+    content: Record<string, unknown> | undefined,
+    direct = false
 ): BotSteps | undefined {
     if (!content || !botIdFromChatId(sender) || content.msgtype !== "m.notice") return undefined;
-    return parseBotSteps(content["universe.steps"]);
+    return parseBotSteps(content["universe.steps"], direct);
 }
 
-export function parseBotSteps(value: unknown): BotSteps | undefined {
+export function parseBotSteps(value: unknown, direct = false): BotSteps | undefined {
     if (!value || typeof value !== "object") return undefined;
     const field = value as Record<string, unknown>;
     if (field.v !== 1 || !STATES.includes(field.state as string) || !Array.isArray(field.steps)) return undefined;
@@ -87,6 +92,7 @@ export function parseBotSteps(value: unknown): BotSteps | undefined {
             kind: STEP_KINDS.includes(step.kind as string) ? (step.kind as BotStepKind) : undefined,
             secs: fromMs(step.ms) ?? seconds(step.secs),
             shows: lines(step.shows),
+            open: direct && step.state === "done" ? matching(step.open, MESSAGE_ID) : undefined,
         });
     }
     return {
@@ -204,6 +210,10 @@ function lines(value: unknown): BotStepLine[] | undefined {
         out.push(label ? { label, text: shown } : { text: shown });
     }
     return out.length ? out : undefined;
+}
+
+function matching(value: unknown, shape: RegExp): string | undefined {
+    return typeof value === "string" && shape.test(value) ? value : undefined;
 }
 
 function text(value: unknown): string | undefined {

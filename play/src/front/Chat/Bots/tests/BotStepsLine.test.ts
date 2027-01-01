@@ -252,3 +252,40 @@ describe("a steps line still working over an hour after it began (game #2131)", 
         expect(target.querySelector(".bad")).not.toBeNull();
     });
 });
+
+describe("a step that made a file", () => {
+    let target: HTMLElement;
+    let component: { $destroy(): void } | undefined;
+
+    beforeEach(() => {
+        target = document.createElement("div");
+        document.body.appendChild(target);
+    });
+    afterEach(() => {
+        component?.$destroy();
+        component = undefined;
+        target.remove();
+    });
+
+    function mount(steps: BotStep[]) {
+        component = new BotStepsLine({
+            target,
+            props: { steps: readable<BotSteps | undefined>({ state: "done", line: "Done", startedAt: 0, steps }) },
+        });
+    }
+
+    it("goes to the file when the lone step is tapped", () => {
+        const message = document.createElement("div");
+        message.setAttribute("data-event-id", "$song");
+        const scrolled = vi.fn();
+        message.scrollIntoView = scrolled;
+        // jsdom has no CSS.escape
+        vi.stubGlobal("CSS", { escape: (value: string) => value });
+        document.body.appendChild(message);
+        mount([{ ...read, done: "Made a song", open: "$song" }]);
+        target.querySelector<HTMLButtonElement>('[data-testid="botStepGo"]')!.click();
+        expect(scrolled).toHaveBeenCalledTimes(1);
+        message.remove();
+        vi.unstubAllGlobals();
+    });
+});

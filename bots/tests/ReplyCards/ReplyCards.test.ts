@@ -21,7 +21,11 @@ import {
     SEEN_LINKS_MAX,
     showCardsDefinition,
     SHOW_CARDS_TOOL,
+    goalIdsAsked,
+    stepsCardOf,
+    rememberCardLinks,
 } from '../../ai/ReplyCards';
+import type { BrickItemView } from '../../server/AdminApiService';
 import { hideSecrets } from '../../server/hideSecretsInChat';
 import type { CardPictureFinder, PictureResult } from '../../services/CardPictures';
 import { MAX_BODY_BYTES } from '../../../libs/shared-utils/src/ReplyCards';
@@ -67,9 +71,9 @@ describe('the tool', () => {
     it('offers only the kinds the game can draw, and has no picture field anywhere', () => {
         const definition = showCardsDefinition();
         expect(definition.function.name).toBe(SHOW_CARDS_TOOL);
-        expect(OFFERED_CARD_KINDS).toEqual(['shortlist']);
+        expect(OFFERED_CARD_KINDS).toEqual(['shortlist', 'compare', 'steps', 'facts', 'colours']);
         expect(JSON.stringify(definition)).not.toContain('"picture"');
-        expect(JSON.stringify(definition)).toContain('"enum":["shortlist"]');
+        expect(JSON.stringify(definition)).toContain('"enum":["shortlist","compare","steps","facts","colours"]');
     });
 });
 
@@ -97,7 +101,7 @@ describe('readPieces', () => {
     });
 
     it('refuses a kind that is not offered, however well it is formed', () => {
-        for (const kind of ['compare', 'steps', 'made', 'x']) {
+        for (const kind of ['feature', 'rows', 'universe', 'made', 'x']) {
             expect(readPieces({ pieces: [{ card: { kind, items: [] } }] }).ok).toBe(false);
         }
     });
@@ -864,5 +868,95 @@ describe('the pictures event (addPictures)', () => {
         const line = pictureReportLine(outcome.report);
         expect(line).toMatch(/^\[ReplyCards\] pictures wanted=2 found=1 stored=1 picture_refused:title_mismatch=1 latency=<\d/);
         for (const secret of ['Lumo', 'lamp', 'example', 'https', 'mxc']) expect(line.toLowerCase()).not.toContain(secret.toLowerCase());
+    });
+});
+
+describe('the other cards (compare, steps, facts, colours)', () => {
+    const compare = {
+        kind: 'compare',
+        title: 'Compare 2 lamps',
+        columns: [
+            { title: 'Lumo Fold', source: 'Lumo Store', link: 'https://lumo-store.example/fold' },
+            { title: 'Mush Mini', link: 'https://atelier-home.example/mush' },
+        ],
+        rows: [{ label: 'Size', values: ['Folds flat', 'Small'] }],
+        best: { column: 0, reason: 'It folds flat' },
+    };
+    const goal = (steps: { text: string; state: 'todo' | 'doing' | 'done' }[], over: Record<string, unknown> = {}) =>
+        ({ id: 'g1', kind: 'goal', words: 'Renew my passport', cadence: { type: 'none' }, timeZone: 'Asia/Kuwait', nextDueAt: null, state: 'on', setBy: 'you', lastRunAt: null, steps, ...over } as BrickItemView);
+    const passport = [
+        { text: 'Book the appointment', state: 'done' as const },
+        { text: 'Get 2 photos', state: 'todo' as const },
+        { text: 'Go to the office', state: 'todo' as const },
+    ];
+    const stepsOf = (items: BrickItemView[]) => (id: string) => stepsCardOf(items, id);
+
+    it('looks up a picture for each compare column whose link was shown', async () => {
+        const out = await runShowCards({ pieces: [{ card: compare }] }, new Set([linkKey('https://lumo-store.example/fold')!]));
+        expect(out.result.success).toBe(true);
+        expect(out.cards?.wanted.map((entry) => [entry.item, entry.title])).toEqual([[0, 'Lumo Fold']]);
+        expect(out.report).toMatchObject({ cards: 1, items: 2, misses: { link_not_seen: 1 } });
+    });
+
+    it('gives the found pictures to the columns, by the rule the game applies', async () => {
+        const out = await runShowCards({ pieces: [{ card: compare }] });
+        const added = await addPictures(out.cards!, out.cards!.wanted, {
+            finder: finderAnswering([{ thumbnail: thumb }, { thumbnail: thumb }]),
+            store: async (picture) => `mxc://matrix.test/${picture.item}`,
+        });
+        expect(added.pictures?.map((entry) => entry.picture.media).sort()).toEqual(['mxc://matrix.test/0', 'mxc://matrix.test/1']);
+    });
+
+    it('reads a steps card from the goal itself: the first step still to do is the next one', async () => {
+        const out = await runShowCardsWith({ pieces: [{ card: { kind: 'steps', goal: 'g1' } }] }, undefined, stepsOf([goal(passport)]));
+        expect(out.cards?.body).toBe('Renew my passport\n\n- ✓ Book the appointment\n- → Get 2 photos\n- ○ Go to the office');
+    });
+
+    it('takes a step being worked on as the next one', () => {
+        const card = stepsCardOf([goal([{ text: 'One', state: 'todo' }, { text: 'Two', state: 'doing' }])], 'g1');
+        expect('steps' in card && card.steps.map((step) => step.state)).toEqual(['todo', 'next']);
+    });
+
+    it.each([
+        ['the model writes its own steps', { kind: 'steps', steps: [{ label: 'Made up', state: 'done' }] }, [goal(passport)]],
+        ['the model adds a title', { kind: 'steps', goal: 'g1', title: 'Mine' }, [goal(passport)]],
+        ['the goal is not theirs or not there', { kind: 'steps', goal: 'other' }, [goal(passport)]],
+        ['the goal is deleted', { kind: 'steps', goal: 'g1' }, [goal(passport, { state: 'deleted' })]],
+        ['it is not a goal', { kind: 'steps', goal: 'g1' }, [goal(passport, { kind: 'reminder' })]],
+        ['the goal has no steps', { kind: 'steps', goal: 'g1' }, [goal([])]],
+        ['the goal has more steps than a card holds', { kind: 'steps', goal: 'g1' }, [goal(Array.from({ length: 9 }, () => passport[0]))]],
+    ])('makes no steps card when %s', async (_name, card, items) => {
+        const out = await runShowCardsWith({ pieces: [{ card }] }, undefined, stepsOf(items as BrickItemView[]));
+        expect(out.cards).toBeUndefined();
+        expect(out.result.success).toBe(false);
+    });
+
+    it('makes no steps card when the goals could not be read', async () => {
+        const out = await runShowCards({ pieces: [{ card: { kind: 'steps', goal: 'g1' } }] });
+        expect(out.cards).toBeUndefined();
+    });
+
+    it('asks for goals only when a steps card names one', () => {
+        expect(goalIdsAsked({ pieces: [{ text: 'x' }, { card: compare }] })).toEqual([]);
+        expect(goalIdsAsked({ pieces: [{ card: { kind: 'steps', goal: 'g1' } }, null] })).toEqual(['g1']);
+    });
+
+    it('builds facts and colours cards from checked fields', async () => {
+        const out = await runShowCards({
+            pieces: [
+                { card: { kind: 'facts', title: 'Flight booked', facts: [{ label: 'Seat', value: '23A' }] } },
+                { card: { kind: 'colours', colours: [{ name: 'Violet', hex: '#8629fc' }] } },
+            ],
+        });
+        expect(out.cards?.body).toBe('Flight booked\n\n- Seat: 23A\n\n- Violet · #8629fc');
+    });
+
+    it('keeps the links a card looked up, newest last, up to the cap', () => {
+        const links = new Set<string>(['a']);
+        rememberCardLinks(links, ['b', undefined, 'a']);
+        expect([...links]).toEqual(['b', 'a']);
+        rememberCardLinks(links, Array.from({ length: SEEN_LINKS_MAX }, (_, index) => `n${index}`));
+        expect(links.size).toBe(SEEN_LINKS_MAX);
+        expect(links.has('b')).toBe(false);
     });
 });

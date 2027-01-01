@@ -99,6 +99,17 @@ describe("a Brick's message decrypted after it was made", () => {
         expect(new MatrixChatMessage(event, room, false, false).check).toBeUndefined();
     });
 
+    it("keeps a room card in its direct chat, including on late decryption", () => {
+        const { event, decrypt } = encryptedFromBrick();
+        const direct = new MatrixChatMessage(event, room, false, true);
+        const group = new MatrixChatMessage(event, room, false, false);
+        const roomLink = { url: window.location.origin + "/@/a/b/c", room: "Lounge", world: "HQ", universe: "Universe" };
+        decrypt({ msgtype: "m.text", body: "Here it is.", "universe.room_link": roomLink });
+        expect(direct.roomLink).toEqual(roomLink);
+        expect(group.roomLink).toBeUndefined();
+        expect(new MatrixChatMessage(event, room, false, false).roomLink).toBeUndefined();
+    });
+
     it("reads that it is the one private copy of an answer given nearby", () => {
         const { event, decrypt } = encryptedFromBrick();
         const message = new MatrixChatMessage(event, room, false, true);

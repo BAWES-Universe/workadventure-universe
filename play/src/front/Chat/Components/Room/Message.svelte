@@ -552,9 +552,6 @@
                     {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
                         <MessageForwarded forwarded={$content.forwarded} part="body" />
                     {/if}
-                    {#if message.roomLink && !$isDeleted}
-                        <BotRoomCard link={message.roomLink} botName={sender?.username} />
-                    {/if}
                     {#if message.tellCard && !$isDeleted}
                         <BrickTellCard card={message.tellCard} />
                     {/if}
@@ -650,6 +647,12 @@
                 {/if}
             {/if}
         </div>
+        <!-- A Brick's room card stands on its own under its words -->
+        {#if message.roomLink && !$isDeleted && !$isModified && !$content?.forwarded && !isQuotedMessage && replyDepth === 0 && !notSent && $selectedChatMessageToEdit?.id !== id}
+            <div class="room-card-holder">
+                <BotRoomCard link={message.roomLink} botName={sender?.username} />
+            </div>
+        {/if}
         {#if actionable && !menuOpen}
             <div
                 bind:this={barRef}
@@ -809,7 +812,7 @@
      */
     .container-grid:not(.grid-container-inverted) {
         grid-template-columns: auto auto 1fr;
-        grid-template-areas: "avatar label label" "avatar message ." ". response .";
+        grid-template-areas: "avatar label label" "avatar message ." ". card card" ". response .";
     }
 
     /* Outside the bubble. The name is a little smaller than the text but heavier, so it reads as a label. */
@@ -871,6 +874,15 @@
 
     /* A bot's steps line is as wide as its words */
     .message.steps-line {
+        min-width: 0;
+    }
+
+    /*
+     * Under the bubble, from its left edge. Spanning the spare column too keeps the card from widening the bubble's: a
+     * short message keeps a short bubble.
+     */
+    .room-card-holder {
+        grid-area: card;
         min-width: 0;
     }
 
