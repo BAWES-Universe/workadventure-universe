@@ -1,7 +1,3 @@
-import { readGoOn, type WaitsForWord } from "../Bots/BotHeld";
-import { shortDay } from "./Brick";
-import type { PausedWhy } from "./Computer/BrickComputer";
-
 /**
  * A person's usage (game #1999 and the credits and grants work), as Orbit's `/api/me/usage` sends it: real numbers. Universe
  * AI in replies with the time they reset, Instant Apps and computers in dollars, extra credit, what each Brick spent, and one
@@ -55,9 +51,6 @@ export interface Money {
     availableMicros: number;
     totalMicros: number;
     inProgressMicros: number;
-    /** All holds counted at admission, including those still awaiting settlement, and the amount spent. */
-    heldMicros?: number;
-    spentMicros?: number;
     /** When a monthly credit renews; none for a one-off */
     renewsAt: string | null;
     asked: boolean;
@@ -97,15 +90,12 @@ export type ActivityOutcome =
     | "unconfirmed"
     | "stopped"
     | "deciding"
-    | "refund_pending"
-    | "paused";
+    | "refund_pending";
 export type ActivityPayer = "you" | "universe" | "sponsor";
 
 /** One line of a receipt: what was used and what it took ("Nothing" is a note). */
 export interface ReceiptLine {
     label: string;
-    paidBy?: string;
-    status?: string;
     amountMicros: number | null;
     note: string | null;
     /** What a line that says "Returned" got back (a computer given back), when Orbit says; null otherwise */
@@ -131,12 +121,6 @@ export interface ActivityAction {
     takenText: string | null;
     /** What this one action took, when Orbit says (a failed or unconfirmed one takes nothing here); null when it does not say */
     amountMicros: number | null;
-}
-
-/** One part of a computer job that ran in parts because it was paused: when it began and ended (ISO). */
-export interface RunPart {
-    from: string;
-    to: string;
 }
 
 /** One task, in Activity. */
@@ -168,10 +152,6 @@ export interface ActivityItem {
     unknownOutcome: boolean;
     /** Each Instant action of the task; empty for a task with none (an older Orbit, or a computer's) */
     actions: ActivityAction[];
-    /** Set on a paused computer job's receipt so far: what paused it. */
-    paused?: PausedWhy;
-    /** Set on a finished job that ran in two or more parts. */
-    parts?: RunPart[];
 }
 
 /** This month's computer time. Only for someone whose Brick uses a computer. */
@@ -187,73 +167,7 @@ export interface ComputerUsage {
     money: Money | null;
 }
 
-/** Why a goal or check is waiting. */
-/** `needs_go_on`: the Brick is on an AI account of its owner's that they have not said go on for. */
-export type WaitReason = "window_full" | "share_full" | "daily_runs" | "needs_go_on";
-
-/** Goals and tasks on Universe AI: their share of the window, what waits and why, and this window's runs. */
-export interface GoalUsage {
-    /** The numbers could not be read: the page says so and draws no bar. */
-    unavailable: boolean;
-    /** A super admin gave extra usage with no personal limit: there is no share to draw. */
-    noLimit: boolean;
-    /** Nothing new starts until the window is back, as Orbit says: runs going on alone don't make it so */
-    full: boolean;
-    total: number;
-    percent: number;
-    share: number;
-    split: { chat: number; tasks: number; inFlight: number };
-    resumesAt: string | null;
-    windowStartedAt: string | null;
-    replies: { perWindow: number; exception: boolean; extra: boolean; windowHours: number };
-    runsToday: { used: number; max: number };
-    waiting: {
-        itemId: string;
-        brickId: string;
-        brickName: string;
-        kind: string;
-        words: string;
-        reason: WaitReason;
-        eligibleAt: string | null;
-        /** With `needs_go_on`: that account's name, and what "Go on" sends back */
-        goOn?: WaitsForWord;
-    }[];
-    /** How many more wait past the ones in `waiting`. */
-    moreWaiting: number;
-    ownKeyBricks: { id: string; name: string }[];
-    /** Runs of this window that are not in `runs`, and their steps */
-    moreRuns: { runs: number; steps: number };
-    /** Steps counted for goals and tasks that no run line shows */
-    stepsWithoutRun: number;
-    runs: {
-        id: string;
-        brickName: string;
-        kind: string;
-        at: string;
-        manual: boolean;
-        running: boolean;
-        steps: number;
-    }[];
-}
-
-export interface ConnectedAppReceipt {
-    at: string;
-    payer: "you" | "connection" | "universe" | "unknown";
-    basis: "measured" | "estimated" | "paid_by_other" | "unknown";
-    amountMicros?: number;
-}
-
 export interface MyUsage {
-    /** Absent on older Orbit releases. An unavailable allowance is distinct from an empty one. */
-    quickConnect?:
-        | {
-              availableMicros: number | null;
-              totalMicros: number | null;
-              renewsAt: string | null;
-              stops: string;
-              warnings: string[];
-          }
-        | { unavailable: true };
     /** Orbit's stamp: a bigger one is newer, and an older answer never replaces a newer one. null when it sent none. */
     version: number | null;
     chat: ChatUsage;
@@ -264,15 +178,12 @@ export interface MyUsage {
     credit: ExtraCredit[];
     bots: BotSpend[];
     activity: ActivityItem[];
-    connectedApps?: ConnectedAppReceipt[];
     /** What their Bricks keep, in bytes. */
     storageBytes: number | null;
     /** Who pays for it; Universe says so on the page */
     storagePaidByUniverse: boolean;
     /** While extra usage runs: the day it ends. */
     extraUntil: string | null;
-    /** Goals and tasks; null from an older Orbit, which does not send them */
-    goals: GoalUsage | null;
 }
 
 const WORDS: UsageWords[] = ["plenty", "half", "low", "out"];
@@ -280,8 +191,6 @@ const WORDS: UsageWords[] = ["plenty", "half", "low", "out"];
 const ACTIVITY_MAX = 50;
 const BOTS_MAX = 50;
 const LINES_MAX = 12;
-/** A job paused more often than this says no times (the line would not be read) */
-const PARTS_MAX = 12;
 /** Names and titles are one short line each */
 const TEXT_MAX = 120;
 
@@ -294,32 +203,6 @@ function words(value: unknown): UsageWords | undefined {
 
 function fraction(value: unknown): number | undefined {
     return typeof value === "number" && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : undefined;
-}
-
-function parseConnectedApps(value: unknown): ConnectedAppReceipt[] {
-    const out: ConnectedAppReceipt[] = [];
-    for (const item of list(value, ACTIVITY_MAX)) {
-        const at = when(item.at);
-        if (!at) continue;
-        const { payer, basis, amountMicros } = item;
-        if (payer === "you" || payer === "connection") {
-            out.push({ at, payer, basis: basis === "paid_by_other" ? basis : "unknown" });
-        } else if (payer === "universe") {
-            if (
-                (basis === "estimated" || basis === "measured") &&
-                typeof amountMicros === "number" &&
-                Number.isSafeInteger(amountMicros) &&
-                amountMicros >= 0
-            ) {
-                out.push({ at, payer, basis, amountMicros });
-            } else {
-                out.push({ at, payer, basis: "unknown" });
-            }
-        } else {
-            out.push({ at, payer: "unknown", basis: "unknown" });
-        }
-    }
-    return out;
 }
 
 function when(value: unknown): string | null {
@@ -372,21 +255,11 @@ function parseMoney(value: unknown): Money | null {
     const availableMicros = micros(value.availableMicros);
     const totalMicros = micros(value.totalMicros);
     if (!unavailable && (availableMicros === undefined || totalMicros === undefined)) return null;
-    const heldMicros = micros(value.heldMicros);
-    const spentMicros = micros(value.spentMicros);
-    // An older server reports only live work. Never infer spending by subtracting it.
-    const complete =
-        !unavailable &&
-        heldMicros !== undefined &&
-        spentMicros !== undefined &&
-        availableMicros !== undefined &&
-        spentMicros + heldMicros + availableMicros === totalMicros;
     return {
         kind: value.kind === "oneoff" ? "oneoff" : "monthly",
         availableMicros: availableMicros ?? 0,
         totalMicros: totalMicros ?? 0,
         inProgressMicros: micros(value.inProgressMicros) ?? 0,
-        ...(complete ? { spentMicros, heldMicros } : {}),
         renewsAt: when(value.renewsAt),
         asked: value.asked === true,
         canAskForMore: value.canAskForMore === true,
@@ -429,18 +302,6 @@ function parseBots(value: unknown): BotSpend[] {
     return out;
 }
 
-function quickConnect(value: unknown): MyUsage["quickConnect"] {
-    if (!isRaw(value) || value.unavailable === true) return { unavailable: true };
-    const warnings = Array.isArray(value.warnings) ? value.warnings : [];
-    return {
-        availableMicros: micros(value.availableMicros) ?? null,
-        totalMicros: micros(value.totalMicros) ?? null,
-        renewsAt: when(value.renewsAt),
-        stops: short(value.stops) ?? "",
-        warnings: warnings.map(short).filter((word): word is string => !!word),
-    };
-}
-
 function parseLines(value: unknown): ReceiptLine[] {
     if (!Array.isArray(value)) return [];
     const out: ReceiptLine[] = [];
@@ -450,8 +311,6 @@ function parseLines(value: unknown): ReceiptLine[] {
         if (!label) continue;
         out.push({
             label,
-            ...(short(item.paidBy) ? { paidBy: short(item.paidBy) } : {}),
-            ...(short(item.status) ? { status: short(item.status) } : {}),
             amountMicros: micros(item.amountMicros) ?? null,
             note: short(item.note) ?? null,
             returnedMicros: micros(item.returnedMicros) ?? null,
@@ -489,7 +348,6 @@ function parseActions(value: unknown): ActivityAction[] {
 }
 
 const KNOWN_OUTCOMES = new Set([
-    "paused",
     "done",
     "partial",
     "refunded",
@@ -502,47 +360,6 @@ const KNOWN_OUTCOMES = new Set([
 /** An outcome word that says something this page has no reading for; a missing one, or one of the known words, is not. */
 const isUnknownOutcome = (outcome: unknown): boolean =>
     typeof outcome === "string" && outcome.trim() !== "" && !KNOWN_OUTCOMES.has(outcome);
-
-/** The parts of a job: every one readable and in order, and at least two, or none are said (a list with a part left out would be wrong). */
-function parseParts(value: unknown): RunPart[] | undefined {
-    if (!Array.isArray(value) || value.length < 2 || value.length > PARTS_MAX) return undefined;
-    const parts: RunPart[] = [];
-    for (const item of value) {
-        const from = isRaw(item) ? when(item.from) : null;
-        const to = isRaw(item) ? when(item.to) : null;
-        if (!from || !to || new Date(from) > new Date(to)) return undefined;
-        const previous = parts[parts.length - 1];
-        if (previous && new Date(from) < new Date(previous.to)) return undefined;
-        parts.push({ from, to });
-    }
-    return parts;
-}
-
-/** What paused it, when Orbit says the task is paused; a reason it does not name is the person's own Pause. */
-function pausedWhyOf(item: Raw): PausedWhy | undefined {
-    if (item.outcome !== "paused") return undefined;
-    const why = isRaw(item.paused) ? item.paused.why : undefined;
-    return why === "allowance" || why === "rule" ? why : "person";
-}
-
-/**
- * "10:02 AM" and "10:13 AM" for one part, with the first one's AM or PM left out when the second says the same ("10:02 to 10:13 AM"). A
- * part that began or ended on another day than the receipt says its day too.
- */
-export function partTimes(part: RunPart, receiptAt: string, locale: string | undefined): { from: string; to: string } {
-    const format = new Intl.DateTimeFormat(locale || undefined, { hour: "numeric", minute: "2-digit" });
-    const from = new Date(part.from);
-    const to = new Date(part.to);
-    const period = (date: Date) => format.formatToParts(date).find((each) => each.type === "dayPeriod")?.value;
-    const day = (date: Date, time: string) =>
-        date.toDateString() === new Date(receiptAt).toDateString() ? time : `${shortDay(date, locale)}, ${time}`;
-    let start = format.format(from);
-    const first = period(from);
-    if (first && first === period(to) && from.toDateString() === to.toDateString() && start.endsWith(first)) {
-        start = start.slice(0, -first.length).trim();
-    }
-    return { from: day(from, start), to: day(to, format.format(to)) };
-}
 
 function parseActivity(value: unknown): ActivityItem[] {
     if (!Array.isArray(value)) return [];
@@ -573,21 +390,18 @@ function parseActivity(value: unknown): ActivityItem[] {
         // An unconfirmed task whose hold was released is sent as "refunded" (the money was given back), and it is still one whose delivery
         // nobody could confirm: the outcome is looked at first, so "Couldn't confirm", its note and its steps are not lost behind "Refunded".
         // The money line stays the refund's (state)
-        const paused = state === "done" ? pausedWhyOf(item) : undefined;
-        const parts = paused ? undefined : parseParts(item.parts);
-        const outcome: ActivityOutcome = paused
-            ? "paused"
-            : item.outcome === "unconfirmed"
-            ? "unconfirmed"
-            : state === "refunded"
-            ? "refunded"
-            : partly
-            ? "partial"
-            : item.outcome === "failed"
-            ? "failed"
-            : item.outcome === "stopped" || item.outcome === "deciding" || item.outcome === "refund_pending"
-            ? item.outcome
-            : "done";
+        const outcome: ActivityOutcome =
+            item.outcome === "unconfirmed"
+                ? "unconfirmed"
+                : state === "refunded"
+                ? "refunded"
+                : partly
+                ? "partial"
+                : item.outcome === "failed"
+                ? "failed"
+                : item.outcome === "stopped" || item.outcome === "deciding" || item.outcome === "refund_pending"
+                ? item.outcome
+                : "done";
         out.push({
             id,
             title,
@@ -600,8 +414,6 @@ function parseActivity(value: unknown): ActivityItem[] {
             ...(refundPendingMicros ? { refundPendingMicros } : {}),
             unknownOutcome: state !== "refunded" && outcome === "done" && isUnknownOutcome(item.outcome),
             actions,
-            ...(paused ? { paused } : {}),
-            ...(parts ? { parts } : {}),
             spentMicros: micros(item.spentMicros) ?? null,
             category: item.category === "apps" || item.category === "computer" ? item.category : null,
             payer: item.payer === "universe" ? "universe" : item.payer === "sponsor" ? "sponsor" : "you",
@@ -611,102 +423,6 @@ function parseActivity(value: unknown): ActivityItem[] {
         if (out.length >= ACTIVITY_MAX) break;
     }
     return out;
-}
-
-/** A task's words are the person's own and can be long: what "See the task" shows is read up to here */
-const WORDS_MAX = 4000;
-const WAIT_REASONS: WaitReason[] = ["window_full", "share_full", "daily_runs", "needs_go_on"];
-/** A figure Orbit left out reads as none */
-const whole = (value: unknown): number => count(value) ?? 0;
-const list = (value: unknown, max: number): Raw[] => (Array.isArray(value) ? value.filter(isRaw).slice(0, max) : []);
-
-function parseGoals(value: unknown): GoalUsage | null {
-    if (!isRaw(value)) return null;
-    const split = isRaw(value.split) ? value.split : {};
-    const replies = isRaw(value.replies) ? value.replies : {};
-    const today = isRaw(value.runsToday) ? value.runsToday : {};
-    const more = isRaw(value.moreRuns) ? value.moreRuns : {};
-    const waiting: GoalUsage["waiting"] = [];
-    for (const item of list(value.waiting, 50)) {
-        const itemId = short(item.itemId);
-        const brickId = short(item.brickId);
-        const brickName = short(item.brickName);
-        const reason = WAIT_REASONS.find((one) => one === item.reason);
-        if (!itemId || !brickId || !brickName || !reason) continue;
-        const goOn = reason === "needs_go_on" ? readGoOn(item.goOn) : undefined;
-        // With no account to say and no key to send back, there is nothing to tap
-        if (reason === "needs_go_on" && !goOn) continue;
-        waiting.push({
-            itemId,
-            brickId,
-            brickName,
-            kind: short(item.kind) ?? "",
-            words: typeof item.words === "string" ? item.words.slice(0, WORDS_MAX) : "",
-            reason,
-            eligibleAt: when(item.eligibleAt),
-            ...(goOn ? { goOn } : {}),
-        });
-    }
-    const ownKeyBricks: GoalUsage["ownKeyBricks"] = [];
-    for (const item of list(value.ownKeyBricks, BOTS_MAX)) {
-        const id = short(item.id);
-        const name = short(item.name);
-        if (id && name) ownKeyBricks.push({ id, name });
-    }
-    const runs: GoalUsage["runs"] = [];
-    for (const item of list(value.runs, ACTIVITY_MAX)) {
-        const id = short(item.id);
-        const brickName = short(item.brickName);
-        const at = when(item.at);
-        const steps = count(item.steps);
-        if (!id || !brickName || !at || steps === undefined) continue;
-        runs.push({
-            id,
-            brickName,
-            kind: short(item.kind) ?? "",
-            at,
-            manual: item.manual === true,
-            running: item.running === true,
-            steps,
-        });
-    }
-    // A figure the page draws that is not there: it says it could not load, never a made-up 0
-    const complete = [
-        value.total,
-        value.percent,
-        value.share,
-        split.chat,
-        split.tasks,
-        split.inFlight,
-        replies.perWindow,
-        replies.windowHours,
-        today.used,
-        today.max,
-    ].every((figure) => count(figure) !== undefined);
-    return {
-        unavailable: value.unavailable === true || !complete,
-        noLimit: value.state === "no_limit",
-        full: value.state === "share_full" || value.state === "window_full",
-        total: whole(value.total),
-        percent: whole(value.percent),
-        share: whole(value.share),
-        split: { chat: whole(split.chat), tasks: whole(split.tasks), inFlight: whole(split.inFlight) },
-        moreRuns: { runs: whole(more.runs), steps: whole(more.steps) },
-        stepsWithoutRun: whole(value.stepsWithoutRun),
-        resumesAt: when(value.resumesAt),
-        windowStartedAt: when(value.windowStartedAt),
-        replies: {
-            perWindow: whole(replies.perWindow),
-            exception: replies.exception === true,
-            extra: replies.extra === true,
-            windowHours: whole(replies.windowHours),
-        },
-        runsToday: { used: whole(today.used), max: whole(today.max) },
-        waiting,
-        ownKeyBricks,
-        runs,
-        moreWaiting: whole(value.moreWaiting),
-    };
 }
 
 /** The answer of `/api/me/usage`; undefined when it is not one (the page then says it could not read it). */
@@ -745,7 +461,6 @@ export function parseUsage(value: unknown): MyUsage | undefined {
 
     const bytes = (isRaw(storage) ? storage : {}).bytes;
     const stamp = value.version;
-    const connectedApps = parseConnectedApps(value.connectedApps);
     return {
         version: typeof stamp === "number" && Number.isFinite(stamp) ? stamp : null,
         chat: {
@@ -757,16 +472,13 @@ export function parseUsage(value: unknown): MyUsage | undefined {
             unavailable: chatUnavailable,
         },
         apps: parseMoney(value.apps),
-        ...(value.quickConnect !== undefined ? { quickConnect: quickConnect(value.quickConnect) } : {}),
         computer: computerUsage,
         credit: parseCredit(value.credit),
         bots: parseBots(value.bots),
         activity: parseActivity(value.activity),
-        ...(connectedApps.length > 0 ? { connectedApps } : {}),
         storageBytes: typeof bytes === "number" && Number.isFinite(bytes) && bytes >= 0 ? bytes : null,
         storagePaidByUniverse: isRaw(storage) && storage.payer === "universe",
         extraUntil: when(isRaw(extra) ? extra.until : undefined),
-        goals: parseGoals(value.goals),
     };
 }
 

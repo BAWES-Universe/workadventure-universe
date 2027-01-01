@@ -12,14 +12,12 @@ import { decryptApiKey } from '../encryption';
 import { fetchFor, providerErrorText, statusFromError } from './ownKeyHttp';
 import { refusalReason } from '../replyProblem';
 import { linkExternalAbort } from './abortUtils';
-import { openRouterSystem } from './openRouterPrompt';
 import { flattenFunctionTools } from './toolSchema';
 import { resolveVisionSupport } from './visionModels';
 import * as Sentry from '@sentry/node';
 import { providerFailureLine } from '../../utils/sanitizedError';
 import { asChatResponse, requiresResponses, responsesBody, responsesStream } from './openAIResponses';
 import { stepMessages, tooLongOf, type ReplySteps } from '../replySteps';
-import { keepThoughtSignatures, withThoughtSignatures } from './thoughtSignatures';
 
 /**
  * True only for OpenAI's own API. The prompt-cache hints below are OpenAI
@@ -404,7 +402,7 @@ export class OpenAIProvider implements AIProvider {
         const body: Record<string, any> = {
             model: config.model,
             messages: [
-                { role: 'system', content: openRouterSystem(systemPrompt, config) },
+                { role: 'system', content: systemPrompt },
                 { role: 'user', content: userMessage },
                 // The reply's steps so far, with the reasoning a thinking model gave for each (it wants it back)
                 ...stepMessages(steps, { reasoning: true }),
@@ -443,8 +441,6 @@ export class OpenAIProvider implements AIProvider {
                 body.stream_options = { include_usage: true };
             }
         }
-
-        body.messages = withThoughtSignatures(body.messages, config);
 
         // Handle temperature: some models only support default (1)
         const requiresDefaultTemp = this.requiresDefaultTemperature(config.model);
@@ -600,7 +596,6 @@ export class OpenAIProvider implements AIProvider {
                                 if (process.env.ENABLE_BOT_DEBUG === 'true') {
                                     console.log(`[OpenAIProvider] Raw tool_calls delta:`, JSON.stringify(delta.tool_calls));
                                 }
-                                keepThoughtSignatures(delta.tool_calls, config);
                                 const toolCalls = delta.tool_calls.map((tc: any) => ({
                                     id: tc.id,
                                     name: tc.function?.name || '',

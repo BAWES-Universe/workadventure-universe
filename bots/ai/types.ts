@@ -2,7 +2,7 @@
  * Type definitions for AI infrastructure
  */
 
-import type { ToolStep, ToolStepResult, ToolStepUpdate } from './ToolSteps';
+import type { ToolStep, ToolStepResult } from './ToolSteps';
 
 /** What a call has used so far, as far as its provider has said. */
 export interface UsageSoFar {
@@ -39,8 +39,8 @@ export interface AIProviderConfig {
     ownKey?: { addressTyped: boolean; assignment?: number; keyVersion?: string };
     /**
      * Where the part of the system prompt that stays the same from message to message ends, as character offsets into
-     * the system prompt, in order. Direct Claude and selected OpenRouter routes can mark these boundaries
-     * for prefix reuse. Other endpoints keep their original request shape.
+     * the system prompt, in order. Only the Claude provider reads this (it marks those ends for Claude's cache); every
+     * other provider ignores it, so their requests are unchanged.
      */
     promptCacheEnds?: number[];
     /** Called with the cache reads and writes of each finished call (only when there were any), so the caller can total a turn. */
@@ -174,10 +174,8 @@ export interface AIUsageDetail {
 /** A reply limit the person reached (#1159): no AI was called, and the caller shows them the fixed card instead. */
 export interface ReplyLimitReached {
     limit: 'universe-ai' | 'guest' | 'guests' | 'bot';
-    /** When the current window ends (ISO). */
+    /** When the bot answers them again (ISO). */
     resetsAt: string;
-    /** The person has no Universe AI replies allocated in a new window either. */
-    noTime?: true;
     /** Which button the card shows: Sign in (guest), Ask the maker (member) or Use my AI key (maker). */
     who: 'guest' | 'member' | 'maker';
 }
@@ -209,8 +207,6 @@ export interface AIStreamChunk {
     toolSteps?: ToolStep[];
     /** How the calls of the last round ended: sent once they ran, before the bot carries on. */
     toolStepResults?: ToolStepResult[];
-    /** What calls that are still running now say on their step ("Checking whether it ran"). */
-    toolStepUpdates?: ToolStepUpdate[];
     toolCalls?: ToolCall[]; // Tool calls requested by AI
     /** On the done chunk: the model's reasoning for this call, when its provider streams it (DeepSeek thinking). It goes back with the reply's steps. */
     reasoning?: string;

@@ -46,6 +46,8 @@ export interface ToolServerIdentity {
     /** The decrypted credential. Only ever hashed into the fingerprint, never sent anywhere. */
     authConfig?: string;
     headers?: Record<string, string>;
+    /** The header an API key was set to go under. Unset follows the address. */
+    keyHeader?: string | null;
 }
 
 /** One tool as Orbit keeps it (the body of `PUT .../tools`). */
@@ -99,6 +101,31 @@ export function stableJson(value: unknown): string {
     return `{${keys.map((key) => `${JSON.stringify(key)}:${stableJson(object[key])}`).join(',')}}`;
 }
 
+/** The header an API key goes under when Orbit names none: Google's APIs read their own, most others X-API-Key. */
+export function defaultKeyHeader(serverUrl: string): string {
+    try {
+        const host = new URL(serverUrl).hostname.toLowerCase().replace(/\.$/, '');
+        if (host === 'googleapis.com' || host.endsWith('.googleapis.com')) return 'X-Goog-Api-Key';
+    } catch {
+        // an address that cannot be read is never sent to
+    }
+    return 'X-API-Key';
+}
+
+/** Whether an extra header goes where the saved key or sign-in would, so that one is not what is sent. */
+export function keyOverridden(server: { serverUrl: string; authType: string; headers?: Record<string, string>; keyHeader?: string | null }): boolean {
+    if (server.authType === 'none') return false;
+    const own = server.authType === 'api-key' ? (server.keyHeader || defaultKeyHeader(server.serverUrl)).toLowerCase() : 'authorization';
+    return Object.keys(server.headers ?? {}).some((name) => name.toLowerCase() === own);
+}
+
+/** The header a key is sent under, as far as it changes what was approved: none for X-API-Key, which every key went under before. */
+function presentedKeyHeader(server: ToolServerIdentity): string | null {
+    if (server.authType !== 'api-key') return null;
+    const name = (server.keyHeader || defaultKeyHeader(server.serverUrl)).toLowerCase();
+    return name === 'x-api-key' ? null : name;
+}
+
 /**
  * What one tool is, as a fingerprint. Keyed, so the account part (a key or token) can't be guessed back from it. An OAuth
  * connection's token renews on its own, so it is not part of it: the server's address and the way it signs in are.
@@ -108,6 +135,7 @@ export function fingerprintTool(tool: RawTool, server: ToolServerIdentity): stri
     // puts every confirmed tool back to "not confirmed yet". Without it the service token is the key, as before.
     const secret = process.env.TOOL_FINGERPRINT_KEY || process.env.BOT_SERVICE_TOKEN || 'universe-tool-fingerprint';
     const account = server.authType === 'bearer' || server.authType === 'api-key' ? (server.authConfig ?? null) : null;
+    const keyHeader = presentedKeyHeader(server);
     return createHmac('sha256', secret)
         .update(
             stableJson({
@@ -120,7 +148,14 @@ export function fingerprintTool(tool: RawTool, server: ToolServerIdentity): stri
                     outputSchema: tool.outputSchema ?? null,
                     annotations: tool.annotations ?? null,
                 },
-                server: { url: server.serverUrl, authType: server.authType, account, headers: server.headers ?? null },
+                // Only a header other than X-API-Key is added, so a tool confirmed with the key sent that way stays confirmed
+                server: {
+                    url: server.serverUrl,
+                    authType: server.authType,
+                    account,
+                    headers: server.headers ?? null,
+                    ...(keyHeader ? { keyHeader } : {}),
+                },
             })
         )
         .digest('hex');
@@ -413,7 +448,9 @@ export function syncCatalog(args: {
 }): Promise<SyncResult> {
     const key = `${args.botId}:${args.serverId}`;
     const cut = args.cut ?? null;
-    const list = JSON.stringify([args.raw, cut]);
+    // Who it is read as is part of it: the fingerprints differ with the address, the key and the header it goes under
+    const { serverUrl, authType, authConfig, headers, keyHeader } = args.server;
+    const list = JSON.stringify([args.raw, cut, serverUrl, authType, authConfig, headers, keyHeader]);
     const running = inFlight.get(key);
     // The same list already being saved is that save; a different one waits for it, then saves its own
     if (running && running.list === list) return running.run;

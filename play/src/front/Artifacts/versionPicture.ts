@@ -5,6 +5,7 @@ import {
     type ArtifactChat,
     type ArtifactVersionPicture,
 } from "./ArtifactApi";
+import { picturesForgotten } from "./cardVersions";
 
 /** How long an answer is kept: a picture's address changes when its page's sharing does. */
 export const PICTURE_KEPT_MS = 5 * 60 * 1000;
@@ -68,7 +69,8 @@ export function versionPicture(
     return answer;
 }
 
-/** A picture was changed: every card asks again. */
+/** A picture or what is published changed: every card asks again. */
 export function forgetVersionPictures(): void {
     kept.clear();
+    picturesForgotten.update((times) => times + 1);
 }

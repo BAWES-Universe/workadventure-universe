@@ -63,8 +63,6 @@ export function computerToolDefinitions(): { type: 'function'; function: { name:
 export function computerToolsNote(): string {
     return [
         'Your computer: you have your own computer (use_computer). Choose in this order: answer yourself, then an App you have, then the computer. Use it without hesitation for any job an App or your own knowledge cannot do, such as a page that needs a real browser, files, or code.',
-        'In your owner’s direct chat, use show_usage for questions about usage or cost.',
-        'When they ask about working side by side, call show_jobs. You can chat, use Apps, read pages and files, and keep scheduled reminders, briefings and goal checks going while a computer job runs. Only one writing job runs at a time. Call show_jobs whenever you mention jobs from notes. Do not claim a job changed based on this card.',
         'It does one writing job at a time: a second job waits its turn, and you say so in one line. Never say how much of their month is left, and never name a price, a size or a machine.',
         'Paying and sending the person\'s own details are theirs: you stop and ask them, you never do them alone.',
         OFFER_FILE_NOTE,

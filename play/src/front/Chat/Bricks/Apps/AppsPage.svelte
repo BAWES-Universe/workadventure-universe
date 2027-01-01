@@ -29,7 +29,6 @@
     import { appsSearchStart } from "./AppsSearch";
     import { loadMyApps, myAppsFailed, myAppsSettled, myAppsStore } from "./AppsStore";
     import { connectApp } from "./ConnectApp";
-    import { appPayer } from "./AppPayer";
     import {
         isConnectedApp,
         listedTwinOf,
@@ -234,11 +233,6 @@
 
     /** What the row of one of the person's own Apps says under its name, and the badge at its end */
     function yourLine(app: MyApp): string {
-        const pages = app.pages ? text.pages.onList({ count: app.pages }) : "";
-        return [standingLine(app), pages].filter(Boolean).join(" · ");
-    }
-
-    function standingLine(app: MyApp): string {
         const stands = standingOf(app);
         const names = app.bricks.map((brick) => brick.botName);
         if (stands === "off") return words.switchedOffLine();
@@ -645,7 +639,7 @@
             {#each shownInstant as app (app.key)}
                 <AppRow
                     title={app.name}
-                    hint={[app.blurb, appPayer($LL, app.name, "instant")].filter(Boolean).join(" · ")}
+                    hint={app.blurb || undefined}
                     icon={appIcon(app.name)}
                     testId="appsInstantRow"
                 />
@@ -657,14 +651,7 @@
                 />
             {/if}
             {#each shownAnother as app (keyOfConnectable(app))}
-                <AppRow
-                    title={app.name}
-                    hint={[app.blurb, appPayer($LL, app.name, app.kind === "listed" ? "listed" : "ready_made", false)]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    icon={appIcon(app.name)}
-                    testId="appsConnectRow"
-                >
+                <AppRow title={app.name} hint={app.blurb || undefined} icon={appIcon(app.name)} testId="appsConnectRow">
                     <PageButton
                         disabled={connectingKey !== undefined}
                         testId="appsConnect"
@@ -829,6 +816,12 @@
             loadMyApps(true).catch((error) => console.error(error));
         }}
         onDone={ownAppAdded}
+        onOpenListed={(listed) => {
+            addingOwn = false;
+            missing = false;
+            openRow = undefined;
+            openKey = listed.key;
+        }}
     />
 {/if}
 

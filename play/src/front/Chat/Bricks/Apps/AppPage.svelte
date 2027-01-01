@@ -12,12 +12,10 @@
         dayOf,
         namesLine,
         parseMyAppPage,
-        parsePageUses,
         THINGS,
         type Lend,
         type MyApp,
         type MyAppPage,
-        type PageUse,
         type Thing,
     } from "./Apps";
     import AppBrickCard from "./AppBrickCard.svelte";
@@ -36,24 +34,10 @@
     import LendSheet from "./LendSheet.svelte";
     import ShareBlock from "./ShareBlock.svelte";
     import { reconnectApp } from "./Reconnect";
-    import { checkApp } from "./CheckApp";
-    import { appPayer } from "./AppPayer";
-    import { takeAppPageBrick } from "./AppLink";
-    import {
-        chosenWay,
-        doesLine,
-        parseRouteChoices,
-        sinceLine,
-        wayName,
-        waysInto,
-        type RouteChoice,
-        type RouteChoices,
-    } from "./AppRoute";
     import {
         IconAlertTriangle,
         IconBrandGithub,
         IconBuilding,
-        IconFileText,
         IconKey,
         IconLock,
         IconPlanet,
@@ -68,8 +52,6 @@
      * and, for an app added with a link and a key, "Lent to": the universes where bots may use it, with what they may do and how
      * many uses a day, and a way to lend it to another. An app signed in as the person says "Only for you" and has no
      * "Lent to" at all: nothing in it is safe to hand to other people. Disconnect stops every Brick and bot at once.
-     * An app with the person's own key also lists their pages that take payments through it, each with its own Stop, so one
-     * page can stop without disconnecting the app from everything else (game #2330).
      * GitHub (game #2041) also says where it works: the account and organizations it was added to, the ones waiting for an
      * owner's OK, and the person's own key as the way round a wait.
      */
@@ -85,8 +67,6 @@
     let page: MyAppPage | undefined;
     let loadFailed = false;
     let busy = false;
-    // The person went back: a change still on its way can only speak over another screen
-    let left = false;
     // The sheet that is open over the page: lending, changing a lend, taking one back, disconnecting
     let sheet:
         | { kind: "lend" }
@@ -103,44 +83,8 @@
 
     $: app = page?.app;
     // The Brick whose Ask, Do or Ignore is shown under the list: the one the person tapped, else the first that uses the App
-    let pickedBrickId: string | undefined = takeAppPageBrick();
+    let pickedBrickId: string | undefined;
     $: shownBrick = app ? app.bricks.find((one) => one.botId === pickedBrickId) ?? app.bricks[0] : undefined;
-    // Two ways into this App on the shown Brick (own sign-in and quick connect): which one it uses is picked here
-    let routes: RouteChoices | undefined;
-    let routesOf: string | undefined;
-    let picking = false;
-    $: if (shownBrick && shownBrick.botId !== routesOf) void readRoutes(shownBrick.botId);
-    $: ways = shownBrick && routesOf === shownBrick.botId ? waysInto(routes, shownBrick.serverId) : [];
-    $: chosen = chosenWay(ways);
-    // What the Brick may do is set on the way in use
-    $: cardServerId = chosen?.serverId ?? shownBrick?.serverId;
-
-    async function readRoutes(botId: string) {
-        routesOf = botId;
-        routes = undefined;
-        try {
-            const read = parseRouteChoices(await botApiService.getAppRoutes(botId));
-            if (routesOf === botId) routes = read;
-        } catch (error) {
-            // Without it the page is as before: one App, one sign-in
-            console.warn("Could not read the ways into the App", error);
-        }
-    }
-
-    async function pickRoute(way: RouteChoice) {
-        const botId = shownBrick?.botId;
-        if (!botId || !routes || picking || (way.picked && way.selected)) return;
-        picking = true;
-        try {
-            await botApiService.pickAppRoute(botId, way.serverId, routes.revision);
-        } catch (error) {
-            console.warn("Could not keep which way into an App", error);
-            warningMessageStore.addWarningMessage($LL.chat.brick.appRoute.failed());
-        }
-        await readRoutes(botId);
-        // eslint-disable-next-line require-atomic-updates
-        picking = false;
-    }
     $: if (startBrick && app) {
         const wanted = startBrick;
         const brick = app.bricks.find((one) => one.botId === wanted.botId && one.serverId === wanted.serverId);
@@ -157,234 +101,19 @@
     // Each reading of the page is numbered: only the latest one is shown, so a slow older answer (one started on coming back
     // from GitHub, say) never lands over what a newer one already showed
     let reading = 0;
-    let latestRead: Promise<void> = Promise.resolve();
 
-    function load(): Promise<void> {
-        latestRead = readPage();
-        return latestRead;
-    }
-
-    /** The newest reading has answered: one that a later reading replaced shows nothing of its own */
-    async function readSettled(): Promise<void> {
-        const waited = latestRead;
-        await waited;
-        if (waited !== latestRead) await readSettled();
-    }
-
-    async function readPage() {
+    async function load() {
         const mine = ++reading;
         try {
             const parsed = parseMyAppPage(await botApiService.getMyApp(appId));
             if (mine !== reading) return;
             if (parsed) page = parsed;
             loadFailed = !parsed;
-            // Until the pages are read again, the list from before is not shown as current
-            if (!parsed) pageUsesFailed = true;
-            if (parsed?.app.kind === "direct") await loadPages(mine);
         } catch (error) {
             if (mine !== reading) return;
             console.warn("Could not read the app", error);
             loadFailed = true;
-            pageUsesFailed = true;
         }
-    }
-
-    /** The person's pages that take payments through this app. A failed read says so: it never reads as "no pages". */
-    let pageUses: PageUse[] | undefined;
-    let pageUsesFailed = false;
-    async function loadPages(mine: number) {
-        const start = new Date();
-        start.setHours(0, 0, 0, 0);
-        try {
-            const parsed = parsePageUses(await botApiService.getAppPages(appId, start.toISOString()), appId);
-            if (mine !== reading) return;
-            if (parsed) pageUses = parsed;
-            pageUsesFailed = !parsed;
-        } catch (error) {
-            if (mine !== reading) return;
-            console.warn("Could not read the pages that use this app", error);
-            pageUsesFailed = true;
-        }
-    }
-    // A key was saved (a replacement, from the form this page opened): the end and the mode shown under the name are read again
-    let savesSeen = $keySaves;
-    $: if ($keySaves !== savesSeen) {
-        savesSeen = $keySaves;
-        readAfterNewKey();
-    }
-
-    // Kept above the lines worked out from the list: Svelte does not run an earlier one again for what this clears
-    function readAfterNewKey() {
-        // What the list said about each page was about the old key
-        pageUses = undefined;
-        pageUsesFailed = false;
-        load().catch((error) => console.error(error));
-    }
-
-    $: activePages = (pageUses ?? []).filter((one) => one.active);
-    // Until the pages are read, or when the latest reading failed, the app's own count says how many are live and no old
-    // titles are named
-    $: listRead = !!pageUses && !pageUsesFailed && !loadFailed;
-    $: listed = listRead ? activePages : [];
-    $: livePages = listRead ? activePages.length : app?.pages ?? 0;
-    // Pages seen on this key, stopped ones included: a checkout they opened can still finish after the last Stop
-    $: hadPages = app?.kind === "direct" && (livePages > 0 || (pageUses?.length ?? 0) > 0);
-
-    /**
-     * Stop one page. The list is read again whether or not the answer came: a Stop that reached Orbit is shown as stopped,
-     * and only a page still taking payments is reported as not stopped.
-     */
-    async function stopPage(jobId: string) {
-        if (busy) return;
-        busy = true;
-        const stopping = {
-            page: pageUses?.find((one) => one.id === jobId)?.title ?? "",
-            app: page?.app.name ?? "",
-        };
-        try {
-            let failed = false;
-            try {
-                await botApiService.stopAppPage(jobId);
-                const wasLive = pageUses?.some((one) => one.id === jobId && one.active);
-                pageUses = pageUses?.map((one) => (one.id === jobId ? { ...one, active: false } : one));
-                // The app's own count drops with it, so a reading that fails next never counts the page just stopped
-                if (wasLive && page?.app.pages) page = { ...page, app: { ...page.app, pages: page.app.pages - 1 } };
-            } catch (error) {
-                console.warn("Could not stop the page", error);
-                failed = true;
-            }
-            await Promise.all([load(), loadMyApps(true)]).catch((error: unknown) =>
-                console.warn("Could not read the page again after a change", error)
-            );
-            await readSettled();
-            if (!failed) {
-                const gone = !!pageUses && !pageUses.some((one) => one.id === jobId);
-                if (!loadFailed && !pageUsesFailed && gone) await warnMoved(jobId, stopping.page);
-                return;
-            }
-            // With no fresh list nobody can say either way. A page gone from a fresh one may have been moved to another app,
-            // where it still takes payments
-            const row = pageUses?.find((one) => one.id === jobId);
-            // Left this screen meanwhile: the warning lands over another one, so it names the page and where to look
-            if (left) {
-                if (loadFailed || pageUsesFailed || row?.active)
-                    warningMessageStore.addWarningMessage(text.pages.stopUnconfirmedLeft(stopping));
-                else if (!row) warningMessageStore.addWarningMessage(text.pages.stopGoneLeft({ page: stopping.page }));
-            } else if (loadFailed || pageUsesFailed)
-                warningMessageStore.addWarningMessage(text.pages.stopUnconfirmed());
-            else if (!row) warningMessageStore.addWarningMessage(text.pages.stopGone());
-            else if (row.active) warningMessageStore.addWarningMessage(text.workFailed());
-        } finally {
-            // eslint-disable-next-line require-atomic-updates
-            busy = false;
-        }
-    }
-
-    /**
-     * A Stop went through and the page is on this app's list no more: it moved to another app, before the Stop or after
-     * it, where a Brick may have set it up again. Only a reading of every app says whether it is still stopped.
-     */
-    async function warnMoved(jobId: string, title: string) {
-        let now: PageUse | undefined;
-        try {
-            now = parsePageUses(await botApiService.getAppPages())?.find((one) => one.id === jobId);
-        } catch (error) {
-            console.warn("Could not read the pages on every app", error);
-        }
-        if (now && !now.active) warningMessageStore.addWarningMessage(text.pages.stoppedElsewhere({ page: title }));
-        else if (left) warningMessageStore.addWarningMessage(text.pages.stopGoneLeft({ page: title }));
-        else warningMessageStore.addWarningMessage(text.pages.stopGone());
-    }
-
-    function pageLine(one: PageUse): string {
-        const amount = `${one.amount} ${one.currency}`;
-        // Keep the figure and its currency together, apart from a neighbouring payment count in Arabic.
-        const price = $locale === "ar-SA" ? `\u2066${amount}\u2069` : amount;
-        const opens = one.active && one.takesPayments;
-        return [
-            opens
-                ? text.pages.opens({ app: app?.name ?? "", amount: price })
-                : one.active
-                ? text.pages.notTaking()
-                : text.pages.stopped(),
-            // The sentence about a checkout names the price; a page that opens none still shows it
-            opens ? "" : price,
-            one.active && one.takesPayments && one.waitsForPublish ? text.pages.waitsForPublish() : "",
-            one.paidToday ? text.pages.paidToday({ count: one.paidToday }) : "",
-            one.testPaidToday ? text.pages.testToday({ count: one.testPaidToday }) : "",
-        ]
-            .filter(Boolean)
-            .join(" · ");
-    }
-
-    /** "2:14 PM" for today, with the day in front of it for an earlier one */
-    function timeOf(at: string | null): string {
-        const date = at ? new Date(at) : new Date();
-        const time = date.toLocaleTimeString($locale, { hour: "numeric", minute: "2-digit" });
-        return date.toDateString() === new Date().toDateString() ? time : `${dayOf(at, $locale)}, ${time}`;
-    }
-
-    /**
-     * What disconnecting does, in the confirmation: who loses the app, and what happens to the pages. A checkout already
-     * opened and the key itself outlast the last Stop.
-     */
-    function disconnectLines(
-        of: MyApp,
-        live: PageUse[],
-        count: number,
-        hadPages: boolean,
-        unread: boolean
-    ): { text: string; bold: string[] }[] {
-        const names = losers(of);
-        const who =
-            names.length > 0
-                ? text.directory.disconnectWho({
-                      names: namesLine(names, text.and(), (count) => text.more({ count })),
-                      app: of.name,
-                  })
-                : undefined;
-        const after = [
-            ...(hadPages ? [{ text: text.pages.disconnectOpen({ app: of.name }), bold: [] }] : []),
-            // With no page known and the list unread, an open checkout is neither claimed nor ruled out
-            ...(of.kind === "direct" && unread && !hadPages
-                ? [{ text: text.pages.disconnectOpenMaybe({ app: of.name }), bold: [] }]
-                : []),
-            // The key itself outlasts Disconnect, pages or none. One the app already refused is not said to work
-            ...(of.kind === "direct"
-                ? [
-                      {
-                          text: of.reconnectRequired
-                              ? text.pages.disconnectKeyStopped({ app: of.name })
-                              : text.pages.disconnectKey({ app: of.name }),
-                          bold: [],
-                      },
-                  ]
-                : []),
-        ];
-        if (count === 0) {
-            return [{ text: who ?? text.directory.disconnectNoOne({ app: of.name }), bold: [] }, ...after];
-        }
-        // Without the list there are no titles to name, only how many
-        const titles = live.map((one) => one.title);
-        const pages =
-            count > 1
-                ? text.pages.pagesCount({ count })
-                : titles[0] !== undefined
-                ? text.pages.namedPage({ page: titles[0] })
-                : text.pages.onePage();
-        const stays = titles.length
-            ? text.pages.disconnectStays({
-                  pages: namesLine(titles, text.and(), (more) => text.more({ count: more })),
-                  count,
-              })
-            : text.pages.disconnectStaysUnnamed({ count });
-        return [
-            { text: text.pages.disconnectStop({ pages }), bold: count === 1 && titles[0] ? [titles[0]] : [] },
-            // "Your Bricks" names nobody and leaves out the bots it is lent to: they are named as they always were
-            ...(who ? [{ text: who, bold: [] }] : []),
-            { text: stays, bold: [] },
-            ...after,
-        ];
     }
 
     /**
@@ -411,6 +140,13 @@
             // eslint-disable-next-line require-atomic-updates
             busy = false;
         }
+    }
+
+    // A key was saved (a replacement, from the form this page opened): the end and the mode shown under the name are read again
+    let savesSeen = $keySaves;
+    $: if ($keySaves !== savesSeen) {
+        savesSeen = $keySaves;
+        load().catch((error) => console.error(error));
     }
 
     const letUse = (botId: string) => change(() => botApiService.letBrickUseApp(appId, botId));
@@ -455,8 +191,7 @@
     async function disconnect() {
         if (busy) return;
         sheet = undefined;
-        // Not once the person has left: going back then would close the screen they moved to
-        if ((await change(() => botApiService.disconnectMyApp(appId))) && !left) onBack();
+        if (await change(() => botApiService.disconnectMyApp(appId))) onBack();
     }
 
     let openingKey = false;
@@ -474,10 +209,7 @@
         signingIn = true;
         let result: Awaited<ReturnType<typeof reconnectApp>>;
         try {
-            if (app?.source === "listed" || app?.source === "link") {
-                const check = await checkApp({ connectionId: appId });
-                result = check.status === "connected" ? "done" : check.status === "blocked" ? "blocked" : "stopped";
-            } else result = await reconnectApp(appId);
+            result = await reconnectApp(appId);
         } catch (error) {
             console.warn("The sign-in did not finish", error);
             result = "blocked";
@@ -594,7 +326,6 @@
         window.addEventListener("focus", cameBack);
     });
     onDestroy(() => window.removeEventListener("focus", cameBack));
-    onDestroy(() => (left = true));
 </script>
 
 {#if brickScreen && app}
@@ -636,29 +367,13 @@
                         class="pg-status"
                         class:bad={app.reconnectRequired}
                         data-testid={app.kind === "direct" ? "appKeyEnds" : "appStatus"}
-                        >● {app.reconnectRequired
-                            ? app.kind === "direct"
-                                ? text.pages.keyStoppedTitle()
-                                : text.reconnectEndedTitle()
-                            : text.directory.connectedLine()} · {accountLine(app)}</span
+                        >● {app.reconnectRequired ? text.reconnectEndedTitle() : text.directory.connectedLine()} · {accountLine(
+                            app
+                        )}</span
                     >
                 </div>
             </div>
-            <p class="pg-cn" data-testid="appPayer">
-                {appPayer($LL, app.name, app.kind === "direct" ? "direct" : app.source, app.keyed)}
-            </p>
             {#if app.kind === "direct"}
-                {#if app.reconnectRequired}
-                    <div class="pg-alert" data-testid="appKeyStopped">
-                        <IconAlertTriangle font-size="20" />
-                        <div class="pg-tx">
-                            <span class="pg-t">{text.pages.keyStoppedTitle()}</span>
-                            <span class="pg-cn"
-                                >{text.pages.keyStoppedLine({ app: app.name, time: timeOf(app.signInLostAt) })}</span
-                            >
-                        </div>
-                    </div>
-                {/if}
                 <div class="pg-pad pg-wide">
                     <PageButton tall disabled={openingKey} testId="appReplaceKey" on:click={() => void replaceTheKey()}
                         >{text.keyReplace()}</PageButton
@@ -745,31 +460,6 @@
                 {/each}
             {/if}
 
-            {#if shownBrick && ways.length > 0}
-                <fieldset class="ways" data-testid="appWays">
-                    <legend>{$LL.chat.brick.appRoute.question({ brick: shownBrick.botName })}</legend>
-                    {#each ways as way (way.serverId)}
-                        <label class="way" class:on={chosen?.serverId === way.serverId} data-testid="appWay">
-                            <input
-                                type="radio"
-                                name="appWay"
-                                checked={chosen?.serverId === way.serverId}
-                                disabled={picking || (way.issue !== null && !way.canChoose)}
-                                on:click|preventDefault={() => void pickRoute(way)}
-                            />
-                            <span class="pg-tx">
-                                <span class="way-head">
-                                    <b>{wayName(way.signIn, $LL)}</b>
-                                    {#if way.best}<span class="way-best">{$LL.chat.brick.appRoute.best()}</span>{/if}
-                                </span>
-                                <span class="pg-cn">{sinceLine(way, $LL, $locale)}</span>
-                                <span class="pg-cn">{doesLine(way.can, $LL, $locale)}</span>
-                                {#if way.issue}<span class="pg-cn way-issue">{way.issue}</span>{/if}
-                            </span>
-                        </label>
-                    {/each}
-                </fieldset>
-            {/if}
             <div class="pg-box" data-testid="appBricksBox">
                 <h3>{text.directory.bricksUsing()}</h3>
                 {#each app.bricks as brick (brick.botId)}
@@ -801,6 +491,10 @@
                     </div>
                 {:else}
                     <p class="pg-cn pad">{text.directory.bricksUsingNone()}</p>
+                    <!-- With no Brick of their own to pick, nothing else here says where a room Brick gets the App -->
+                    {#if page.canLetUse.length === 0}
+                        <p class="pg-cn pad" data-testid="appRoomBricks">{text.directory.roomBrickApps()}</p>
+                    {/if}
                 {/each}
                 {#if page.canLetUse.length > 0}
                     <button
@@ -813,18 +507,18 @@
                 {/if}
             </div>
             {#if shownBrick}
-                {#key cardServerId}
+                {#key shownBrick.botId}
                     <AppBrickCard
                         botId={shownBrick.botId}
                         botName={shownBrick.botName}
-                        serverId={cardServerId ?? shownBrick.serverId}
+                        serverId={shownBrick.serverId}
                         appName={app.name}
                         onOneByOne={() => {
                             if (shownBrick)
                                 brickScreen = {
                                     botId: shownBrick.botId,
                                     botName: shownBrick.botName,
-                                    serverId: cardServerId ?? shownBrick.serverId,
+                                    serverId: shownBrick.serverId,
                                 };
                         }}
                     />
@@ -837,34 +531,6 @@
                         ? gitText.worksAsYou({ login: github.login })
                         : gitText.worksAsYouNoLogin()}</PageNote
                 >
-            {/if}
-
-            {#if app.kind === "direct"}
-                <!-- A list that could not be read again is not shown: its rows and Stop buttons would pass for current -->
-                {#if listRead && pageUses && pageUses.length > 0}
-                    <AppSection title={text.pages.title()} testId="appPages" />
-                    {#each pageUses as one (one.id)}
-                        <AppRow title={one.title} hint={pageLine(one)} icon={IconFileText} testId="appPageUse">
-                            {#if one.active}
-                                <PageButton
-                                    tall
-                                    disabled={busy}
-                                    testId="appPageStop"
-                                    on:click={() => void stopPage(one.id)}>{text.pages.stop()}</PageButton
-                                >
-                            {/if}
-                        </AppRow>
-                    {/each}
-                    <PageNote>{text.pages.note({ app: app.name })}</PageNote>
-                {/if}
-                {#if pageUsesFailed && !loadFailed}
-                    <p class="pg-bad" data-testid="appPagesFailed">{text.pages.loadFailed()}</p>
-                    <div class="pg-pad">
-                        <PageButton tall testId="appPagesTryAgain" on:click={() => void load()}
-                            >{text.tryAgain()}</PageButton
-                        >
-                    </div>
-                {/if}
             {/if}
 
             <AppSection title={text.otherPeople()} />
@@ -967,13 +633,7 @@
                     testId="appDisconnect"
                     on:click={() => (sheet = { kind: "disconnect" })}>{text.disconnect({ app: app.name })}</PageButton
                 >
-                <span class="pg-cn"
-                    >{github
-                        ? gitText.disconnectLine()
-                        : livePages > 0
-                        ? text.pages.disconnectFoot()
-                        : text.disconnectLine({ app: app.name })}</span
-                >
+                <span class="pg-cn">{github ? gitText.disconnectLine() : text.disconnectLine({ app: app.name })}</span>
             </div>
         {/if}
     </AppsShell>
@@ -1043,6 +703,8 @@
         {:else}
             <p class="pg-cn">{text.directory.addBrickNone({ app: app.name })}</p>
         {/each}
+        <!-- Only Bricks in no room are listed, so a room Brick is missed here -->
+        <p class="pg-cn" data-testid="appAddBrickRoom">{text.directory.roomBrickApps()}</p>
         <svelte:fragment slot="buttons">
             <PageButton tall testId="appAddBrickClose" on:click={() => (sheet = undefined)}>{text.cancel()}</PageButton>
         </svelte:fragment>
@@ -1050,7 +712,18 @@
 {:else if app && sheet?.kind === "disconnect"}
     <ConfirmSheet
         title={text.disconnectTitle({ app: app.name })}
-        lines={disconnectLines(app, listed, livePages, hadPages, !listRead)}
+        lines={[
+            {
+                text:
+                    losers(app).length > 0
+                        ? text.directory.disconnectWho({
+                              names: namesLine(losers(app), text.and(), (count) => text.more({ count })),
+                              app: app.name,
+                          })
+                        : text.directory.disconnectNoOne({ app: app.name }),
+                bold: [],
+            },
+        ]}
         cancelLabel={text.directory.keepIt()}
         confirmLabel={text.disconnectConfirm()}
         onCancel={() => (sheet = undefined)}
@@ -1293,62 +966,5 @@
         margin-top: 8px;
         padding: 10px 4px 0;
         border-top: 1px solid rgb(255 255 255 / 0.06);
-    }
-    .ways {
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-        margin: 0 0 12px;
-        padding: 0;
-        border: 0;
-    }
-    .ways legend {
-        margin-bottom: 10px;
-        font-size: 16px;
-        font-weight: 700;
-    }
-    .way {
-        display: flex;
-        align-items: flex-start;
-        gap: 12px;
-        padding: 14px 16px;
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        border-radius: 16px;
-        background: rgba(255, 255, 255, 0.05);
-        cursor: pointer;
-    }
-    .way.on {
-        border-color: #a78bfa;
-        background: rgba(134, 41, 252, 0.14);
-    }
-    .way input {
-        width: 20px;
-        height: 20px;
-        flex: none;
-        margin: 1px 0 0;
-        color: #8b5cf6;
-        accent-color: #8b5cf6;
-        background-color: transparent;
-        border: 2px solid rgba(255, 255, 255, 0.4);
-    }
-    .way input:checked {
-        background-color: currentColor;
-        border-color: transparent;
-    }
-    .way-head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-    }
-    .way-best {
-        padding: 2px 10px;
-        border-radius: 999px;
-        font-size: 12px;
-        font-weight: 700;
-        background: rgba(167, 139, 250, 0.28);
-    }
-    .way-issue {
-        color: #fca5a5;
     }
 </style>

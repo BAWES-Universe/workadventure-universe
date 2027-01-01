@@ -4,12 +4,8 @@ import { botApiService } from "../../../external-modules/bots/services/BotApiSer
 import {
     parseBrickComputer,
     parseJobActivity,
-    parseJobBackground,
-    parseJobBackgroundAt,
-    parseJobBackgroundStep,
     parseJobAnswer,
     holdsComputer,
-    personHasScreen,
     inLine,
     type BrickComputerView,
     type ComputerStep,
@@ -73,7 +69,7 @@ export async function loadBrickComputer(brickId: string): Promise<BrickComputerV
 export type ComputerAction = "give" | "turn-off" | "stop" | "take-over" | "hand-back" | "fill-details";
 
 /** What one of the owner's calls came to: whether Orbit accepted it, and what the read that followed a refusal found (undefined: it could not be read; null: no read was made). */
-export type ActionOutcome = { ok: boolean; read: BrickComputerView | undefined | null; stopped?: string[] };
+export type ActionOutcome = { ok: boolean; read: BrickComputerView | undefined | null };
 
 async function runComputerAction(
     brickId: string,
@@ -103,15 +99,7 @@ async function runComputerAction(
         // Jobs Orbit LEFT (they began after the tap) are still running: the computer is read again so they show as they are
         const left = (answer as { left?: unknown } | null)?.left;
         if (action === "stop" && Array.isArray(left) && left.length > 0) await loadBrickComputer(brickId);
-        // The jobs this Stop ended, as Orbit names them: one that had finished by itself meanwhile is not among them
-        const ended = (answer as { stopped?: unknown } | null)?.stopped;
-        return {
-            ok: true,
-            read: null,
-            ...(action === "stop" && Array.isArray(ended)
-                ? { stopped: ended.filter((id): id is string => typeof id === "string") }
-                : {}),
-        };
+        return { ok: true, read: null };
     } catch (error) {
         console.warn(`Could not ${action} a Brick's computer`, error);
         // A refusal (nothing waits for the person any more) means the page was old: read it again
@@ -131,23 +119,6 @@ export async function brickComputerAction(
     confirmedJobIds?: string[]
 ): Promise<boolean> {
     return (await runComputerAction(brickId, action, shown, confirmedJobIds)).ok;
-}
-
-/** The card and the bar replace one another as the person scrolls. Keep a single hand back in flight across both. */
-const handingBack = writable(new Set<string>());
-export const pendingHandBacks: Readable<ReadonlySet<string>> = { subscribe: handingBack.subscribe };
-
-export async function handBackScreen(brickId: string): Promise<boolean | undefined> {
-    if (get(handingBack).has(brickId) || !personHasScreen(get(brickComputers).get(brickId))) return undefined;
-    handingBack.update((ids) => ids.add(brickId));
-    try {
-        return await brickComputerAction(brickId, "hand-back");
-    } finally {
-        handingBack.update((ids) => {
-            ids.delete(brickId);
-            return ids;
-        });
-    }
 }
 
 /**
@@ -351,15 +322,6 @@ export async function noteToComputerJob(brickId: string, jobId: string, words: s
 /** Each job's Activity, as last read: the steps it has done so far, oldest first. A job not read yet has no entry. */
 const activities = writable<Map<string, ComputerStep[]>>(new Map());
 export const jobActivities: Readable<Map<string, ComputerStep[]>> = { subscribe: activities.subscribe };
-/** Whether the step each job is on has no browser page (game #2170), as its Activity said last. A job whose Orbit did not say has no entry: Watch shows its screen as it always did. */
-const backgrounds = writable<Map<string, boolean>>(new Map());
-export const jobBackgrounds: Readable<Map<string, boolean>> = { subscribe: backgrounds.subscribe };
-/** When the runner last reported for each job, as its Activity said last (an older Orbit says none: the latest step's time is used). */
-const backgroundAts = writable<Map<string, string>>(new Map());
-export const jobBackgroundAts: Readable<Map<string, string>> = { subscribe: backgroundAts.subscribe };
-/** The step the runner reported with that last report, as its Activity said (an older Orbit says none: the latest step's line is used). */
-const backgroundSteps = writable<Map<string, string>>(new Map());
-export const jobBackgroundSteps: Readable<Map<string, string>> = { subscribe: backgroundSteps.subscribe };
 const activityAsked = new Map<string, number>();
 const activityShown = new Map<string, number>();
 
@@ -368,35 +330,10 @@ export async function loadJobActivity(brickId: string, jobId: string): Promise<C
     const sentAs = (activityAsked.get(jobId) ?? 0) + 1;
     activityAsked.set(jobId, sentAs);
     try {
-        const answer = await botApiService.getBrickComputerJobActivity(brickId, jobId);
-        const steps = parseJobActivity(answer);
+        const steps = parseJobActivity(await botApiService.getBrickComputerJobActivity(brickId, jobId));
         if (!steps || sentAs < (activityShown.get(jobId) ?? 0)) return steps;
         activityShown.set(jobId, sentAs);
         activities.update((all) => new Map(all).set(jobId, steps));
-        const background = parseJobBackground(answer);
-        backgrounds.update((all) => {
-            if (all.get(jobId) === background) return all;
-            const next = new Map(all);
-            if (background === undefined) next.delete(jobId);
-            else next.set(jobId, background);
-            return next;
-        });
-        const reportedAt = parseJobBackgroundAt(answer);
-        backgroundAts.update((all) => {
-            if (all.get(jobId) === reportedAt) return all;
-            const next = new Map(all);
-            if (reportedAt === undefined) next.delete(jobId);
-            else next.set(jobId, reportedAt);
-            return next;
-        });
-        const reportedStep = parseJobBackgroundStep(answer);
-        backgroundSteps.update((all) => {
-            if (all.get(jobId) === reportedStep) return all;
-            const next = new Map(all);
-            if (reportedStep === undefined) next.delete(jobId);
-            else next.set(jobId, reportedStep);
-            return next;
-        });
         return steps;
     } catch (error) {
         console.warn("Could not read a computer job's Activity", error);
@@ -438,88 +375,45 @@ export function followJobActivity(
     };
 }
 
-/** The longest wait between the pill's reads while they keep failing: the ceiling of Google Cloud's truncated exponential backoff. */
-const BACKOFF_MAX_MS = 64_000;
-
-interface Loop {
-    holders: number;
-    /** The holders that show the computer on screen; the rest only follow it from elsewhere in the game. */
-    watching: number;
-    readNow: () => void;
-    stop: () => void;
-}
-
 /** One loop per Brick, however many pieces on screen show it: the bar, the page card and the screen share it. */
-const loops = new Map<string, Loop>();
+const loops = new Map<string, { holders: number; stop: () => void }>();
 
-function startLoop(brickId: string, watched: () => boolean): Pick<Loop, "readNow" | "stop"> {
+function startLoop(brickId: string): () => void {
     let stopped = false;
-    let reading = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // A read that failed says nothing about the computer: the pace stays what the last read that went through set it to
     let busy = false;
-    let failures = 0;
     const tick = async () => {
-        reading = true;
         const view = await loadBrickComputer(brickId);
-        reading = false;
         if (stopped) return;
         // A paused job does nothing until the person says Resume: only work that goes on by itself keeps the fast pace
         if (view) busy = holdsComputer(view.job) || inLine(view).length > 0;
-        failures = view ? 0 : failures + 1;
-        const wait = !watched() ? Math.min(POLL_MS * 5 * 2 ** failures, BACKOFF_MAX_MS) : busy ? POLL_MS : POLL_MS * 5;
-        timer = setTimeout(() => void tick(), wait);
+        timer = setTimeout(() => void tick(), busy ? POLL_MS : POLL_MS * 5);
     };
     void tick();
-    return {
-        readNow: () => {
-            // The read on its way sets the next pace itself
-            if (reading) return;
-            if (timer) clearTimeout(timer);
-            void tick();
-        },
-        stop: () => {
-            stopped = true;
-            if (timer) clearTimeout(timer);
-        },
+    return () => {
+        stopped = true;
+        if (timer) clearTimeout(timer);
     };
 }
 
 /**
- * Keeps one Brick's computer up to date while something follows it: read at once, then every few seconds while something shows
- * it and a job runs, waits or is in line, and slowly otherwise. `background` is the status pill, which follows from anywhere in
- * the game: while nothing else does, the pace is the slow one and reads that fail wait longer each time. Reading is all it
- * does. Followers of the same Brick share one loop, so the same read never goes out twice: the first to follow starts it, one
- * that shows it and joins later reads once now so it starts fresh, and the last to let go stops it. Returns the function that
- * lets go (letting go twice is harmless).
+ * Keeps one Brick's computer up to date while something shows it: read at once, then every few seconds while a job runs, waits or
+ * is in line, and slowly otherwise. Reading is all it does. Pieces that show the same Brick share one loop, so the same read never
+ * goes out twice: the first to follow starts it, one that joins later reads once now so it starts fresh, and the last to let go
+ * stops it. Returns the function that lets go (letting go twice is harmless).
  */
-export function followBrickComputer(brickId: string, { background = false } = {}): () => void {
+export function followBrickComputer(brickId: string): () => void {
     const existing = loops.get(brickId);
-    let loop: Loop;
-    if (existing) {
-        loop = existing;
-        if (!background) {
-            loop.watching += 1;
-            // The first to show it brings the pace forward at once; a later one only reads so it starts fresh
-            if (loop.watching === 1) loop.readNow();
-            else void loadBrickComputer(brickId);
-        }
-    } else {
-        const started: Loop = { holders: 0, watching: background ? 0 : 1, readNow: () => {}, stop: () => {} };
-        Object.assign(
-            started,
-            startLoop(brickId, () => started.watching > 0)
-        );
-        loops.set(brickId, started);
-        loop = started;
-    }
+    const loop = existing ?? { holders: 0, stop: startLoop(brickId) };
+    if (!existing) loops.set(brickId, loop);
+    else void loadBrickComputer(brickId);
     loop.holders += 1;
     let released = false;
     return () => {
         if (released) return;
         released = true;
         loop.holders -= 1;
-        if (!background) loop.watching -= 1;
         if (loop.holders > 0) return;
         loop.stop();
         if (loops.get(brickId) === loop) loops.delete(brickId);

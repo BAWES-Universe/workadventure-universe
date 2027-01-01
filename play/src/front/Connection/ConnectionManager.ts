@@ -42,7 +42,6 @@ import { setCurrentLocale } from "../Utils/locales";
 import { raceTimeout } from "../Utils/PromiseUtils";
 import { ABSOLUTE_PUSHER_URL } from "../Enum/ComputedConst";
 import { openChatRoom } from "../Chat/Utils";
-import { isContactHash } from "../Chat/FirstConversation/link";
 import { forgetSentRequestBlocks } from "../Chat/Services/UnsentRequestBlocks";
 import LL from "../../i18n/i18n-svelte";
 import { forgetNotSentMessages } from "../Chat/Connection/Matrix/notSentStorage";
@@ -50,7 +49,6 @@ import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
 import { gameTokenToJoinWith } from "../external-modules/admin-api/orbitAccessToken";
 import { forgetDeviceLink, OptionalSignIn, pendingDeviceLink, takeDeviceLinkSignIn } from "../Url/deviceLink";
-import { forgetStoppedJobs } from "../Chat/Bricks/Computer/StoppedJobs";
 import { axiosToPusher, axiosWithRetry } from "./AxiosUtils";
 import { Room } from "./Room";
 import { LocalUser } from "./LocalUser";
@@ -245,7 +243,6 @@ class ConnectionManager {
         localUserStore.dropGuestBrickChat();
         // A device's square scanned by this person is not opened for whoever signs in next
         forgetDeviceLink();
-        forgetStoppedJobs();
         forgetSentRequestBlocks(localUserStore.getLocalUser()?.uuid);
         // Read before the token goes: a guest whose token was refused is not an account that signs out.
         const wasSignedIn = localUserStore.isLogged();
@@ -293,7 +290,7 @@ class ConnectionManager {
      *
      * @return returns a promise to the Room we are going to load OR a pointer to the URL we must redirect to if authentication is needed.
      */
-    public async initGameConnexion(chatFirst = false): Promise<
+    public async initGameConnexion(): Promise<
         | {
               room: Room;
               nextScene: "selectCharacterScene" | "selectCompanionScene" | "gameScene";
@@ -423,8 +420,6 @@ class ConnectionManager {
             }
 
             const roomPathUrl = new URL(roomPath);
-            // Only a chat link's fragment goes. "/" opens the last room, whose saved start point stays.
-            if (chatFirst && isContactHash(roomPathUrl.hash)) roomPathUrl.hash = "";
 
             //get detail map for anonymous login and set texture in local storage
             //before set token of user we must load room and all information. For example the mandatory authentication could be require on current room
@@ -491,7 +486,7 @@ class ConnectionManager {
 
                         const chatRoomId = urlManager.getHashParameter("chatRoomId");
 
-                        if (!chatFirst && chatRoomId) {
+                        if (chatRoomId) {
                             openChatRoom(chatRoomId).catch((err) => {
                                 console.error("Unable to open chat room or establish chat connection", err);
                                 Sentry.captureException(err);

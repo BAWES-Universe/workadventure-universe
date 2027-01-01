@@ -9,7 +9,7 @@
  * It reuses BaseBehavior's helpers (attachment parsing, vision images, regenerate-on-repetition) by extending it with
  * no BotClient attached, so the bubble path itself is untouched. One instance serves every bot in the process.
  */
-import { hideSecrets, holdsSecret } from './hideSecretsInChat';
+import { hideSecrets } from './hideSecretsInChat';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { typedLanguages } from '../voice/NoteWords';
@@ -32,13 +32,10 @@ import type { BotConfiguration } from './AdminApiService';
 import { BrickLimitReached } from '../ai/BrickLimit';
 import { BRICK_CHAT_LINK } from '../ai/BrickTools';
 import { withJobLines } from '../ai/JobStatusLine';
-import { finishUsageReply } from '../ai/UsageTools';
-import { finishJobsReply } from '../ai/BrickJobs';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
 import { workSentText } from './BrickWorkMessages';
 import type { AnswersNote } from '../ai/AnswerTools';
-import { BRICK_ORIGIN } from '../ai/UniverseGuide';
 import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
 import type { BotManager } from './BotManager';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
@@ -59,7 +56,6 @@ const BRICK_PERSONALITY =
 function brickFacts(name: string): string {
     return [
         'About you (this stays true whatever else is written here):',
-        `- ${BRICK_ORIGIN}`,
         `- Your name is ${name}. You are a Brick. People also say "bot": to you the two words mean the same thing, you answer to both and you never correct anyone for using either.`,
         `- Only ${name} is you. Other Bricks and people have names of their own: when a file, a document or a thread names someone else, that is them, never you. Title and sign your own documents and files as ${name}, never as another Brick. What you write for them to send in their own name (a message, an email, a letter) is theirs, so it carries their name, not yours.`,
         '- You belong to the person you are talking with, and you live in their chats. Where you are right now is said in your rules below.',
@@ -99,8 +95,6 @@ export const brickMadeText = (name: string, id?: string, made = true): string =>
         ? `Done. ${name} is ready and knows its job. ${open}, or find it in Chats any time.`
         : `You already have ${name}, so I didn't make another. ${open}, or find it in Chats any time.`;
 };
-/** What goes above the card of a change to itself when the model said nothing. */
-export const BRICK_CHANGED_TEXT = 'Done.';
 export const ANSWERS_SAVED_TEXT = 'Done. I saved that.';
 export const REPORT_UNCONFIRMED_TEXT = "I couldn't confirm the report went through.";
 export const ANSWERS_SAVED_UNFINISHED_TEXT = "I saved that, but I couldn't finish my answer. Ask me again if you need more.";
@@ -145,8 +139,6 @@ export interface DmAttachment {
 }
 
 export interface DmReplyHooks {
-    /** The saved first words of this direct chat, read as the Brick from Matrix only if it needs them. */
-    savedHello?: () => Promise<{ words: string | undefined } | { failed: true }>;
     /** A change to how much it says was just saved: its card is written down as owed, and the id it is sent under is given back. */
     answersSaved?: (note: AnswersNote) => Promise<string | undefined>;
     /** Text the bot says before it runs a tool ("Let me look that up"), sent as its own message like a bubble. */
@@ -169,8 +161,6 @@ export interface DmReplyHooks {
     note?: boolean;
     /** Set by this service: several messages that waited are answered as one, so none of them alone can be a request to another Brick (game #2277). */
     joined?: boolean;
-    /** The address of the person's own voice note, heard into the words: not words from outside, unlike any other file. */
-    spokenUrl?: string;
     /** The line is about the person's own file (a file card's result names it): the reply, and the history that keeps it, are held to the same room check as one made from a file review's notes. */
     namesFile?: boolean;
     /** The App the person just connected from a Brick's card (game #2001): the reply's steps line starts with "Connected {name}". */
@@ -299,17 +289,6 @@ function workRequestOf(
     return { instruction, files };
 }
 
-/**
- * Whether the bot posted on its own (keepPosted: a reminder, a goal's or a watch's news) between their last message and this one.
- * Those words can come from a page or an App, so "ok, do that" right after them changes nothing about the Brick. Only a posted
- * line has an event id on the bot's side.
- */
-function postedSinceTheyWrote(history: readonly { sender: string; eventId?: string }[] | undefined): boolean {
-    const lines = history ?? [];
-    for (let i = lines.length - 2; i >= 0 && lines[i].sender !== 'person'; i--) if (lines[i].eventId) return true;
-    return false;
-}
-
 export class DmReplyService extends BaseBehavior {
     private queues = new Map<string, Promise<unknown>>();
     /** Per chat, the words that wait behind the answer in progress, to be answered together once it is done. */
@@ -430,9 +409,6 @@ export class DmReplyService extends BaseBehavior {
         return true;
     }
 
-    /** Set by the server: a Brick changed its own name, look or personality, so every bot server drops the copy it holds. */
-    brickChangedItself?: (botId: string, ownerId: string) => void;
-
     private playerIds = new Map<string, number>();
     private nextPlayerId = -1;
     private loadedBots = new Set<string>();
@@ -469,11 +445,6 @@ export class DmReplyService extends BaseBehavior {
      * Returns null when the bot has no AI provider (it stays silent, as it does in a bubble).
      */
     reply(botId: string, person: DmPerson, text: string, attachments: DmAttachment[] = [], hooks: DmReplyHooks = {}): Promise<DmReply | null> {
-        // Do this before queuing a message, putting it in memory or sending it to any model or computer.
-        if (holdsSecret(text)) return Promise.resolve({
-            text: 'That looks like a private key or login detail. Rotate it in the App, then use the secure key form in Apps. Keep keys out of chat.',
-            media: [],
-        });
         const key = `${botId}|${person.matrixUserId}`;
         // One reply at a time (#1159): messages that come in while the bot is answering wait, and the ones that are
         // only words get one answer together. A message with a file is answered on its own, as before.
@@ -614,7 +585,7 @@ export class DmReplyService extends BaseBehavior {
      * no AI provider or the provider fails; the plain note explains it either way. Not kept in memory.
      */
     async restingLine(config: BotConfiguration, text: string, asker?: string): Promise<string> {
-        if (!config.aiProviderRef || !this.aiService || !text.trim() || holdsSecret(text)) return '';
+        if (!config.aiProviderRef || !this.aiService || !text.trim()) return '';
         const instructions = `${instructionsFor(config)}\n\n${RESTING_PROMPT}`;
         try {
             // A Brick is known before it is asked about someone: the first direct message after a restart can be this line, and
@@ -722,27 +693,6 @@ export class DmReplyService extends BaseBehavior {
         await this.ensureMemoriesLoaded(botId);
         const withUuid = memory as unknown as { setUserUuid?: (b: string, p: number, u: string, l: boolean) => void };
         withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
-        // Opening the chat never calls this service. On the first real turn of a chat, restore the exact saved greeting as
-        // the Brick's own prior message. This also works if another bot server handled the open, or after a restart.
-        // What is read, and what that settles, concerns THIS chat (room) only: a person who closed a chat and opened another with the
-        // Brick keeps their ordinary memory, but the new chat's greeting is its own, and a look at the new one never settles the old one's.
-        // A look-up that failed is not "no greeting": it is asked again on the next turn of that chat until Matrix answers, and the
-        // greeting still goes where it was said (before that chat's first turn, after whatever came before it).
-        const chatId = hooks.roomId;
-        if (config.brick && !person.isGuest && hooks.savedHello && chatId && !memory.openingSettled(botId, playerId, chatId)) {
-            const after = memory.openingAfter(botId, playerId, chatId);
-            const read = await hooks.savedHello();
-            const found = 'failed' in read ? undefined : read.words;
-            // The conversation is counted BEFORE anything about the greeting is written, whatever the look came to: writing makes
-            // the memory (with "last met" now), and a conversation never counted leaves the Brick saying they have never talked.
-            // The turn below then sees a recent chat, so it is counted once.
-            if (Date.now() - (memory.getMemory(botId, playerId)?.relationship?.lastMet ?? 0) > NEW_CONVERSATION_AFTER_MS) {
-                memory.startConversation(botId, playerId);
-            }
-            if (memory.getMemory(botId, playerId)?.userUuid !== person.uuid) withUuid.setUserUuid?.(botId, playerId, person.uuid, true);
-            if (found) memory.restoreOpening(botId, playerId, found, DM_SPACE_NAME, after, chatId);
-            memory.setOpening(botId, playerId, chatId, 'failed' in read ? 'owed' : 'settled', after);
-        }
         // "See what I can do" under a Brick's hello (#1995): fixed words, so no model is asked and nothing is counted. Both
         // lines are remembered like any others, so the bot knows what it offered when the person picks one or asks on.
         if (config.brick && hooks.starter === STARTER_IDEAS && attachments.length === 0) {
@@ -885,8 +835,6 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];
             turnMemory.pendingBricks = [];
-            // Words from outside that are already in this turn (a file, a picture, a forwarded message, a line the system wrote): the Brick does not change itself over them
-            turnMemory.outsideRead = attachments.some((file) => file.url !== hooks.spokenUrl) || withoutForwardedMaterial(text) !== text || !!hooks.note || hooks.namesFile === true || postedSinceTheyWrote(turnMemory.conversationHistory);
             turnMemory.answersSaved = hooks.answersSaved;
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
@@ -933,8 +881,6 @@ export class DmReplyService extends BaseBehavior {
         }
         // The system-note marker goes to every model call of this turn, a retry for repetition included
         const turnInstructions = hooks.note ? `${chatInstructions}${SYSTEM_NOTE_TURN}` : chatInstructions;
-        // Orbit has saved a change the Brick made to itself: from here the reply is never dropped or asked for again, so the card with Undo always reaches the person
-        const changedItself = () => memory.getMemory(botId, playerId)?.pendingBricks?.some((note) => note.kind === 'changed') === true;
         const stopSteps = async () => {
             if (!steps) return;
             steps.stop();
@@ -977,10 +923,6 @@ export class DmReplyService extends BaseBehavior {
                     fullMessage = '';
                     continue;
                 }
-                if (chunk.toolStepUpdates) {
-                    if (steps?.retitle(chunk.toolStepUpdates)) await showStepsNow();
-                    continue;
-                }
                 if (chunk.toolStepResults) {
                     if (steps?.finish(chunk.toolStepResults)) await showStepsNow();
                     continue;
@@ -1001,7 +943,6 @@ export class DmReplyService extends BaseBehavior {
                 }
                 // A reply limit: nothing was said and nothing is remembered as said
                 if (chunk.replyLimit) {
-                    if (changedItself()) break;
                     await stopSteps();
                     toolSignInDelivery?.(false);
                     return { text: '', media: [], replyLimit: chunk.replyLimit };
@@ -1017,16 +958,12 @@ export class DmReplyService extends BaseBehavior {
             }
         } catch (error) {
             console.error(`[DmReplyService] AI error for bot ${botId}:`, error);
-            if (!changedItself()) {
-                await stopSteps();
-                // The reply failed before the card could go with it: it is shown at a later reply
-                toolSignInDelivery?.(false);
-                return this.savedAnyway(memory, botId, playerId, text) ?? { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
-            }
-            fullMessage = '';
+            await stopSteps();
+            // The reply failed before the card could go with it: it is shown at a later reply
+            toolSignInDelivery?.(false);
+            return this.savedAnyway(memory, botId, playerId, text) ?? { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
         }
-        if (providerFailed && changedItself()) fullMessage = '';
-        else if (providerFailed) {
+        if (providerFailed) {
             console.error(`[DmReplyService] AI provider failed for bot ${botId}; the answer so far is dropped`);
             await stopSteps();
             toolSignInDelivery?.(false);
@@ -1076,8 +1013,7 @@ export class DmReplyService extends BaseBehavior {
                     else delete held.pendingCards;
                 };
                 const processed = this.responseProcessor.processResponse(botId, playerId, shield.text, chatInstructions, responseTime, tokenUsage);
-                // Asking again after a repeat runs the tools again: not once it has changed itself, which would add the same words twice
-                const regenerated = changedItself() ? { processedMessage: processed.cleaned, toolsRan: false, githubAccess: undefined, usedReviewNotes: false } : await this.regenerateOnRepetition({
+                const regenerated = await this.regenerateOnRepetition({
                     botId,
                     playerId,
                     playerMessage: augmented,
@@ -1136,7 +1072,6 @@ export class DmReplyService extends BaseBehavior {
         // Kept only once it was sent: if sending fails the person's message stays the last thing said, so a retry
         // answers it afresh instead of seeing a reply they never got.
         let kept = false;
-        let historyText: string | undefined;
         // The computer jobs this reply names are confirmed to Orbit once it is delivered to the person's chat (the bridge calls `keep` after a send without error), never before. A reply that
         // failed or was not sent never calls it, and a newer message drops them
         const confirmations = memory.getMemory(botId, playerId)?.computerConfirmations;
@@ -1145,8 +1080,7 @@ export class DmReplyService extends BaseBehavior {
             if (replyText.trim()) void confirmations?.deliver(eventId);
             if (kept || !replyText) return;
             kept = true;
-            // An answer about payments is for this message only: the history keeps that Usage was shown, so later prompts never carry the facts
-            memory.addMessage(botId, playerId, historyText ?? replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
+            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
         };
 
         // When a reply made from a review's notes is held back and a fixed line goes instead, that line is what the chat's history keeps: never the held-back words, and no job line they carried is confirmed
@@ -1183,11 +1117,6 @@ export class DmReplyService extends BaseBehavior {
         // its chat one tap away instead of a "couldn't answer" note
         const madeOne = bricks.find((note) => note.kind === 'made');
         if (!replyText.trim() && madeOne?.kind === 'made') replyText = brickMadeText(madeOne.name, madeOne.id, madeOne.made);
-        // It changed itself (BrickSelf.ts): every bot server reads it again for the next message, and there are always words for the card to sit under
-        if (bricks.some((note) => note.kind === 'changed')) {
-            if (!replyText.trim()) replyText = /\p{Script=Arabic}/u.test(text) ? 'تمّ.' : BRICK_CHANGED_TEXT;
-            if (config.brick?.ownerId) this.brickChangedItself?.(botId, config.brick.ownerId);
-        }
         // A change to how much it says, with no words around it: a fixed line, so its card (with Undo) still shows
         if (!replyText.trim() && bricks.some((note) => note.kind === 'answers')) replyText = ANSWERS_SAVED_TEXT;
         // A note sent to the Universe team with no words around it: the fixed line, so the chat still shows what was sent and Take it back under it
@@ -1205,16 +1134,7 @@ export class DmReplyService extends BaseBehavior {
         // Every job this reply names has its fixed status line APPENDED to the reply's own words, built from what Orbit really said of it (started, waiting and not started yet, still going, done,
         // ended), in the SAME text event: that event is the only one that confirms those jobs. The model's own sentence can say anything (or something else: "The clock is ready.")
         const lines = confirmations?.tell() ?? [];
-        const usage = await finishUsageReply({
-            admin: this.adminApiService, botId, brick: config.brick, person, roomId: hooks.roomId, bricks,
-            words: replyText, question: text, lines, turn: playerMemory?.pendingBricks,
-        });
-        const jobWords = await finishJobsReply({
-            admin: this.adminApiService, botId, brick: config.brick, person, roomId: hooks.roomId, bricks,
-            confirmations, words: usage.words, lines: usage.lines, question: text,
-        });
-        replyText = withJobLines(jobWords, usage.lines);
-        if (usage.kept) historyText = withJobLines(usage.kept, usage.lines);
+        replyText = withJobLines(replyText, lines);
         // The cards go with the words only when the words that are sent are the ones they were built with (a status line may follow them)
         const cardsOutcome = cardsForReply(pendingCards, replyText);
         if (cardsOutcome.reason) console.log(`[ReplyCards] card_dropped:${cardsOutcome.reason}`);

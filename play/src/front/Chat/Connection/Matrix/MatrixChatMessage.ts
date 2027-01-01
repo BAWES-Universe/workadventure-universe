@@ -16,11 +16,9 @@ import {
     type ParsedReply,
 } from "@workadventure/shared-utils/src/ReplyCards";
 import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
-import { readBrickTellCard, type BrickTellCard } from "../../Bots/BrickTellCard";
 import { readCardPictures, readReplyBlocks } from "../../Bots/ReplyBlocks";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
 import { readBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
-import { readBotHeld, type BotHeld } from "../../Bots/BotHeld";
 import { readBotKeyRefused, type BotKeyRefused } from "../../Bots/BotKeyRefused";
 import { readBotToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
 import { readBotGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubAccess";
@@ -30,19 +28,17 @@ import { readAnsweredNearby } from "../../Bots/PrivateAnswer";
 import {
     readAppOffer,
     readBrickIdeas,
-    readBrickChanged,
     readBrickMade,
     readBrickOffer,
     readNewJobOffer,
+    readDiscoverNotice,
+    type DiscoverNotice,
     readGuestChat,
     type AppOffer,
     type BrickOffer,
     type GuestChatLine,
-    type BrickChanged,
     type MadeBrick,
 } from "../../Bricks/Brick";
-import { readBrickSummary, type BrickSummary } from "../../Bricks/BrickSummary";
-import { brickHelloSender } from "../../Bricks/BrickFirstOpen";
 import { readBrickReports, readReportUnconfirmed, type BrickReport } from "../../Bricks/BrickReport";
 import { readBrickWorkNote, type BrickWorkNote } from "../../Bricks/BrickWork";
 import { LL } from "../../../../i18n/i18n-svelte";
@@ -251,15 +247,7 @@ export class MatrixChatMessage implements ChatMessage {
     botStatus: BotStatusNote | undefined;
     botStatusAt: number | undefined;
     roomLink: BotRoomLink | undefined;
-    tellCard: BrickTellCard | undefined;
     replyLimit: BotReplyLimit | undefined;
-    get isTaskUpdate(): boolean {
-        const content = this.event.getOriginalContent();
-        const task = content["universe.task"];
-        return task === "ar" || task === "en" || !!content["universe.held"];
-    }
-
-    held: BotHeld | undefined;
     keyRefused: BotKeyRefused | undefined;
     toolSignIn: BotToolSignIn | undefined;
     githubAccess: BotGitHubAccess | undefined;
@@ -275,17 +263,12 @@ export class MatrixChatMessage implements ChatMessage {
     /** Set for a message that carries the cards field, drawn or not: the only words a link preview may come from. */
     wordsOutsideCards: string | undefined;
     answeredNearby: boolean;
-    brickHelloFrom: string | undefined;
     /** A Brick's fixed "what I can do" answer (#1995): shown in the person's language, with its ideas under it. */
     brickIdeas: boolean;
     /** The Bricks a Brick made while writing this answer (#1996). */
     brickMade: MadeBrick[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"). */
     brickReports: BrickReport[];
-    brickSummary: BrickSummary | undefined;
-    computerRenewal?: { from: string; at: string };
-    /** What a Brick changed about itself with this answer. */
-    brickChanged: BrickChanged | undefined;
     /** A note the Brick tried to send and could not confirm. */
     brickReportUnconfirmed: boolean;
     brickWork: BrickWorkNote | undefined;
@@ -295,6 +278,8 @@ export class MatrixChatMessage implements ChatMessage {
     appOffer: AppOffer | undefined;
     /** The job Orbit would not carry on (finding 6): the card under the answer offers starting it afresh. */
     newJobOffer: { title: string; ask?: true; running?: string } | undefined;
+    /** A Brick's one message about a page Discover turned down. */
+    discoverNotice: DiscoverNotice | undefined;
     /** The chat someone had with the Brick for guests, brought along when they signed in (#1997). */
     guestChat: GuestChatLine[];
     /** A card a bot's notice asks one answer with (#1657): the bot server edits the same notice as the card ends. */
@@ -335,28 +320,23 @@ export class MatrixChatMessage implements ChatMessage {
         this.botStatus = cards.botStatus;
         this.botStatusAt = cards.botStatusAt;
         this.roomLink = cards.roomLink;
-        this.tellCard = cards.tellCard;
         this.replyCards = cards.replyCards;
         this.wordsOutsideCards = cards.wordsOutsideCards;
         this.replyLimit = cards.replyLimit;
-        this.held = cards.held;
         this.keyRefused = cards.keyRefused;
         this.toolSignIn = cards.toolSignIn;
         this.githubAccess = cards.githubAccess;
         this.artifact = cards.artifact;
         this.answeredNearby = cards.answeredNearby;
-        this.brickHelloFrom = cards.brickHelloFrom;
         this.brickIdeas = cards.brickIdeas;
         this.brickMade = cards.brickMade;
         this.brickReports = cards.brickReports;
-        this.brickSummary = cards.brickSummary;
-        this.computerRenewal = cards.computerRenewal;
-        this.brickChanged = cards.brickChanged;
         this.brickReportUnconfirmed = cards.brickReportUnconfirmed;
         this.brickWork = cards.brickWork;
         this.brickOffer = cards.brickOffer;
         this.appOffer = cards.appOffer;
         this.newJobOffer = cards.newJobOffer;
+        this.discoverNotice = cards.discoverNotice;
         this.guestChat = cards.guestChat;
         this.steps = writable(readBotSteps(event.getSender(), this.stepsContent()));
         this.answers = writable(readBotAnswers(event.getSender(), this.stepsContent()));
@@ -686,42 +666,28 @@ export class MatrixChatMessage implements ChatMessage {
         const sender = this.event.getSender();
         const content = this.event.getOriginalContent();
         const botStatus = readBotStatusNote(sender, content);
-        const renewal = content["universe.computerRenewsAt"];
         return {
             botStatus,
             // The homeserver's clock can differ from ours: the SDK's local timestamp is the send time on our clock.
             botStatusAt: botStatus ? this.event.localTimestamp : undefined,
             roomLink: readBotRoomLink(sender, content, window.location.origin),
-            tellCard: readBrickTellCard(sender, content),
             replyCards: this.readReplyCards(sender, content),
             wordsOutsideCards: this.readWordsOutsideCards(content),
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
-            held: readBotHeld(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             keyRefused: readBotKeyRefused(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             toolSignIn: readBotToolSignIn(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             githubAccess: readBotGitHubAccess(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             artifact: readArtifactField(sender, content),
             answeredNearby: readAnsweredNearby(sender, content),
-            brickHelloFrom: brickHelloSender(sender, content),
             brickIdeas: readBrickIdeas(sender, content),
             brickMade: readBrickMade(sender, content),
             brickReports: readBrickReports(sender, content),
-            brickSummary: this.isDirect ? readBrickSummary(sender, content) : undefined,
-            computerRenewal:
-                this.isDirect &&
-                sender &&
-                botIdFromChatId(sender) !== undefined &&
-                content.msgtype === "m.text" &&
-                content["net.bawes.universe.alone"] === true &&
-                typeof renewal === "string"
-                    ? { from: sender, at: renewal }
-                    : undefined,
-            brickChanged: this.isDirect ? readBrickChanged(sender, content) : undefined,
             brickReportUnconfirmed: readReportUnconfirmed(sender, content),
             brickWork: readBrickWorkNote(sender, content),
             brickOffer: readBrickOffer(sender, content),
             appOffer: readAppOffer(sender, content),
             newJobOffer: readNewJobOffer(sender, content),
+            discoverNotice: readDiscoverNotice(sender, content),
             guestChat: readGuestChat(sender, content),
         };
     }
@@ -758,28 +724,23 @@ export class MatrixChatMessage implements ChatMessage {
             botStatus: this.botStatus,
             botStatusAt: this.botStatusAt,
             roomLink: this.roomLink,
-            tellCard: this.tellCard,
             replyCards: this.replyCards,
             wordsOutsideCards: this.wordsOutsideCards,
             replyLimit: this.replyLimit,
-            held: this.held,
             keyRefused: this.keyRefused,
             toolSignIn: this.toolSignIn,
             githubAccess: this.githubAccess,
             artifact: this.artifact,
             answeredNearby: this.answeredNearby,
-            brickHelloFrom: this.brickHelloFrom,
             brickIdeas: this.brickIdeas,
             brickMade: this.brickMade,
             brickReports: this.brickReports,
-            brickSummary: this.brickSummary,
-            computerRenewal: this.computerRenewal,
-            brickChanged: this.brickChanged,
             brickReportUnconfirmed: this.brickReportUnconfirmed,
             brickWork: this.brickWork,
             brickOffer: this.brickOffer,
             appOffer: this.appOffer,
             newJobOffer: this.newJobOffer,
+            discoverNotice: this.discoverNotice,
             guestChat: this.guestChat,
         };
     }
@@ -894,12 +855,11 @@ export class MatrixChatMessage implements ChatMessage {
         return !(
             this.botStatus ||
             this.replyLimit ||
-            this.held ||
             this.toolSignIn ||
-            this.tellCard ||
             this.brickOffer ||
             this.appOffer ||
             this.newJobOffer ||
+            this.discoverNotice ||
             this.guestChat.length > 0 ||
             this.transcriptNotice ||
             get(this.steps) ||

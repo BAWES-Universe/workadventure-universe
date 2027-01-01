@@ -22,6 +22,11 @@ export interface BrickCard {
     createdAt: string;
     /** Its own first words in an empty chat (#1996); none: the game's hello. */
     hello: string | null;
+    /**
+     * The Brick of this same person that made it in their chat with it: its empty chat says "Made by" and starts with one
+     * Start card. Null for every other Brick, and when its maker is deleted.
+     */
+    madeBy?: { id: string; name: string } | null;
 }
 
 /** A Brick its owner deleted (#1996): it waits on the Bricks page with Undo until the day it is gone for good. */
@@ -40,7 +45,7 @@ const LINE_MAX = 300;
 
 export function parseBrickCard(value: unknown): BrickCard | undefined {
     if (!value || typeof value !== "object") return undefined;
-    const { id, name, description, characterTextureId, enabled, isDefault, createdAt, hello } = value as Record<
+    const { id, name, description, characterTextureId, enabled, isDefault, createdAt, hello, madeBy } = value as Record<
         string,
         unknown
     >;
@@ -55,7 +60,16 @@ export function parseBrickCard(value: unknown): BrickCard | undefined {
         isDefault: isDefault === true,
         createdAt: typeof createdAt === "string" ? createdAt : "",
         hello: typeof hello === "string" && hello.trim() ? hello.trim().slice(0, LINE_MAX) : null,
+        madeBy: parseMadeBy(madeBy),
     };
+}
+
+/** The maker a card names, when it is whole. */
+function parseMadeBy(value: unknown): { id: string; name: string } | null {
+    if (!value || typeof value !== "object") return null;
+    const { id, name } = value as Record<string, unknown>;
+    if (typeof id !== "string" || !id.trim() || typeof name !== "string" || !name.trim()) return null;
+    return { id, name: name.trim().slice(0, NAME_MAX) };
 }
 
 function botUser(value: unknown): BotUser | null {
@@ -367,8 +381,6 @@ export interface MadeBrick {
 }
 
 const MADE_MAX = 5;
-// Values must fit the same fields when the owner puts them back.
-const PERSONALITY_MAX = 4_000;
 const text = (value: unknown, max: number): string =>
     typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
 
@@ -391,62 +403,6 @@ export function readBrickMade(sender: string | null | undefined, content: Record
         });
     }
     return made;
-}
-
-/** On a Brick's answer: what it changed about itself because its owner asked in the chat, for the card with Undo. */
-export const BRICK_CHANGED_KEY = "universe.brick_changed";
-
-/** One part of a Brick as it was and as it is now. */
-export interface ChangedPart {
-    before: string | null;
-    after: string;
-}
-
-export interface BrickChanged {
-    botId: string;
-    name?: ChangedPart;
-    look?: ChangedPart;
-    /** `long`: it changed, but the words are too long to carry in a message, so the card cannot put them back. */
-    personality?: ChangedPart | { long: true };
-}
-
-function changedPart(value: unknown, max: number): ChangedPart | undefined {
-    if (!value || typeof value !== "object") return undefined;
-    const { before, after } = value as Record<string, unknown>;
-    if (typeof after !== "string" || !after || after.length > max || after !== after.trim()) return undefined;
-    if (before !== null && (typeof before !== "string" || before.length > max || before !== before.trim()))
-        return undefined;
-    return { before: typeof before === "string" ? before : null, after };
-}
-
-/** What a bot's message says it changed about itself; nothing for anyone else's message or anything malformed. */
-export function readBrickChanged(
-    sender: string | null | undefined,
-    content: Record<string, unknown>
-): BrickChanged | undefined {
-    const botId = botIdFromChatId(sender);
-    const value = content[BRICK_CHANGED_KEY];
-    if (botId === undefined || content.msgtype !== "m.text" || !value || typeof value !== "object") return undefined;
-    const { name, look, personality } = value as Record<string, unknown>;
-    const changed: BrickChanged = { botId };
-    if (name !== undefined) {
-        const part = changedPart(name, NAME_MAX);
-        if (!part?.before) return undefined;
-        changed.name = part;
-    }
-    if (look !== undefined) {
-        const part = changedPart(look, NAME_MAX);
-        if (!part || part.before === "" || !isBrickLook(part.after)) return undefined;
-        changed.look = part;
-    }
-    if (personality && typeof personality === "object" && (personality as { long?: unknown }).long === true) {
-        changed.personality = { long: true };
-    } else if (personality !== undefined) {
-        const part = changedPart(personality, PERSONALITY_MAX);
-        if (!part) return undefined;
-        changed.personality = part;
-    }
-    return changed.name || changed.look || changed.personality ? changed : undefined;
 }
 
 /** A Brick's suggestion as the card shows it and as "Make it" sends it back. */
@@ -513,6 +469,40 @@ export function readNewJobOffer(
     return { title, ...(fields.ask === true ? { ask: true as const } : {}), ...(running ? { running } : {}) };
 }
 
+/** On the one message a maker's Brick sends about a page Discover turned down: which page, and why. */
+export const DISCOVER_NOTICE_KEY = "universe.discover_notice";
+
+const DISCOVER_REASONS = [
+    "policy_scam",
+    "policy_hate",
+    "policy_violence",
+    "policy_sexual",
+    "policy",
+    "secret_found",
+] as const;
+
+export interface DiscoverNotice {
+    artifact: string;
+    reason: (typeof DISCOVER_REASONS)[number];
+    title: string;
+}
+
+/** The page a Brick's "isn't on Discover" message is about; undefined for anyone else's message or one not understood. */
+export function readDiscoverNotice(
+    sender: string | null | undefined,
+    content: Record<string, unknown>
+): DiscoverNotice | undefined {
+    const notice = content[DISCOVER_NOTICE_KEY];
+    if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.text") return undefined;
+    if (!notice || typeof notice !== "object") return undefined;
+    const fields = notice as Record<string, unknown>;
+    const reason = DISCOVER_REASONS.find((one) => one === fields.reason);
+    const title = text(fields.title, JOB_TITLE_MAX);
+    const artifact = typeof fields.artifact === "string" ? fields.artifact : "";
+    if (!reason || !title || !/^[\w-]{1,64}$/.test(artifact)) return undefined;
+    return { artifact, reason, title };
+}
+
 /** A Brick's offer to connect an App (game #2001), on its own message after an answer: "Connect your calendar?". */
 export const APP_OFFER_KEY = "universe.app_offer";
 /** What the game sends the room once the person connected an App from that card: the Brick carries on with what they asked. */
@@ -526,10 +516,7 @@ export interface AppOffer {
     app: string;
     name: string;
     /** Which call connects it: "listed" (an App of Orbit's list, and GitHub) or "readyMade". Older messages carry none: "listed". */
-    connectKind: "listed" | "readyMade" | "suggested";
-    suggestion?: { address: string; source: string };
-    quickKey?: string;
-    keyed?: boolean;
+    connectKind: "listed" | "readyMade";
     /** "new": nothing is connected. "connected": they connected it already, and this Brick may not use it yet. */
     state: "new" | "connected";
     /** Their connection to it, when they have one. */
@@ -553,14 +540,12 @@ export function readAppOffer(
     const offer = content[APP_OFFER_KEY];
     if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.text") return undefined;
     if (!offer || typeof offer !== "object") return undefined;
-    const { topic, app, name, connectKind, state, connectionId, ask, asked, other, suggestion, quickKey, keyed } =
-        offer as Record<string, unknown>;
+    const { topic, app, name, connectKind, state, connectionId, ask, asked, other } = offer as Record<string, unknown>;
     const read: AppOffer = {
         topic: text(topic, TOPIC_MAX),
         app: text(app, 80),
         name: text(name, APP_NAME_MAX),
-        connectKind: connectKind === "readyMade" || connectKind === "suggested" ? connectKind : "listed",
-        ...(typeof keyed === "boolean" ? { keyed } : {}),
+        connectKind: connectKind === "readyMade" ? "readyMade" : "listed",
         state: state === "connected" ? "connected" : "new",
         connectionId: typeof connectionId === "string" && connectionId ? connectionId : null,
         ask: text(ask, APP_ASK_MAX),
@@ -578,42 +563,7 @@ export function readAppOffer(
     }
     // A card that "lets it use" an App it does not name a connection for cannot do that: it signs in instead
     if (read.state === "connected" && !read.connectionId) read.state = "new";
-    if (suggestion !== undefined || read.connectKind === "suggested") {
-        if (!suggestion || typeof suggestion !== "object" || read.state !== "new" || read.connectKind === "listed")
-            return;
-        const data = suggestion as Record<string, unknown>;
-        const address = publicAppAddress(data.address);
-        const source = publicAppAddress(data.source);
-        if (!address || !source) return;
-        read.suggestion = { address, source };
-    }
-    if (
-        read.connectKind === "listed" &&
-        read.state === "new" &&
-        typeof quickKey === "string" &&
-        /^[a-z0-9_-]{1,80}$/i.test(quickKey)
-    ) {
-        read.quickKey = quickKey;
-    }
     return read.topic && read.app && read.name ? read : undefined;
-}
-
-/** For display and handoff only. Orbit performs the actual checks after consent. */
-export function publicAppAddress(value: unknown): string | undefined {
-    if (
-        typeof value !== "string" ||
-        value.length > 1024 ||
-        !/^https:\/\/[a-z0-9.-]+(?:\/[a-z0-9._~/-]*)?$/i.test(value)
-    )
-        return;
-    try {
-        const url = new URL(value);
-        if (!url.hostname.includes(".") || /(?:^|\.)localhost$|(?:^|\.)local$|\.\d+$/i.test(url.hostname)) return;
-        if (/\/(?:token|secret|key|bearer|api-key)(?:\/|$)|[a-z0-9_-]{36,}/i.test(url.pathname)) return;
-        return url.href;
-    } catch {
-        return;
-    }
 }
 
 const BOT_WORDS = new Set(["bot", "bots", "brick", "bricks"]);

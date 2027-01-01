@@ -105,10 +105,6 @@ export { default as IconPlus } from "~icons/tabler/plus";
 export { default as IconFocusCentered } from "~icons/tabler/focus-centered";
 export { default as IconWalk } from "~icons/tabler/walk";
 export { default as IconEye } from "~icons/tabler/eye";
-export { default as IconAspectRatio } from "~icons/tabler/aspect-ratio";
-export { default as IconCircleDot } from "~icons/tabler/circle-dot";
-export { default as IconArrowsDiagonal } from "~icons/tabler/arrows-diagonal";
-export { default as IconArrowsVertical } from "~icons/tabler/arrows-vertical";
 export { default as IconBug } from "~icons/tabler/bug";
 export { default as IconEar } from "~icons/tabler/ear";
 export { default as IconMicrophone } from "~icons/tabler/microphone-2";
@@ -223,7 +219,6 @@ export { default as IconHeart } from "~icons/tabler/heart";
 export { default as IconPlugConnected } from "~icons/tabler/plug-connected";
 // A Brick's computer (game #2000)
 export { default as IconDeviceDesktop } from "~icons/tabler/device-desktop";
-export { default as IconDeviceDesktopAnalytics } from "~icons/tabler/device-desktop-analytics";
 export { default as IconClipboardText } from "~icons/tabler/clipboard-text";
 export { default as IconTicket } from "~icons/tabler/ticket";
 export { default as IconFileSpreadsheet } from "~icons/tabler/file-spreadsheet";
