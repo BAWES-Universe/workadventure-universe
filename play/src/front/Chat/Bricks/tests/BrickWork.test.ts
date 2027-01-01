@@ -53,10 +53,47 @@ describe("a job as Orbit describes it", () => {
             reason: null,
             answer: null,
             appStep: undefined,
+            replies: 0,
+            ownKey: false,
+            neverStarted: false,
+            usedUp: undefined,
             endedAt: null,
         });
         expect(parseBrickJob({ ...job, effects: ["done"] })?.appStep).toBe("ran");
         expect(parseBrickJob({ ...job, effects: ["uncertain"] })?.appStep).toBe("maybe");
+    });
+
+    it("reads what the job used and what is used up, and drops what it can't read", () => {
+        const usedUp = { limit: "tasks", resumesAt: "2026-12-22T19:00:00.000Z", canAsk: true, asked: false };
+        expect(parseBrickJob({ ...job, replies: 5, ownKey: true, usedUp })).toMatchObject({
+            replies: 5,
+            ownKey: true,
+            usedUp,
+        });
+        expect(parseBrickJob({ ...job, replies: -1, ownKey: "yes", usedUp: { limit: "other" } })).toMatchObject({
+            replies: 0,
+            ownKey: false,
+            usedUp: undefined,
+        });
+        expect(parseBrickJob({ ...job, usedUp: { limit: "replies", resumesAt: "soon" } })?.usedUp).toEqual({
+            limit: "replies",
+            resumesAt: null,
+            canAsk: false,
+            asked: false,
+        });
+    });
+
+    it("says a job did not start only when Orbit says no try was let in", () => {
+        const ended = (more: Record<string, unknown>) => {
+            const read = parseBrickJob({ ...job, status: "ended", reason: "usage", ...more });
+            return read && brickWorkState(read);
+        };
+        expect(ended({ started: false, replies: 0 })).toBe("notStarted");
+        // Earlier work that counted no reply: on their own key, or a try that failed
+        expect(ended({ started: true, replies: 0 })).toBe("failed");
+        // An Orbit that says nothing of it, with or without a count
+        expect(ended({})).toBe("failed");
+        expect(ended({ replies: 0 })).toBe("failed");
     });
 
     it("is refused when it is not one the game understands", () => {

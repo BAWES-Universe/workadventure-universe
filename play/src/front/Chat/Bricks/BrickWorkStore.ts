@@ -6,7 +6,8 @@ import { parseBrickJob, parseOpenBrickJobs, isOpenBrickJob, type BrickJob } from
 
 /**
  * The jobs the person's Bricks have with each other, as Orbit keeps them (game #2277). Orbit sends nothing by itself,
- * so what is on screen is read again every few seconds while it can still change, and no longer once it has ended.
+ * so what is on screen is read again every few seconds while it can still change, and no longer once it has ended. One
+ * that stopped for want of replies also says what is used up now, so it is read once more when that may have changed.
  */
 
 export const BRICK_WORK_POLL_MS = 4000;
@@ -31,13 +32,32 @@ interface Loop {
 }
 const loops = new Map<string, Loop>();
 
-// Jobs shown as over on the word of a Stop alone: their record is still to be read
+// Jobs whose record is still to be read: shown as over on the word of a Stop alone, or what is used up may have changed
 const unread = new Set<string>();
 // Moves on each time what was read is forgotten: an answer to a Stop from before says nothing any more
 let era = 0;
 
 function again(loop: Loop, wait: number): void {
     loop.timer = setTimeout(() => void loop.run(), wait);
+}
+
+/** An ended job stays ended, but what is used up is worked out each time Orbit reads it. */
+function saysWhatIsUsedUp(job: BrickJobView): boolean {
+    return job?.status === "ended" && job.reason === "usage";
+}
+
+/** Reads such a job once more, while something shows it. */
+export function refreshBrickJob(id: string): void {
+    const store = records.get(id);
+    const loop = loops.get(id);
+    if (!store || !loop || !saysWhatIsUsedUp(get(store))) return;
+    unread.add(id);
+    loop.run().catch((error) => console.error(error));
+}
+
+function refreshShown(): void {
+    if (document.visibilityState === "hidden") return;
+    for (const id of loops.keys()) refreshBrickJob(id);
 }
 
 let watching = false;
@@ -53,6 +73,11 @@ function watchAccount(): void {
         forget();
         readAgain();
     });
+    // Coming back to the game: replies may have been given, or be back, meanwhile. Lives as long as the game too
+    // eslint-disable-next-line listeners/no-missing-remove-event-listener
+    window.addEventListener("focus", refreshShown);
+    // eslint-disable-next-line listeners/no-missing-remove-event-listener
+    document.addEventListener("visibilitychange", refreshShown);
     let signedIn = get(userIsConnected);
     // Lives as long as the game: never stopped
     // eslint-disable-next-line svelte/no-ignored-unsubscribe
@@ -146,7 +171,12 @@ async function readRecord(id: string, latest: () => boolean): Promise<number | u
             return undefined;
         }
         store.set(job);
-        return isOpenBrickJob(job) ? BRICK_WORK_POLL_MS : undefined;
+        if (isOpenBrickJob(job)) return BRICK_WORK_POLL_MS;
+        // The return time has passed here and Orbit still holds it (the clocks differ, say): read until they agree
+        const resumesAt = job.usedUp?.resumesAt;
+        if (!resumesAt || Date.parse(resumesAt) > Date.now()) return undefined;
+        unread.add(id);
+        return BRICK_WORK_IDLE_POLL_MS;
     } catch (error) {
         if (!latest()) return undefined;
         if ((error as { status?: number })?.status === 404) {
@@ -161,13 +191,18 @@ async function readRecord(id: string, latest: () => boolean): Promise<number | u
 }
 
 /**
- * Follows one job while something shows it. An ended job that was already read is not asked for again.
+ * Follows one job while something shows it. An ended job that was already read is not asked for again, unless it
+ * stopped for want of replies: what is used up is as of when it is shown.
  * Returns the store and the function that lets go.
  */
 export function followBrickJob(id: string): { job: Readable<BrickJobView>; release: () => void } {
     const store = recordStore(id);
+    const shown = loops.has(id);
+    if (saysWhatIsUsedUp(get(store))) unread.add(id);
     // Held even for a job that ended: after another account takes over, what is still on screen is read again
     const release = hold(id, (latest) => readRecord(id, latest));
+    // A new loop reads by itself
+    if (shown) refreshBrickJob(id);
     return { job: { subscribe: store.subscribe }, release };
 }
 
@@ -215,4 +250,26 @@ export async function stopBrickJob(id: string): Promise<boolean> {
     }
     await Promise.all([loops.get(id)?.run(), loops.get("open")?.run()]);
     return stopped;
+}
+
+/**
+ * "Ask for more" on a job that stopped for want of replies. When Orbit did not record the ask, the job is read again: there
+ * may be room by now, or the ask arrived and only its answer was lost. False only when the ask is wanted and not recorded.
+ */
+export async function askMoreForBrickJob(id: string): Promise<boolean> {
+    const askedIn = era;
+    try {
+        await botApiService.askMoreForBrickWork(id);
+    } catch (error) {
+        console.warn("[BrickWork] Could not ask for more", (error as { status?: number })?.status ?? "");
+        unread.add(id);
+        await loops.get(id)?.run();
+        const reread = records.get(id);
+        const job = reread && get(reread);
+        return !!job && (!job.usedUp || job.usedUp.asked);
+    }
+    const store = records.get(id);
+    const known = store && get(store);
+    if (askedIn === era && store && known?.usedUp) store.set({ ...known, usedUp: { ...known.usedUp, asked: true } });
+    return true;
 }

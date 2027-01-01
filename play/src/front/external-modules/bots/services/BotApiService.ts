@@ -1640,6 +1640,11 @@ export class BotApiService {
         return await this.brickWrite(`/api/bricks/work-cards/${encodeURIComponent(workId)}/stop`, { method: "POST" });
     }
 
+    /** "Ask for more" on a job that stopped for want of replies. Nothing is charged or given by asking. */
+    async askMoreForBrickWork(workId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/work-cards/${encodeURIComponent(workId)}/more`, { method: "POST" });
+    }
+
     /**
      * A Brick's computer as its owner sees it (game #2000): whether it is on, what it is doing, how much of the month is
      * left. Only reads; it never makes or wakes anything. `{ computer }`.

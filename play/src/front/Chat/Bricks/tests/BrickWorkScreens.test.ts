@@ -20,6 +20,8 @@ const game = vi.hoisted(() => ({
     getMyBrickWork: vi.fn<() => Promise<unknown>>(),
     getBrickWorkRecord: vi.fn<(id: string) => Promise<unknown>>(),
     stopBrickWork: vi.fn<(id: string) => Promise<unknown>>(),
+    askMoreForBrickWork: vi.fn<(id: string) => Promise<unknown>>(),
+    openBrickMind: vi.fn<(brickId: string, wish: string) => void>(),
     warn: vi.fn<(message: string) => void>(),
     openModal: vi.fn<(component: unknown, props: unknown) => void>(),
     openBrickChat: vi.fn<(brickId: string) => Promise<unknown>>(),
@@ -64,6 +66,7 @@ vi.mock("../MyBricksStore", async () => {
     };
 });
 vi.mock("svelte-modals", () => ({ openModal: game.openModal, closeModal: vi.fn() }));
+vi.mock("../Templates/OpenBrick", () => ({ openBrickMind: game.openBrickMind }));
 
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
@@ -73,7 +76,7 @@ import BricksNow from "../BricksNow.svelte";
 import BrickWorkCard from "../BrickWorkCard.svelte";
 import BrickWorkedWith from "../BrickWorkedWith.svelte";
 import BrickWorkRecordSheet from "../BrickWorkRecordSheet.svelte";
-import { BRICK_WORK_POLL_MS, followBrickJob, stopBrickJob } from "../BrickWorkStore";
+import { BRICK_WORK_IDLE_POLL_MS, BRICK_WORK_POLL_MS, followBrickJob, stopBrickJob } from "../BrickWorkStore";
 import { addNeedsYou, needsYouStore } from "../NeedsYou";
 
 const connected = userIsConnected as unknown as Writable<boolean>;
@@ -199,6 +202,199 @@ describe("the job card", () => {
         await settle();
         expect(one(card, "brickWorkState")?.textContent).toBe("Couldn't finish");
         expect(card.textContent).toContain("Couldn't reach its AI");
+    });
+});
+
+describe("what a job used, and when the replies run out", () => {
+    const later = () => new Date(Date.now() + 3 * 60 * 60_000).toISOString();
+    const outOf = (more: Record<string, unknown> = {}) =>
+        job("ended", {
+            reason: "usage",
+            started: false,
+            usedUp: { limit: "tasks", resumesAt: later(), canAsk: true, asked: false, ...more },
+        });
+    const card = async (record: unknown) => {
+        game.getBrickWorkRecord.mockResolvedValue({ record });
+        const target = show(BrickWorkCard, { workId: "job-1" });
+        await settle();
+        return target;
+    };
+
+    it("counts the replies taken from the allowance, one or many", async () => {
+        const single = await card(job("claimed", { replies: 1 }));
+        expect(one(single, "brickWorkUsed")?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+            "From your allowance 1 reply"
+        );
+        expect(one(single, "brickWorkStop")).not.toBeNull();
+    });
+
+    it("names the person's own key instead of a number", async () => {
+        const own = await card(job("answered", { ownKey: true }));
+        expect(one(own, "brickWorkUsed")?.textContent?.trim()).toBe("On your own AI key");
+    });
+
+    it("draws no line for a job that has used nothing yet", async () => {
+        const fresh = await card(job("claimed"));
+        expect(one(fresh, "brickWorkUsed")).toBeNull();
+    });
+
+    it("says it did not start, which replies ran out and when they are back", async () => {
+        const out = await card(outOf());
+        expect(one(out, "brickWorkState")?.textContent).toBe("Not started");
+        expect(out.textContent).toContain("Couldn't start");
+        const block = one(out, "brickWorkUsedUp")?.textContent ?? "";
+        expect(block).toContain("Your replies for goals and tasks are used up");
+        expect(block).toMatch(/They're back at .+\. You can still chat with me\. When there's more, ask me again\./);
+    });
+
+    it("does not say they can still chat when everything is used up, nor give a time nobody knows", async () => {
+        const out = await card(outOf({ limit: "replies", resumesAt: null, canAsk: false }));
+        const block = one(out, "brickWorkUsedUp")?.textContent ?? "";
+        expect(block).toContain("Your replies are used up");
+        expect(block).not.toContain("still chat");
+        expect(block).not.toContain("back at");
+        expect(one(out, "brickWorkAskMore")).toBeNull();
+        expect(one(out, "brickWorkOwnAccount")).not.toBeNull();
+    });
+
+    const gone = () => job("ended", { reason: "usage", started: false });
+    const reads = () => game.getBrickWorkRecord.mock.calls.length;
+
+    const note = (target: HTMLElement) => one(target, "brickWorkUsedUp")?.textContent ?? "";
+    const past = () => new Date(Date.now() - 1000).toISOString();
+    const soon = () => new Date(Date.now() + 60_000).toISOString();
+
+    it("keeps what it showed, as checking, while the read at that time is slow or fails", async () => {
+        const out = await card(outOf({ resumesAt: soon() }));
+        const unanswered = new Promise<never>(() => {});
+        game.getBrickWorkRecord.mockReturnValueOnce(unanswered);
+        await settle(60_000);
+        expect(note(out)).toContain("Your replies for goals and tasks are used up");
+        expect(note(out)).toContain("Checking if they're back");
+        expect(note(out)).not.toContain("back at");
+
+        game.getBrickWorkRecord.mockRejectedValue(Object.assign(new Error("down"), { status: 500 }));
+        window.dispatchEvent(new Event("focus"));
+        await settle();
+        expect(note(out)).toContain("Checking if they're back");
+        game.getBrickWorkRecord.mockResolvedValue({ record: gone() });
+        await settle(BRICK_WORK_POLL_MS * 3);
+        expect(one(out, "brickWorkUsedUp")).toBeNull();
+    });
+
+    it("does not give a passed time as still to come, and reads until Orbit agrees", async () => {
+        const out = await card(outOf({ resumesAt: past() }));
+        expect(note(out)).toContain("Checking if they're back");
+        expect(note(out)).not.toContain("back at");
+        await settle(BRICK_WORK_IDLE_POLL_MS - 1);
+        expect(reads()).toBe(1);
+        game.getBrickWorkRecord.mockResolvedValue({ record: gone() });
+        await settle(1);
+        expect(one(out, "brickWorkUsedUp")).toBeNull();
+        await settle(BRICK_WORK_IDLE_POLL_MS * 3);
+        expect(reads()).toBe(2);
+    });
+
+    it("drops the used-up card when that time comes while it is on screen, and reads the job once more", async () => {
+        const out = await card(outOf({ resumesAt: new Date(Date.now() + 60_000).toISOString() }));
+        expect(one(out, "brickWorkUsedUp")).not.toBeNull();
+        game.getBrickWorkRecord.mockResolvedValue({ record: gone() });
+        await settle(60_000);
+        expect(one(out, "brickWorkUsedUp")).toBeNull();
+        expect(reads()).toBe(2);
+        await settle(BRICK_WORK_POLL_MS * 5);
+        expect(reads()).toBe(2);
+    });
+
+    it("shows the replies used up once more when they have run out again by that time", async () => {
+        const out = await card(outOf({ resumesAt: new Date(Date.now() + 60_000).toISOString() }));
+        game.getBrickWorkRecord.mockResolvedValue({ record: outOf() });
+        await settle(60_000);
+        expect(note(out)).toContain("back at");
+        expect(note(out)).not.toContain("Checking");
+    });
+
+    it("reads the card again on coming back to the game, so more replies show, and the job stays ended", async () => {
+        const out = await card(outOf({ asked: true }));
+        // Given too little: still used up, and asking is possible again
+        game.getBrickWorkRecord.mockResolvedValue({ record: outOf() });
+        window.dispatchEvent(new Event("focus"));
+        await settle();
+        expect(one(out, "brickWorkAskMore")?.textContent).toBe("Ask for more");
+        // Given enough
+        game.getBrickWorkRecord.mockResolvedValue({ record: gone() });
+        document.dispatchEvent(new Event("visibilitychange"));
+        await settle();
+        expect(one(out, "brickWorkUsedUp")).toBeNull();
+        expect(one(out, "brickWorkState")?.textContent).toBe("Not started");
+        expect(reads()).toBe(3);
+    });
+
+    it("reads a job that stopped for want of replies again each time it is opened, and no other ended job", async () => {
+        const first = followBrickJob("job-1");
+        game.getBrickWorkRecord.mockResolvedValue({ record: outOf() });
+        await settle();
+        first.release();
+        game.getBrickWorkRecord.mockResolvedValue({ record: gone() });
+        const again = followBrickJob("job-1");
+        await settle();
+        expect(get(again.job)?.usedUp).toBeUndefined();
+        expect(reads()).toBe(2);
+        again.release();
+
+        game.getBrickWorkRecord.mockResolvedValue({ record: job("answered") });
+        const done = followBrickJob("job-2");
+        await settle();
+        done.release();
+        followBrickJob("job-2").release();
+        await settle();
+        expect(reads()).toBe(3);
+    });
+
+    it("takes an ask as sent when only Orbit's answer to it was lost", async () => {
+        game.askMoreForBrickWork.mockRejectedValue(new Error("network"));
+        const out = await card(outOf());
+        game.getBrickWorkRecord.mockResolvedValue({ record: outOf({ asked: true }) });
+        one(out, "brickWorkAskMore")?.click();
+        await settle();
+        expect(one(out, "brickWorkAskMore")?.textContent).toBe("Asked");
+        expect(game.warn).not.toHaveBeenCalled();
+    });
+
+    it("asks for more once, and shows that it did", async () => {
+        game.askMoreForBrickWork.mockResolvedValue({ asked: true });
+        const out = await card(outOf());
+        one(out, "brickWorkAskMore")?.click();
+        await settle();
+        expect(game.askMoreForBrickWork).toHaveBeenCalledWith("job-1");
+        expect(one(out, "brickWorkAskMore")?.textContent).toBe("Asked");
+        expect((one(out, "brickWorkAskMore") as HTMLButtonElement).disabled).toBe(true);
+        expect(game.warn).not.toHaveBeenCalled();
+    });
+
+    it("reads the job again when the ask does not go through, and says so while replies are still out", async () => {
+        game.askMoreForBrickWork.mockRejectedValue(Object.assign(new Error("no"), { status: 500 }));
+        const out = await card(outOf());
+        one(out, "brickWorkAskMore")?.click();
+        await settle();
+        expect(game.warn).toHaveBeenCalledWith("Couldn't send it. Try again.");
+        expect(one(out, "brickWorkUsedUp")).not.toBeNull();
+    });
+
+    it("warns of nothing when the replies are back by the time it asks", async () => {
+        game.askMoreForBrickWork.mockRejectedValue(Object.assign(new Error("no"), { status: 409 }));
+        const out = await card(outOf());
+        game.getBrickWorkRecord.mockResolvedValue({ record: job("ended", { reason: "usage" }) });
+        one(out, "brickWorkAskMore")?.click();
+        await settle();
+        expect(game.warn).not.toHaveBeenCalled();
+        expect(one(out, "brickWorkUsedUp")).toBeNull();
+    });
+
+    it("opens the helper's own page to put it on the person's AI account", async () => {
+        const out = await card(outOf());
+        one(out, "brickWorkOwnAccount")?.click();
+        expect(game.openBrickMind).toHaveBeenCalledWith("build", "own-account");
     });
 });
 
