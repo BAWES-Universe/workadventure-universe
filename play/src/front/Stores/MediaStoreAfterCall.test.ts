@@ -17,6 +17,8 @@ interface FakeDevices {
     refused: boolean;
     cameraBroken: boolean;
     requests: string[];
+    /** Microphones the browser lists besides the default one. */
+    listed: string[];
     asked: number;
     /** While on, the browser keeps asking until the test answers each request, in turn. */
     hold: boolean;
@@ -79,9 +81,15 @@ function installFakeDevices(devices: FakeDevices) {
                 return Promise.resolve(newStream(constraints));
             },
             enumerateDevices: () =>
-                Promise.resolve([
-                    { deviceId: "mic", kind: "audioinput", label: "Microphone", groupId: "a", toJSON: () => ({}) },
-                ]),
+                Promise.resolve(
+                    ["mic", ...devices.listed].map((deviceId) => ({
+                        deviceId,
+                        kind: "audioinput",
+                        label: deviceId,
+                        groupId: deviceId,
+                        toJSON: () => ({}),
+                    }))
+                ),
             getSupportedConstraints: () => ({ deviceId: true }),
             addEventListener: () => undefined,
             removeEventListener: () => undefined,
@@ -101,6 +109,7 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
             refused: false,
             cameraBroken: false,
             requests: [],
+            listed: [],
             asked: 0,
             hold: false,
             waiting: [],
@@ -149,6 +158,27 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
         devices.asked = 0;
 
         gate.setCallMicGate(next);
+        await wait();
+
+        expect(devices.asked).toBe(1);
+        const value = get(media.localStreamStore);
+        expect(value.type === "success" && value.stream?.getAudioTracks().length).toBe(1);
+        unsubscribe();
+    });
+
+    it("is asked for again after the call though the camera was turned on since it failed", async () => {
+        const { media, gate, wait, breakMicrophone, unsubscribe } = await onACall();
+        const { myCameraStore } = await import("./MyMediaStore");
+        // A microphone that is there and cannot be opened: one not listed is given up for the default by itself
+        devices.listed = ["other-microphone"];
+        await breakMicrophone();
+        devices.broken = false;
+        myCameraStore.set(true);
+        media.requestedCameraState.enableWebcam();
+        await wait();
+        devices.asked = 0;
+
+        gate.setCallMicGate(undefined);
         await wait();
 
         expect(devices.asked).toBe(1);
