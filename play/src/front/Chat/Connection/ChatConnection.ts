@@ -5,7 +5,7 @@ import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import type { AnswersCard } from "@workadventure/shared-utils/src/AnswerSetting";
 import type { BrickTellCard } from "../Bots/BrickTellCard";
-import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
+import type { AppOffer, BrickOffer, ComputerTimeOut, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
 import type { BotHeld } from "../Bots/BotHeld";
 import type { BrickWorkNote } from "../Bricks/BrickWork";
@@ -273,6 +273,8 @@ export interface ChatMessage {
     answeredNearby?: boolean;
     /** The actual Matrix sender of a saved hello, checked against the direct chat partner. */
     brickHelloFrom?: string;
+    /** The UTC renewal attached to this Brick's computer report. */
+    computerRenewal?: { from: string; at: string };
     /** Set on a Brick's fixed "what I can do" answer (#1995): while it is the newest message, its ideas show above the message box. */
     brickIdeas?: boolean;
     /** The Bricks a Brick made while writing this answer (#1996): each is one tap from its chat, under the answer. */
@@ -310,6 +312,8 @@ export interface ChatMessage {
      * card above the message box with one button, "Start a new job". Nothing was started.
      */
     newJobOffer?: { title: string; ask?: true; running?: string };
+    /** Set on a Brick's message when this month's computer time is used up: while it is the newest message it is a card above the message box. */
+    computerTime?: ComputerTimeOut;
     /** Set when a bot's direct message is a card that waits for one answer (#1657): pinned above the message box while
      * it waits, then drawn in the chat as it ended. The bot server edits the same notice. */
     ask?: Readable<BotAsk | undefined>;

@@ -33,6 +33,8 @@ import {
     readBrickMade,
     readBrickOffer,
     readNewJobOffer,
+    readComputerTimeOut,
+    type ComputerTimeOut,
     readGuestChat,
     type AppOffer,
     type BrickOffer,
@@ -281,6 +283,7 @@ export class MatrixChatMessage implements ChatMessage {
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"). */
     brickReports: BrickReport[];
     brickSummary: BrickSummary | undefined;
+    computerRenewal?: { from: string; at: string };
     /** A note the Brick tried to send and could not confirm. */
     brickReportUnconfirmed: boolean;
     brickWork: BrickWorkNote | undefined;
@@ -290,6 +293,8 @@ export class MatrixChatMessage implements ChatMessage {
     appOffer: AppOffer | undefined;
     /** The job Orbit would not carry on (finding 6): the card under the answer offers starting it afresh. */
     newJobOffer: { title: string; ask?: true; running?: string } | undefined;
+    /** This month's computer time is used up: the card offers to ask for more, or to wait and be reminded. */
+    computerTime: ComputerTimeOut | undefined;
     /** The chat someone had with the Brick for guests, brought along when they signed in (#1997). */
     guestChat: GuestChatLine[];
     /** A card a bot's notice asks one answer with (#1657): the bot server edits the same notice as the card ends. */
@@ -345,11 +350,13 @@ export class MatrixChatMessage implements ChatMessage {
         this.brickMade = cards.brickMade;
         this.brickReports = cards.brickReports;
         this.brickSummary = cards.brickSummary;
+        this.computerRenewal = cards.computerRenewal;
         this.brickReportUnconfirmed = cards.brickReportUnconfirmed;
         this.brickWork = cards.brickWork;
         this.brickOffer = cards.brickOffer;
         this.appOffer = cards.appOffer;
         this.newJobOffer = cards.newJobOffer;
+        this.computerTime = cards.computerTime;
         this.guestChat = cards.guestChat;
         this.steps = writable(readBotSteps(event.getSender(), this.stepsContent()));
         this.answers = writable(readBotAnswers(event.getSender(), this.stepsContent()));
@@ -679,6 +686,7 @@ export class MatrixChatMessage implements ChatMessage {
         const sender = this.event.getSender();
         const content = this.event.getOriginalContent();
         const botStatus = readBotStatusNote(sender, content);
+        const renewal = content["universe.computerRenewsAt"];
         return {
             botStatus,
             // The homeserver's clock can differ from ours: the SDK's local timestamp is the send time on our clock.
@@ -699,11 +707,21 @@ export class MatrixChatMessage implements ChatMessage {
             brickMade: readBrickMade(sender, content),
             brickReports: readBrickReports(sender, content),
             brickSummary: this.isDirect ? readBrickSummary(sender, content) : undefined,
+            computerRenewal:
+                this.isDirect &&
+                sender &&
+                botIdFromChatId(sender) !== undefined &&
+                content.msgtype === "m.text" &&
+                content["net.bawes.universe.alone"] === true &&
+                typeof renewal === "string"
+                    ? { from: sender, at: renewal }
+                    : undefined,
             brickReportUnconfirmed: readReportUnconfirmed(sender, content),
             brickWork: readBrickWorkNote(sender, content),
             brickOffer: readBrickOffer(sender, content),
             appOffer: readAppOffer(sender, content),
             newJobOffer: readNewJobOffer(sender, content),
+            computerTime: readComputerTimeOut(sender, content),
             guestChat: readGuestChat(sender, content),
         };
     }
@@ -755,11 +773,13 @@ export class MatrixChatMessage implements ChatMessage {
             brickMade: this.brickMade,
             brickReports: this.brickReports,
             brickSummary: this.brickSummary,
+            computerRenewal: this.computerRenewal,
             brickReportUnconfirmed: this.brickReportUnconfirmed,
             brickWork: this.brickWork,
             brickOffer: this.brickOffer,
             appOffer: this.appOffer,
             newJobOffer: this.newJobOffer,
+            computerTime: this.computerTime,
             guestChat: this.guestChat,
         };
     }
@@ -880,6 +900,7 @@ export class MatrixChatMessage implements ChatMessage {
             this.brickOffer ||
             this.appOffer ||
             this.newJobOffer ||
+            this.computerTime ||
             this.guestChat.length > 0 ||
             this.transcriptNotice ||
             get(this.steps) ||

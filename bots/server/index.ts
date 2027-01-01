@@ -490,6 +490,11 @@ async function setupMatrix(): Promise<void> {
                 return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
             },
             readPage: (brickId, url) => readWebPageForTool(url, aiService.readCharsFor(brickId), brickId),
+            // Only for a goal or task its owner said may use their computer
+            computer: {
+                start: (run, ask) => adminApiService.startCheckComputerJob(run.brickId, run.userId, { ...ask, runId: run.runId }),
+                look: (run, jobId) => adminApiService.lookCheckComputerJob(run.brickId, jobId, run.runId),
+            },
             // The owner's Apps, used as their own chat would, a step that makes, sends or deletes asking on a card first
             apps: new TaskApps({
                 discover: (brickId) => aiService.appToolsOf(brickId),
@@ -514,7 +519,7 @@ async function setupMatrix(): Promise<void> {
         { reports: () => adminApiService.computerReports(), keepTold: (report) => adminApiService.keepComputerReportTold(report), keepUndeliverable: (report, why) => adminApiService.keepComputerReportUndeliverable(report, why), keepFileDelivered: (jobId, fileId) => adminApiService.keepComputerFileDelivered(jobId, fileId), file: (jobId, fileId) => adminApiService.computerReportFile(jobId, fileId) },
         { say: (brickId, matrixUserId, text, transactionId, extra) => bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, {
             ...extra,
-            fields: { 'universe.task': /\p{Script=Arabic}/u.test(text) ? 'ar' : 'en' },
+            fields: { ...extra?.fields, 'universe.task': /\p{Script=Arabic}/u.test(text) ? 'ar' : 'en' },
         }) },
         console
     );

@@ -62,6 +62,7 @@
     export let runStart = true;
     /** Words the game shows itself (a Brick's hello, #1995): drawn as a message, with nothing to do to it. */
     export let plain = false;
+    export let computerRenewsAt: string | undefined = undefined;
 
     let messageRef: HTMLDivElement | undefined;
     let bubbleRef: HTMLDivElement | undefined;
@@ -270,6 +271,41 @@
             ? { ...value, body: bodyShownWithCard(value.body) }
             : value
     );
+    // Show the same renewal words as Usage only while the event's allowance period is current.
+    function renewalDate(at: string | undefined): Readable<Date | undefined> {
+        const now = new Date();
+        const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+        if (at !== next.toISOString()) return readable(undefined);
+        return readable<Date | undefined>(next, (set) => {
+            let timer: ReturnType<typeof setTimeout>;
+            const refresh = () => {
+                const remaining = next.getTime() - Date.now();
+                if (remaining <= 0) set(undefined);
+                else timer = setTimeout(refresh, Math.min(remaining, 2 ** 31 - 1));
+            };
+            refresh();
+            return () => clearTimeout(timer);
+        });
+    }
+    const noRenewal = readable<Date | undefined>(undefined);
+    $: renewal = computerRenewsAt ? renewalDate(computerRenewsAt) : noRenewal;
+    $: renewalText =
+        $renewal && !$isDeleted && !$isModified && !$content?.forwarded && !isMyMessage && !plain
+            ? $LL.chat.brick.usage.renews({
+                  day: $renewal.toLocaleDateString($locale.startsWith("en") ? "en-GB" : $locale, {
+                      day: "numeric",
+                      month: "short",
+                      calendar: "gregory",
+                      timeZone: "UTC",
+                  }),
+                  time: $renewal.toLocaleTimeString($locale, {
+                      hour: "numeric",
+                      minute: "2-digit",
+                      timeZone: "UTC",
+                      timeZoneName: "short",
+                  }),
+              })
+            : undefined;
     $: shownBody = typeof $shownContent?.body === "string" ? $shownContent.body.trim() : "";
 
     // A room link that is the whole message is its card, with no bubble behind it, as an artifact is. Under a quote or a
@@ -485,11 +521,15 @@
                         />
                     {:else}
                         {#if shownBody !== ""}
-                            <svelte:component
-                                this={messageType[contentType]}
-                                on:updateMessageBody={updateMessageBody}
-                                content={shownContent}
-                            />
+                            {#key renewalText}
+                                <svelte:component
+                                    this={messageType[contentType]}
+                                    on:updateMessageBody={updateMessageBody}
+                                    content={renewalText
+                                        ? readable({ ...$shownContent, body: `${shownBody} ${renewalText}.` })
+                                        : shownContent}
+                                />
+                            {/key}
                         {/if}
                         <LinkPreview
                             body={previewBody}

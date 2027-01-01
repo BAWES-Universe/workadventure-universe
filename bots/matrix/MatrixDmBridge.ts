@@ -13,6 +13,7 @@ import { BOT_LOCALPART_PREFIX, botIdFromMatrixId, botMatrixId, type MatrixAppSer
 import type { BotConfiguration } from '../server/AdminApiService';
 import type { KeyFailure } from '../ai/keyRefusal';
 import { STARTER_IDEAS, type DmAttachment, type DmPerson, type DmReply, type DmReplyHooks, type OfferedBrick } from '../server/DmReplyService';
+import { COMPUTER_TIME_CHOICE_KEY, COMPUTER_TIME_OUT_KEY, computerTimeChoiceOf, timeCardText, type ComputerTimeOut } from '../ai/ComputerTimeCard';
 import { MAX_OUTGOING_MEDIA_BYTES, type PendingMedia } from '../memory/ConversationMemory';
 import {
     availabilityOf,
@@ -394,6 +395,17 @@ const WAITING_TS_VERSION = 2;
  * reconnecting, asking again every ROOM_LOOKUP_POLL_MS, before it counts the room as unknown. Before the shared store started to say that it
  * is down, such a lookup queued behind the reconnect and was answered when Redis came back.
  */
+/** How long a computer time card that could not be sent is still tried. */
+const OWED_TIME_CARD_FOR_MS = 24 * 60 * 60 * 1000;
+/** A computer time card still to be sent, and the chat as it was then: one cleared since gets no card from before. */
+interface OwedTimeCard {
+    botId: string;
+    roomId: string;
+    matrixUserId: string;
+    card: ComputerTimeOut;
+    at: number;
+    cleared: number;
+}
 const ROOM_LOOKUP_WAIT_MS = 5_000;
 const ROOM_LOOKUP_POLL_MS = 250;
 /** How often bots with waiting messages (only those) are checked for being back. */
@@ -780,6 +792,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private pendingForgets = new Set<string>();
     /** Rooms being cleared of a deleted Brick right now, so a chat closing and a purge never run on one room at once. */
     private roomPurges = new Map<string, Promise<void>>();
+    /** Computer time cards Matrix did not take, by transaction id. */
+    private owedTimeCards = new Map<string, OwedTimeCard>();
     private owedAnswers = new Map<string, OwedAnswersCard>();
     /** Owed cards the shared store did not take: written again with each look, while they are still owed. */
     private unwrittenOwed = new Set<string>();
@@ -1657,12 +1671,38 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * the chat the two share alone, and only for someone Orbit says may message the bot. `transactionId` is the run's own id, so a
      * second try of the same run is the same message to Matrix. It never makes a chat: a person with none is told so, not given one.
      */
+    /** A lost card never costs the message it goes with: it is kept and sent again with the next looks, for a day. */
+    private async sendTimeCard(txnId: string, owed: OwedTimeCard): Promise<void> {
+        const { botId, roomId, matrixUserId, card } = owed;
+        try {
+            // It names the job: someone who joined while the message was on its way is not shown it, and the message stays
+            await this.say(botId, async () =>
+                // Asked as the send starts: a clearing of the chat may have begun since this was picked up
+                this.roomStillTheirs(botId, roomId, matrixUserId) && !this.roomPurges.has(roomId) && (this.clearEpochs.get(roomId) ?? 0) === owed.cleared
+                    ? this.client.sendMessage(this.botUserId(botId), roomId, { msgtype: 'm.text', body: timeCardText(card.title), [COMPUTER_TIME_OUT_KEY]: card, [OWN_INITIATIVE_KEY]: true }, txnId)
+                    : undefined
+            );
+            this.owedTimeCards.delete(txnId);
+        } catch (error: any) {
+            this.owedTimeCards.set(txnId, owed);
+            console.warn(`[MatrixDmBridge] Could not send the computer time card of bot ${botId}:`, error?.message ?? error);
+        }
+    }
+
+    private async sendOwedTimeCards(): Promise<void> {
+        for (const [txnId, owed] of this.owedTimeCards) {
+            // Over once computer time is back, and never in a chat that is being cleared or for a Brick being purged
+            if (Date.now() - owed.at >= OWED_TIME_CARD_FOR_MS || Date.parse(owed.card.renewsAt) <= Date.now() || this.purgedBots.has(owed.botId) || this.roomPurges.has(owed.roomId) || (this.clearEpochs.get(owed.roomId) ?? 0) !== owed.cleared) this.owedTimeCards.delete(txnId);
+            else await this.sendTimeCard(txnId, owed);
+        }
+    }
+
     async speakInDirectChat(
         botId: string,
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; work?: string; check?: CheckMessage; again?: boolean; content?: Record<string, unknown>; fields?: Record<string, unknown>; replaces?: string }
+        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; work?: string; computerTime?: ComputerTimeOut; check?: CheckMessage; again?: boolean; content?: Record<string, unknown>; fields?: Record<string, unknown>; replaces?: string }
     ): Promise<ComputerSpoke> {
         // `room` is the conversation a computer job began in: what it made goes back there and nowhere else (never a chat made or picked for it)
         const room = await this.roomFor(botId, matrixUserId, extra?.room);
@@ -1707,6 +1747,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const sameThings = !!told && inChat?.content?.[CHECK_KEY]?.told === told;
             const earlier: EarlierWords | undefined =
                 extra?.again && (words !== hideSecretsInContent(content).body || (!!told && !sameThings)) ? { words, sameThings } : undefined;
+            // The month ran out on this job: the card with what they can do, under its own transaction id so a retry is the same card. A lost card never costs the message
+            if (extra?.computerTime) {
+                await this.sendTimeCard(`${transactionId}:time`, { botId, roomId: room.roomId, matrixUserId, card: extra.computerTime, at: Date.now(), cleared: this.clearEpochs.get(room.roomId) ?? 0 });
+            }
             // The person may answer it, so it goes in the conversation: what is really in the chat, when an earlier try's words are there.
             // A try handed out again whose message cannot be read: these words may never have been in the chat, so they are not kept as said.
             // Not another Brick's outcome: that one is written down by whoever hands it over, once, and only when nothing was forgotten meanwhile
@@ -3362,6 +3406,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 ...(connectedApp ? { note: true, connectedApp } : {}),
                 // "Start a new job" tapped on a card for a job Orbit would not carry on (finding 6): an ordinary new start of that job, never a continuation
                 ...(!catchUp && newJobOfferOf(content[COMPUTER_NEW_JOB_KEY]) ? { newJobAsked: newJobOfferOf(content[COMPUTER_NEW_JOB_KEY])! } : {}),
+                // "Ask for more" or "Wait until" tapped on the used-up computer time card
+                ...(computerTimeChoiceOf(content[COMPUTER_TIME_CHOICE_KEY]) ? { computerTime: computerTimeChoiceOf(content[COMPUTER_TIME_CHOICE_KEY])! } : {}),
                 onInterimMessage: async (interim, fromReview) => {
                     // A line said while a review's notes are in the reply is the person's own file material: it goes only while the room is still theirs alone (right before it is sent)
                     if (fromReview && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) return;
@@ -3471,6 +3517,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 reply.work = undefined;
                 // The button to start a job afresh belongs to the answer that was held back: it goes with it
                 reply.newJob = undefined;
+                reply.computerTime = undefined;
                 // What was kept and confirmed for the held-back answer (its words in the history, the jobs its lines named) is not done: the one line that went is kept instead
                 reply.keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(SOMEONE_JOINED_REVIEW_LINE, eventId) : undefined;
             }
@@ -3621,6 +3668,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         },
                         (error) => console.warn(`[MatrixDmBridge] Could not send a "start a new job" card from bot ${botId}:`, error?.message ?? error)
                     );
+            }
+            // A job waits for the person's month: ask for more, or wait and be reminded (the game draws the card from this)
+            const computerTime = reply.text && alone() ? reply.computerTime : undefined;
+            if (computerTime) {
+                const content = { msgtype: 'm.text', body: timeCardText(computerTime.title), [COMPUTER_TIME_OUT_KEY]: computerTime };
+                const txnId = randomUUID();
+                // It names the job: who is in the room is asked as each try starts
+                const send = async () => (this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? out.sendMessage(botUserId, event.room_id, content, txnId) : undefined);
+                await send()
+                    .catch(send)
+                    .catch((error) => console.warn(`[MatrixDmBridge] Could not send a computer time card from bot ${botId}:`, error?.message ?? error));
             }
             // The offer to connect an App (game #2001), after the answer like the one above. Asked once, right before it is sent.
             const appOffer = reply.text ? reply.bricks?.find((note) => note.kind === 'app') : undefined;
@@ -4100,6 +4158,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (typeof content[SEND_GROUP_KEY] === 'string') kept[SEND_GROUP_KEY] = sendGroupOf(content[SEND_GROUP_KEY]);
         const mark = sendMarkOf(content);
         if (mark) kept[SEND_TOTAL_KEY] = mark.total;
+        // The tap on the computer time card is answered later as the tap it was
+        const computerChoice = computerTimeChoiceOf(content[COMPUTER_TIME_CHOICE_KEY]);
+        if (computerChoice) kept[COMPUTER_TIME_CHOICE_KEY] = computerChoice;
         const info: Record<string, unknown> = {};
         if (typeof content.info?.mimetype === 'string') info.mimetype = content.info.mimetype;
         // What a voice note needs when it is answered later: that it is a note, and how long it is
@@ -4638,6 +4699,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
     async checkWaiting(): Promise<void> {
         // A room a deleted Brick left whose forget did not go through is finished here, whether or not a purge is asked for again
         await this.retryOwedForgets();
+        await this.sendOwedTimeCards();
         await this.sendOwedAnswersCards();
         // Messages kept in this process expire like the shared store's, so a bot that stays off holds nothing.
         for (const [botId, rooms] of this.localWaiting) {

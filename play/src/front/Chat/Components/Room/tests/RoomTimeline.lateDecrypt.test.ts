@@ -69,7 +69,12 @@ vi.mock("../../../Bricks/MyBricksStore", async (importOriginal) => {
     return {
         ...(await importOriginal<typeof MyBricksStoreModule>()),
         myBricksByChatId: readable(
-            new Map([["@bot_0b7c1d2e-1111-4222-8333-944455556666:matrix.test", { id: "brick-1", name: "Brick" }]])
+            new Map([
+                [
+                    "@bot_0b7c1d2e-1111-4222-8333-944455556666:matrix.test",
+                    { id: "0b7c1d2e-1111-4222-8333-944455556666", name: "Brick" },
+                ],
+            ])
         ),
         loadMyBricks: () => Promise.resolve(),
         loadMyBricksAfterPending: () => Promise.resolve(true),
@@ -91,14 +96,14 @@ const ME = "@me:matrix.test";
 const BRICK = "@bot_0b7c1d2e-1111-4222-8333-944455556666:matrix.test";
 
 /** An encrypted Brick message whose keys arrive after the room took it in. */
-function encryptedFromBrick() {
+function encryptedFromBrick(sender = BRICK) {
     let content: Record<string, unknown> = { algorithm: "m.megolm.v1.aes-sha2", ciphertext: "..." };
     const listeners: (() => void)[] = [];
     const event = {
         getId: () => "$late",
         getDate: () => new Date(0),
         localTimestamp: 5,
-        getSender: () => BRICK,
+        getSender: () => sender,
         getContent: () => content,
         getOriginalContent: () => content,
         getUnsigned: () => ({}),
@@ -129,11 +134,12 @@ const matrixRoom = {
 
 describe("the timeline of a chat with a Brick whose message is decrypted after it came in", () => {
     beforeAll(() => {
+        Element.prototype.scroll = () => undefined;
         loadLocale("en-US");
         setLocale("en-US");
     });
 
-    it("shows the Brick's card of ideas once the late decryption says so, without the list of messages being built again", async () => {
+    function openMessage(sender = BRICK) {
         const room = Object.create(MatrixChatRoom.prototype) as MatrixChatRoom;
         Object.assign(room, {
             matrixRoom,
@@ -160,12 +166,17 @@ describe("the timeline of a chat with a Brick whose message is decrypted after i
             noteTranscripts: new Map(),
             addEventContentInMemory: () => undefined,
         });
-        const { event, decrypt } = encryptedFromBrick();
+        const { event, decrypt } = encryptedFromBrick(sender);
         room["handleNewMessage"](event, false);
 
         const target = document.createElement("div");
         document.body.appendChild(target);
         const view = new RoomTimeline({ target, props: { room } });
+        return { view, target, decrypt, event };
+    }
+
+    it("shows the Brick's card of ideas once the late decryption says so, without the list of messages being built again", async () => {
+        const { view, target, decrypt } = openMessage();
         await tick();
         // Still encrypted: no card
         expect(target.textContent).not.toContain("A few things");
@@ -175,5 +186,60 @@ describe("the timeline of a chat with a Brick whose message is decrypted after i
         await tick();
         expect(target.textContent).toContain(get(LL).chat.brick.ideasTitle());
         view.$destroy();
+        target.remove();
+    });
+
+    const now = new Date();
+    const at = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
+    const report = {
+        msgtype: "m.text",
+        body: "Computer time is used up.",
+        "net.bawes.universe.alone": true,
+        "universe.computerRenewsAt": at,
+    };
+
+    it.each(["en-US", "ar-SA"] as const)("shows the current UTC date in the owner's %s report", async (lang) => {
+        loadLocale(lang);
+        setLocale(lang);
+        const { view, target, decrypt, event } = openMessage();
+        try {
+            await tick();
+            decrypt(report);
+            await tick();
+            await tick();
+            const date = new Date(at);
+            const day = date.toLocaleDateString(lang === "en-US" ? "en-GB" : lang, {
+                day: "numeric",
+                month: "short",
+                calendar: "gregory",
+                timeZone: "UTC",
+            });
+            expect(target.textContent).toContain(lang === "en-US" ? `Renews ${day}` : `يتجدد ${day}`);
+            expect(event.getContent().body).toBe(report.body);
+        } finally {
+            view.$destroy();
+            target.remove();
+            setLocale("en-US");
+        }
+    });
+
+    it.each([
+        { from: BRICK, date: "2020-01-01T00:00:00.000Z", alone: true },
+        { from: BRICK, date: "bad date", alone: true },
+        { from: BRICK, date: at, alone: false },
+        { from: "@bot_other:matrix.test", date: at, alone: true },
+    ])("keeps the original report for other senders or dates: %o", async ({ from, date, alone }) => {
+        const { view, target, decrypt } = openMessage(from);
+        try {
+            await tick();
+            decrypt({ ...report, "universe.computerRenewsAt": date, "net.bawes.universe.alone": alone });
+            await tick();
+            await tick();
+            expect(target.textContent).toContain(report.body);
+            expect(target.textContent).not.toContain("Renews");
+        } finally {
+            view.$destroy();
+            target.remove();
+        }
     });
 });
