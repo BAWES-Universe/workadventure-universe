@@ -141,6 +141,29 @@ describe('a turn spoken on a linked device', () => {
         expect(h.chat.deliverSpokenReply).not.toHaveBeenCalled();
     });
 
+    it('gives the board what it heard and all that it says, with the language', async () => {
+        const view = await run(harness());
+        expect(view).toMatchObject({ words: 'what is the time in Kuwait', lang: 'en' });
+        expect(view.answer).toMatchObject({ words: 'It is noon. Have a good day.', lang: 'en' });
+        expect(await run(harness({ transcript: 'كم الساعة\nفي الكويت؟' }))).toMatchObject({ words: 'كم الساعة في الكويت؟', lang: 'ar' });
+    });
+
+    it('cuts what it heard at a word, to what the board holds', async () => {
+        const view = await run(harness({ transcript: 'please tell me what the time is '.repeat(20) }));
+        expect(Array.from(view.words!).length).toBeLessThanOrEqual(120);
+        expect(view.words!.endsWith('…')).toBe(true);
+    });
+
+    it('shows the board none of what was heard when it holds a key', async () => {
+        const view = await run(harness({ transcript: ['my key is sk-', 'proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD'].join('') }));
+        expect(view).not.toHaveProperty('words');
+    });
+
+    it('names no language the board has no words for', async () => {
+        const view = await run(harness({ transcript: '今日の天気はどうですか' }));
+        expect(view).not.toHaveProperty('lang');
+    });
+
     it('never gives a key said aloud to the model', async () => {
         // Made up, and put together here so that no scanner takes it for a real one
         const h = harness({ transcript: ['my key is sk-', 'proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD'].join('') });

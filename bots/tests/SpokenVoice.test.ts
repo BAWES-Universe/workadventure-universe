@@ -256,6 +256,16 @@ const FFMPEG = process.env.FFMPEG_PATH ?? '/usr/bin/ffmpeg';
         expect(peak).toBeGreaterThan(levels(word).peak + 3);
         expect(peak).toBeLessThan(0);
     });
+    it('cuts the deep bass, which the board cannot play', async () => {
+        // A voice with a hum as strong as itself far below it
+        const wav = execFileSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=1000:duration=2:sample_rate=24000', '-f', 'lavfi', '-i', 'sine=frequency=50:duration=2:sample_rate=24000', '-filter_complex', 'amix=inputs=2', '-f', 'wav', 'pipe:1'], { maxBuffer: 4 * 1024 * 1024 });
+        const band = (sound: Buffer, frequency: number): number => {
+            const { stderr } = spawnSync(FFMPEG, ['-hide_banner', '-nostats', '-i', 'pipe:0', '-af', `bandpass=f=${frequency}:width_type=q:w=5,volumedetect`, '-f', 'null', '-'], { input: sound, encoding: 'utf8' });
+            return Number(/mean_volume:\s+(-?[\d.]+)/.exec(stderr)![1]);
+        };
+        const mp3 = (await wavToMp3(wav, FFMPEG))!;
+        expect(band(mp3, 1000) - band(mp3, 50)).toBeGreaterThan(band(wav, 1000) - band(wav, 50) + 12);
+    });
     it('does not lift silence into noise', async () => {
         const silence = execFileSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=24000:cl=mono', '-t', '1', '-f', 'wav', 'pipe:1'], { maxBuffer: 4 * 1024 * 1024 });
         const mp3 = await wavToMp3(silence, FFMPEG);
