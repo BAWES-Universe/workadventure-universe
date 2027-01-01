@@ -26,6 +26,7 @@ function makeClient(): any {
         setTyping: vi.fn(async () => undefined),
         getJoinedMembers: vi.fn(async () => [ALICE, BOT_USER]),
         getRecentMessages: vi.fn(async (): Promise<MatrixEvent[]> => []),
+        getOldestMessages: vi.fn(async (): Promise<MatrixEvent[]> => []),
     };
 }
 

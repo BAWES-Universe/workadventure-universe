@@ -8,6 +8,7 @@ const game = vi.hoisted(() => ({
     screenTicketForBrick: vi.fn<(brickId: string, mode: string) => Promise<unknown>>(),
     screenSocketUrl: vi.fn<(ticket: string) => string | null>(),
     dismissBrickComputerNotice: vi.fn<(brickId: string, jobId: string) => Promise<unknown>>(),
+    getBrickComputerJobActivity: vi.fn<(brickId: string, jobId: string) => Promise<unknown>>(() => Promise.resolve({})),
     warn: vi.fn<(message: string) => void>(),
 }));
 // The tests run Svelte's server build, where onMount does nothing; the pieces read the computer on mount.
@@ -191,6 +192,17 @@ describe("a Brick's computer on screen (#2000)", () => {
         byId("brickComputerStop")?.click();
         await settle();
         expect(game.brickComputerAction).toHaveBeenCalledTimes(2);
+    });
+
+    it("offers Download on its files once a copy of them was saved, and not before", async () => {
+        await showGroup(computer());
+        expect(byId("brickComputerFiles")?.textContent).toContain("Nothing saved yet");
+        expect(byId("brickComputerFilesDownload")).toBeNull();
+        piece?.$destroy();
+        await showGroup(computer({ files: { bytes: 1.2 * 1024 ** 3, savedAt: "2026-11-09T10:00:00.000Z" } }));
+        expect(byId("brickComputerFiles")?.textContent).toContain("1.2 GB · kept between jobs");
+        expect(byId("brickComputerFilesDownload")?.textContent?.trim()).toBe("Download");
+        expect(byId("brickComputerFilesDownload")?.getAttribute("aria-label")).toBe("Download Its files");
     });
 
     it("warns when Orbit refuses", async () => {

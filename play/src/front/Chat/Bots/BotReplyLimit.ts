@@ -13,8 +13,9 @@ export type ReplyLimitAsker = "guest" | "member" | "maker";
 
 export interface BotReplyLimit {
     limit: ReplyLimitKind;
-    /** When the bot answers them again (ISO time) */
+    /** The card expires at this ISO time, even when a reply time cannot be promised. */
     resetsAt: string;
+    noTime?: true;
     who: ReplyLimitAsker;
     botId: string;
     botName: string;
@@ -30,12 +31,13 @@ const NAME_MAX = 120;
 /** A reply limit as the bot sends it, or undefined when any part of it is missing or not one we know. */
 export function parseBotReplyLimit(value: unknown, botId: string, botName: string): BotReplyLimit | undefined {
     if (!value || typeof value !== "object" || !botId) return undefined;
-    const { limit, resetsAt, who } = value as Partial<Record<keyof BotReplyLimit, unknown>>;
+    const { limit, resetsAt, who, noTime } = value as Partial<Record<keyof BotReplyLimit, unknown>>;
     if (!KINDS.includes(limit as ReplyLimitKind) || !ASKERS.includes(who as ReplyLimitAsker)) return undefined;
     if (typeof resetsAt !== "string" || Number.isNaN(Date.parse(resetsAt))) return undefined;
     return {
         limit: limit as ReplyLimitKind,
         resetsAt,
+        ...(noTime === true && limit === "universe-ai" && who !== "guest" ? { noTime: true as const } : {}),
         who: who as ReplyLimitAsker,
         botId,
         botName: botName.trim().slice(0, NAME_MAX),

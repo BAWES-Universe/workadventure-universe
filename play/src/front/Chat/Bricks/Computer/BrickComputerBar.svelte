@@ -7,7 +7,8 @@
     import LL from "../../../../i18n/i18n-svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import {
-        brickComputerAction,
+        handBackScreen,
+        pendingHandBacks,
         brickComputerJobAction,
         brickComputers,
         dismissComputerNotice,
@@ -124,20 +125,10 @@
         });
     }
 
-    // Hand back, one tap and without opening the screen: the same call as the screen's own button, off from the tap until its answer is in, so a second tap sends no second one
-    let handingBack = false;
-    function handBack() {
-        if (busy || handingBack || !yours) return;
-        handingBack = true;
-        const brickAtTap = brick.id;
-        brickComputerAction(brickAtTap, "hand-back")
-            .then((ok) => {
-                if (!ok) warningMessageStore.addWarningMessage($LL.chat.brick.computer.failed());
-            })
-            .catch((error) => console.error(error))
-            .finally(() => {
-                handingBack = false;
-            });
+    async function handBack() {
+        if (busy || !yours) return;
+        const ok = await handBackScreen(brick.id);
+        if (ok === false) warningMessageStore.addWarningMessage($LL.chat.brick.computer.failed());
     }
 
     $: resuming = !!pausedJob && ($pendingJobCalls.get(brick.id)?.has(pausedJob.id) ?? false);
@@ -187,7 +178,7 @@
             <button
                 type="button"
                 class="cb-go"
-                disabled={busy || handingBack}
+                disabled={busy || $pendingHandBacks.has(brick.id)}
                 data-testid="brickComputerBarHandBack"
                 on:click={handBack}>{$LL.chat.brick.computer.barHandBack()}</button
             >
@@ -256,6 +247,9 @@
         vertical-align: -3px;
         margin-inline-start: 2px;
         color: rgba(244, 242, 250, 0.8);
+    }
+    :global([dir="rtl"]) .cb-h :global(.cb-cv) {
+        transform: scaleX(-1);
     }
     .cb-h {
         font-size: 14px;

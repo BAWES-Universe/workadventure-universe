@@ -219,6 +219,7 @@ export { default as IconHeart } from "~icons/tabler/heart";
 export { default as IconPlugConnected } from "~icons/tabler/plug-connected";
 // A Brick's computer (game #2000)
 export { default as IconDeviceDesktop } from "~icons/tabler/device-desktop";
+export { default as IconDeviceDesktopAnalytics } from "~icons/tabler/device-desktop-analytics";
 export { default as IconClipboardText } from "~icons/tabler/clipboard-text";
 export { default as IconTicket } from "~icons/tabler/ticket";
 export { default as IconFileSpreadsheet } from "~icons/tabler/file-spreadsheet";
@@ -242,6 +243,10 @@ export { default as IconBolt } from "~icons/tabler/bolt";
 export { default as IconTargetArrow } from "~icons/tabler/target-arrow";
 export { default as IconCalendarRepeat } from "~icons/tabler/calendar-repeat";
 export { default as IconRadar } from "~icons/tabler/radar";
+export { default as IconPackage } from "~icons/tabler/package";
+export { default as IconCloud } from "~icons/tabler/cloud";
+export { default as IconFolderFilled } from "~icons/tabler/folder-filled";
+export { default as IconUpload } from "~icons/tabler/upload";
 export { default as IconPencilOff } from "~icons/tabler/pencil-off";
 export { default as IconFileOff } from "~icons/tabler/file-off";
 export { default as IconApple } from "~icons/tabler/apple";

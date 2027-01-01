@@ -1146,6 +1146,21 @@ describe('a job Orbit paused by itself (the month or the person`s own limit), an
         for (const one of [back, reminder]) expect(reportText(one)).not.toMatch(/\$|\d/);
     });
 
+    it('says the new screen reports in Arabic for an Arabic job, including what a held step has already done', () => {
+        const ar = { ...raw, title: 'حجز الطاولة', seq: 1 };
+        expect(reportText(computerReportOf({ ...ar, kind: 'screen_back' }) as ComputerReport)).toContain('استعدت التحكم');
+        expect(reportText(computerReportOf({ ...ar, kind: 'reminder' }) as ComputerReport)).toContain('ما زالت تنتظرك');
+        for (const waitingFor of ['details', 'signin', 'upload', 'pay', 'submit', 'answer']) {
+            const job = computerReportOf({ ...ar, kind: 'needs', waitingFor, screenYours: true }) as ComputerReport;
+            const words = reportText({ ...job, effects: [{ kind: 'upload', state: 'done', where: 'table.example' }, { kind: 'pay', state: 'unknown', where: null }], refundPendingMicros: 25000 });
+            expect(words).toContain('الشاشة بيدك');
+            expect(words).toContain('تمّ الرفع في table.example');
+            expect(words).toContain('لست متأكدًا من اكتمال الدفع');
+            expect(words).toContain('قيد الانتظار');
+            expect(words).not.toContain('تولَّ التحكم');
+        }
+    });
+
     it('a wait the person already holds the screen for says what to do on it, never to take over', () => {
         for (const waitingFor of ['details', 'signin', 'upload', 'pay', 'submit', 'answer']) {
             const yours = computerReportOf({ ...raw, kind: 'needs', seq: 1, waitingFor, ready: { what: 'Your name', where: 'visa-portal.example' }, screenYours: true }) as ComputerReport;
