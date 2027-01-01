@@ -537,7 +537,14 @@ export class DmReplyService extends BaseBehavior {
         if (!memory) return;
         await this.ensureMemoriesLoaded(botId);
         const playerId = this.playerIdFor(person.matrixUserId);
+        const withUuid = memory as unknown as { setUserUuid?: (b: string, p: number, u: string, l: boolean) => void };
+        // This server may not have answered them yet (the reply is another server's): the lines are kept under the person, not a passing number
+        withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
         memory.addMessage(botId, playerId, asked, 'person', DM_SPACE_NAME, true);
+        // A first line creates the memory after the uuid was set, so it is named again
+        if (memory.getMemory(botId, playerId)?.userUuid !== person.uuid) {
+            withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
+        }
         memory.addMessage(botId, playerId, said, 'bot', DM_SPACE_NAME, true);
     }
 

@@ -258,6 +258,17 @@ export class SharedTurns {
         this.running.stoppedElsewhere(replyId);
     }
 
+    /**
+     * Whether this message asks for nothing more at its turn: answered with another's reply, answered at once, or deleted. Its
+     * verdict is left for `verdictFor`. A stop is still a request, so what waits for the person closes with it.
+     */
+    async asksNothing(id: string): Promise<boolean> {
+        const entry = this.arrivals.get(id);
+        if (!entry) return false;
+        const verdict = await entry.verdict;
+        return !!entry.removed || !!entry.answered || (verdict.take === 'done' && entry.action !== 'cancel');
+    }
+
     /** A message's own turn has come. Undefined when it was never weighed. */
     async verdictFor(id: string): Promise<Verdict | undefined> {
         const entry = this.arrivals.get(id);
@@ -296,10 +307,10 @@ export class SharedTurns {
         }
     }
 
-    /** A waiting message was edited: it is answered as edited. */
-    edited(id: string, words: string): void {
+    /** A waiting message was edited, by the person who sent it and in the chat it is in: it is answered as edited. */
+    edited(id: string, words: string, chat: string, askerId: string): void {
         const entry = this.arrivals.get(id);
-        if (entry) entry.edited = words;
+        if (entry && entry.key === keyOf(chat, askerId)) entry.edited = words;
     }
 
     /** A waiting message was deleted: it is not answered. */
