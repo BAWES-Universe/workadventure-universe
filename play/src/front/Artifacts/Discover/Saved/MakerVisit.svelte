@@ -34,8 +34,10 @@
                 userId={uuid}
                 words={wordsFor($locale)}
                 read={() => Promise.resolve({ pins: [{ ...pin, why: pin.why ?? "", makerName: maker.name }] })}
+                byPerson
                 onOpen={(item) => {
-                    openProject(item);
+                    // The line above shows the person; the window that opens names the Brick once it knows it.
+                    openProject({ ...item, makerName: "" });
                     close();
                 }}
             />

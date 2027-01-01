@@ -83,13 +83,13 @@ describe("the steps line while a bot thinks or writes in parts", () => {
     }
     const find = (at: HTMLElement, id: string) => at.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 
-    it("says it is thinking, how long, and after half a minute that it can take a while", async () => {
+    it("says it is thinking and how long, and never guesses how long it will take", async () => {
         const at = mount(field({ now: { what: "thinking", since: NOW - 12_000 } }));
         expect(at.textContent).toContain("Thinking…");
         expect(at.querySelector('[role="timer"]')?.textContent).toBe("0:12");
-        expect(at.textContent).not.toContain("This can take a few minutes");
         await vi.advanceTimersByTimeAsync(20_000);
-        expect(at.textContent).toContain("This can take a few minutes");
+        expect(at.querySelector('[role="timer"]')?.textContent).toBe("0:32");
+        expect(at.textContent).not.toContain("few minutes");
         expect(at.textContent).not.toContain("done");
     });
 

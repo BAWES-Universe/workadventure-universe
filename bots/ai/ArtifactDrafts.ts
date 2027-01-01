@@ -25,6 +25,8 @@ export interface ArtifactDraft {
     kind: ArtifactKind;
     content: string;
     summary: string | null;
+    /** A game's card line and preview script, sent along when the file is saved. */
+    preview?: { line?: string; play?: unknown[] };
     /** Set when the draft changes an artifact that exists: its current version stays as it is until the draft is whole. */
     of?: { id: string; baseVersion: number };
     /** The songs, images and videos named for it, kept with where they were, for the save that may come in a later reply. */
