@@ -65,6 +65,7 @@ import ComputerGroup from "../Computer/ComputerGroup.svelte";
 import ComputerJobsSheet from "../Computer/ComputerJobsSheet.svelte";
 import { loadBrickComputer } from "../Computer/BrickComputerStore";
 import { brickScreenStore, closeBrickScreen } from "../Computer/BrickScreenStore";
+import { screenShared } from "../Computer/JobOnScreen";
 
 const BRICK = "1c8d2e3f-2222-4333-8444-a55566667777";
 const brick = {
@@ -402,6 +403,40 @@ describe("the job controls on a Brick's computer", () => {
         expect(row("visa")).not.toBeNull();
     });
 
+    it("leaves a job's steps and the person's notes out of Activity while the screen is shared", async () => {
+        game.getBrickComputerJobActivity.mockResolvedValue({
+            steps: [
+                { seq: 1, label: "Opened the visa site", at: "2026-11-23T07:02:00.000Z", detail: "evisa.gov.kw" },
+                { seq: 2, label: "Your message: business visa", at: "2026-11-23T07:06:00.000Z", kind: "note" },
+                { seq: 3, label: "Filled the visa form", at: "2026-11-23T07:09:00.000Z" },
+            ],
+        });
+        const named = /Opened the visa site|evisa\.gov\.kw|business visa|Filled the visa form|Visa form/;
+        screenShared.set(true);
+        try {
+            await openJobs(computer({ machine: "resting", queued: [visaPaused] }));
+            row("visa")?.querySelector<HTMLElement>('[data-testid="computerJobOpen"]')?.click();
+            await settle();
+            expect(words(inSheet("computerJobActivity"))).toContain("Your job");
+            expect(words(inSheet("computerJobActivity"))).not.toMatch(named);
+            expect(words(inSheet("computerJobActivity"))).not.toContain("Nothing done yet.");
+            expect(inSheet("computerJobResume")).not.toBeNull();
+
+            screenShared.set(false);
+            await settle();
+            expect(words(inSheet("computerJobActivity"))).toContain("Opened the visa site");
+            expect(words(inSheet("computerJobActivity"))).toContain("evisa.gov.kw");
+            expect(words(inSheet("computerJobActivity"))).toContain("Your message: business visa");
+
+            // Sharing that starts while Activity is open takes them away at once
+            screenShared.set(true);
+            await settle();
+            expect(words(inSheet("computerJobActivity"))).not.toMatch(named);
+        } finally {
+            screenShared.set(false);
+        }
+    });
+
     it("follows only a recorded retry in Activity and ignores the old attempt's late steps (#2249)", async () => {
         let late!: (answer: unknown) => void;
         game.getBrickComputerJobActivity.mockReturnValueOnce(
@@ -501,8 +536,8 @@ describe("the job controls on a Brick's computer", () => {
         piece = new ComputerGroup({ target, props: { brick, open: true, onToggle: () => undefined } });
         await settle();
         const rows = target.querySelector<HTMLElement>('[data-testid="computerJobRows"]');
-        expect(words(rows)).toContain("Visa form");
-        expect(words(rows)).toContain("Hotel booking form");
+        expect(words(rows)).toContain("Your job");
+        expect(words(rows)).not.toMatch(/Visa form|Hotel booking form/);
         // The working job is the card above, with Stop and Watch, not a second row
         expect(rows?.querySelector('[data-testid="computerJob-taxi"]')).toBeNull();
         const cancelOn = (jobId: string) =>
@@ -510,7 +545,7 @@ describe("the job controls on a Brick's computer", () => {
         // The visa ran before: named back first
         cancelOn("visa")?.click();
         await settle();
-        expect(words(inSheet("computerEndAsk"))).toContain("Cancel “Visa form”?");
+        expect(words(inSheet("computerEndAsk"))).toContain("Cancel “Your job”?");
         closeAllModals();
         // The hotel never started: it goes at once
         game.brickComputerJobAction.mockResolvedValue(computer({ job: taxi, queued: [visaBack] }));

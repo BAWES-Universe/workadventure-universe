@@ -163,6 +163,9 @@
     import BrickComputerBar from "../../Bricks/Computer/BrickComputerBar.svelte";
     import ComputerPictureCard from "../../Bricks/Computer/ComputerPictureCard.svelte";
     import { barGivesWay } from "../../Bricks/Computer/ComputerPictureCard";
+    import { brickComputers } from "../../Bricks/Computer/BrickComputerStore";
+    import { jobUnderName } from "../../Bricks/Computer/JobPill";
+    import { screenShared } from "../../Bricks/Computer/JobOnScreen";
     import Message from "./Message.svelte";
     import { sentAt, withNotSent } from "./withNotSent";
     import StoppedBySpeechNote from "./StoppedBySpeechNote.svelte";
@@ -1635,6 +1638,9 @@
                             bot={partnerBotId !== undefined}
                             botState={shownBotState}
                             botDotState={botState}
+                            job={ownBrick
+                                ? jobUnderName($LL, $brickComputers.get(ownBrick.id), $screenShared)
+                                : undefined}
                             on:openProfile={() => openProfileRoomIdStore.set(room.id)}
                         />
                     {:else}

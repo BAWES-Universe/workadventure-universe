@@ -8,8 +8,9 @@ import { jobRowState, type BrickComputerView, type ComputerJob, type WaitingFor 
  * 23 Nov). Never a number of minutes, a share of the month or a price.
  */
 
-export const jobTitle = (texts: JobRowWords, job: ComputerJob): string =>
-    job.title || texts.chat.brick.computer.untitledJob();
+/** `unnamed` (the screen is being shared) words a job as one with no title. */
+export const jobTitle = (texts: JobRowWords, job: ComputerJob, unnamed = false): string =>
+    (unnamed ? "" : job.title) || texts.chat.brick.computer.untitledJob();
 
 export function waitingWhat(texts: JobRowWords, waitingFor: WaitingFor | null): string {
     const words = texts.chat.brick.computer;
@@ -30,23 +31,33 @@ export function waitingWhat(texts: JobRowWords, waitingFor: WaitingFor | null): 
 }
 
 /** Where a working job is: its step and "step 2 of 5" when Orbit knows them, "getting it ready" until it does. */
-export function stepLine(texts: JobRowWords, job: ComputerJob): string {
+export function stepLine(texts: JobRowWords, job: ComputerJob, unnamed = false): string {
     const words = texts.chat.brick.computer;
     // A job started with a chat file says so between what it is doing and where it is ("Open Budget 2019.doc · with 1 file · step 2 of 4"), so the person sees at a glance what the computer has of theirs
     const withFiles = job.files && job.files.length > 0 ? words.withFiles({ count: job.files.length }) : null;
     const of = job.stepTotal ? words.stepOf({ done: job.stepDone, total: job.stepTotal }) : null;
-    const label = job.stepLabel ?? (of === null ? words.gettingReady() : null);
+    // What the step says can name the job: unnamed, it is only "Working" or the step's number
+    const label = unnamed
+        ? of === null
+            ? texts.chat.brickJob.working()
+            : null
+        : job.stepLabel ?? (of === null ? words.gettingReady() : null);
     return [label, withFiles, of].filter((part): part is string => part !== null && part !== "").join(" · ");
 }
 
 /** The line under a job's title in its row. */
-export function rowLine(texts: JobRowWords, view: BrickComputerView, job: ComputerJob): string {
+export function rowLine(
+    texts: JobRowWords,
+    view: BrickComputerView,
+    job: ComputerJob,
+    unnamed = false
+): string {
     const words = texts.chat.brick.computer;
     switch (jobRowState(view, job)) {
         case "waking":
             return words.rowWaking({ step: words.gettingReady() });
         case "working":
-            return words.rowWorking({ step: stepLine(texts, job) });
+            return words.rowWorking({ step: stepLine(texts, job, unnamed) });
         case "waiting-you":
             return words.barAskYou({ what: waitingWhat(texts, job.waitingFor) });
         case "paused":
@@ -72,8 +83,8 @@ export function rowLine(texts: JobRowWords, view: BrickComputerView, job: Comput
  * The line under a job's title in its Activity. A paused job says the computer time it used so far (steering mock, picture 22), counted
  * as its receipt counts it: whole minutes, at least one, with the hours said apart from an hour on. Without a recorded time it is the row's line.
  */
-export function activityLine(texts: TranslationFunctions, view: BrickComputerView, job: ComputerJob): string {
-    const line = rowLine(texts, view, job);
+export function activityLine(texts: TranslationFunctions, view: BrickComputerView, job: ComputerJob, unnamed = false): string {
+    const line = rowLine(texts, view, job, unnamed);
     const seconds = job.pausedSeconds;
     if (!seconds || jobRowState(view, job) !== "paused") return line;
     const words = texts.chat.brick.computer;

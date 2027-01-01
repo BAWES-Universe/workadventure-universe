@@ -661,9 +661,9 @@
                 <div class="bs-now" data-testid="brickScreenNow">
                     <span class="bs-spin"><IconLoader2 font-size="22" /></span>
                     <span class="bs-tx"
-                        ><span class="bs-h">{job?.stepLabel ?? job?.title}</span><span class="bs-l"
-                            >{$LL.chat.brick.computer.screenWatchLine({ name: brick.name })}</span
-                        ></span
+                        ><span class="bs-h"
+                            >{$LL.chat.brickJob.working()}</span
+                        ><span class="bs-l">{$LL.chat.brick.computer.screenWatchLine({ name: brick.name })}</span></span
                     >
                 </div>
             {/if}

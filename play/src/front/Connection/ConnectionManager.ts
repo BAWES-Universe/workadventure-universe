@@ -50,6 +50,7 @@ import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
 import { gameTokenToJoinWith } from "../external-modules/admin-api/orbitAccessToken";
 import { forgetDeviceLink, OptionalSignIn, pendingDeviceLink, takeDeviceLinkSignIn } from "../Url/deviceLink";
+import { forgetStoppedJobs } from "../Chat/Bricks/Computer/StoppedJobs";
 import { axiosToPusher, axiosWithRetry } from "./AxiosUtils";
 import { Room } from "./Room";
 import { LocalUser } from "./LocalUser";
@@ -244,6 +245,7 @@ class ConnectionManager {
         localUserStore.dropGuestBrickChat();
         // A device's square scanned by this person is not opened for whoever signs in next
         forgetDeviceLink();
+        forgetStoppedJobs();
         forgetSentRequestBlocks(localUserStore.getLocalUser()?.uuid);
         // Read before the token goes: a guest whose token was refused is not an account that signs out.
         const wasSignedIn = localUserStore.isLogged();

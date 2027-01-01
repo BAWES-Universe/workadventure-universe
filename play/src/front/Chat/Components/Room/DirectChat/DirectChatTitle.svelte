@@ -21,6 +21,7 @@
     import StatusDot from "../../Status/StatusDot.svelte";
     import { statusDotColour, statusWords } from "../../Status/ChatStatus";
     import type { ChatStatusFacts } from "../../Status/ChatStatus";
+    import type { UnderName } from "../../../Bricks/Computer/JobPill";
     import type { DirectPartner } from "./DirectPartnerStore";
     import { IconLock } from "@wa-icons";
 
@@ -35,6 +36,8 @@
     export let botState: BotAvailability | undefined = undefined;
     /** The bot's state for the dot. It differs from the words only where the header stays quiet (someone with no access). */
     export let botDotState: BotAvailability | undefined = botState;
+    /** The job running on your own Brick's computer, said under its name in place of its state (decision 36). */
+    export let job: UnderName | undefined = undefined;
 
     const dispatch = createEventDispatcher<{ openProfile: void }>();
     const roomName = room.name;
@@ -101,7 +104,12 @@
             {/if}
         </span>
         {#if bot}
-            {#if botState}
+            {#if job}
+                <span
+                    class="truncate text-xs font-semibold {job.needsYou ? 'text-[#f5a524]' : 'text-[#c4b5fd]'}"
+                    data-testid="botJobLine">{job.words}</span
+                >
+            {:else if botState}
                 <BotStatusLine state={botState} />
             {/if}
         {:else if words}
