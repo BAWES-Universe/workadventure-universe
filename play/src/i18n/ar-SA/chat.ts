@@ -731,6 +731,9 @@ const chat: DeepPartial<Translation["chat"]> = {
                 start_expired: "انتهت مهلة بدء المهمة",
             },
             update: "التحقّق من المستجدات",
+            checking: "جارٍ التحقّق…",
+            noNews: "لا جديد حتى الآن",
+            checkFailed: "تعذّر التحقّق. حاول مرة أخرى.",
             progress: {
                 new: "تم الاستلام",
                 working: "قيد العمل",
@@ -1442,6 +1445,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         waiting: "تُزال المخلّفات من هذه الحواسيب عند تشغيل كل منها: {names}.",
         nothing: "لا شيء لمسحه الآن.",
         looking: "ما زلنا نفحص حواسيبك…",
+        lookingGaveUp: "تعذّر إكمال فحص حواسيبك.",
     },
     artifacts: {
         kindApp: "تطبيق مصغّر",

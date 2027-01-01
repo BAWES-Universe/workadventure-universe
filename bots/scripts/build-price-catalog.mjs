@@ -15,6 +15,7 @@
  * diff is merged. The script prints every price that changed, then the providers Orbit offers that it could not match.
  */
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -114,8 +115,12 @@ if (process.argv.includes('--claude-5-only')) {
         models[model] = anthropic[model];
     }
     baseline.providers.anthropic.models = Object.fromEntries(Object.entries(models).sort(([a], [b]) => a.localeCompare(b)));
-    baseline.version = catalog.version;
     baseline.anthropicUpdate = { package: catalog.package, generatedAt, models: refreshed };
+    // The same refresh can start from different lists. Include the combined prices and their origins, never the old version.
+    const { providers, addresses, package: basePackage, generatedAt: baseDate, anthropicUpdate } = baseline;
+    const digest = createHash('sha256').update(JSON.stringify([providers, addresses, basePackage, baseDate, anthropicUpdate])).digest('base64url');
+    // Even the two DeepSeek versions together must fit the existing 60-character ledger field.
+    baseline.version = `c5-${digest.slice(0, 10)}`;
     catalog = baseline;
 }
 

@@ -1298,6 +1298,9 @@ const chat: BaseTranslation = {
                 start_expired: "Job waited too long to start",
             },
             update: "Check for updates",
+            checking: "Checking…",
+            noNews: "No change yet",
+            checkFailed: "We couldn’t check. Try again.",
             progress: {
                 new: "Received",
                 working: "In progress",
@@ -2906,6 +2909,7 @@ const chat: BaseTranslation = {
         waiting: "Leftovers on these computers go the next time each is on: {names}.",
         nothing: "Nothing to clear right now.",
         looking: "Still looking at your computers…",
+        lookingGaveUp: "Couldn't finish looking at your computers.",
     },
     artifacts: {
         kindApp: "Mini app",
