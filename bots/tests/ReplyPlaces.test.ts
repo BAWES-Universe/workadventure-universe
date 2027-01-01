@@ -1,0 +1,59 @@
+/** The places replies hold in people's limits while this server makes them. Orbit is a stand-in. */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { REPLY_PLACE_BEAT_MS, ReplyPlaces } from "../ai/ReplyPlaces";
+
+const orbit = () => ({ replyPlaces: vi.fn(async (_body: unknown) => undefined) });
+
+describe("reply places", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it("renews every reply being made in one call, until each has reported its usage", async () => {
+        const places = new ReplyPlaces();
+        const admin = orbit();
+        places.hold("bot-1", "$a", admin);
+        places.hold("bot-2", "$b", admin);
+        await vi.advanceTimersByTimeAsync(REPLY_PLACE_BEAT_MS);
+        expect(admin.replyPlaces).toHaveBeenCalledTimes(1);
+        expect(admin.replyPlaces).toHaveBeenLastCalledWith({ renew: [{ botId: "bot-1", replyId: "$a" }, { botId: "bot-2", replyId: "$b" }] });
+
+        places.reported("bot-1", "$a");
+        await vi.advanceTimersByTimeAsync(REPLY_PLACE_BEAT_MS);
+        expect(admin.replyPlaces).toHaveBeenLastCalledWith({ renew: [{ botId: "bot-2", replyId: "$b" }] });
+
+        places.reported("bot-2", "$b");
+        await vi.advanceTimersByTimeAsync(10 * REPLY_PLACE_BEAT_MS);
+        expect(admin.replyPlaces).toHaveBeenCalledTimes(2);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("gives back a place that has no usage coming, once, and never one already reported", () => {
+        const places = new ReplyPlaces();
+        const admin = orbit();
+        places.hold("bot-1", "$a", admin);
+        places.giveBack("bot-1", "$a");
+        places.giveBack("bot-1", "$a");
+        places.hold("bot-1", "$b", admin);
+        places.reported("bot-1", "$b");
+        places.giveBack("bot-1", "$b");
+        expect(admin.replyPlaces.mock.calls).toEqual([[{ ended: [{ botId: "bot-1", replyId: "$a" }] }]]);
+    });
+
+    it("gives up a voice note no reply was asked for, and leaves one that was asked for to its turn", () => {
+        const places = new ReplyPlaces();
+        const admin = orbit();
+        places.hold("bot-1", "$answered", admin);
+        places.noReply("bot-1", "$answered", admin);
+        places.noReply("bot-1", "$unheard", admin);
+        expect(admin.replyPlaces.mock.calls).toEqual([[{ ended: [{ botId: "bot-1", replyId: "$unheard" }] }]]);
+    });
+
+    it("carries on when Orbit can't be told", async () => {
+        const places = new ReplyPlaces();
+        const admin = { replyPlaces: vi.fn(async () => Promise.reject(new Error("down"))) };
+        places.hold("bot-1", "$a", admin);
+        await vi.advanceTimersByTimeAsync(2 * REPLY_PLACE_BEAT_MS);
+        places.giveBack("bot-1", "$a");
+        expect(admin.replyPlaces).toHaveBeenCalledTimes(3);
+    });
+});

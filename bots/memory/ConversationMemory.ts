@@ -235,6 +235,8 @@ export interface BotPlayerMemory {
     newJobAskedLine?: string;
     /** The reply cards (`show_cards`) this turn made: they go out with the reply as its `universe.blocks` field. Runtime only. */
     pendingCards?: import('../ai/ReplyCards').PendingCards;
+    /** The reply being made to this person's newest message: the id its place in their limits is held under. Runtime only. */
+    replyTurn?: { replyId?: string };
     /** The web addresses (by `linkKey`) this turn's own web lookups (page reading, a search) showed the Brick: a card's picture is looked for only at one of them. Runtime only. */
     linksSeen?: Set<string>;
     /**

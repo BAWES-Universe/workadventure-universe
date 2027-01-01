@@ -3089,7 +3089,7 @@ export class AdminApiService {
      */
     async checkReplyAllowance(
         botId: string,
-        input: { userId: string; isGuest?: boolean; source: 'universe-ai' | 'provider' | 'own-key'; greeting?: boolean }
+        input: { userId: string; isGuest?: boolean; source: 'universe-ai' | 'provider' | 'own-key'; greeting?: boolean; replyId?: string }
     ): Promise<ReplyAllowance> {
         if (!this.isConfigured()) return { allowed: true };
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
@@ -3110,6 +3110,21 @@ export class AdminApiService {
             const msg = (axios.isAxiosError(error) && error.response?.status) || (error as Error)?.message || 'Unknown error';
             console.warn(`[AdminApiService] Reply limit check failed, letting the reply through: ${msg}`);
             return { allowed: true };
+        }
+    }
+
+    /**
+     * Tells Orbit which replies are still being made (`renew`, their places in the limits stay held) and which ended with no
+     * usage to report (`ended`, their places are given back). Best effort: Orbit gives up a place nobody renews.
+     */
+    async replyPlaces(body: { renew?: { botId: string; replyId: string }[]; ended?: { botId: string; replyId: string }[] }): Promise<void> {
+        const botServiceToken = process.env.BOT_SERVICE_TOKEN;
+        if (!this.isConfigured() || !botServiceToken) return;
+        try {
+            await axios.post(`${this.adminApiUrl}/api/bots/reply-places`, body, { headers: { Authorization: `Bearer ${botServiceToken}` }, timeout: 5000 });
+        } catch (error) {
+            const msg = (axios.isAxiosError(error) && error.response?.status) || (error as Error)?.message || 'Unknown error';
+            console.warn(`[AdminApiService] Could not tell Orbit about replies being made: ${msg}`);
         }
     }
 
@@ -3830,6 +3845,8 @@ export class AdminApiService {
         greeting?: boolean;
         /** A look Universe AI's vision took at an image (G7): the person's Universe AI use, never counted as a reply. */
         imageRead?: boolean;
+        /** The reply's id, the same one its limits were asked with: Orbit counts the reply once, in its held place. */
+        replyId?: string;
     }): Promise<boolean> {
         if (!this.isConfigured()) {
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -3869,6 +3886,7 @@ export class AdminApiService {
                 // A look at an image is also marked a greeting, so an Orbit from before image looks still keeps it out of every reply
                 // count; an Orbit that knows `imageRead` stores it as a look at an image and not as a greeting
                 ...(usage.imageRead ? { imageRead: true, greeting: true } : {}),
+                ...(usage.replyId ? { replyId: usage.replyId } : {}),
             };
 
             if (process.env.ENABLE_BOT_DEBUG === 'true') {

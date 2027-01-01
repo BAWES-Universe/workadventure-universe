@@ -8,7 +8,9 @@
  * - Usage tracking
  */
 
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
+import { ReplyPlaces } from './ReplyPlaces';
+import { clientTurnIdOf } from '../voice/NoteTurns';
 import { pointedArtifactIds, universeArtifactIdOf } from './ArtifactReferences';
 import type { ConversationMemory } from '../memory/ConversationMemory';
 import type { AdminApiService, AIProviderCredentials, BotAccessPerson, BotAiCredentialsAnswer, BotVisionPlan, InstantListing } from '../server/AdminApiService';
@@ -325,7 +327,7 @@ interface SharedUsage {
     ledger: UsageLedger;
     /** Set once a second answer is known to follow: this answer's figures wait in `held` and are not recorded. */
     hold: boolean;
-    held?: { providerId: string; tokensUsed: number; promptTokens: number; completionTokens: number; cacheReadTokens: number; cacheWriteTokens: number; latency: number; error: boolean };
+    held?: { providerId: string; tokensUsed: number; promptTokens: number; completionTokens: number; cacheReadTokens: number; cacheWriteTokens: number; latency: number; error: boolean; replyId?: string };
 }
 
 /** How one answer of a turn differs from an ordinary one (#1993). */
@@ -360,7 +362,7 @@ function sentOnlyTo(options: TurnOptions | undefined, playerId: number | undefin
 /** `unasked`: the model was never asked, so nothing was bought. */
 export type TalkAnswer = { text: string } | { replyLimit: ReplyLimitReached } | { failed: true; unasked?: true };
 
-type UsageTalker = { channel: 'dm' | 'nearby' | 'task'; userId?: string; isGuest?: boolean; greeting?: boolean; runId?: string; eventId?: string; imageRead?: boolean };
+type UsageTalker = { channel: 'dm' | 'nearby' | 'task'; userId?: string; isGuest?: boolean; greeting?: boolean; runId?: string; eventId?: string; imageRead?: boolean; replyId?: string };
 
 /**
  * Whose look at an image Universe AI's vision takes (G7): the bot and the person who sent or opened it. The look is reported as that person's
@@ -1543,6 +1545,9 @@ export class AIService {
         return this.getProviderCredentials(selected.providerId);
     }
 
+    /** The places of the replies being made here, in people's limits. */
+    private readonly replyPlaces = new ReplyPlaces();
+
     /** The fixed lines resting bots have said (#374): the same line twice in a row is not a repetition to fix. */
     private readonly restingLines = new Set<string>();
 
@@ -1571,9 +1576,14 @@ export class AIService {
         if (instantTurn) instantTurn.over = false;
         // The cards of the reply being written again are dropped with it, so the new attempt may show its own (show_cards refuses a second set)
         if (isRetry && memory) delete memory.pendingCards;
+        // This message's reply and its id; a reply written again is the same one
+        if (!isRetry && memory) memory.replyTurn = {};
+        const replyTurn = isRetry ? undefined : memory?.replyTurn;
         try {
             yield* this.streamBotResponse(...args);
         } finally {
+            // Ended without reporting any usage: the place it held is free again
+            if (replyTurn?.replyId) this.replyPlaces.giveBack(botId, replyTurn.replyId);
             // However the turn ends, the Instant tasks it ran get their receipts closed once (game #2053)
             await this.endInstantTurn(botId, memory?.userUuid, instantTurn, adminApiService);
         }
@@ -2023,7 +2033,7 @@ export class AIService {
             ...(held.cacheReadTokens || held.cacheWriteTokens ? { cacheReadTokens: held.cacheReadTokens, cacheWriteTokens: held.cacheWriteTokens } : {}),
             latency: held.latency,
             error: held.error,
-        }, usage.ledger.summary(), this.usageTalker(botId, playerId, 'world', false)).catch(() => {});
+        }, usage.ledger.summary(), { ...this.usageTalker(botId, playerId, 'world', false), ...(held.replyId ? { replyId: held.replyId } : {}) }).catch(() => {});
     }
 
     /**
@@ -2120,6 +2130,9 @@ export class AIService {
         // holds its own list, so a turn that a newer message replaced can't add to the newer one's
         const turnMemory = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
         const computerTurn = computerRequest(turnMemory, message);
+        // A reply written again keeps the id its limits were asked with; a greeting has none
+        const replyTurn = turnMemory?.replyTurn;
+        let replyId = isRetry ? replyTurn?.replyId : undefined;
         const turnMedia: TurnMedia[] = isRetry ? turnMemory?.turnMedia ?? [] : startTurnMedia(message, images);
         if (turnMemory) turnMemory.turnMedia = turnMedia;
         // Buffer for content received before tool calls are detected
@@ -2151,15 +2164,22 @@ export class AIService {
             // would run on. At a limit nothing is called and nothing is tracked; the caller shows the fixed card. A retry
             // makes the same reply again, already allowed, so it is never asked twice.
             if (talker.userId && !isRetry && !greeting) {
+                // A direct message is named by its own event, so another server taking it up names the same reply
+                const asked = replyTurn ? (channel === 'dm' && turnMemory?.dmEventId ? clientTurnIdOf(turnMemory.dmEventId) : randomUUID()) : undefined;
                 const allowance = await (adminApiService || this.adminApiService).checkReplyAllowance?.(botId, {
                     userId: talker.userId,
                     ...(talker.isGuest !== undefined ? { isGuest: talker.isGuest } : {}),
                     source: resolved.source,
+                    ...(asked ? { replyId: asked } : {}),
                 });
                 if (allowance && 'limit' in allowance) {
                     const { limit, resetsAt, who } = allowance;
                     yield { content: '', done: true, replyLimit: { limit, resetsAt, who }, metadata: { tokensUsed: 0, latency: Date.now() - startTime } };
                     return;
+                }
+                if (allowance && replyTurn && asked) {
+                    replyId = replyTurn.replyId = asked;
+                    this.replyPlaces.hold(botId, asked, adminApiService || this.adminApiService);
                 }
             }
 
@@ -4146,6 +4166,7 @@ ${toolsOffClosing()}`;
                     cacheReadTokens: cacheLedger.read + (before?.cacheReadTokens ?? 0),
                     cacheWriteTokens: cacheLedger.write + (before?.cacheWriteTokens ?? 0),
                     error: error || ourFault,
+                    ...(replyId ? { replyId } : {}),
                 };
                 if (options?.usage?.hold && !replyThrew) {
                     // A second answer follows: it records both
@@ -4159,7 +4180,7 @@ ${toolsOffClosing()}`;
                         ...(figures.cacheReadTokens || figures.cacheWriteTokens ? { cacheReadTokens: figures.cacheReadTokens, cacheWriteTokens: figures.cacheWriteTokens } : {}),
                         latency,
                         error: figures.error,
-                    }, ledger.summary(), this.usageTalker(botId, playerId, channel, greeting)).catch(err => {
+                    }, ledger.summary(), { ...this.usageTalker(botId, playerId, channel, greeting), ...(replyId ? { replyId } : {}) }).catch(err => {
                         // Always log errors, even without debug mode
                         console.error('[AIService] Failed to track usage:', err);
                         if (err instanceof Error) {
@@ -4207,7 +4228,7 @@ ${toolsOffClosing()}`;
                 tokensUsed: 0,
                 latency,
                 error: true,
-            }, usageRecorded ? null : ledger.summary(), this.usageTalker(botId, playerId, channel, greeting)).catch(() => {});
+            }, usageRecorded ? null : ledger.summary(), { ...this.usageTalker(botId, playerId, channel, greeting), ...(replyId ? { replyId } : {}) }).catch(() => {});
 
             // Yield error chunk — content was already streamed word-by-word
             // so don't replay preToolBuffer (would duplicate on frontend).
@@ -4268,6 +4289,8 @@ ${toolsOffClosing()}`;
         turn: TurnCost | null,
         talker?: UsageTalker
     ): Promise<boolean> {
+        // The report takes the reply's held place over
+        if (talker?.replyId) this.replyPlaces.reported(botId, talker.replyId);
         try {
             const cost: TurnCost = turn ?? {
                 basis: 'priced',
@@ -8787,15 +8810,29 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
         signal: AbortSignal;
         /** Asked right before the model is: false once the turn may not be worked on any more. */
         stillOn?: () => Promise<boolean>;
+        /** The id this reply holds its place in the limits under (a voice note's turn id). */
+        replyId?: string;
     }): Promise<TalkAnswer> {
-        const { botId, providerId, userId, signal } = input;
+        const { botId, providerId, userId, signal, replyId } = input;
         const startedAt = Date.now();
         const resolved = await this.resolveProvider(providerId, botId, this.brickAsk(botId, userId));
         // Narrowed by the field: the compiler here does not narrow on `resting`
         if ('line' in resolved) return { text: resolved.line };
-        const allowance = await this.adminApiService.checkReplyAllowance?.(botId, { userId, isGuest: false, source: resolved.source });
+        const allowance = await this.adminApiService.checkReplyAllowance?.(botId, { userId, isGuest: false, source: resolved.source, ...(replyId ? { replyId } : {}) });
         if (allowance && 'limit' in allowance) return { replyLimit: { limit: allowance.limit, resetsAt: allowance.resetsAt, who: allowance.who } };
-        if (signal.aborted || (input.stillOn && !(await input.stillOn()))) return { failed: true, unasked: true };
+        if (allowance && replyId) this.replyPlaces.hold(botId, replyId, this.adminApiService);
+        const giveBack = () => replyId && this.replyPlaces.giveBack(botId, replyId);
+        let stopped: boolean;
+        try {
+            stopped = signal.aborted || (!!input.stillOn && !(await input.stillOn()));
+        } catch (error) {
+            giveBack();
+            throw error;
+        }
+        if (stopped) {
+            giveBack();
+            return { failed: true, unasked: true };
+        }
 
         const { config } = resolved;
         const ledger = new UsageLedger();
@@ -8827,13 +8864,18 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
             (signal.aborted
                 ? { basis: 'unknown', micros: null, source: null, version: null, usage: { inputTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0 } }
                 : null);
-        await this.trackUsage(botId, config.providerId, { ...counts, latency: Date.now() - startedAt, error: failed }, cost, { channel: 'dm', userId, isGuest: false });
+        await this.trackUsage(botId, config.providerId, { ...counts, latency: Date.now() - startedAt, error: failed }, cost, { channel: 'dm', userId, isGuest: false, ...(replyId ? { replyId } : {}) });
         if (resolved.source === 'own-key' && !signal.aborted) {
             // 401 and 403 mean the provider turned the key down
             const report = failed ? ({ ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } as const) : ({ ok: true } as const);
             this.adminApiService.reportAiHealth(botId, { ...report, ...this.healthSentOn(config, !!resolved.forOthers) }).catch(() => {});
         }
         return failed || signal.aborted ? { failed: true } : { text: text.trim() };
+    }
+
+    /** A voice note was dealt with: if no reply was asked for it, it stops counting as one on its way. */
+    noReplyFor(botId: string, turnId: string): void {
+        this.replyPlaces.noReply(botId, clientTurnIdOf(turnId), this.adminApiService);
     }
 
     /**
