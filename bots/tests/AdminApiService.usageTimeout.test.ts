@@ -37,7 +37,15 @@ describe('the report of what a model call used', () => {
         await expect(new AdminApiService('http://orbit.test', 'admin-token').trackAIUsage({ botId: 'brick-1', providerId: 'deepseek-flash' })).resolves.toBe(counted);
     });
 
-    it('does not throw when the time runs out', async () => {
+    it.each([400, 404, 413])('stops retrying a declined website report (%i) without confirming other work', async (status) => {
+        post.mockRejectedValue({ response: { status } });
+        const client = new AdminApiService('http://orbit.test', 'admin-token');
+        const usage = { botId: 'brick-1', providerId: 'deepseek-flash' };
+        await expect(client.trackAIUsage({ ...usage, channel: 'website' })).resolves.toBe(true);
+        await expect(client.trackAIUsage({ ...usage, channel: 'task' })).resolves.toBe(false);
+    });
+
+    it('does not throw when the time runs out, and says Orbit may still take it', async () => {
         post.mockRejectedValue(Object.assign(new Error('timeout of 10000ms exceeded'), { code: 'ECONNABORTED' }));
         await expect(new AdminApiService('http://orbit.test', 'admin-token').trackAIUsage({ botId: 'brick-1', providerId: 'deepseek-flash' })).resolves.toBe(false);
     });

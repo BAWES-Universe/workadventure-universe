@@ -23,6 +23,7 @@ import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
 import { BrickRunner } from './BrickRunner';
 import { createBrickWorkService } from './BrickWorkService';
 import { ComputerReports } from './ComputerReports';
+import { WebsiteBrickService } from './WebsiteBrickService';
 import { movementLogger } from '../utils/MovementLogger';
 import { DmReplyService, instructionsFor, type DmRoomLink } from './DmReplyService';
 import { ModelTaskRunner } from './BrickTaskModel';
@@ -269,7 +270,10 @@ const BRICK_WORK_EVERY_MS = 10 * 1000;
 let brickWork: ReturnType<typeof createBrickWorkService>['runner'] | undefined;
 /** Brick tells the person how a computer job went, in their own chat with it (the report back). */
 let computerReports: ComputerReports | undefined;
+let websiteBrick: WebsiteBrickService | undefined;
 const COMPUTER_REPORTS_EVERY_MS = 10 * 1000;
+// Website Brick requests whose first send never finished, and owners to tell that their extra replies were added
+const WEBSITE_OUTBOX_EVERY_MS = 30 * 1000;
 
 /** Turns direct messages on once Synapse accepts this bot server's registration; leaves them off otherwise. */
 /** Real computers: Orbit's sweep, and the runner that works the jobs Orbit says are running. They need no Matrix, so they start whether or not direct messages are set up. */
@@ -534,7 +538,7 @@ async function shutdown(signal: string) {
         fileReadingWatch?.stop();
         
         // Then what takes time: direct messages, the API server, the Bricks and their memory
-        await stopInOrder({ router: matrixRouter, bridge: matrixBridge, purges: chatPurges, devices: deviceTurns, api: botAPI, bots: botManager });
+        await stopInOrder({ router: matrixRouter, bridge: matrixBridge, purges: chatPurges, devices: deviceTurns, website: websiteBrick, api: botAPI, bots: botManager });
         
         process.exit(0);
     } catch (error) {
@@ -557,7 +561,17 @@ async function start() {
 
         // Before any bot connects: a bot shows Message only when Synapse accepted the registration
         await setupMatrix();
-        botAPI = new BotAPI(botManager, adminApiService, botRegistry, preRouters, { dmStatus, dmRoom, directChat, brickChanged, carryGuestChat, carryBrick, noteHearing: noteHearing ?? undefined });
+        // A Brick on its owner's own website: replies need only Orbit; "Talk to a person" needs direct messages
+        const websiteBridge = matrixBridge;
+        let websiteReader: DmReplyService | undefined;
+        websiteBrick = new WebsiteBrickService(adminApiService, {
+            store: () => botRegistry.evidenceClient(),
+            storeExpected: () => botRegistry.sharedStoreExpected(),
+            say: websiteBridge ? (botId, matrixUserId, text, transactionId, extra) => websiteBridge.speakInDirectChat(botId, matrixUserId, text, transactionId, extra) : null,
+            readFiles: (text, files, readChars) => (websiteReader ??= new DmReplyService(botManager)).readCheckedFiles(text, files, readChars),
+        });
+        websiteBrick.start(WEBSITE_OUTBOX_EVERY_MS);
+        botAPI = new BotAPI(botManager, adminApiService, botRegistry, preRouters, { dmStatus, dmRoom, directChat, brickChanged, carryGuestChat, carryBrick, noteHearing: noteHearing ?? undefined, websiteBrick });
 
         // Initialize bot manager
         await botManager.initialize();

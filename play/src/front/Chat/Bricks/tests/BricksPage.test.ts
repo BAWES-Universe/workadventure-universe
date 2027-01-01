@@ -78,6 +78,19 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
         ensureMyBrick: game.ensureMyBrick,
         // Nothing is being worked on: "Needs you" and "Working now" have their own tests (BrickWorkScreens.test.ts)
         getMyBrickWork: () => Promise.resolve({ cards: [] }),
+        getBrickWebsite: () =>
+            Promise.resolve({
+                sites: [],
+                keys: [],
+                questions: [],
+                notes: [],
+                pages: [],
+                allowance: { out: false },
+                chats: { total: 0, asking: 0 },
+                payer: null,
+                perVisitorReplies: null,
+                perVisitorSeconds: null,
+            }),
         listMyBricks: game.listMyBricks,
         setBrickEnabled: game.setBrickEnabled,
         deleteMyBrick: game.deleteMyBrick,
@@ -702,6 +715,9 @@ describe("the Bricks page (#1995)", () => {
                 "bot-page-group-files",
                 "bot-page-group-access",
                 "bot-page-group-companion",
+                // The website bubble and the chats from it (item 73), after Companion
+                "bot-page-group-website",
+                "bot-page-group-visitors",
                 "bot-page-group-template",
                 "bot-page-group-advanced",
             ]);

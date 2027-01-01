@@ -495,6 +495,8 @@ export class OpenAIProvider implements AIProvider {
         let responseModel = '';
         let streamEnded = false;
         let finishReason: string | undefined;
+        // The API answered: what a stream lost after that was billed is not known
+        let answered = false;
         const timeout = config.settings?.timeout || this.DEFAULT_TIMEOUT;
         let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
         let timeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -512,6 +514,7 @@ export class OpenAIProvider implements AIProvider {
             }
 
             const { response: finalResponse, controller: streamController, timer, responses } = await this.post(endpoint, apiKey, requestBody, config, timeout, externalSignal, externalAbortCleanups);
+            answered = true;
             clearTimeout(timer); // Connection established — clear connection timeout
 
             if (!finalResponse.body) {
@@ -646,6 +649,7 @@ export class OpenAIProvider implements AIProvider {
                     latency,
                     error: !externallyCancelled,
                     ...(externallyCancelled ? { cancelled: true } : {}),
+                    ...(answered && !externallyCancelled ? { costUnknown: true } : {}),
                     errorStatus: statusFromError(error),
                     ...(externallyCancelled ? {} : { ...tooLongOf(error?.message), errorText: providerErrorText(error), refusal: refusalReason(error?.message) }),
                 },
@@ -680,6 +684,8 @@ export class OpenAIProvider implements AIProvider {
             const timeout = config.settings?.timeout || this.DEFAULT_TIMEOUT;
             const externalAbortCleanups: Array<() => void> = [];
             let timeoutId: ReturnType<typeof setTimeout> | undefined;
+            // The API answered and its answer was lost on the way: what it billed is not known
+            let answered = false;
             try {
                 const endpoint = this.getEndpoint(config);
                 const apiKey = this.getApiKey(config);
@@ -689,6 +695,7 @@ export class OpenAIProvider implements AIProvider {
                 // The whole answer, body included, within the timeout
                 const posted = await this.post(endpoint, apiKey, requestBody, config, timeout, externalSignal, externalAbortCleanups);
                 timeoutId = posted.timer;
+                answered = true;
                 const finalResponse = posted.response;
 
                 const raw = await finalResponse.json() as Record<string, any>;
@@ -729,7 +736,8 @@ export class OpenAIProvider implements AIProvider {
                 }
 
                 if (error.name === 'AbortError') {
-                    throw new Error(`OpenAI request timeout after ${timeout}ms`);
+                    // Out of time after the API answered: what it billed is not known, and whoever prices the call is told
+                    throw Object.assign(new Error(`OpenAI request timeout after ${timeout}ms`), answered ? { costUnknown: true } : {});
                 }
 
                 if (process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -741,6 +749,7 @@ export class OpenAIProvider implements AIProvider {
                     tokensUsed: 0,
                     latency,
                     error: true,
+                    ...(answered ? { costUnknown: true } : {}),
                 };
             } finally {
                 clearTimeout(timeoutId);
