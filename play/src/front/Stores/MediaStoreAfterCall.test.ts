@@ -276,7 +276,7 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
         unsubscribe();
     });
 
-    it("is not opened once the player is no longer heard there, as after walking away", async () => {
+    it("is not opened once the room is left or its map blocks the microphone", async () => {
         const { gate, answer, unsubscribe } = await switchingMicrophone();
         const { myMicrophoneStore } = await import("./MyMediaStore");
         gate.setCallMicGate(undefined);
