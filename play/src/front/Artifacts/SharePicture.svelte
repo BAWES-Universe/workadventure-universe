@@ -166,12 +166,17 @@
             broken = undefined;
             onSaved();
             // A description saved leaves the person where they were, picking; a picture saved goes back
-            if ("line" in edit) editing = false;
+            if ("line" in edit && !("choice" in edit)) editing = false;
             else await cancel();
             if (allowed(turn) && (!response.pictures?.link || language !== localeAtSave)) void load(language, 0);
         } catch {
             if (finishSaving(turn)) error = words.failed;
         }
+    }
+    function done() {
+        // A description still in its field goes with the picture: closing the picker never drops what was typed
+        const typed = editing && line.trim() !== (result?.line ?? "") ? { line: line.trim() || null } : {};
+        void save({ choice: selected, ...(selected === "own" && custom ? { image: custom } : {}), ...typed });
     }
     function keys(event: KeyboardEvent) {
         event.stopPropagation();
@@ -306,9 +311,8 @@
             class="done"
             data-testid="savePicture"
             on:keydown={keys}
-            disabled={busy || saving || reading}
-            on:click={() => save({ choice: selected, ...(selected === "own" && custom ? { image: custom } : {}) })}
-            >{saving ? words.saving : words.done}</button
+            disabled={busy || saving || reading || (editing && count > 80)}
+            on:click={done}>{saving ? words.saving : words.done}</button
         >
     {:else}
         <div class="card">

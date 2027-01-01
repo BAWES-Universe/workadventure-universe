@@ -117,6 +117,30 @@ describe("Share's versioned picture", () => {
         await tap('[type="submit"]');
         expect(api.save).toHaveBeenCalledWith("id", 2, undefined, { line: null }, "en");
     });
+    it("keeps a description still being typed when the picture's Done closes the picker", async () => {
+        mount();
+        await vi.waitFor(() => expect(button(".change")).toBeTruthy());
+        await tap(".change");
+        await tap('[data-testid="editPictureLine"]');
+        const field = target.querySelector<HTMLInputElement>('input[type="text"]')!;
+        const type = async (text: string) => {
+            field.value = text;
+            field.dispatchEvent(new Event("input"));
+            await tick();
+        };
+        await type("a".repeat(81));
+        expect(button('[data-testid="savePicture"]').disabled).toBe(true);
+        await type("  Land on every island.  ");
+        await tap('[data-testid="savePicture"]');
+        expect(api.save).toHaveBeenCalledWith(
+            "id",
+            2,
+            undefined,
+            { choice: "auto", line: "Land on every island." },
+            "en"
+        );
+        await vi.waitFor(() => expect(button('[data-testid="savePicture"]')).toBeNull());
+    });
     it("honours an older answer and offers no editing against old Orbit", async () => {
         api.read.mockResolvedValueOnce({ picture: response.pictures.card, createdAt: "today" });
         mount();
