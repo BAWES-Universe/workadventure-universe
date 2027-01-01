@@ -161,6 +161,24 @@ describe("a spoken turn", () => {
         expect(written.join("\n")).not.toContain("time is it");
     });
 
+    it("says what was heard to a board that comes back once the answer is ready", async () => {
+        const first = await linked();
+        await spoken(first);
+        first.drop();
+        await wait(50);
+        bot.move({ state: "done", words: "what time is it?", lang: "en", answer: { caption: "It is noon." } });
+        const again = await linked();
+        again.send({ t: "turn_ask", turn: TURN });
+        expect(await again.next("turn_state")).toEqual({
+            t: "turn_state",
+            turn: TURN,
+            state: "heard",
+            words: "what time is it?",
+            lang: "en",
+        });
+        expect((await again.next("answer")).caption).toBe("It is noon.");
+    });
+
     it("stays connected when a newer board says the answer played whole", async () => {
         const who = await linked();
         await spoken(who);

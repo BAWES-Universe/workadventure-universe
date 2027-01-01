@@ -513,6 +513,12 @@ export class Turns {
     private async answer(turn: Turn, port: DevicePort, view: BotView, current: () => boolean): Promise<void> {
         const answer = view.answer ?? {};
         if (!(await this.confirmed(turn, port, current)) || !current()) return;
+        // A turn already done at the first look: the board is still told what was heard
+        const heard = wordsFor(view.words, view.lang, HEARD_MAX);
+        if (!turn.toldWords && (heard.words !== undefined || heard.lang !== undefined)) {
+            turn.toldWords = true;
+            port.send({ t: "turn_state", turn: turn.name, state: "heard", ...heard });
+        }
         turn.state = "answered";
         this.counts.add("turn_answered");
         port.send({
