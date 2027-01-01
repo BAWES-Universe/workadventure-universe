@@ -217,6 +217,20 @@ describe("AIService: a reply holds its place while it is being made", () => {
         expect(h.askedWith().length).toBeGreaterThan(15);
     });
 
+    it("leaves the place of a voice note whose reply was asked for, and gives up one no reply was asked for", async () => {
+        const h = await harness({ person: { dmEventId: "$note-1" } });
+        await h.reply("dm");
+        const spoken = await h.service.talkOnly({ botId: "bot-1", providerId: "test-provider", instructions: "Talk.", words: "hi", userId: "wa-uuid-sara", signal: new AbortController().signal, stillOn: async () => true, replyId: "dev:turn-1" });
+        expect(spoken).toMatchObject({ text: "Hello there." });
+        expect(h.askedWith()).toEqual(["$note-1", "dev:turn-1"]);
+
+        h.service.noReplyFor("bot-1", "$note-1");
+        h.service.noReplyFor("bot-1", "dev:turn-1");
+        expect(h.adminApi.replyPlaces).not.toHaveBeenCalled();
+        h.service.noReplyFor("bot-1", "$unheard");
+        expect(h.adminApi.replyPlaces.mock.calls).toEqual([[{ ended: [{ botId: "bot-1", replyId: "$unheard" }] }]]);
+    });
+
     it("stops waiting when the person stops it", async () => {
         const stopped = new AbortController();
         const h = await harness({ allowance: WAIT, person: { dmEventId: "$event-7" } });

@@ -3252,6 +3252,20 @@ describe('MatrixDmBridge', () => {
             expect(client.sendMessage.mock.calls.some((call: any[]) => /Keys don't go in chat/.test(String(call[2]?.body)))).toBe(true);
         });
 
+        it('says once, by the note’s own id, that a note has been dealt with, heard or not', async () => {
+            deps.noteDone = vi.fn();
+            deps.noteHearing.hear.mockResolvedValue({ ok: false, reason: 'unclear' });
+            await bridge.onEvent(note);
+            expect(deps.reply).not.toHaveBeenCalled();
+            expect(deps.noteDone).toHaveBeenCalledExactlyOnceWith(BOT, '$note1');
+
+            deps.noteDone.mockClear();
+            deps.noteHearing.hear.mockResolvedValue({ ok: true, text: 'Remind me', provider: 'soniox', timings: {} });
+            await bridge.onEvent({ ...note, event_id: '$note2' });
+            expect(deps.reply).toHaveBeenCalled();
+            expect(deps.noteDone).toHaveBeenCalledExactlyOnceWith(BOT, '$note2');
+        });
+
         it('says it could not listen, and the bot is not made to answer a file it cannot read', async () => {
             deps.noteHearing.hear.mockImplementation(async (_bot: string, _id: string, _clip: unknown, _sender: unknown, onStart?: () => void) => {
                 onStart?.();
