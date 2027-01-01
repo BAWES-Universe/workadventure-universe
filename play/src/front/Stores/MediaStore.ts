@@ -68,6 +68,8 @@ function createRequestedCameraState() {
             set(false);
             localUserStore.setRequestedCameraState(false);
         },
+        /** For asking the browser anew: nothing is saved, as the player's choice has not changed. */
+        setForNewRequest: (on: boolean) => set(on),
     };
 }
 
@@ -95,6 +97,7 @@ function createRequestedMicrophoneState() {
             set(false);
             set(true);
         },
+        setForNewRequest: (on: boolean) => set(on),
     };
 }
 
@@ -772,6 +775,9 @@ let pendingMicrophoneRequest: Promise<unknown> | undefined = undefined;
 /** How many times the microphone has been asked for anew, not counting what we ask again ourselves after a failure. */
 let microphoneRequests = 0;
 let fallingBack = false;
+/** Every request for the microphone and for the camera, our own fallbacks included. */
+let microphoneAttempts = 0;
+let cameraAttempts = 0;
 
 /** Runs what makes us ask again after a failure: that is the same attempt, not a newer request. */
 function asFallback(askAgain: () => void): void {
@@ -798,6 +804,11 @@ export const rawLocalStreamStore = derived<[typeof mediaStreamConstraintsStore],
         const constraints = { ...$mediaStreamConstraintsStore };
 
         function initStream(constraints: MediaStreamConstraints): Promise<MediaStream | undefined> {
+            const attempt = constraints.audio ? ++microphoneAttempts : undefined;
+            const cameraAttempt = constraints.video ? ++cameraAttempts : undefined;
+            // For a fallback: whether a device asked for here is still wanted, and nothing has asked for it since
+            const microphoneStillWaits = () => attempt === microphoneAttempts && get(requestedMicrophoneState);
+            const cameraStillWaits = () => cameraAttempt === cameraAttempts && get(requestedCameraState);
             currentGetUserMediaPromise = currentGetUserMediaPromise
                 .then(async () => {
                     try {
@@ -905,9 +916,19 @@ export const rawLocalStreamStore = derived<[typeof mediaStreamConstraintsStore],
                                 e
                             );
                             asFallback(() => {
+                                // Asked for together with a stream already there, both go again in one request: clearing
+                                // an id only asks for its own device, and the answer for one alone would hide that the
+                                // other failed. With no stream yet, everything wanted is asked for anyway.
+                                const together = Boolean(currentStream && constraints.audio && constraints.video);
+                                const microphone = together && microphoneStillWaits();
+                                const camera = together && cameraStillWaits();
+                                if (microphone) requestedMicrophoneState.setForNewRequest(false);
+                                if (camera) requestedCameraState.setForNewRequest(false);
                                 batchGetUserMediaStore.startBatch();
                                 requestedCameraDeviceIdStore.set(undefined);
                                 requestedMicrophoneDeviceIdStore.set(undefined);
+                                if (microphone) requestedMicrophoneState.setForNewRequest(true);
+                                if (camera) requestedCameraState.setForNewRequest(true);
                                 batchGetUserMediaStore.commitChanges();
                             });
                         } else if (constraints.video !== false /* || constraints.audio !== false*/) {
@@ -924,7 +945,11 @@ export const rawLocalStreamStore = derived<[typeof mediaStreamConstraintsStore],
                             });
                             // Let's try without video constraints
                             //if (constraints.video !== false) {
-                            asFallback(() => requestedCameraState.disableWebcam());
+                            asFallback(() => {
+                                requestedCameraState.disableWebcam();
+                                // With a stream already there, that alone never asks for the microphone
+                                if (microphoneStillWaits()) requestedMicrophoneState.askForMicrophoneAgain();
+                            });
                         } else if (!constraints.video && !constraints.audio) {
                             console.error("Error. getUserMedia called with no audio and no video.");
                             set({

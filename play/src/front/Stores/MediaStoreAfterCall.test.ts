@@ -12,6 +12,8 @@ vi.hoisted(() => {
 interface FakeDevices {
     broken: boolean;
     refused: boolean;
+    cameraBroken: boolean;
+    requests: string[];
     asked: number;
     /** While on, the browser keeps asking until the test answers each request, in turn. */
     hold: boolean;
@@ -52,6 +54,10 @@ function installFakeDevices(devices: FakeDevices) {
         value: {
             getUserMedia: (constraints: MediaStreamConstraints) => {
                 if (constraints.audio) devices.asked += 1;
+                devices.requests.push(`${constraints.audio ? "audio" : ""}${constraints.video ? "video" : ""}`);
+                if (constraints.video && devices.cameraBroken) {
+                    return Promise.reject(failure());
+                }
                 if (constraints.audio && devices.hold) {
                     return new Promise((resolve, reject) => {
                         devices.waiting.push({
@@ -85,7 +91,15 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
 
     beforeEach(() => {
         vi.resetModules();
-        devices = { broken: false, refused: false, asked: 0, hold: false, waiting: [] };
+        devices = {
+            broken: false,
+            refused: false,
+            cameraBroken: false,
+            requests: [],
+            asked: 0,
+            hold: false,
+            waiting: [],
+        };
         installFakeDevices(devices);
         Object.defineProperty(navigator, "userAgent", {
             value: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36",
@@ -352,6 +366,139 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
         await wait();
 
         expect(devices.asked).toBe(0);
+        unsubscribe();
+    });
+
+    /** Camera and mic off, a stream already there, then both back at once: one request, held by the browser. */
+    async function cameraAndMicrophoneTogether(camera?: string, microphone?: string) {
+        const call = await onACall();
+        const { media, gate } = call;
+        // Short waits: alone for ten seconds, the camera and the mic are put to rest
+        const wait = () => vi.advanceTimersByTimeAsync(500);
+        const { myCameraStore } = await import("./MyMediaStore");
+        gate.setCallMicGate(undefined);
+        myCameraStore.set(true);
+        media.requestedCameraDeviceIdStore.set(camera);
+        if (microphone) media.requestedMicrophoneDeviceIdStore.set(microphone);
+        media.requestedMicrophoneState.disableMicrophone();
+        media.requestedCameraState.disableWebcam();
+        await wait();
+        devices.hold = true;
+        devices.asked = 0;
+        media.batchGetUserMediaStore.startBatch();
+        media.requestedMicrophoneState.enableMicrophone();
+        media.requestedCameraState.enableWebcam();
+        media.batchGetUserMediaStore.commitChanges();
+        await wait();
+        const fail = async (error?: Error) => {
+            devices.hold = false;
+            devices.waiting.shift()?.fail(error);
+            await wait();
+        };
+        const microphones = () => {
+            const value = get(media.localStreamStore);
+            return value.type === "success" ? value.stream?.getAudioTracks().length : value.type;
+        };
+        return { ...call, wait, fail, microphones };
+    }
+
+    const cameraGone = () => Object.assign(new Error("gone"), { name: "OverconstrainedError", constraint: "deviceId" });
+
+    it.each([
+        { how: "fails", error: undefined },
+        { how: "is no longer there", error: cameraGone() },
+    ])("is asked for on its own when the camera asked for with it $how", async ({ error }) => {
+        const { fail, microphones, unsubscribe } = await cameraAndMicrophoneTogether(
+            error ? "unplugged-camera" : undefined
+        );
+        await fail(error);
+
+        expect(microphones()).toBe(1);
+        unsubscribe();
+    });
+
+    it("keeps the camera asked for with a microphone that is no longer there", async () => {
+        const { media, fail, unsubscribe } = await cameraAndMicrophoneTogether(undefined, "unplugged-microphone");
+        await fail(cameraGone());
+
+        const value = get(media.localStreamStore);
+        expect(value.type === "success" && value.stream?.getVideoTracks().length).toBe(1);
+        expect(value.type === "success" && value.stream?.getAudioTracks().length).toBe(1);
+        unsubscribe();
+    });
+
+    it("keeps saying so when the default microphone fails too, though the camera works", async () => {
+        const { media, wait, fail, microphones, unsubscribe } = await cameraAndMicrophoneTogether(
+            undefined,
+            "unplugged-microphone"
+        );
+        devices.broken = true;
+        await fail(cameraGone());
+        await wait();
+
+        expect(microphones()).toBe("error");
+        expect(get(media.requestedMicrophoneState)).toBe(true);
+        unsubscribe();
+    });
+
+    it("is not asked for twice when another microphone was picked meanwhile", async () => {
+        const { media, wait, fail, microphones, unsubscribe } = await cameraAndMicrophoneTogether();
+        media.requestedMicrophoneDeviceIdStore.set("third-microphone");
+        await wait();
+        await fail();
+
+        // The camera+mic request, then the picked one alone
+        expect(devices.asked).toBe(2);
+        expect(microphones()).toBe(1);
+        unsubscribe();
+    });
+
+    it("is asked for when the camera was switched off while both were still waiting", async () => {
+        const { media, wait, fail, microphones, unsubscribe } = await cameraAndMicrophoneTogether();
+        media.requestedCameraState.disableWebcam();
+        await wait();
+        await fail();
+
+        expect(microphones()).toBe(1);
+        unsubscribe();
+    });
+
+    it("stays off when muted while both were still waiting", async () => {
+        const { media, wait, fail, unsubscribe } = await cameraAndMicrophoneTogether();
+        media.requestedMicrophoneState.disableMicrophone();
+        await wait();
+        devices.asked = 0;
+        await fail();
+
+        expect(devices.asked).toBe(0);
+        expect(get(media.requestedMicrophoneState)).toBe(false);
+        unsubscribe();
+    });
+
+    it("asks once more, for both, when the saved microphone is gone and there is no stream yet", async () => {
+        devices.hold = true;
+        const media = await import("./MediaStore");
+        const { myMicrophoneStore, myCameraStore } = await import("./MyMediaStore");
+        vi.useFakeTimers();
+        const wait = () => vi.advanceTimersByTimeAsync(500);
+        const unsubscribe = media.localStreamStore.subscribe(() => undefined);
+        await wait();
+
+        media.batchGetUserMediaStore.startBatch();
+        myMicrophoneStore.set(true);
+        myCameraStore.set(true);
+        media.requestedMicrophoneDeviceIdStore.set("unplugged-microphone");
+        media.requestedMicrophoneState.enableMicrophone();
+        media.requestedCameraState.enableWebcam();
+        media.batchGetUserMediaStore.commitChanges();
+        await wait();
+        devices.hold = false;
+        devices.waiting
+            .shift()
+            ?.fail(Object.assign(new Error("gone"), { name: "OverconstrainedError", constraint: "deviceId" }));
+        await wait();
+
+        expect(devices.requests).toEqual(["audiovideo", "audiovideo"]);
         unsubscribe();
     });
 });
