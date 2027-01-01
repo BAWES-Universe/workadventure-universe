@@ -30,14 +30,10 @@ import { chatFileKeeper, sentMediaJob, type FileJob } from '../services/ChatFile
 
 /** What a bot says when someone keeps writing while it is still answering (#1159): fixed, so it never calls the AI. */
 export const BUSY_LINE = "I'll answer your messages once I've finished this one.";
-/** The line when so much is already waiting that no more is taken: the person is told at once, never left to think it was kept. */
-export const WAITING_FULL_LINE = "I can't take that one yet. Send it again once I've answered the others.";
 /** What a typed "cancel" gets when the reply ended while the message was being weighed: there is nothing left to stop. */
 export const ALREADY_FINISHED_LINE = 'That one had already finished.';
-/** After this many messages wait, the busy line is said once (#315). They all still wait. */
+/** After this many messages wait, the busy line is said once (#315). They all still wait: no message is turned away. */
 export const BUSY_AFTER_WAITING = 3;
-/** A safety ceiling on one person's waiting messages, far above what a person types while one reply is written. */
-export const MAX_WAITING_MESSAGES = 50;
 
 /**
  * Per-player conversation state for mid-stream interruption handling.
@@ -2500,8 +2496,8 @@ export abstract class BaseBehavior {
             }
             case 'queue':
             default: {
-                // Send the LLM-generated acknowledgment immediately, unless the message cannot be taken
-                if (result.message && currentState.messageQueue.length < MAX_WAITING_MESSAGES) {
+                // Send the LLM-generated acknowledgment immediately
+                if (result.message) {
                     this.sendStatusAck(currentState.spaceName, result.message);
                 }
                 await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'queue', false, heardAt, heard, arrived);
@@ -2547,11 +2543,7 @@ export abstract class BaseBehavior {
         const state = this.activeConversations.get(senderId);
         if (!state) return;
 
-        // Both lines are fixed text, never an AI call (#1159): a burst of messages must not cost replies
-        if (state.messageQueue.length >= MAX_WAITING_MESSAGES) {
-            if (!quiet) this.sendStatusAck(state.spaceName, WAITING_FULL_LINE);
-            return;
-        }
+        // The line is fixed text, never an AI call (#1159)
         if (state.messageQueue.length === BUSY_AFTER_WAITING && !quiet) this.sendStatusAck(state.spaceName, BUSY_LINE);
 
         state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard, inTurn: this.turnOf(senderId), arrived });
