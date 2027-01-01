@@ -11,6 +11,7 @@
  *  - flushMessageQueue: does not drop a message when a generation is active
  *  - abortCurrentStream: finalizes the active bubble id, not a phantom one
  */
+import { playerOfReply } from '../client/ReplyReaders';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import { ALREADY_FINISHED_LINE, BaseBehavior, BUSY_LINE } from '../behaviors/BaseBehavior';
@@ -375,21 +376,32 @@ describe('BaseBehavior interruption routing', () => {
         expect(memory.addMessage).toHaveBeenCalledWith('bot-1', SENDER, 'Half of the answer', 'bot', SPACE);
     });
 
-    it('a Stop before the first word of a new reply never marks the last one', () => {
-        behavior.testStartGeneration(SENDER, SPACE);
-        behavior.testTrackActiveResponseId(SENDER, 'the-last-reply');
-        behavior.testFinishGeneration(SENDER, false);
-        behavior.testStartGeneration(SENDER, SPACE);
-        behavior.testAbortCurrentStream(SENDER);
-        expect(bot.sendStreamMessage.mock.calls.at(-1)![1]).not.toBe('the-last-reply');
-    });
-
     it('says when a reply to someone begins and ends, for the Stop in their message box', () => {
         behavior.testStartGeneration(SENDER, SPACE);
         const { replyId } = behavior.getState(SENDER);
         expect(bot.sendWriting).toHaveBeenLastCalledWith(SPACE, replyId, SENDER);
         behavior.testFinishGeneration(SENDER, false);
         expect(bot.sendWriting).toHaveBeenLastCalledWith(SPACE, replyId);
+    });
+
+    it('abortCurrentStream: sends nothing before the reply has a bubble, and never touches the last one', () => {
+        behavior.testStartGeneration(SENDER, SPACE);
+        behavior.testTrackActiveResponseId(SENDER, 'resp-1');
+        behavior.testStartGeneration(SENDER, SPACE);
+        bot.sendStreamMessage.mockClear();
+
+        behavior.testAbortCurrentStream(SENDER, '');
+
+        expect(bot.sendStreamMessage).not.toHaveBeenCalled();
+    });
+
+    it('a line about the reply being written carries the person it is for, so it goes to those the reply goes to (#1993)', async () => {
+        behavior.testStartGeneration(SENDER, SPACE);
+        ai.quickClassify.mockResolvedValueOnce({ action: 'cancel', message: 'Okay, stopped.' });
+        await behavior.testHandleInterruption(SENDER, 'stop that', 'stop that');
+
+        const said = bot.sendStreamMessage.mock.calls.find((c: any[]) => c[4] === 'Okay, stopped.');
+        expect(playerOfReply(said[1])).toBe(SENDER);
     });
 
     it.each(['stopped', 'left'])('a message still being checked when the person has %s starts no new reply', async (how) => {

@@ -98,6 +98,36 @@ describe('quick answers waiting behind a reply', () => {
         expect(said).toEqual(['A minute.', 'Stopped.']);
     });
 
+    it('to a later reply are not taken by a Stop pressed again for an earlier one', async () => {
+        const records = createMemoryReplyRecords();
+        const turns = new SharedTurns({ ...records, stop: async (replyId, askerId) => (await records.stop(replyId, askerId), 'stopped') });
+        const said: string[] = [];
+        const first = turns.begin(OWNER, 'first');
+        await turns.stop(OWNER.chat, OWNER.askerId, first.running.replyId);
+        await first.end();
+        const second = turns.begin(OWNER, 'second');
+        await settle();
+        turns.arrive({ id: '$b', chat: OWNER.chat, askerId: OWNER.askerId, words: 'how long?', plain: true }, hooks(said, 'answer', 'A minute.'));
+        await settle();
+        await turns.stop(OWNER.chat, OWNER.askerId, first.running.replyId);
+        await second.end();
+        expect(said).toEqual(['A minute.']);
+    });
+
+    it('that do not reach the chat leave the message to be answered as usual', async () => {
+        const turns = new SharedTurns(createMemoryReplyRecords());
+        const turn = turns.begin(OWNER, 'task');
+        await settle();
+        turns.arrive(
+            { id: '$a', chat: OWNER.chat, askerId: OWNER.askerId, words: 'how long?', plain: true },
+            { classify: async () => ({ action: 'answer' as const, message: 'A minute.' }), say: async () => false }
+        );
+        await settle();
+        await turn.end();
+        await expect(turns.asksNothing('$a')).resolves.toBe(false);
+        await expect(turns.verdictFor('$a')).resolves.toEqual({ take: 'reply' });
+    });
+
     it('stay when the reply is only changed', async () => {
         const turns = new SharedTurns(createMemoryReplyRecords());
         const said: string[] = [];

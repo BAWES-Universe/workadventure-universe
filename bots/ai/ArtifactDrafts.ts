@@ -40,7 +40,9 @@ export interface ArtifactDraft {
      * Set once a save was asked of Orbit: hashes of the text sent and of the draft it came from, the version it was made on, and the artifacts
      * the chat already had. A lost answer is looked up by them, never saved twice, and nothing that was there before counts as the save.
      */
-    sent?: { text: string; from: string; base?: number; before: string[] };
+    sent?: { text: string; from: string; title?: string; base?: number; before: string[] };
+    /** How many times the shared store has taken it: a save names the one it was made on, so a write made on an older one is refused. */
+    rev?: number;
     /** Who else was reading when it was started (#1993): it is named again only where each of them now there was there then. Unset: the person was alone. */
     audience?: string[];
     updatedAt: number;
@@ -48,7 +50,8 @@ export interface ArtifactDraft {
 
 export interface DraftStore {
     list(scope: string): Promise<ArtifactDraft[]>;
-    save(scope: string, draft: ArtifactDraft): Promise<void>;
+    /** False, with nothing written, when something else wrote or removed the draft since this one was read. */
+    save(scope: string, draft: ArtifactDraft): Promise<boolean>;
     remove(scope: string, id: string): Promise<void>;
 }
 
@@ -79,13 +82,14 @@ export class MemoryDraftStore implements DraftStore {
         return [...drafts.values()].sort(newestFirst);
     }
 
-    async save(scope: string, draft: ArtifactDraft): Promise<void> {
+    async save(scope: string, draft: ArtifactDraft): Promise<boolean> {
         const drafts = this.scopes.get(scope) ?? new Map<string, ArtifactDraft>();
         drafts.set(draft.id, draft);
         for (const old of [...drafts.values()].sort(newestFirst).slice(DRAFTS_KEPT)) drafts.delete(old.id);
         this.scopes.delete(scope);
         this.scopes.set(scope, drafts);
         while (this.scopes.size > this.maxScopes) this.scopes.delete(this.scopes.keys().next().value as string);
+        return true;
     }
 
     async remove(scope: string, id: string): Promise<void> {
@@ -95,13 +99,29 @@ export class MemoryDraftStore implements DraftStore {
 
 export interface DraftRedis {
     hGetAll(key: string): Promise<Record<string, string>>;
-    hSet(key: string, field: string, value: string): Promise<unknown>;
     hDel(key: string, fields: string | string[]): Promise<unknown>;
-    expire(key: string, seconds: number): Promise<unknown>;
     eval(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown>;
 }
 
+/**
+ * Writes the draft ARGV[1] = ARGV[2] into the hash KEYS[1] and renews its life to ARGV[3] seconds, as one step, only while what is
+ * stored is still the one it was made on (ARGV[4], its count; empty for one never stored, which must not be there). Answers 1 when written.
+ */
+export const SAVE_IF_CURRENT = `
+local held = redis.call('HGET', KEYS[1], ARGV[1])
+if ARGV[4] == '' then
+  if held then return 0 end
+elseif not held or tostring(cjson.decode(held).rev or 0) ~= ARGV[4] then
+  return 0
+end
+redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3]))
+return 1
+`;
+
 const DRAFT_KEY = 'bots:artifact-drafts:';
+/** How often drafts written while the shared store was away are offered to it again. */
+const FLUSH_EVERY_MS = 30_000;
 /** People whose removals are still owed to the shared store: a bound, so an outage can't grow this without end. */
 const REMOVALS_KEPT = 500;
 
@@ -113,6 +133,9 @@ export class RedisDraftStore implements DraftStore {
     private readonly here = new MemoryDraftStore();
     /** Drafts removed that the shared store has not confirmed: never read back from it, and removed there once it answers. */
     private readonly removed = new Map<string, Set<string>>();
+    /** Scopes with drafts only this process holds, written while the shared store was away: kept here until it takes them. */
+    private readonly owed = new Set<string>();
+    private retry?: ReturnType<typeof setTimeout>;
 
     constructor(private readonly redis: () => DraftRedis | null, private readonly timeoutMs = 2000) {}
 
@@ -129,12 +152,54 @@ export class RedisDraftStore implements DraftStore {
         }
     }
 
+    private later(): void {
+        if (this.retry) return;
+        this.retry = setTimeout(() => {
+            this.retry = undefined;
+            const client = this.redis();
+            if (client) void this.flush(client);
+            else this.later();
+        }, FLUSH_EVERY_MS);
+        this.retry.unref?.();
+    }
+
+    /** One write to the shared store, refused (false) when what is stored there has moved on from the one this draft was made on. */
+    private async put(client: DraftRedis, scope: string, draft: ArtifactDraft): Promise<boolean> {
+        const rev = (draft.rev ?? 0) + 1;
+        const written = await this.within(
+            client.eval(SAVE_IF_CURRENT, {
+                keys: [DRAFT_KEY + scope],
+                arguments: [draft.id, JSON.stringify({ ...draft, rev }), String(DRAFT_KEEP_SECONDS), draft.rev === undefined ? '' : String(draft.rev)],
+            })
+        );
+        if (!Number(written)) return false;
+        draft.rev = rev;
+        return true;
+    }
+
+    /** Offers the shared store what only this process holds. A draft something newer has passed there is let go. */
+    private async flush(client: DraftRedis): Promise<void> {
+        try {
+            for (const scope of [...this.owed]) {
+                for (const draft of await this.here.list(scope)) {
+                    await this.put(client, scope, draft);
+                    if ((await this.here.list(scope)).includes(draft)) await this.here.remove(scope, draft.id);
+                }
+                if (!(await this.here.list(scope)).length) this.owed.delete(scope);
+            }
+        } catch (error) {
+            console.warn('[ArtifactDrafts] Could not yet give the shared store the drafts kept here:', error instanceof Error ? error.message : error);
+            this.later();
+        }
+    }
+
     /**
      * The person's drafts, and what the shared store held for each when it was read. A draft past its day is left out and dropped:
      * the store forgets a person's drafts together, a day after the last one written, so each one's own day is kept here.
      */
     private async read(scope: string): Promise<{ drafts: ArtifactDraft[]; stored: Map<string, string> }> {
         const client = this.redis();
+        if (client && this.owed.size) await this.flush(client);
         const drafts = new Map((await this.here.list(scope)).map((draft) => [draft.id, draft]));
         const stored = new Map<string, string>();
         if (client) {
@@ -143,6 +208,7 @@ export class RedisDraftStore implements DraftStore {
                 const expired: Array<[string, string]> = [];
                 for (const value of Object.values(await this.within(client.hGetAll(DRAFT_KEY + scope)))) {
                     const draft = JSON.parse(value) as ArtifactDraft;
+                    draft.rev ??= 0;
                     if (this.removed.get(scope)?.has(draft.id)) continue;
                     if (draft.updatedAt < oldest) {
                         expired.push([draft.id, value]);
@@ -180,22 +246,24 @@ export class RedisDraftStore implements DraftStore {
         return (await this.read(scope)).drafts;
     }
 
-    async save(scope: string, draft: ArtifactDraft): Promise<void> {
+    async save(scope: string, draft: ArtifactDraft): Promise<boolean> {
         const client = this.redis();
+        // What is kept here of this draft is replaced by this write: it is not offered to the shared store first
+        await this.here.remove(scope, draft.id);
         if (client) {
             try {
                 const { drafts, stored } = await this.read(scope);
                 const older = drafts.filter((other) => other.id !== draft.id).slice(DRAFTS_KEPT - 1);
                 await this.drop(client, scope, older.flatMap((other): Array<[string, string]> => (stored.has(other.id) ? [[other.id, stored.get(other.id)!]] : [])));
-                await this.within(client.hSet(DRAFT_KEY + scope, draft.id, JSON.stringify(draft)));
-                await this.within(client.expire(DRAFT_KEY + scope, DRAFT_KEEP_SECONDS));
-                await this.here.remove(scope, draft.id);
-                return;
+                return await this.put(client, scope, draft);
             } catch (error) {
                 console.warn('[ArtifactDrafts] Could not keep a draft in the shared store:', error instanceof Error ? error.message : error);
             }
         }
         await this.here.save(scope, draft);
+        this.owed.add(scope);
+        this.later();
+        return true;
     }
 
     async remove(scope: string, id: string): Promise<void> {

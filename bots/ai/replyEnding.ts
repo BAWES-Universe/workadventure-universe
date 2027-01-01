@@ -48,6 +48,18 @@ export function neededClosing(raw: unknown): boolean {
             else if (ch === quote) quote = '';
             continue;
         }
+        // A whole comment (the repair drops them) opens and closes nothing, whatever it holds. One never closed is read as it stands
+        if (ch === '/' && raw[i + 1] === '*') {
+            const end = raw.indexOf('*/', i + 2);
+            if (end !== -1) {
+                i = end + 1;
+                continue;
+            }
+        } else if (ch === '/' && raw[i + 1] === '/' && raw[i - 1] !== ':') {
+            const end = raw.indexOf('\n', i + 2);
+            i = end === -1 ? raw.length : end;
+            continue;
+        }
         if (ch === '"' || (ch === "'" && ['', '{', '[', ',', ':'].includes(last))) quote = ch;
         else if (ch === '{' || ch === '[') depth++;
         else if (ch === '}' || ch === ']') depth--;

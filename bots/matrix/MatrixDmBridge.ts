@@ -2602,7 +2602,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 },
                 say: async (line, asked) => {
                     const known = await who();
-                    if (known) await this.sayBeside(known.botId, known.person, chat, line, asked);
+                    return known ? this.sayBeside(known.botId, known.person, chat, line, asked) : false;
                 },
                 ...(this.deps.rooms?.tellReplyStopped
                     ? {
@@ -2620,12 +2620,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /** Words said beside a reply: the classifier's confirmation, quick answer or "I'll come to it". Only while the chat is still the two of theirs. */
-    private async sayBeside(botId: string, person: DmPerson, roomId: string, words: string, asked: string): Promise<void> {
+    private async sayBeside(botId: string, person: DmPerson, roomId: string, words: string, asked: string): Promise<boolean> {
         const botUserId = this.botUserId(botId);
-        if (this.saysNothing(botId) || !this.stillTheirs(roomId, botUserId, person.matrixUserId)) return;
+        if (this.saysNothing(botId) || !this.stillTheirs(roomId, botUserId, person.matrixUserId)) return false;
         const line = hideSecrets(words);
         const sent = await this.say(botId, () => this.client.sendText(botUserId, roomId, line));
         if (sent && asked) await this.deps.noteExchange?.(botId, person, asked, line);
+        return !!sent;
     }
 
     /** An event this server will not handle after all (another server has it, or it was closed): a join of it no longer waits here. */
@@ -3231,9 +3232,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // A message that arrived while a reply was written was weighed then: it may be done with already (#315)
         const verdict = event.event_id ? await this.turns.verdictFor(event.event_id) : undefined;
         if (verdict?.take === 'done') {
-            await releaseCompleted();
-            if (verdict.say) await this.sayBeside(botId, person, event.room_id, verdict.say, text);
-            return;
+            if (!verdict.answers) await releaseCompleted();
+            const reached = !verdict.say || (await this.sayBeside(botId, person, event.room_id, verdict.say, text).catch(() => false));
+            if (!verdict.answers) return;
+            if (reached) {
+                await releaseCompleted();
+                return;
+            }
+            // The quick answer is not known to have reached them: the message is answered as usual
         }
         if (verdict?.edited !== undefined && verdict.edited && !holdsAKey(verdict.edited) && (content.msgtype === 'm.text' || content.msgtype === 'm.emote')) text = verdict.edited;
         const leads = verdict?.lead ? [verdict.lead] : [];
@@ -3534,7 +3540,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // Both tries are one message to Matrix: a first try that arrived but whose answer was lost is not sent twice.
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
-                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .catch((error) => {
+                        // Someone may have joined while the first try was out
+                        if (!alone()) throw error;
+                        return out.sendMessage(botUserId, event.room_id, content, txnId);
+                    })
                     .catch(async (error) => {
                         console.warn(`[MatrixDmBridge] Could not send a Brick suggestion from bot ${botId}:`, error?.message ?? error);
                         // Two answers that never came (timeouts, a 5xx) do not say the card was NOT delivered: the claim is given back only when the room was read and the card is not in it.
@@ -3575,7 +3585,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 const txnId = randomUUID();
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
-                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .catch((error) => {
+                        // Someone may have joined while the first try was out
+                        if (!alone()) throw error;
+                        return out.sendMessage(botUserId, event.room_id, content, txnId);
+                    })
                     .then(
                         (eventId) => {
                             // A send that was suppressed resolves with no event id: no card reached the chat, so no typed yes may accept it
@@ -3595,7 +3609,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 const content = { msgtype: 'm.text', body: ask || name, [APP_OFFER_KEY]: { topic: appTopic, app, name, connectKind, state, connectionId, ask, asked, other }, [NOTICE_TXN_KEY]: txnId };
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
-                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .catch((error) => {
+                        // Someone may have joined while the first try was out
+                        if (!alone()) throw error;
+                        return out.sendMessage(botUserId, event.room_id, content, txnId);
+                    })
                     .catch(async (error) => {
                         console.warn(`[MatrixDmBridge] Could not send an App offer from bot ${botId}:`, error?.message ?? error);
                         // The same as the Brick suggestion: two answers that never came do not say the card was NOT delivered. The claim goes back only when the room was read and the card is not in it
@@ -3644,7 +3662,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
                     // The card alone is tried once more, under the same id so one whose answer was lost is not posted twice. Nothing is made again
-                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .catch((error) => {
+                        // Someone may have joined while the first try was out
+                        if (!alone()) throw error;
+                        return out.sendMessage(botUserId, event.room_id, content, txnId);
+                    })
                     .then(landed, async (error) => {
                         const there = await this.noticeInRoom(botUserId, event.room_id, txnId);
                         if (there) return landed(there);

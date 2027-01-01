@@ -290,6 +290,20 @@ describe("MatrixChatMessage replyCards", () => {
         expect(told).toBe(1);
     });
 
+    it("reads a live reply in a chat of two that is not typed as direct, and in no group", () => {
+        setEnv();
+        const event = Object.assign(fakeEvent(BRICK), {
+            getOriginalContent: () => ({ msgtype: "m.text", body: "Done.", "universe.live_reply": "r1" }),
+        }) as unknown as MatrixEvent;
+        const of = (members: number) =>
+            Object.assign(Object.create(room) as typeof room, {
+                getJoinedMemberCount: () => members,
+                getInvitedMemberCount: () => 0,
+            });
+        expect(new MatrixChatMessage(event, of(2), false, false).liveReplyId).toBe("r1");
+        expect(new MatrixChatMessage(event, of(3), false, false).liveReplyId).toBeUndefined();
+    });
+
     it("gives pictures to no message that is not a Brick's own direct reply", () => {
         setEnv();
         timelinePictures = [pictureEvent({ sender: ALICE })];

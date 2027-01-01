@@ -386,6 +386,7 @@ export class IdleBehavior extends BaseBehavior {
         let keepFiles: () => void = () => undefined;
         // With files, who heard the message when it came: someone who walks up while they are read never got it (#1993)
         let arrived: { heard: Heard | undefined } | undefined;
+        const place = url ? this.placeInLine(senderId) : undefined;
         if (url) {
             const files = await this.readBubbleFiles(spaceName, senderId, message, url, mimeType || 'application/octet-stream', mediaType, galleryUrls, uploads);
             message = files.augmented;
@@ -455,7 +456,7 @@ export class IdleBehavior extends BaseBehavior {
         // Interruption-safe generation (handles queue, abort, update, generation tracking)
         await this.safeGenerateResponse(spaceName, senderId, originalUserMessage, message, botId,
             (signal, images) => this.generateAIResponseStream(spaceName, senderId, message, botId, signal, images),
-            url, mediaType, mimeType, galleryUrls, heardAt
+            url, mediaType, mimeType, galleryUrls, heardAt, undefined, place
         );
     }
 

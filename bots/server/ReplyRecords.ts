@@ -202,12 +202,12 @@ export interface RunningReply {
     close(): void;
 }
 
-function soon<T>(answer: Promise<T>, otherwise: T): Promise<T> {
+function soon<T, O = T>(answer: Promise<T>, otherwise: O): Promise<T | O> {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<T>((resolve) => {
+    const late = new Promise<O>((resolve) => {
         timer = setTimeout(() => resolve(otherwise), REPLY_STORE_WAIT_MS);
     });
-    return Promise.race([answer.catch(() => otherwise), late]).finally(() => clearTimeout(timer));
+    return Promise.race<T | O>([answer.catch(() => otherwise), late]).finally(() => clearTimeout(timer));
 }
 
 /**
@@ -266,7 +266,8 @@ export class RunningReplies {
                 return 'here';
             }
             here.stopper.abort();
-            await this.records.stop(replyId, askerId).catch(() => undefined);
+            // The reply has ended here already: a store that is slow to note it doesn't keep the person's Stop waiting
+            await soon(this.records.stop(replyId, askerId), undefined);
             return 'here';
         }
         return (await this.records.stop(replyId, askerId)) === 'stopped' ? 'elsewhere' : 'nothing';
