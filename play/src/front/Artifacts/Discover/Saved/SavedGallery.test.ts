@@ -779,9 +779,8 @@ describe("Maker visibility", () => {
             ["Site", "https://sara.studio/", "noopener noreferrer nofollow ugc", "_blank"],
         ]);
     });
-    it("passes an older window's read, and refuses to hide a page", () => {
-        expect(galleryRequest("makers", { action: "me" }, true)).toBeDefined();
-        expect(galleryRequest("makers", { action: "disable" }, true)).toBeUndefined();
+    it("passes what an older window asks on to Orbit", () => {
+        for (const action of ["me", "disable"]) expect(galleryRequest("makers", { action }, true)).toBeDefined();
     });
     it("reads by visit UUID, reuses the public pin and opens the same artifact window", async () => {
         const close = vi.fn();

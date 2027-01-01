@@ -96,9 +96,10 @@ const collections = {
     delete: action(target, z.object({ deleted: z.literal(true) })),
 };
 const makers = {
-    // `me` and `save` are asked only by a game window opened before the profile form moved to Orbit
+    // `me`, `save` and `disable` are asked only by a game window opened before the profile form moved to Orbit
     me: action(empty, settings),
     save: action(profile, settings),
+    disable: action(empty, settings),
     get: action(z.object({ handle: id }), page, true),
     visit: action(z.object({ userId: id }), page, true),
     preview: action(empty, page),
