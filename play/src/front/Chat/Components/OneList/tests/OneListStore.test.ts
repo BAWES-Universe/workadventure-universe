@@ -5,6 +5,7 @@ import type { ChatRoom, RoomFolder } from "../../../Connection/ChatConnection";
 import { InvitationClock } from "../OneListOrder";
 import type { OneListEntry } from "../OneListStore";
 import {
+    shownChatNames,
     OrderFreeze,
     botChatIdsStore,
     brickEntry,
@@ -456,7 +457,6 @@ describe("the row of a person's own Brick before its chat exists (#1995)", () =>
         isDefault: false,
         createdAt: "2026-11-11T10:00:00.000Z",
         hello: null,
-        madeBy: null,
     };
 
     it("is sorted in by when the Brick was made, and is never unread", () => {
@@ -644,5 +644,53 @@ describe("botChatIdsStore", () => {
         const melody = dmWith("!melody", members);
         expect(roomMatchesSearch(melody, "Melody", "bot", new Set())).toBe(false);
         expect(roomMatchesSearch(melody, "Melody", "bot", new Set(["!melody"]))).toBe(true);
+    });
+});
+
+describe("search by the name a row shows", () => {
+    const me = "@me:chat.test";
+    const brick = "@bot_0b7c1d2e-1111-4222-8333-944455556666:chat.test";
+    const sara = "@sara:chat.test";
+    const chat = (id: string, type: "direct" | "multiple", ...members: string[]) =>
+        fakeRoom(id, 1, {
+            type,
+            members: writable(members.map((member) => ({ id: member }))),
+        } as unknown as Partial<ChatRoom>);
+
+    it("titles a direct chat, and the chat of an own Brick, by the name in Universe now", () => {
+        const shown = shownChatNames(new Map([[brick, "Midas"]]), new Set([brick]), me);
+        expect(shown(chat("dm", "direct", me, brick), "Tech Bro")).toBe("Midas");
+        expect(shown(chat("new", "multiple", me, brick), "Tech Bro")).toBe("Midas");
+        expect(shown(chat("other", "direct", me, sara), "Sara")).toBe("Sara");
+        expect(shown(chat("team", "multiple", me, brick, sara), "Design")).toBe("Design");
+        // Someone else's one-person room keeps its own name
+        const others = shownChatNames(new Map([[sara, "Sara K"]]), new Set(), me);
+        expect(others(chat("room", "multiple", me, sara), "Plans")).toBe("Plans");
+    });
+
+    it("finds a renamed Brick by its new name and not the old one, in the list and inside a folder", () => {
+        const directRooms = writable<ChatRoom[]>([chat("Tech Bro", "direct", me, brick)]);
+        const folders = writable<RoomFolder[]>([fakeFolder("Work", [chat("Tech Bro", "direct", me, brick)])]);
+        const search = writable("midas");
+        const names = writable(shownChatNames(new Map([[brick, "Midas"]]), new Set([brick]), me));
+        const store = createOneListStore(
+            {
+                directRooms,
+                rooms: writable<ChatRoom[]>([]),
+                invitations: writable<ChatRoom[]>([]),
+                folders,
+                hiddenRoomIds: writable<ReadonlySet<string>>(new Set()),
+                search,
+                shownName: names,
+            },
+            new InvitationClock(() => 50),
+            (flush) => flush()
+        );
+        const found = () => get(store).map((entry) => entry.id);
+        const unsubscribe = store.subscribe(() => undefined);
+        expect(found().sort()).toEqual(["Tech Bro", "Work"]);
+        search.set("tech bro");
+        expect(found()).toEqual([]);
+        unsubscribe();
     });
 });

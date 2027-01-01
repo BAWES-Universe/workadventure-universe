@@ -68,6 +68,23 @@ describe("the fixed words of a person's own Brick", () => {
         expect(brickStartCard({ name: "Recipe Brick", description: null }, LL).title).toBe("Start on “Recipe Brick”?");
     });
 
+    it("uses the maker and job for a missing hello in either language and keeps a custom hello", () => {
+        loadLocale("ar-SA");
+        const en = i18nObject("en-US");
+        const ar = i18nObject("ar-SA");
+        const made = { madeBy: { name: "Brick", id: "maker" }, isDefault: false, description: "Recipes" };
+        expect(brickHello("Recipe Brick", en, "Sara", null, made)).toBe(
+            "Hi Sara, I'm Recipe Brick. Brick made me to help with: Recipes. Tap Start and I'll begin."
+        );
+        expect(brickHello("Recipe Brick", en, null, null, made)).toContain("Hi, I'm Recipe Brick.");
+        expect(brickHello("Recipe Brick", ar, "سارة", null, made)).toContain("مرحبًا سارة");
+        expect(brickHello("Recipe Brick", ar, null, null, made)).toContain("اضغط «ابدأ»");
+        expect(brickHello("Recipe Brick", ar, null, "  أهلاً  ", made)).toBe("أهلاً");
+        expect(brickHello("Brick", en, "Sara", null, { ...made, isDefault: true })).toContain("your own helper");
+        expect(brickStartCard({ name: "Brick", description: "الوصفات" }, ar).title).toBe("هل أبدأ في «الوصفات»؟");
+        expect(ar.chat.brick.startGo()).toBe("تفضّل وابدأ.");
+    });
+
     it("lists the ideas a Brick can do today, each with the words a tap sends", () => {
         const LL = i18nObject("en-US");
         const card = brickIdeasCard(LL);

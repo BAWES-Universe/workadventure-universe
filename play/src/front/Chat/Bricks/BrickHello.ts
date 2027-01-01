@@ -17,10 +17,15 @@ export function brickHello(
     brickName: string,
     ll: TranslationFunctions,
     personName?: string | null,
-    ownHello?: string | null
+    ownHello?: string | null,
+    brick?: Pick<BrickCard, "madeBy" | "description" | "isDefault">
 ): string {
     if (ownHello?.trim()) return ownHello.trim();
     const name = personName?.trim();
+    if (brick?.madeBy && !brick.isDefault) {
+        const details = { brick: brickName, maker: brick.madeBy.name, job: brick.description?.trim() || brickName };
+        return name ? ll.chat.brick.madeHello({ ...details, name }) : ll.chat.brick.madeHelloNoName(details);
+    }
     return name ? ll.chat.brick.hello({ name, brick: brickName }) : ll.chat.brick.helloNoName({ brick: brickName });
 }
 

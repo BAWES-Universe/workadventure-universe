@@ -9,7 +9,6 @@
  */
 import type { AdminApiService } from '../server/AdminApiService';
 import { BrickLimitReached } from './BrickLimit';
-import { FIRST_MAX, HELLO_MAX, INSTRUCTIONS_MAX, KNOWN_MAX, LINE_MAX, SHOW_MAX, brickBrief, brickHelloFor, type BrickJob } from './NewBrickBrief';
 import type { AnswersNote } from './AnswerTools';
 
 export const MAKE_BRICK_TOOL = 'make_brick';
@@ -41,10 +40,8 @@ export interface BrickOfferNote {
     /** The one sentence on the card ("You cook a lot. Want a Brick just for recipes?"). */
     ask: string;
     name: string;
-    /** What the Brick that suggests it wrote about the job; composed with who made it, and when, only when the person taps Make it. */
-    job: BrickJob;
-    /** Its first words in its empty chat, as the suggesting Brick wrote them (may be empty: the fixed hello is used then). */
-    hello: string;
+    line: string;
+    instructions: string;
 }
 
 /**
@@ -107,7 +104,10 @@ export interface ReportUnconfirmedNote {
 export type BrickNote = MadeBrickNote | BrickOfferNote | AppOfferNote | ReportSentNote | ReportUnconfirmedNote | AnswersNote;
 
 const NAME_MAX = 40;
+const LINE_MAX = 120;
 const ASK_MAX = 160;
+const HELLO_MAX = 300;
+const INSTRUCTIONS_MAX = 4000;
 
 type ToolDefinition = { type: 'function'; function: { name: string; description: string; parameters: object } };
 
@@ -117,19 +117,8 @@ const NEW_BRICK_FIELDS = {
     instructions: {
         type: 'string',
         description:
-            'How the new Brick should go about its one job. Written to the new Brick as "you". It starts with no memory of this chat, so what this person already told you goes in "known", not here.',
+            'Write a short brief to the new Brick as "you". Give its one job, how to do it, the task requirements already agreed, the first step when the person says Start, and what to show first. It starts with no memory of this chat. Include only shareable job instructions. Never copy the chat, personal details, secrets or private files. Keep all normal confirmation steps.',
     },
-    hello: {
-        type: 'string',
-        description:
-            `Its first words in its empty chat, as itself, to the person by name: that you made it (say your own name), what it already knows from this chat, the first thing it will do, and then "Tap Start and I'll begin" in their language. Never say it is already working. At most ${HELLO_MAX} characters.`,
-    },
-    known: {
-        type: 'string',
-        description: 'Everything this person already told you, or decided, that the new Brick needs, so it never asks for it again. Written to the new Brick as "you". If they told you nothing yet, say "nothing yet".',
-    },
-    first: { type: 'string', description: 'The first thing it will do when they tap Start, one short line, starting with a verb.' },
-    show: { type: 'string', description: 'What it will show them first, and where ("a short list of the recipes it found, in its chat").' },
 };
 
 export function brickToolDefinitions(): ToolDefinition[] {
@@ -148,9 +137,10 @@ export function brickToolDefinitions(): ToolDefinition[] {
                     type: 'object',
                     properties: {
                         ...NEW_BRICK_FIELDS,
+                        hello: { type: 'string', description: 'The first words the new Brick shows in its empty chat, as itself, in the language of the person. In one or two short sentences say its job and first step, then invite them to tap Start. Do not include private details or say it is working already.' },
                         second: { type: 'boolean', description: 'True only when they asked for another one of a name they already have.' },
                     },
-                    required: ['name', 'line', 'instructions', 'hello', 'known', 'first', 'show'],
+                    required: ['name', 'line', 'instructions'],
                 },
             },
         },
@@ -170,7 +160,7 @@ export function brickToolDefinitions(): ToolDefinition[] {
                         ask: { type: 'string', description: 'The card\'s one question to them, in their language: "You cook a lot. Want a Brick just for recipes?"' },
                         ...NEW_BRICK_FIELDS,
                     },
-                    required: ['topic', 'ask', 'name', 'line', 'instructions', 'hello', 'known', 'first', 'show'],
+                    required: ['topic', 'ask', 'name', 'line', 'instructions'],
                 },
             },
         },
@@ -208,11 +198,6 @@ export interface BrickToolContext {
     userId: string;
     /** Where this turn's notes for the game wait until the reply goes out. */
     notes: BrickNote[];
-    /** The Brick that asks, by its name, and the person by the name the chat knows them by (empty when unknown): the new Brick's brief says who made it for whom. */
-    makerName: string;
-    personName: string;
-    /** When it is made; the clock, unless a test says. */
-    now?: () => Date;
 }
 
 /** Runs one of the two tools. Never throws: the model is told in plain words what happened. */
@@ -228,21 +213,19 @@ function makingIn(notes: BrickNote[]): Map<string, Promise<Record<string, unknow
     return making;
 }
 
-async function makeBrick(brickName: string, job: BrickJob, args: Record<string, unknown>, context: BrickToolContext): Promise<Record<string, unknown>> {
-    const names = { name: brickName, maker: context.makerName, person: context.personName };
+async function makeBrick(brickName: string, line: string, instructions: string, args: Record<string, unknown>, context: BrickToolContext): Promise<Record<string, unknown>> {
+    const hello = text(args.hello, HELLO_MAX);
     try {
         const { made, brick } = await context.admin.makeBrickFor(context.botId, context.userId, {
             name: brickName,
-            description: job.line,
-            // Always the same shape, with Universe's own first line saying who made it and when (see NewBrickBrief.ts)
-            chatInstructions: brickBrief(job, { maker: context.makerName, person: context.personName, madeAt: (context.now ?? (() => new Date()))() }),
-            // What the maker wrote, or fixed words made from its fields: never the generic hello every Brick has
-            hello: brickHelloFor(args.hello, job, names),
+            description: line,
+            chatInstructions: instructions,
+            ...(hello ? { hello } : {}),
             ...(args.second === true ? { evenIfThere: true } : {}),
         });
         context.notes.push({ kind: 'made', id: brick.id, name: brick.name, line: brick.description, look: brick.characterTextureId, made });
         return made
-            ? { made: true, name: brick.name, note: `It is ready, knows the job, and starts on "${job.first}" when they tap Start in its chat. Say so in one or two short sentences, and give them this link to its chat, with its words in their language and its address exactly as written: ${chatLink(brick.id)}. It is in their Chats too.` }
+            ? { made: true, name: brick.name, note: `It is ready and knows its job. Say so in one or two short sentences, and give them this link to its chat, with its words in their language and its address exactly as written: ${chatLink(brick.id)}. It is in their Chats too.` }
             : { made: false, name: brick.name, note: `They already have a Brick of this name, so nothing new was made. Tell them, and give them this link to its chat, with its words in their language and its address exactly as written: ${chatLink(brick.id)}. Make a second only if they ask for one.` };
     } catch (error) {
         // Over "New Bricks per hour": nothing was made, and trying again now cannot work. Orbit's line names when it can.
@@ -256,20 +239,11 @@ async function makeBrick(brickName: string, job: BrickJob, args: Record<string, 
 
 export async function runBrickTool(name: string, args: Record<string, unknown>, context: BrickToolContext): Promise<Record<string, unknown>> {
     const brickName = text(args.name, NAME_MAX);
-    const job: BrickJob = {
-        line: text(args.line, LINE_MAX),
-        instructions: longText(args.instructions, INSTRUCTIONS_MAX),
-        known: longText(args.known, KNOWN_MAX),
-        first: text(args.first, FIRST_MAX),
-        show: text(args.show, SHOW_MAX),
-    };
+    const line = text(args.line, LINE_MAX);
+    const instructions = longText(args.instructions, INSTRUCTIONS_MAX);
     if (!brickName) return { error: 'Give the Brick a name.' };
     // Its job is what makes it a Brick: one without its line or instructions is neither made nor offered
-    if (!job.line || !job.instructions) return { error: 'Give the Brick its one line and its instructions, then call this again.' };
-    // What it knows, what it does first and what it shows first are what stop it asking the person again for what they already gave
-    if (!job.known || !job.first || !job.show) {
-        return { error: 'Give the Brick what the person already told you ("known", or "nothing yet"), the first thing it will do ("first") and what it will show them first ("show"), then call this again.' };
-    }
+    if (!line || !instructions) return { error: 'Give the Brick its one line and its instructions, then call this again.' };
 
     if (name === MAKE_BRICK_TOOL) {
         // One Brick per ask: a model that calls twice in one reply gets the first one back, also while the first is
@@ -283,7 +257,7 @@ export async function runBrickTool(name: string, args: Record<string, unknown>, 
             const result = await first;
             return 'error' in result ? result : { made: result.made, name: result.name, note: 'Already done in this reply.' };
         }
-        const run = makeBrick(brickName, job, args, context).then((result) => {
+        const run = makeBrick(brickName, line, instructions, args, context).then((result) => {
             // Only a Brick that was made is shared: after a failure the model may try again in this reply, and that
             // try asks Orbit again
             if ('error' in result) making.delete(key);
@@ -304,7 +278,7 @@ export async function runBrickTool(name: string, args: Record<string, unknown>, 
         if (offered?.topics.some((one) => sameTopic(one, topic))) {
             return { shown: false, note: 'This was already suggested to them once. Never suggest it again, and do not mention it.' };
         }
-        context.notes.push({ kind: 'offer', topic, ask, name: brickName, job, hello: text(args.hello, HELLO_MAX) });
+        context.notes.push({ kind: 'offer', topic, ask, name: brickName, line, instructions });
         return { shown: true, note: 'The card goes under your answer. Do not mention it in your words.' };
     }
     return { error: 'Unknown tool.' };

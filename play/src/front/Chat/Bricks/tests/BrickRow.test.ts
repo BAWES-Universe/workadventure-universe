@@ -106,7 +106,6 @@ const brick = (over: Partial<BrickCard> = {}): BrickCard => ({
     isDefault: true,
     createdAt: new Date().toISOString(),
     hello: null,
-    madeBy: null,
     ...over,
 });
 

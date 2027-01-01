@@ -379,7 +379,6 @@ export function guestBrickCard(ll: TranslationFunctions, now: number): BrickCard
         characterTextureId: DEFAULT_BRICK_LOOK,
         enabled: true,
         isDefault: false,
-        madeBy: null,
         createdAt: new Date(now).toISOString(),
         hello: null,
     };

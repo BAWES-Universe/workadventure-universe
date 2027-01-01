@@ -26,7 +26,7 @@ export interface BrickCard {
      * The Brick of this same person that made it in their chat with it: its empty chat says "Made by" and starts with one
      * Start card. Null for every other Brick, and when its maker is deleted.
      */
-    madeBy: { id: string; name: string } | null;
+    madeBy?: { id: string; name: string } | null;
 }
 
 /** A Brick its owner deleted (#1996): it waits on the Bricks page with Undo until the day it is gone for good. */
@@ -68,7 +68,7 @@ export function parseBrickCard(value: unknown): BrickCard | undefined {
 function parseMadeBy(value: unknown): { id: string; name: string } | null {
     if (!value || typeof value !== "object") return null;
     const { id, name } = value as Record<string, unknown>;
-    if (typeof id !== "string" || !id || typeof name !== "string" || !name.trim()) return null;
+    if (typeof id !== "string" || !id.trim() || typeof name !== "string" || !name.trim()) return null;
     return { id, name: name.trim().slice(0, NAME_MAX) };
 }
 
@@ -415,19 +415,12 @@ export interface BrickOffer {
     /** What that Brick does, in a few words ("It keeps your recipes in one place"). */
     line: string;
     instructions: string;
-    /** What the suggesting Brick wrote for what the made Brick knows, does first and shows first, and its first words: sent back as they are. */
-    known: string;
-    first: string;
-    show: string;
-    hello: string;
 }
 
 const TOPIC_MAX = 60;
 const ASK_MAX = 200;
 const OFFER_LINE_MAX = 120;
-const INSTRUCTIONS_MAX = 4000;
-const KNOWN_MAX = 1500;
-const FIRST_MAX = 300;
+const INSTRUCTIONS_MAX = 2000;
 
 /** The suggestion a bot's message carries; undefined for anyone else's message or one that lacks a part. */
 export function readBrickOffer(
@@ -437,17 +430,13 @@ export function readBrickOffer(
     const offer = content[BRICK_OFFER_KEY];
     if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.text") return undefined;
     if (!offer || typeof offer !== "object") return undefined;
-    const { topic, ask, name, line, instructions, known, first, show, hello } = offer as Record<string, unknown>;
+    const { topic, ask, name, line, instructions } = offer as Record<string, unknown>;
     const read: BrickOffer = {
         topic: text(topic, TOPIC_MAX),
         ask: text(ask, ASK_MAX),
         name: text(name, NAME_MAX),
         line: text(line, OFFER_LINE_MAX),
         instructions: typeof instructions === "string" ? instructions.trim().slice(0, INSTRUCTIONS_MAX) : "",
-        known: typeof known === "string" ? known.trim().slice(0, KNOWN_MAX) : "",
-        first: text(first, FIRST_MAX),
-        show: text(show, FIRST_MAX),
-        hello: text(hello, LINE_MAX),
     };
     return read.topic && read.ask && read.name ? read : undefined;
 }

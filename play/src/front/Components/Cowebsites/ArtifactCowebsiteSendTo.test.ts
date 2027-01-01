@@ -28,6 +28,20 @@ vi.mock("../../Artifacts/ArtifactApi", () => {
         payOnArtifact: vi.fn(),
     };
 });
+const discover = vi.hoisted(() => ({ status: undefined as unknown }));
+// The owner's Discover state, as the window's controller holds it once Orbit answered
+vi.mock("../../Artifacts/Discover/shareState", async () => {
+    const { readable } = await import("svelte/store");
+    return {
+        discoverShare: () => ({
+            ...readable({ status: discover.status, shelves: [] }),
+            connect: vi.fn(),
+            read: vi.fn(),
+            save: vi.fn(),
+            shelves: vi.fn(),
+        }),
+    };
+});
 vi.mock("../EmbedScreens/OpenHereRow.svelte", async () => ({
     default: (await import("./ArtifactTestStub.svelte")).default,
 }));
@@ -200,6 +214,42 @@ describe("Send to in a document's Download list", () => {
         });
         // The list closes behind the tap
         expect(byId(target, "artifactDownloadMenu")).toBeNull();
+        view.$destroy();
+    });
+});
+
+describe("What Anyone with the link says about Discover", () => {
+    beforeAll(() => {
+        loadLocale("en-US");
+        setLocale("en-US");
+    });
+    afterEach(() => {
+        document.body.innerHTML = "";
+        vi.clearAllMocks();
+    });
+    const status = (on: boolean) => ({
+        itemId: "i",
+        on,
+        state: on ? "on_discover" : "off",
+        version: on ? 2 : null,
+        reason: null,
+        shelf: { chosen: null, source: null, maker: { state: "unanswered", shelfId: null }, auto: null, lock: null },
+    });
+
+    it.each([
+        [false, true],
+        [true, false],
+    ])("with Discover %s it says the page is not listed anywhere: %s", async (on, unlisted) => {
+        discover.status = status(on);
+        const { target, view } = await open(NO_TABLE, {
+            owner: true,
+            openScope: "link",
+            published: { version: 2, at: "2026-11-11T10:00:00.000Z", available: true },
+        });
+        byId(target, "artifactShare")?.click();
+        await settle();
+        expect(target.textContent).toContain("No sign-in needed.");
+        expect(target.textContent?.includes("Not listed anywhere.")).toBe(unlisted);
         view.$destroy();
     });
 });

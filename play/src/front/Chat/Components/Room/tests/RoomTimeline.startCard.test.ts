@@ -114,7 +114,7 @@ describe("Start on a made Brick's card, in a chat that already exists", () => {
         Element.prototype.scroll = () => undefined;
     });
 
-    async function open(send: (words: string) => Promise<void>) {
+    async function open(send: (words: string) => Promise<void>, extraMember = false) {
         const sendMessageConfirmed = vi.fn(send);
         const room = Object.assign(Object.create(MatrixChatRoom.prototype) as MatrixChatRoom, {
             matrixRoom,
@@ -138,6 +138,7 @@ describe("Start on a made Brick's card, in a chat that already exists", () => {
             notSentMessages: writable([]),
             members: writable([
                 { id: "@bot_0b7c1d2e-1111-4222-8333-944455556666:matrix.test", membership: writable("join") },
+                ...(extraMember ? [{ id: "@friend:matrix.test", membership: writable("join") }] : []),
             ]),
             areNotificationsMuted: writable(true),
             sendMessageConfirmed,
@@ -145,7 +146,11 @@ describe("Start on a made Brick's card, in a chat that already exists", () => {
         const target = document.createElement("div");
         document.body.appendChild(target);
         const view = new RoomTimeline({ target, props: { room } });
-        await vi.waitFor(() => expect(target.querySelector('[data-choice="start"]')).not.toBeNull());
+        if (extraMember) {
+            await vi.waitFor(() => expect(target.querySelector('[data-testid="brickHello"]')).not.toBeNull());
+        } else {
+            await vi.waitFor(() => expect(target.querySelector('[data-choice="start"]')).not.toBeNull());
+        }
         const start = () => target.querySelector<HTMLElement>('[data-choice="start"]')!;
         return {
             target,
@@ -157,6 +162,30 @@ describe("Start on a made Brick's card, in a chat that already exists", () => {
             },
         };
     }
+
+    it("keeps the maker and Start card out of a chat with another person", async () => {
+        const { target, sendMessageConfirmed, close } = await open(() => Promise.resolve(), true);
+        expect(target.querySelector('[data-testid="brickMadeBy"]')).toBeNull();
+        expect(target.querySelector('[data-choice="start"]')).toBeNull();
+        expect(sendMessageConfirmed).not.toHaveBeenCalled();
+        close();
+    });
+
+    it("starts only on a tap with the words of the current language", async () => {
+        loadLocale("ar-SA");
+        setLocale("ar-SA");
+        try {
+            const { target, start, sendMessageConfirmed, close } = await open(() => Promise.resolve());
+            expect(target.textContent).toContain("أنشأني");
+            expect(start().textContent).toContain("ابدأ");
+            expect(sendMessageConfirmed).not.toHaveBeenCalled();
+            start().click();
+            await vi.waitFor(() => expect(sendMessageConfirmed).toHaveBeenCalledWith("تفضّل وابدأ."));
+            close();
+        } finally {
+            setLocale("en-US");
+        }
+    });
 
     it("says on the card when the server refuses the words, and sends the same words on the next tap", async () => {
         const answers = [Promise.reject.bind(Promise, new Error("refused")), () => Promise.resolve()];
