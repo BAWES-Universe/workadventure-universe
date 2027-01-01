@@ -258,3 +258,5 @@ export { default as IconBallFootball } from "~icons/tabler/ball-football";
 export { default as IconBulb } from "~icons/tabler/bulb";
 export { default as IconCat } from "~icons/tabler/cat";
 export { default as IconPlane } from "~icons/tabler/plane";
+export { default as IconDeviceMobile } from "~icons/tabler/device-mobile";
+export { default as IconZoomIn } from "~icons/tabler/zoom-in";

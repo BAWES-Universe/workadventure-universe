@@ -43,6 +43,8 @@ export function stepLine(texts: JobRowWords, job: ComputerJob): string {
 export function rowLine(texts: JobRowWords, view: BrickComputerView, job: ComputerJob): string {
     const words = texts.chat.brick.computer;
     switch (jobRowState(view, job)) {
+        case "browsing":
+            return texts.chat.brick.browser.rowUsing();
         case "waking":
             return words.rowWaking({ step: words.gettingReady() });
         case "working":
@@ -93,6 +95,33 @@ export function activityLine(texts: TranslationFunctions, view: BrickComputerVie
     return job.pausedWhy === "allowance" || job.pausedWhy === "rule"
         ? words.activityTimeAfter({ line, time })
         : words.activityPausedFor({ time });
+}
+
+/** Why "Open browser" could not open, in words. A spending limit the person set is said in Orbit's own words for it. */
+export function browserRefusalWords(
+    texts: TranslationFunctions,
+    refused: { reason: string; words: string },
+    name: string
+): string {
+    const words = texts.chat.brick.browser;
+    switch (refused.reason) {
+        case "busy":
+            return words.busy({ name });
+        case "allowance":
+            return words.allowance();
+        case "pool":
+            return words.pool();
+        case "paused":
+            return words.paused();
+        case "not_open":
+            return words.notOpen();
+        case "not_secured":
+            return words.notReady();
+        case "rule":
+            return refused.words || words.failed();
+        default:
+            return words.failed();
+    }
 }
 
 /** What to tell the person when Orbit said no to a tap on one job. Null when the page only had to be read again. */

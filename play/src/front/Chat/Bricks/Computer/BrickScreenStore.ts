@@ -4,6 +4,10 @@ import type { Readable } from "svelte/store";
 export interface BrickRef {
     id: string;
     name: string;
+    /** Its look, where the caller has it: the screen draws its picture. */
+    characterTextureId?: string | null;
+    /** Opened with "Open browser": the screen takes over as soon as it is open. */
+    takeOver?: boolean;
 }
 
 /** The Brick whose computer screen is open (Watch, game #2000), over the chat panel. Undefined: none. */

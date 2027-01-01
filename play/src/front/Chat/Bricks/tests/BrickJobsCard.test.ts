@@ -108,6 +108,18 @@ describe("a Brick's jobs in chat", () => {
         card = undefined;
         expect(controls.stop).toHaveBeenCalledTimes(2);
     });
+    it("keeps the open browser row in the selected language", async () => {
+        const current = view();
+        current.job = { ...current.job!, kind: "browser", status: "waiting", control: "person" };
+        store.set(new Map([[brick.id, current]]));
+        card = mount(true);
+        expect(words()).toContain("You're using it · counts as computer time");
+        loadLocale("ar-SA");
+        setLocale("ar-SA");
+        await tick();
+        expect(words()).toContain("أنت تستخدمه · يُحتسب من وقت الكمبيوتر");
+        expect(words()).not.toContain("You're using it");
+    });
     it("renders Arabic headings, row states, progress and folded labels", async () => {
         loadLocale("ar-SA");
         setLocale("ar-SA");
