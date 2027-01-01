@@ -2381,7 +2381,8 @@ export class BotClient {
             }
             // The end of the reply is its whole text, replacing what was streamed: held words and anything the pieces could not hide come with it. A final text that is
             // empty on purpose stays empty (the words went into cards)
-            if (isFinal && finalContent === undefined && hider?.started) finalContent = hider.all();
+            // A reply the person stopped keeps only the words already shown: read whole, half a password or key does not look like one yet
+            if (isFinal && finalContent === undefined && hider?.started) finalContent = stopped ? hider.shown : hider.all();
             if (isFinal || isError) hiders.delete(key);
             if (finalContent) finalContent = hideSecrets(finalContent);
             if (errorMessage) errorMessage = hideSecrets(errorMessage);
