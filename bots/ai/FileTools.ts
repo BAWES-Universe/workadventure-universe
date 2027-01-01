@@ -107,6 +107,9 @@ export interface FileToolContext {
     admin: Pick<AdminApiService, 'findBotFiles' | 'getBotFile' | 'readBotFile' | 'beginFileReview' | 'keepReviewItem' | 'endFileReview' | 'readFileReview'>;
     /** Shows the person the card of a review that did not finish (see `FileReviewTools`). */
     askNotFinished?: ReviewToolContext['askNotFinished'];
+    /** For the cards of a long review (see `FileReviewTools`). */
+    hasComputer?: ReviewToolContext['hasComputer'];
+    onReview?: ReviewToolContext['onReview'];
     /** Who and where; for a reply other people read (#1993), also that it is one and who else is there. */
     call: FileReachCall;
     /** Other people read this reply (#1993): only files all of them were there for are found, read or sent. */
@@ -181,7 +184,7 @@ export async function runFileTool(name: string, args: Record<string, unknown>, c
             case KEEP_NOTE_TOOL:
             case FINISH_REVIEW_TOOL:
             case READ_REVIEW_TOOL:
-                return await runReviewTool(name, args, { admin: context.admin, call: context.call, everyoneHere: context.everyoneHere, askNotFinished: context.askNotFinished });
+                return await runReviewTool(name, args, { admin: context.admin, call: context.call, everyoneHere: context.everyoneHere, askNotFinished: context.askNotFinished, hasComputer: context.hasComputer, onReview: context.onReview });
             default:
                 return { error: `Unknown tool ${name}` };
         }

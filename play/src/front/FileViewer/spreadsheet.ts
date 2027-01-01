@@ -63,6 +63,8 @@ export interface SheetCell {
 
 export interface SheetView {
     name: string;
+    /** The tab's number in the file, from 1, hidden and chart tabs counted: what another reader of the file calls it. */
+    tab?: number;
     /** Up to fileLimits.tableRows rows from the top of the sheet, each up to fileLimits.tableColumns cells from column A. */
     rows: SheetCell[][];
     columnCount: number;
@@ -537,6 +539,7 @@ export async function readSpreadsheet(bytes: ArrayBuffer): Promise<SheetView[]> 
     const looks = head[0] === 0x50 ? await readXlsxLook(bytes) : undefined;
     return (visible.length > 0 ? visible : sheets).map(({ name }) => {
         const view = viewOfSheet(XLSX, name, workbook.Sheets[name], budget, looks?.[workbook.SheetNames.indexOf(name)]);
+        view.tab = workbook.SheetNames.indexOf(name) + 1;
         // The rows of a cut repeat still count in the sheet's length.
         const cut = opened.cutRows.get(name);
         if (cut !== undefined && view.rowsCut && view.totalRows !== undefined) view.totalRows += cut;

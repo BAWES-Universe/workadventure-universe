@@ -17,6 +17,7 @@
     import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
+    import BotReviewCard from "../../Bots/BotReviewCard.svelte";
     import BotAnswersCard from "../../Bots/BotAnswersCard.svelte";
     import BrickWorkCard from "../../Bricks/BrickWorkCard.svelte";
     import BrickWorkedWith from "../../Bricks/BrickWorkedWith.svelte";
@@ -178,6 +179,9 @@
     // A bot's steps line (#1545) is drawn without a bubble and takes no replies or reactions
     const steps = message.steps ?? readable(undefined);
     $: isSteps = $steps !== undefined && replyDepth === 0 && !isQuotedMessage;
+    // A long file review's card is drawn the same way: its own box, no bubble, no replies or reactions
+    const review = message.review ?? readable(undefined);
+    $: isReview = $review !== undefined && replyDepth === 0 && !isQuotedMessage;
     // The card of a change to how much a Brick says is its own surface: no bubble around it, no replies or reactions
     const answers = message.answers ?? readable(undefined);
     $: isAnswers = $answers !== undefined && replyDepth === 0 && !isQuotedMessage;
@@ -196,6 +200,7 @@
         !plain &&
         !unsent &&
         !isSteps &&
+        !isReview &&
         !isAnswers &&
         replyDepth === 0 &&
         !isQuotedMessage &&
@@ -382,6 +387,7 @@
             class:sending={$sending}
             aria-busy={$sending}
             class:steps-line={isSteps}
+            class:review-card={isReview}
             class="message rounded-md
                     {$isDeleted && !isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
                     {$isDeleted && isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
@@ -389,6 +395,7 @@
             !messageFromSystem &&
             !$isDeleted &&
             !isSteps &&
+            !isReview &&
             !isAnswers &&
             !artifactCard &&
             !pageAlone &&
@@ -443,6 +450,8 @@
 
                 {#if isSteps}
                     <BotStepsLine {steps} />
+                {:else if isReview}
+                    <BotReviewCard {review} messageId={id} />
                 {:else if isAnswers}
                     <BotAnswersCard
                         {answers}
@@ -604,7 +613,7 @@
                 {#if $reactionsWithUsers.length > 0}
                     <MessageReactions classes={isMyMessage ? "right-2" : "left-2"} reactions={$reactionsWithUsers} />
                 {/if}
-                {#if $isModified && !isSteps && !isAnswers}
+                {#if $isModified && !isSteps && !isReview && !isAnswers}
                     <div class="text-white/50 text-xxs p-0 m-0 px-2 pb-1 text-right">
                         ({$LL.chat.messageEdited()})
                     </div>
@@ -830,6 +839,10 @@
         color: rgb(255 255 255 / 0.55);
     }
 
+    /* A review card brings its own box and width */
+    .message.review-card {
+        background: transparent;
+    }
     /* A bot's steps line is as wide as its words */
     .message.steps-line {
         min-width: 0;

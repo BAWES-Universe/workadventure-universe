@@ -122,6 +122,8 @@ export interface ChatFileToOpen {
     startAt?: number;
     /** For an HTML file: see `FileViewerSource.showCode`. */
     showCode?: boolean;
+    /** Opens at this place: a PDF's page, or a workbook's tab as the file numbers its tabs (both from 1). */
+    start?: { page?: number; tab?: number };
 }
 
 /**
@@ -135,9 +137,9 @@ export function openChatFileInViewer(file: ChatFileToOpen): void {
     const existing = get(coWebsites).find(
         (coWebsite) => coWebsite instanceof FileViewerCoWebsite && coWebsite.source.key === key
     );
-    // Asked for its code, or open on its code and now asked for the page: the panel opens afresh.
+    // A code toggle or a link to a specific page or tab needs a fresh panel.
     const onCode = existing instanceof FileViewerCoWebsite && existing.source.showCode === true;
-    if (existing && (file.showCode || onCode)) coWebsites.remove(existing);
+    if (existing && (file.showCode || onCode || file.start)) coWebsites.remove(existing);
     else if (existing && !(existing instanceof FileViewerCoWebsite && existing.source.audio && file.startPlaying)) {
         // Already open: with other panels open, it moves to the end, where the container shows the newest panel.
         if (get(coWebsites).length > 1) {
@@ -165,6 +167,7 @@ export function openChatFileInViewer(file: ChatFileToOpen): void {
         senderName: file.senderName,
         sentByMe: file.sentByMe,
         showCode: file.showCode,
+        ...(file.start ? { start: file.start } : {}),
         audio: isAudio
             ? {
                   url: file.url,

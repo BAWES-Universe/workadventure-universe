@@ -7,12 +7,22 @@ export type UnreadableReason = (typeof UNREADABLE_REASONS)[number];
 export const STOP_REASONS = ['you_stopped', 'allowance', 'connection', 'no_progress', 'unfinished', 'file_changed'] as const;
 export type StopReason = (typeof STOP_REASONS)[number];
 
+/** One problem found in a file, and where it is when the Brick knows: a page of a PDF or a tab of a spreadsheet, counted from 1. */
+export interface ReviewProblem {
+    text: string;
+    page: number | null;
+    tab: number | null;
+    onComputer: boolean;
+}
+
 export interface ReviewItemView {
     name: string;
     state: 'pending' | 'reviewed' | 'unreadable';
     reason: UnreadableReason | null;
     note: string | null;
     findings: number;
+    /** Empty from an Orbit that keeps none. */
+    problems: ReviewProblem[];
 }
 
 export interface ReviewView {
@@ -35,7 +45,21 @@ export type ReviewAnswer = { ok: true; review: ReviewView; resumed?: boolean; sk
 
 /** The longest note kept for one file: what `keep_review_note` takes and what a review read back holds (the same number, so a note is never cut on the way back). */
 export const NOTE_MAX = 4800;
+/** The most problems kept for one file, and the longest one (Orbit's bounds: a Discord embed's 25 fields, a Slack header's 150 characters). */
+export const PROBLEMS_PER_FILE = 25;
+export const PROBLEM_CHARS = 150;
+
 const isString = (value: unknown, max = 1024): value is string => typeof value === 'string' && value.length <= max;
+const placeOf = (value: unknown): number | null => (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 100_000 ? value : null);
+
+function problemsOf(value: unknown): ReviewProblem[] {
+    if (!Array.isArray(value)) return [];
+    return value.slice(0, PROBLEMS_PER_FILE).flatMap((raw: unknown) => {
+        const row = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+        if (!row || !isString(row.text, 600) || !row.text) return [];
+        return [{ text: row.text, page: placeOf(row.page), tab: placeOf(row.tab), onComputer: row.onComputer === true }];
+    });
+}
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 100_000;
 
 export function reviewViewOf(raw: unknown): ReviewView | null {
@@ -52,7 +76,7 @@ export function reviewViewOf(raw: unknown): ReviewView | null {
         const item = entry as Record<string, unknown>;
         if (!isString(item.name, 300) || (item.state !== 'pending' && item.state !== 'reviewed' && item.state !== 'unreadable') || !isCount(item.findings)) return null;
         const reason = (UNREADABLE_REASONS as readonly string[]).includes(String(item.reason)) ? (item.reason as UnreadableReason) : null;
-        items.push({ name: item.name, state: item.state, reason: item.state === 'unreadable' ? (reason ?? 'other') : null, note: typeof item.note === 'string' ? item.note.slice(0, NOTE_MAX) : null, findings: item.findings });
+        items.push({ name: item.name, state: item.state, reason: item.state === 'unreadable' ? (reason ?? 'other') : null, note: typeof item.note === 'string' ? item.note.slice(0, NOTE_MAX) : null, findings: item.findings, problems: problemsOf(item.problems) });
     }
     const names = (value: unknown): string[] | null => (Array.isArray(value) && value.every((v) => isString(v, 300)) ? (value as string[]) : null);
     const notYet = names(row.notYet);
@@ -90,5 +114,7 @@ export function reviewAnswerOf(status: number, data: unknown): ReviewAnswer {
         };
     }
     if (row.ok === false && typeof row.reason === 'string' && /^[a-z_]{1,24}$/.test(row.reason) && status >= 400 && status < 500) return { ok: false, reason: row.reason };
+    // The route's own refusal of a body it does not take
+    if (status === 400 && typeof row.error === 'string') return { ok: false, reason: 'bad_input' };
     return { ok: false, reason: 'unavailable' };
 }
