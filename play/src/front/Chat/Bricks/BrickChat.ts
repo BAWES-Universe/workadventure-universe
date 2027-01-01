@@ -124,7 +124,7 @@ async function carryTyped(room: ChatRoom, typed: string): Promise<void> {
     if (typed.replace(/<br>/g, "").trim() === "") return;
     const { draftMessageService } = await import("../Services/DraftMessageService");
     const chatId = localUserStore.getChatId();
-    draftMessageService.saveDraft({
+    void draftMessageService.saveDraft({
         id: `${room.id}-${chatId ?? "0"}`,
         roomId: room.id,
         userId: chatId,

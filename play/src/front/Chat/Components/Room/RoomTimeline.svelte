@@ -192,27 +192,18 @@
     import { IconChevronLeft, IconChevronRight, IconLoader, IconLock, IconMailBox } from "@wa-icons";
 
     export let room: ChatRoom;
+    export let onLeave: (() => void) | undefined = undefined;
+    const merger = gameManager.tryGetCurrentGameScene()?.userProviderMerger;
 
     // Messages show the sender's woka when their chat account has no picture (Matrix users).
     if (!hasContext(WOKA_BY_CHAT_ID_CONTEXT)) {
-        setContext(
-            WOKA_BY_CHAT_ID_CONTEXT,
-            createWokaByChatIdStore(
-                gameManager.getCurrentGameScene().userProviderMerger,
-                withMyBricks(currentChatPeople()?.store)
-            )
-        );
+        setContext(WOKA_BY_CHAT_ID_CONTEXT, createWokaByChatIdStore(merger, withMyBricks(currentChatPeople()?.store)));
     }
     // A direct chat names the other person as they go by in Universe (header and profile).
     if (!hasContext(NAME_BY_CHAT_ID_CONTEXT)) {
         setContext(
             NAME_BY_CHAT_ID_CONTEXT,
-            withMyBrickNames(
-                createNameByChatIdStore(
-                    gameManager.getCurrentGameScene().userProviderMerger,
-                    withMyBricks(currentChatPeople()?.store)
-                )
-            )
+            withMyBrickNames(createNameByChatIdStore(merger, withMyBricks(currentChatPeople()?.store)))
         );
     }
 
@@ -248,7 +239,7 @@
     // In a direct chat and a proximity chat, each person's woka sits on their colour from People (header, profile,
     // messages). Group chats keep the plain circle.
     const showsPeopleColours = writable(false);
-    const colourByChatId = createColourByChatIdStore(gameManager.getCurrentGameScene().userProviderMerger);
+    const colourByChatId = createColourByChatIdStore(merger);
     setContext<Readable<PersonColourOf>>(
         PERSON_COLOUR_CONTEXT,
         derived([showsPeopleColours, colourByChatId], ([$showsPeopleColours, $colourByChatId]) =>
@@ -314,8 +305,7 @@
 
     let messageInputBarRef: MessageInputBar;
 
-    const gameScene = gameManager.getCurrentGameScene();
-    const chatRoomsEnableInAdmin = gameScene.room.isChatEnabled;
+    const chatRoomsEnableInAdmin = gameManager.currentMapRoom.isChatEnabled;
     const direction = document.documentElement.getAttribute("dir") || "ltr";
 
     $: messages = room?.messages;
@@ -1317,6 +1307,7 @@
     }
 
     function goBackAndClearSelectedChatMessage() {
+        if (onLeave) return onLeave();
         leaveChat();
     }
 

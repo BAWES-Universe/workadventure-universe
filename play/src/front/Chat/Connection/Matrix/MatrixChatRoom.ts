@@ -43,6 +43,7 @@ import type {
 } from "../ChatConnection";
 import { ChatPermissionLevel, InvitationNoLongerAvailableError } from "../ChatConnection";
 import { isAChatRoomIsVisible, navChat, selectedChatMessageToReply, botsChatIds } from "../../Stores/ChatStore";
+import { beforeMap } from "../../FirstConversation/link";
 import { readBotSteps } from "../../Bots/BotSteps";
 import { brickAnswersChanged, readBotAnswers } from "../../Bots/BotAnswers";
 import { readNoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
@@ -237,7 +238,7 @@ export class MatrixChatRoom
         private matrixRoom: Room,
         private notifyNewMessage = (message: MatrixChatMessage) => {
             if (!localUserStore.getChatSounds() || get(this.areNotificationsMuted)) return;
-            if (gameManager.getCurrentGameScene().playSound("new-message")) chatSoundPlayed(this.id);
+            if (gameManager.tryGetCurrentGameScene()?.playSound("new-message")) chatSoundPlayed(this.id);
             notificationManager.createNotification(
                 new MessageNotification(
                     message.sender?.username ?? "unknown",
@@ -781,7 +782,8 @@ export class MatrixChatRoom
             ) {
                 this.notifyNewMessage(message);
                 message.notified = true;
-                if (!isAChatRoomIsVisible() && get(selectedRoomStore)?.id !== "proximity") {
+                // The conversation screen before the map shows its own chat: nothing else is selected under it.
+                if (!get(beforeMap) && !isAChatRoomIsVisible() && get(selectedRoomStore)?.id !== "proximity") {
                     selectedRoomStore.set(this);
                     navChat.switchToChat();
                 }
