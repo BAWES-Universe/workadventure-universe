@@ -1,6 +1,11 @@
 import { z } from "zod";
 import type { Request, Response } from "express";
+import { json } from "express";
 import Debug from "debug";
+import { PICTURE_EDIT_TYPE, pictureChange } from "../../common/ArtifactPictures";
+import { galleryRequest } from "../../common/SavedGallery";
+import { browseRoutes, memberRoutes } from "../../common/Discover";
+import { libraryRoutes } from "../../common/Library";
 import type { ResponseWithUserIdentifier } from "../middlewares/Authenticated";
 import { authenticated } from "../middlewares/Authenticated";
 import { PerUserRateLimiter } from "../services/LinkPreviewService";
@@ -22,10 +27,15 @@ const debug = Debug("pusher:requests");
 
 const MAX_ARTIFACT_REQUESTS_PER_USER_PER_MINUTE = 120;
 const artifactRateLimiter = new PerUserRateLimiter(MAX_ARTIFACT_REQUESTS_PER_USER_PER_MINUTE, 60_000);
+/** Cards ask for their pictures as they scroll by: counted apart, so a long scroll never leaves Open refused. */
+const pictureRateLimiter = new PerUserRateLimiter(MAX_ARTIFACT_REQUESTS_PER_USER_PER_MINUTE, 60_000);
 
 // Same policy, separate bucket: reporting a render must never eat into opens, publishing or payments.
 const renderRateLimiter = new PerUserRateLimiter(MAX_ARTIFACT_REQUESTS_PER_USER_PER_MINUTE, 60_000);
 const RenderBody = z.object({ renderToken: RenderToken }).strict();
+
+// Dropped measurements must never use up the person's opening or sharing requests.
+const impressionLimiter = new PerUserRateLimiter(MAX_ARTIFACT_REQUESTS_PER_USER_PER_MINUTE, 60_000);
 
 const ArtifactId = z.string().uuid();
 
@@ -42,6 +52,14 @@ const OpenBody = z.object({
     version: z.number().int().min(1).optional(),
 });
 const ViewerBody = z.object({ chat: Chat.optional() });
+const PictureBody = ViewerBody.extend({ locale: z.enum(["ar", "en"]).optional() });
+const PictureEditBody = PictureBody.extend(pictureChange)
+    .strict()
+    .refine(
+        (input) =>
+            (input.choice !== undefined || input.line !== undefined) &&
+            (input.image === undefined || input.choice === "own")
+    );
 const InChatBody = z.object({
     chat: Chat,
     offset: z.number().int().min(0).max(1_000_000).optional(),
@@ -146,6 +164,11 @@ export function viewerOf(
     };
 }
 
+/** The person's Do Not Track and Global Privacy Control, passed on to Orbit where it measures. */
+function optOuts(req: Request): { dnt: boolean; gpc: boolean } {
+    return { dnt: req.get("dnt")?.trim() === "1", gpc: req.get("sec-gpc")?.trim() === "1" };
+}
+
 function sendError(res: Response, error: unknown, what: string): void {
     if (error instanceof ArtifactsError) {
         res.status(error.status).json({ error: error.code, ...(error.unsure ? { unsure: true } : {}) });
@@ -163,6 +186,90 @@ function sendError(res: Response, error: unknown, what: string): void {
  */
 export class ArtifactController extends BaseHttpController {
     routes(): void {
+        for (const [action, route] of Object.entries(browseRoutes)) {
+            const path = `/artifacts/discover/${action}`;
+            this.app.options(path, (_req, res) => res.status(200).send(""));
+            this.app.post(path, [authenticated], async (req: Request, res: ResponseWithUserIdentifier) => {
+                await this.answer(
+                    req,
+                    res,
+                    "browse",
+                    async (viewer) => {
+                        const who = viewer(undefined);
+                        if (!route.guest && !who.person.signedIn) throw new ArtifactsError("unauthorized", 401);
+                        const body = route.body.safeParse(req.body ?? {});
+                        if (!body.success) throw new ArtifactsError("invalid_request", 400);
+                        return artifactsService.discoverRequest(
+                            `/api/discover/${action}`,
+                            body.data,
+                            who,
+                            route.answer,
+                            action === "measure" || action === "star" ? optOuts(req) : undefined
+                        );
+                    },
+                    true,
+                    true,
+                    action === "measure" ? impressionLimiter : artifactRateLimiter
+                );
+            });
+        }
+        for (const [action, route] of Object.entries(libraryRoutes)) {
+            const path = `/artifacts/library/${action}`;
+            this.app.options(path, (_req, res) => res.status(200).send(""));
+            this.app.post(path, [authenticated], async (req: Request, res: ResponseWithUserIdentifier) => {
+                await this.answer(
+                    req,
+                    res,
+                    "open",
+                    async (viewer) => {
+                        // A team Library is for signed-in members: a guest is turned away here, and Orbit decides the rest
+                        const { person } = viewer(undefined);
+                        if (!person.signedIn) throw new ArtifactsError("unauthorized", 401);
+                        const body = route.body.safeParse(req.body ?? {});
+                        if (!body.success) throw new ArtifactsError("invalid_request", 400);
+                        const { timeZone } = body.data as { timeZone?: string };
+                        return artifactsService.libraryRequest(
+                            route.path(body.data),
+                            route.send(body.data),
+                            person,
+                            route.answer,
+                            timeZone
+                        );
+                    },
+                    true,
+                    true,
+                    action === "picture" ? pictureRateLimiter : artifactRateLimiter
+                );
+            });
+        }
+        for (const [action, route] of Object.entries(memberRoutes)) {
+            const path = `/artifacts/:id/${action}`;
+            this.app.options(path, (_req, res) => res.status(200).send(""));
+            this.app.post(path, [authenticated], async (req: Request, res: ResponseWithUserIdentifier) => {
+                await this.answer(
+                    req,
+                    res,
+                    "share",
+                    async (viewer, id) => {
+                        const who = viewer(undefined);
+                        if (!who.person.signedIn) throw new ArtifactsError("unauthorized", 401);
+                        const body = route.body.safeParse(req.body ?? {});
+                        if (!body.success) throw new ArtifactsError("invalid_request", 400);
+                        return artifactsService.discoverRequest(
+                            `/api/artifacts/${id}/${action}`,
+                            body.data,
+                            who,
+                            route.answer,
+                            // Orbit counts a copy as an event, so it hears the person's opt-out too
+                            action === "copy" ? optOuts(req) : undefined
+                        );
+                    },
+                    false,
+                    true
+                );
+            });
+        }
+
         /**
          * @openapi
          * /artifacts/{id}/open:
@@ -195,6 +302,9 @@ export class ArtifactController extends BaseHttpController {
             res.status(200).send("");
         });
         this.app.options("/artifacts/:id/versions/:number", (req: Request, res: Response) => {
+            res.status(200).send("");
+        });
+        this.app.options("/artifacts/:id/versions/:number/picture", (req: Request, res: Response) => {
             res.status(200).send("");
         });
         this.app.options("/artifacts/:id/restore", (req: Request, res: Response) => {
@@ -322,6 +432,51 @@ export class ArtifactController extends BaseHttpController {
                     if (!number.success || !body.success) throw new ArtifactsError("invalid_request", 400);
                     return artifactsService.readCode(id, number.data, viewer(body.data.chat));
                 });
+            }
+        );
+
+        this.app.post(
+            "/artifacts/:id/versions/:number/picture",
+            [authenticated],
+            async (req: Request, res: ResponseWithUserIdentifier) => {
+                await this.answer(
+                    req,
+                    res,
+                    "picture",
+                    async (viewer, id) => {
+                        const number = z.coerce.number().int().min(1).safeParse(req.params.number);
+                        const body = PictureBody.safeParse(req.body ?? {});
+                        if (!number.success || !body.success) throw new ArtifactsError("invalid_request", 400);
+                        return artifactsService.readPicture(id, number.data, viewer(body.data.chat), body.data.locale);
+                    },
+                    false,
+                    true,
+                    pictureRateLimiter
+                );
+            }
+        );
+
+        // Parse up to a 10 MiB file in a data URL only here and after sign-in. Keep the normal JSON limit elsewhere.
+        const editPath = "/artifacts/:id/versions/:number/picture/edit";
+        this.app.options(editPath, (_req, res) => res.status(200).send(""));
+        this.app.post(
+            editPath,
+            [authenticated, json({ type: PICTURE_EDIT_TYPE, limit: "14mb" })],
+            async (req: Request, res: ResponseWithUserIdentifier) => {
+                await this.answer(
+                    req,
+                    res,
+                    "edit picture",
+                    async (viewer, id) => {
+                        const number = z.coerce.number().int().positive().safeParse(req.params.number);
+                        const body = PictureEditBody.safeParse(req.body);
+                        if (!number.success || !body.success) throw new ArtifactsError("invalid_request", 400);
+                        const { chat, ...edit } = body.data;
+                        return artifactsService.editPicture(id, number.data, viewer(chat), edit);
+                    },
+                    false,
+                    true
+                );
             }
         );
 
@@ -504,6 +659,32 @@ export class ArtifactController extends BaseHttpController {
                 return artifactsService.ai(id, request, viewer(chat), proxySeenAddress(req));
             });
         });
+
+        for (const endpoint of ["collections", "makers"] as const) {
+            const path = `/artifacts/${endpoint}`;
+            this.app.options(path, (_req: Request, res: Response) => res.status(200).send(""));
+            this.app.post(path, [authenticated], async (req: Request, res: ResponseWithUserIdentifier) => {
+                await this.answer(
+                    req,
+                    res,
+                    "open",
+                    async (viewer) => {
+                        const request = galleryRequest(endpoint, req.body, res.isLogged ?? false);
+                        if (!request) throw new ArtifactsError("invalid_request", 400);
+                        return artifactsService.discoverRequest(
+                            `/api/${endpoint}`,
+                            request.body,
+                            viewer(request.chat),
+                            request.output,
+                            undefined,
+                            ["not_listed", "changed", "full", "too_many"]
+                        );
+                    },
+                    true,
+                    true
+                );
+            });
+        }
     }
 
     private async answer(
@@ -516,9 +697,12 @@ export class ArtifactController extends BaseHttpController {
             /** Whether this browser may be counted (see mayMeasure) */
             measure: boolean
         ) => Promise<unknown>,
-        noId = false
+        noId = false,
+        privateRequest = false,
+        limiter = artifactRateLimiter
     ): Promise<void> {
-        debug(`ArtifactController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
+        if (privateRequest) res.setHeader("Cache-Control", "private, no-store");
+        else debug(`ArtifactController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
         const id = noId ? { success: true as const, data: "" } : ArtifactId.safeParse(req.params.id);
         if (!id.success) {
             res.status(404).json({ error: "not_found" });
@@ -529,7 +713,7 @@ export class ArtifactController extends BaseHttpController {
             res.status(401).json({ error: "unauthorized" });
             return;
         }
-        if (!artifactRateLimiter.take(user)) {
+        if (!limiter.take(user)) {
             res.status(429).json({ error: "too_many_requests" });
             return;
         }
@@ -539,10 +723,11 @@ export class ArtifactController extends BaseHttpController {
                 id.data,
                 mayMeasure(req.headers)
             );
-            res.setHeader("Cache-Control", "no-store");
+            if (!privateRequest) res.setHeader("Cache-Control", "no-store");
             res.status(200).json(answer);
         } catch (error) {
-            sendError(res, error, what);
+            if (privateRequest && !(error instanceof ArtifactsError)) res.status(502).json({ error: "unavailable" });
+            else sendError(res, error, what);
         }
     }
 }

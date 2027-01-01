@@ -21,12 +21,13 @@
         close: undefined;
     }>();
 
-    const chosen = owner.runsOn;
-    let runsOn = chosen && owner.keys.some((key) => key.id === chosen) ? chosen : UNIVERSE;
-    let perDay = owner.usesPerDay === null ? "" : String(owner.usesPerDay);
-    let perVisitor = owner.usesPerVisitor === null ? "" : String(owner.usesPerVisitor);
-    let tries = owner.triesPerVisitor === null ? "" : String(owner.triesPerVisitor);
-    let length = owner.answerTokens === null ? "" : String(owner.answerTokens);
+    const editing = owner.state === "on";
+    const chosen = editing ? owner.runsOn : null;
+    let runsOn = chosen && (chosen === UNIVERSE || owner.keys.some((key) => key.id === chosen)) ? chosen : "";
+    let perDay = !editing || owner.usesPerDay === null ? "" : String(owner.usesPerDay);
+    let perVisitor = !editing || owner.usesPerVisitor === null ? "" : String(owner.usesPerVisitor);
+    let tries = !editing || owner.triesPerVisitor === null ? "" : String(owner.triesPerVisitor);
+    let length = !editing || owner.answerTokens === null ? "" : String(owner.answerTokens);
 
     const countOf = (text: string): number | undefined => {
         const number = /^[1-9][0-9]{0,8}$/.test(text.trim()) ? Number(text.trim()) : undefined;
@@ -44,6 +45,7 @@
     $: answerTokens = lengthOf(length);
     $: answerMax = owner.keys.find((key) => key.id === runsOn)?.answerMax ?? owner.answerMax;
     $: ready =
+        runsOn !== "" &&
         usesPerDay !== undefined &&
         usesPerVisitor !== undefined &&
         triesPerVisitor !== undefined &&
@@ -52,7 +54,7 @@
 
     function allow() {
         if (usesPerDay === undefined || usesPerVisitor === undefined || triesPerVisitor === undefined) return;
-        if (answerTokens === undefined || saving) return;
+        if (!runsOn || answerTokens === undefined || saving) return;
         dispatch("allow", {
             hash: owner.job.hash,
             runsOn,

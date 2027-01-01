@@ -48,10 +48,14 @@ vi.mock("../../../../i18n/i18n-svelte", async () => {
                 messageActions: { save: text("Save") },
                 artifacts: {
                     kindPage: text("Page"),
-                    badgePage: text("PAGE"),
-                    cardLine: ({ version }: { version: number }) => `Version ${version} · Tap to open`,
-                    linkCardLine: ({ maker }: { maker: string }) => `By ${maker} · Tap to open`,
-                    linkCardLineOpen: ({ maker }: { maker: string }) => `By ${maker} · Open`,
+                    cardVersion: ({ kind, version }: { kind: string; version: number }) =>
+                        `${kind} · Version ${version}`,
+                    cardBy: ({ kind, by }: { kind: string; by: string }) => `${kind} · ${by}`,
+                    cardOpen: text("Open"),
+                    by: ({ maker }: { maker: string }) => `By ${maker}`,
+                    byPersonWith: ({ person, maker }: { person: string; maker: string }) =>
+                        `By ${person} with ${maker}`,
+                    byYouWith: ({ maker }: { maker: string }) => `By you with ${maker}`,
                     cardAria: ({ title }: { title: string }) => `Open ${title}`,
                 },
             },
@@ -78,6 +82,14 @@ describe("an artifact's share link pasted in a chat", () => {
     beforeEach(() => {
         forgetLinkedArtifacts();
         vi.restoreAllMocks();
+        // Nothing is on screen here, so no card asks for its picture: the answers below are all the link's own
+        vi.stubGlobal(
+            "IntersectionObserver",
+            class {
+                observe() {}
+                disconnect() {}
+            }
+        );
         vi.mocked(fetchWebPreview).mockClear();
         target = document.createElement("div");
         document.body.appendChild(target);
@@ -87,6 +99,7 @@ describe("an artifact's share link pasted in a chat", () => {
         preview?.$destroy();
         preview = undefined;
         target.remove();
+        vi.unstubAllGlobals();
     });
 
     async function show(body: string): Promise<void> {
@@ -105,16 +118,23 @@ describe("an artifact's share link pasted in a chat", () => {
     it("shows the artifact's card, which opens the latest version in the game window when tapped", async () => {
         const opened = (version: number) =>
             answer(200, {
-                artifact: { id: ID, title: "Dubai trip, day 3", kind: "page", makerName: "Laura", version },
+                artifact: {
+                    id: ID,
+                    title: "Dubai trip, day 3",
+                    kind: "page",
+                    makerName: "Laura",
+                    owner: { name: "Sara" },
+                    version,
+                },
+                you: { owner: false },
             });
         // A newer version is made between the card showing and the tap
         vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(opened(4)).mockResolvedValueOnce(opened(5));
         await show(`Here is the page ${LINK}`);
         const card = target.querySelector<HTMLButtonElement>('[data-testid="artifactCard"]');
         expect(card?.textContent).toContain("Dubai trip, day 3");
-        expect(card?.textContent).toContain("By Laura · Tap to open");
-        expect(card?.textContent).not.toContain("Page");
-        expect(card?.textContent).toContain("PAGE");
+        expect(card?.textContent).toContain("Page · By Sara with Laura");
+        expect(card?.textContent).toContain("Open");
         expect(target.querySelector('[data-testid="webLinkPreview"]')).toBeNull();
         expect(fetchWebPreview).not.toHaveBeenCalled();
 
@@ -129,7 +149,7 @@ describe("an artifact's share link pasted in a chat", () => {
 
     it("shows what it opened after a tap: a renamed newer version's title, maker and label", async () => {
         const opened = (version: number, title: string, makerName: string) =>
-            answer(200, { artifact: { id: ID, title, kind: "page", makerName, version } });
+            answer(200, { artifact: { id: ID, title, kind: "page", makerName, version }, you: { owner: false } });
         vi.spyOn(globalThis, "fetch")
             .mockResolvedValueOnce(opened(4, "Dubai trip, day 3", "Laura"))
             .mockResolvedValueOnce(opened(5, "Dubai trip, days 3 and 4", "Omar"));

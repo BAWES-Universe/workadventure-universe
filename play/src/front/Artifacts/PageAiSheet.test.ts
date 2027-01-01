@@ -59,12 +59,12 @@ describe('"AI in this page" (item 45)', () => {
         sheet = undefined;
     });
 
-    it("shows the one job, preselects Universe AI and fills in no number: each must be typed before the yes", async () => {
+    it("shows the one job, waits for an explicit payer and fills in no number: each must be typed before the yes", async () => {
         const events = open();
         expect(document.body.textContent).toContain("Write a short bedtime story.");
         expect(document.body.textContent).toContain("Name, loves");
         expect(document.body.textContent).toContain("Added in Universe, never in the page");
-        expect(byId<HTMLInputElement>("artifactAiUniverse").checked).toBe(true);
+        expect(byId<HTMLInputElement>("artifactAiUniverse").checked).toBe(false);
         expect(byId<HTMLInputElement>("artifactAiPerDay").value).toBe("");
         expect(byId("artifactAiAllow").disabled).toBe(true);
         await type("artifactAiPerDay", "20");
@@ -74,6 +74,9 @@ describe('"AI in this page" (item 45)', () => {
         // How often one visitor may try, failed tries included, is theirs to choose too
         expect(byId("artifactAiAllow").disabled).toBe(true);
         await type("artifactAiTries", "6");
+        expect(byId("artifactAiAllow").disabled).toBe(true);
+        byId<HTMLInputElement>("artifactAiUniverse").click();
+        await tick();
         // The answer length shows what applies until they choose one
         expect(byId<HTMLInputElement>("artifactAiLength").placeholder).toBe("32000");
         await type("artifactAiLength", "100");
@@ -96,11 +99,27 @@ describe('"AI in this page" (item 45)', () => {
         expect(byId("artifactAiWithout")).toBeNull();
     });
 
+    it("starts a changed job blank while a previous job is still running", () => {
+        open({ owner: { ...owner, liveStillRuns: true, runsOn: "universe-ai", usesPerDay: 9, usesPerVisitor: 1, triesPerVisitor: 2, answerTokens: 700 } });
+        expect(byId<HTMLInputElement>("artifactAiUniverse").checked).toBe(false);
+        for (const id of ["PerDay", "PerVisitor", "Tries", "Length"]) {
+            expect(byId<HTMLInputElement>("artifactAi" + id).value).toBe("");
+        }
+        expect(byId("artifactAiAllow").disabled).toBe(true);
+    });
+
+    it("leaves a removed key unselected until the maker chooses another payer", () => {
+        open({ owner: { ...owner, state: "on", runsOn: "gone", usesPerDay: 9, usesPerVisitor: 1, triesPerVisitor: 2 } });
+        expect(byId<HTMLInputElement>("artifactAiUniverse").checked).toBe(false);
+        expect(byId("artifactAiAllow").disabled).toBe(true);
+    });
+
     it("lists the owner's own keys, keeps what they chose before, and offers publishing without the AI from Publish", () => {
         const events = open({
             fromPublish: true,
             owner: {
                 ...owner,
+                state: "on",
                 runsOn: "k1",
                 usesPerDay: 9,
                 usesPerVisitor: 1,

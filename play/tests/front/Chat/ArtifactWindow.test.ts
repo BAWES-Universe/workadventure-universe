@@ -19,6 +19,7 @@ const api = vi.hoisted(() => {
     return {
         ArtifactRequestError,
         fetchArtifact: vi.fn(),
+        fetchArtifactPicture: vi.fn().mockResolvedValue({ picture: null, createdAt: "today" }),
         reportArtifactRender: vi.fn(),
         fetchArtifactVersions: vi.fn(),
         fetchArtifactCode: vi.fn(),
@@ -34,7 +35,9 @@ const api = vi.hoisted(() => {
 });
 vi.mock("../../../src/front/Artifacts/ArtifactApi", () => api);
 // The window reads whether the person is signed in (for the guest receipt line); the real store needs the browser's env
-vi.mock("../../../src/front/Connection/LocalUserStore", () => ({ localUserStore: { isLogged: vi.fn(() => false) } }));
+vi.mock("../../../src/front/Connection/LocalUserStore", () => ({
+    localUserStore: { isLogged: vi.fn(() => false), getAuthToken: () => "owner" },
+}));
 // Who is in the nearby chat with you now, as the Share menu names them
 const nearby = vi.hoisted(() => ({ nearbyPeopleNames: vi.fn() }));
 vi.mock("../../../src/front/Artifacts/nearbyPeople", () => nearby);
@@ -194,6 +197,27 @@ describe("the artifact window", () => {
                 expect(api.aiOnArtifact).toHaveBeenCalledWith(ID, { kind: "nearby", ref: "bubble" }, { stop: true })
             );
         });
+    });
+
+    it.each([
+        ["a link someone followed", true, "This page isn’t available. It may have been removed or not shared with you"],
+        ["their own list or calendar", false, "cantOpen"],
+    ])("says why a page does not open from %s", async (_from, fromLink, words) => {
+        api.fetchArtifact.mockRejectedValue(new api.ArtifactRequestError(404, "not_found"));
+        const website = new ArtifactCoWebsite(
+            ID,
+            undefined,
+            { title: "Quests board", kind: "app", makerName: "Scout" },
+            undefined
+        );
+        website.fromLink = fromLink;
+        component = new ArtifactCowebsiteComponent({ target, props: { actualCowebsite: website, visible: true } });
+        await vi.waitFor(() => expect(byTestId("artifactFailed")).not.toBeNull());
+        const shown = byTestId("artifactFailed")?.textContent;
+        if (words === "cantOpen") {
+            expect(shown).not.toContain("shared with you");
+            expect(shown).not.toContain("Ask the person who sent it");
+        } else expect(shown).toContain(words);
     });
 
     it("opens the version asked for in a locked frame, with no note when it is the latest", async () => {

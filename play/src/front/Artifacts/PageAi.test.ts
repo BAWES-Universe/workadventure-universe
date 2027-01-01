@@ -44,6 +44,18 @@ describe("a page's AI job in the window (item 45)", () => {
         ]);
     });
 
+    it.each([
+        ["waiting", false, "off"],
+        ["stopped", false, "off"],
+        ["on", true, "used_up"],
+    ] as const)("keeps visitor inputs local when the job is %s and usedUp is %s", async (state, usedUp, status) => {
+        const { ai, ask } = host(() => ({ state, usedUp }));
+        ai.onMessage(message(use("r1", { name: "Maya" })));
+        await settle();
+        expect(ask.mock.calls.some(([, , request]) => request?.inputs !== undefined)).toBe(false);
+        expect(said()[0]).toMatchObject({ status });
+    });
+
     it("sends only the named values, hands the text back to the document that asked, and reads where it stands again", async () => {
         const { ai, ask } = host((request) => (request.inputs ? { status: "ok", text: "A story" } : { state: "on" }));
         ai.onMessage(message(use("r1", { name: "Maya", age: 5 })));

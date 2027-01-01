@@ -100,6 +100,9 @@ export function pageAi(options: PageAiOptions): PageAi {
         try {
             // The line they were shown goes with what they typed
             await (looked ?? (looked = load()));
+            if (destroyed) return;
+            if (current.state !== "on") return tell("off");
+            if (current.usedUp) return tell("used_up");
             const used = await ask(options.artifactId, options.chat(), {
                 inputs,
                 toldMakersServer: current.makersServer,

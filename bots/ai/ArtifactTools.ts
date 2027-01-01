@@ -86,6 +86,13 @@ const FILE_NOT_ARTIFACT = (fileWith: boolean): string =>
           'use make_file instead: that sends a real file. Only an app, a page, a Doc or a drawing they asked you to build or make is made here. '
         : '';
 
+/** Words on a picture stay readable, in the page and on its card in chat, which pictures the top of the page. */
+const WORDS_ON_PICTURES =
+    'Never set words straight on a photo or picture: put a soft dark fade behind them (a gradient reaching about 70% black ' +
+    'where the words sit and clearing away from them) and write them in white, so they read on a light picture too. ' +
+    'If the person asks for another look, make that look and never refuse it, and keep the words readable in it, on the ' +
+    'page and in the small picture of its top on the card: with a solid backing, say, or by moving them off the photo. ';
+
 /** How a page uses media, in make_artifact's description (#1510). */
 const MEDIA_HELP =
     'To play a song or show an image or video from this turn (one the person sent, or one your tools just made), pass it in ' +
@@ -123,6 +130,33 @@ export function artifactLinkHelp(sendAgain: boolean): string {
  * The artifact tools. With `findWith` set to find_files (#1508), list_artifacts is left out: find_files finds artifacts
  * along with files, a page at a time, from every chat the person may reach them from.
  */
+const previewParameters = {
+    line: {
+        type: 'string',
+        description: 'One truthful public sentence about what this is, in its own language. Aim for 50 visible characters, at most 80. Update only when inaccurate. Never include change notes.',
+    },
+    play: {
+        type: 'array',
+        description: 'For a game, show its best moment in ten seconds. Up to ten timed steps, t and optional hold in ms, with either a tap [x,y] in the 640 by 384 window or a key (arrow, Enter, Space, letter or digit).',
+        maxItems: 10,
+        items: { type: 'object', properties: { t: { type: 'integer' }, tap: { type: 'array', items: { type: 'number' } }, key: { type: 'string' }, hold: { type: 'integer' } }, required: ['t'] },
+    },
+};
+
+function previewArguments(args: Record<string, unknown>) {
+    return {
+        ...(typeof args.line === 'string' && args.line.trim() ? { line: args.line.trim() } : {}),
+        ...(Array.isArray(args.play) ? { play: args.play.slice(0, 10) } : {}),
+    };
+}
+
+/** The same two for a change: Orbit keeps them with the version a change makes, so sent alone they have nothing to go with. */
+const WITH_A_CHANGE = 'Only together with edits, content or media: sent alone, nothing is saved.';
+const changedPreviewParameters = {
+    line: { ...previewParameters.line, description: `${previewParameters.line.description} ${WITH_A_CHANGE}` },
+    play: { ...previewParameters.play, description: `${previewParameters.play.description} ${WITH_A_CHANGE}` },
+};
+
 export function artifactToolDefinitions(
     options: { findWith?: string; /** make_file is offered too: a file is asked for with it, never with make_artifact. */ fileWith?: boolean } = {}
 ): Array<{ type: 'function'; function: { name: string; description: string; parameters: object } }> {
@@ -143,6 +177,7 @@ export function artifactToolDefinitions(
                     'it cannot use the camera, microphone or location, or reach the game. A link to another site opens in a new tab when ' +
                     'tapped: write it as <a href="https://..." target="_blank" rel="noopener">, so a "View booking" button really opens ' +
                     'that booking. Make it work on a phone too. ' +
+                    WORDS_ON_PICTURES +
                     MEDIA_HELP +
                     artifactLinkHelp(findWith === FIND_FILES_TOOL) +
                     'Call this tool silently, then say in one short line what you made.',
@@ -156,6 +191,7 @@ export function artifactToolDefinitions(
                             description: '"app" for something interactive, "page" for a page that only shows, "markdown" for a Doc shown in the chat window (not a file to download), "svg" for a drawing.',
                         },
                         content: { type: 'string', description: 'The whole file: HTML for an app or a page, Markdown, or SVG. In Markdown, write each paragraph on one line and never wrap lines by hand at a width: start a new line only where a line really ends (one item per line, a list of fields).' },
+                        ...previewParameters,
                         summary: { type: 'string', description: 'One short line about this first version.' },
                         media: MEDIA_PARAM,
                     },
@@ -194,6 +230,7 @@ export function artifactToolDefinitions(
                             },
                         },
                         content: { type: 'string', description: 'The whole new file, instead of edits. In Markdown, write each paragraph on one line and never wrap lines by hand at a width: start a new line only where a line really ends (one item per line, a list of fields).' },
+                        ...changedPreviewParameters,
                         summary: { type: 'string', description: 'One short line about what changed, shown in the version list.' },
                         title: { type: 'string', description: 'A new name, only if it should change.' },
                         baseVersion: { type: 'number', description: 'The version you read before editing, if you read one.' },
@@ -466,6 +503,12 @@ const RESENT_SAID = /\b(?:again|still|above|up there|re-?sent|sent (?:it|them) b
 const EARLIER_SAID = /\b(?:earlier|before|previously|already|yesterday|ago|last time|the other day|last (?:week|night|month|session|chat))\b/;
 
 /**
+ * The name of a file make_file makes (.md, .csv, .xlsx). What is in a name is not a claim: "I made
+ * multiplayer-artifacts.md" says a file was made, not an artifact. Between backticks or bold marks the name may hold spaces.
+ */
+const FILE_NAME = /`[^`\n]*\.(?:md|csv|xlsx)`|\*\*[^*\n]*\.(?:md|csv|xlsx)\*\*|[^\s`"'()[\]<>*]+\.(?:md|csv|xlsx)\b/g;
+
+/**
  * Whether a reply says an artifact was made or changed. Read only when no make or change was saved in the turn, so it
  * leans on the wording, one sentence at a time: "I've built / here's the updated" followed closely by something an
  * artifact is (an app, game, board or tracker only next to a sentence pointing at its card or opening it), or a
@@ -474,7 +517,7 @@ const EARLIER_SAID = /\b(?:earlier|before|previously|already|yesterday|ago|last 
  * built earlier"): that one was saved in an earlier turn.
  */
 export function claimsArtifactSaved(reply: string): boolean {
-    const text = reply.toLowerCase();
+    const text = reply.toLowerCase().replace(FILE_NAME, 'the file');
     if (!text.trim()) return false;
     // A period between digits ("v2.0") does not end a sentence
     const sentences = text.split(/(?:(?<!\d)\.|\.(?!\d)|[!?\n])+/);
@@ -624,6 +667,7 @@ export async function runArtifactTool(name: string, args: Record<string, unknown
                         kind,
                         content: useSavedNames(argString(args.content), media.renames, pointed),
                         summary: argString(args.summary) || null,
+                        ...previewArguments(args),
                     },
                     context.saveTimeoutMs,
                     media.uploads
@@ -644,13 +688,14 @@ export async function runArtifactTool(name: string, args: Record<string, unknown
                 if (!dropMedia && given(args.dropMedia)) return { result: { error: 'dropMedia must be a list of media names. Nothing was saved.' } };
                 const media = await gatherMedia(args.media, context);
                 if (!edits && !hasContent && !dropMedia && media.uploads.length === 0) {
-                    return { result: { error: 'Send edits (each with old and new), the whole new file in content, or media to add or drop.' } };
+                    return { result: { error: 'Send edits (each with old and new), the whole new file in content, or media to add or drop. A title, line, play or summary is only saved together with one of these.' } };
                 }
                 const pointed = new Set<string>();
                 const changed = await context.admin.changeArtifact(id, reach, {
                     ...(edits ? { edits: edits.map((edit) => ({ ...edit, new: useSavedNames(edit.new, media.renames, pointed) })) } : {}),
                     ...(!edits && hasContent ? { content: useSavedNames(args.content as string, media.renames, pointed) } : {}),
                     summary: argString(args.summary) || null,
+                    ...previewArguments(args),
                     title: argString(args.title) || null,
                     baseVersion: argVersion(args.baseVersion),
                     ...(dropMedia ? { dropMedia } : {}),
