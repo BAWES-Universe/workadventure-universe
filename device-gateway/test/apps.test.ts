@@ -59,6 +59,7 @@ const app = (source: string, over: Record<string, unknown> = {}) => ({
     uses: [] as string[],
     look: LOOK,
     before: false,
+    cleared: 0,
     source,
     ...over,
 });
@@ -212,6 +213,18 @@ describe("apps on a device", () => {
         expect(await who.closed()).toBe(1008);
     });
 
+    it("sends no list when an entry is not whole, and asks again at the next look", async () => {
+        const dice = app("function draw() end");
+        orbit.apps = [dice, app("two", { id: "app-2", symbol: "<b>" })];
+        orbit.appsRev = 1;
+        const who = await linked();
+        who.send({ t: "apps_have", engine: 2 });
+        await who.quiet();
+        expect(orbit.of("apps").length).toBeGreaterThan(1);
+        orbit.apps = [dice];
+        expect(await who.next("apps")).toMatchObject({ rev: 1, apps: [listed(dice)] });
+    });
+
     it("takes only whole messages about apps", () => {
         const read = (message: unknown) => readDeviceMessage(JSON.stringify(message));
         const ended = { t: "app_ended", id: "app-1", revision: 1, reason: "too_slow", line: 12 };
@@ -223,7 +236,10 @@ describe("apps on a device", () => {
 
     it("holds what Orbit lists and sends to its shape", () => {
         const whole = listed(app("one"));
-        expect(cleanApps([whole, { ...whole, sha256: "x" }, { ...whole, symbol: "<b>" }, null])).toEqual([whole]);
+        expect(cleanApps([whole])).toEqual([whole]);
+        for (const broken of [{ ...whole, sha256: "x" }, { ...whole, symbol: "<b>" }, { ...whole, cleared: -1 }, null])
+            expect(cleanApps([whole, broken])).toBeNull();
+        expect(cleanApps(undefined)).toBeNull();
         expect(cleanApps([{ ...whole, name: "Di\u202ece", uses: ["mic", "net"] }])).toMatchObject([
             { name: "Dice", uses: ["mic"] },
         ]);

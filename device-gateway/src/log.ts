@@ -12,6 +12,7 @@ export type Event =
     | "outdated"
     | "busy"
     | "bricks_changed"
+    | "apps_unreadable"
     | "rejected_message"
     | "over_limit"
     | "timed_out"

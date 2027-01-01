@@ -321,8 +321,10 @@ export class Connection {
         const answer = await this.ask("apps", { token: linked.token, ...(engine ? { engine } : {}) });
         if (answer.kind === "refused") return this.askToSignIn(linked);
         if (answer.kind !== "ok" || typeof answer.data.rev !== "number") return;
-        linked.appsRev = answer.data.rev;
         const apps = cleanApps(answer.data.apps);
+        // Its number is not kept, so the next look asks for it again
+        if (!apps) return this.host.counts.add("apps_unreadable");
+        linked.appsRev = answer.data.rev;
         const keys = apps.map((app) => `${String(app.id)}:${String(app.revision)}`);
         linked.unasked = new Set(keys.filter((key) => !linked.asked.has(key)));
         for (const part of appLists(answer.data.rev, apps)) this.send(part);

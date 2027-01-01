@@ -30,34 +30,42 @@ function cleanLook(value: unknown): { colors: string[]; pieces: string[] } | nul
     };
 }
 
-/** The list a device keeps. An entry that is not whole is left out. */
-export const cleanApps = (value: unknown): Record<string, unknown>[] =>
-    (Array.isArray(value) ? value : []).flatMap((entry: unknown) => {
-        if (!entry || typeof entry !== "object") return [];
-        const app = entry as Record<string, unknown>;
-        const name = cleanText(app.name, NAME_MAX);
-        const look = cleanLook(app.look);
-        if (!isId(app.id) || !isCount(app.revision) || !isId(app.seat) || !name || !look) return [];
-        if (!isSymbol(app.symbol) || !isCount(app.bytes) || app.bytes > APP_MAX_BYTES || !isCount(app.engine))
-            return [];
-        if (typeof app.sha256 !== "string" || !HASH.test(app.sha256)) return [];
-        return [
-            {
-                id: app.id,
-                revision: app.revision,
-                name,
-                symbol: app.symbol,
-                seat: app.seat,
-                bytes: app.bytes,
-                sha256: app.sha256,
-                engine: app.engine,
-                uses: Array.isArray(app.uses) ? app.uses.filter((use) => USES.has(use as string)) : [],
-                look,
-                // "Old one" shows only with this
-                before: app.before === true,
-            },
-        ];
-    });
+function cleanApp(entry: unknown): Record<string, unknown> | null {
+    if (!entry || typeof entry !== "object") return null;
+    const app = entry as Record<string, unknown>;
+    const name = cleanText(app.name, NAME_MAX);
+    const look = cleanLook(app.look);
+    if (!isId(app.id) || !isCount(app.revision) || !isId(app.seat) || !name || !look) return null;
+    if (!isSymbol(app.symbol) || !isCount(app.bytes) || app.bytes > APP_MAX_BYTES || !isCount(app.engine)) return null;
+    if (typeof app.sha256 !== "string" || !HASH.test(app.sha256)) return null;
+    // Raised by the owner's tap to erase what the app saved here
+    if (typeof app.cleared !== "number" || !Number.isSafeInteger(app.cleared) || app.cleared < 0) return null;
+    return {
+        id: app.id,
+        revision: app.revision,
+        name,
+        symbol: app.symbol,
+        seat: app.seat,
+        bytes: app.bytes,
+        sha256: app.sha256,
+        engine: app.engine,
+        uses: Array.isArray(app.uses) ? app.uses.filter((use) => USES.has(use as string)) : [],
+        look,
+        // "Old one" shows only with this
+        before: app.before === true,
+        cleared: app.cleared,
+    };
+}
+
+/**
+ * The list a device keeps, or null when any entry of it is not whole: a board takes an app missing from the list for one
+ * that was taken off, so a list is sent whole or not at all.
+ */
+export function cleanApps(value: unknown): Record<string, unknown>[] | null {
+    if (!Array.isArray(value)) return null;
+    const apps = value.map(cleanApp);
+    return apps.every((app) => app !== null) ? (apps as Record<string, unknown>[]) : null;
+}
 
 /**
  * The list as the device is sent it: in as many messages as it takes and never cut, as a board could take an app that is

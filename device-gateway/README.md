@@ -145,14 +145,20 @@ Small apps a Brick made for its owner. Orbit keeps them; the gateway holds none.
 `apps_have` is told anything of them, so a board from before hears nothing new. A board asks for one text at a time: an
 app's frames and an answer's sound are never mixed.
 
-| Device sends                                      | Gateway answers                                                                                                   |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `apps_have` { engine }, once after signing in     | `apps` { rev, part, of, apps: [{ id, revision, name, symbol, seat, bytes, sha256, engine, uses, look, before }] } |
-|                                                   | `apps` again on a change                                                                                          |
-| `app_get` { id, revision }                        | `app` { id, revision, bytes, sha256 }, binary frames of at most 4 KB, `app_end` { id }; or `apps`                 |
-| `app_ended` { id, revision, reason, line }        |                                                                                                                   |
-| `app_back` { id, revision }                       | `apps`                                                                                                            |
-| `apps_wiped` { challenge, signature }, signed out | `wiped` once Orbit has recorded it, then a new `challenge`                                                        |
+| Device sends                                      | Gateway answers                                                                                                            |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `apps_have` { engine }, once after signing in     | `apps` { rev, part, of, apps: [{ id, revision, name, symbol, seat, bytes, sha256, engine, uses, look, before, cleared }] } |
+|                                                   | `apps` again on a change                                                                                                   |
+| `app_get` { id, revision }                        | `app` { id, revision, bytes, sha256 }, binary frames of at most 4 KB, `app_end` { id }; or `apps`                          |
+| `app_ended` { id, revision, reason, line }        |                                                                                                                            |
+| `app_back` { id, revision }                       | `apps`                                                                                                                     |
+| `apps_wiped` { challenge, signature }, signed out | `wiped` once Orbit has recorded it, then a new `challenge`                                                                 |
+
+`cleared` is a number for that app on that device, 0 at first. The board keeps the one it last acted on and erases what
+the app saved (its 4 KB) when the listed one is higher; a lower one is taken over without erasing. Orbit raises it only
+for the owner's tap in the chat.
+
+An `app_get` answered with a list of the same `rev` is not asked again until the next sign-in or a new `rev`.
 
 The list is never cut. A long one comes as several `apps` messages with the same `rev`, `part` 1 to `of`. A board changes
 or erases nothing until it has every part of one `rev`. Asking once for each listed app (`app_get`) is not counted among
