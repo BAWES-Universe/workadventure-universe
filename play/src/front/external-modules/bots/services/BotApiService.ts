@@ -1,3 +1,4 @@
+import type { BrickHelloStatus } from "../../../Chat/Bricks/BrickFirstOpen";
 import { savedNearbyPage, type SavedNearbyItem } from "../../../Chat/Components/Room/Details/NearbySaved";
 import type { BotAiOptions, BotData, BrickChange } from "../types";
 import {
@@ -575,7 +576,7 @@ export class BotApiService {
 
         // Build headers
         const headers: Record<string, string> = {
-            "Content-Type": "application/json",
+            ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
             ...(options.headers as Record<string, string>),
         };
         if (sessionToken) {
@@ -816,15 +817,51 @@ export class BotApiService {
     /** What became of a note (taken back on another device, words already sent), with its key alone. Null when Orbit could not say. */
     async brickReportStatus(
         id: string,
-        key: string
-    ): Promise<{ state: "live" | "taken_back" | "not_found"; words: string } | null> {
-        const data = await this.brickReportCall<{ state?: unknown; words?: unknown }>("status", { id, key });
+        key: string,
+        language?: string
+    ): Promise<{
+        state: "live" | "taken_back" | "not_found";
+        words: string;
+        receipt?: {
+            symptom?: "stale_job" | "start_failed" | "start_unknown" | "start_expired";
+            reference: string;
+            status: "new" | "working" | "fixed" | "not_a_problem";
+            frequency: "recorded" | "recurring";
+        };
+    } | null> {
+        const data = await this.brickReportCall<{
+            state?: unknown;
+            words?: unknown;
+            receipt?: { symptom?: unknown; reference?: unknown; status?: unknown; frequency?: unknown };
+        }>("status", { id, key }, language);
         if (data?.state !== "live" && data?.state !== "taken_back" && data?.state !== "not_found") return null;
-        return { state: data.state, words: typeof data.words === "string" ? data.words : "" };
+        const basic = { state: data.state, words: typeof data.words === "string" ? data.words : "" } as const;
+        const { reference, status, frequency, symptom } = data.receipt ?? {};
+        if (
+            data.state === "live" &&
+            typeof reference === "string" &&
+            /^RC-[A-F0-9]{8}$/.test(reference) &&
+            (status === "new" || status === "working" || status === "fixed" || status === "not_a_problem") &&
+            (frequency === "recorded" || frequency === "recurring")
+        ) {
+            const reason =
+                symptom === "stale_job" ||
+                symptom === "start_failed" ||
+                symptom === "start_unknown" ||
+                symptom === "start_expired"
+                    ? symptom
+                    : undefined;
+            return { ...basic, receipt: { reference, status, frequency, symptom: reason } };
+        }
+        return basic;
     }
 
     /** One call to Orbit's note routes, with the key alone (no sign-in, no cookies). Null when Orbit can't be asked or did not answer. */
-    private async brickReportCall<T>(route: "words" | "status", body: Record<string, string>): Promise<T | null> {
+    private async brickReportCall<T>(
+        route: "words" | "status",
+        body: Record<string, string>,
+        language?: string
+    ): Promise<T | null> {
         const adminUrl = this.adminUrl;
         if (!adminUrl) return null;
         try {
@@ -832,7 +869,11 @@ export class BotApiService {
             return await this.withDeadline("Orbit did not answer in time", BRICK_WRITE_TIMEOUT_MS, async (signal) => {
                 const response = await fetch(`${adminUrl}/api/me/brick-reports/${route}`, {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
+                    // The language the game is shown in, so a later word about this report comes in it
+                    headers: {
+                        "Content-Type": "application/json",
+                        ...(language ? { "Accept-Language": language } : {}),
+                    },
                     credentials: "omit",
                     body: JSON.stringify(body),
                     signal,
@@ -1608,6 +1649,37 @@ export class BotApiService {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/computer`, {});
     }
 
+    /**
+     * One folder of the files on a Brick's computer (`path` from its home folder, "" for home), for the person who holds the Brick. Orbit reads them from
+     * the last saved copy: asking never turns the computer on. Hidden files are not in the answer, nor are the sign-ins and keys Orbit recognises.
+     */
+    async getBrickComputerFiles(brickId: string, path: string, cursor?: string | null): Promise<unknown> {
+        const query = new URLSearchParams({ path });
+        if (cursor) query.set("cursor", cursor);
+        return await this.brickWrite(
+            `/api/bricks/${encodeURIComponent(brickId)}/computer/files?${query.toString()}`,
+            {}
+        );
+    }
+
+    /** A ticket for one download of a file or a folder of a Brick computer's files: `{ state: "ready", ticket }`, or "preparing". */
+    async getBrickComputerFileTicket(brickId: string, kind: "file" | "folder", path: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/computer/files/link`, {
+            method: "POST",
+            body: JSON.stringify({ kind, path }),
+        });
+    }
+
+    /**
+     * Where the browser posts a ticket to fetch the bytes itself (a form, so a big download streams to the person's disk and nothing of their
+     * sign-in is in an address). Undefined before the game is connected to Orbit.
+     */
+    brickComputerDownloadUrl(brickId: string): string | undefined {
+        return this.adminUrl
+            ? `${this.adminUrl}/api/bricks/${encodeURIComponent(brickId)}/computer/files/download`
+            : undefined;
+    }
+
     /** One of the owner's calls on a Brick's computer (give, turn off, stop, take over, take over anyway, restart first, hand back, fill in details). */
     async brickComputerAction(
         brickId: string,
@@ -1750,7 +1822,7 @@ export class BotApiService {
      * Orbit reads none as the computer's). Only a request to the Universe team: no debt. Throws when Orbit refuses or
      * can't be reached.
      */
-    async askForMoreUsage(category?: "apps" | "computer"): Promise<unknown> {
+    async askForMoreUsage(category?: "apps" | "computer" | "replies"): Promise<unknown> {
         const response = await this.fetch("/api/me/usage/ask-for-more", {
             method: "POST",
             ...(category
@@ -2191,6 +2263,28 @@ export class BotApiService {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items`, {});
     }
 
+    /** Only Orbit can associate a delivered check message with one of this person's current records. */
+    async getCheckRecords(brickId: string, itemId: string): Promise<unknown> {
+        const path = `/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}/records`;
+        return await this.brickWrite(path, { cache: "no-store" });
+    }
+
+    async tapCheckRecord(
+        brickId: string,
+        itemId: string,
+        change: {
+            recordId: string;
+            lastActionId: string | null;
+            version: number;
+            runId: string;
+            action: "got_it" | "done" | "remind" | "undo";
+            remindAt?: string;
+        }
+    ): Promise<unknown> {
+        const path = `/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}/records`;
+        return await this.brickWrite(path, { method: "PATCH", body: JSON.stringify(change) });
+    }
+
     /** Everything the person gave any of their Bricks (game #2002): `{ items }`, each with its `brickId` and `brickName`. */
     async getAllBrickItems(): Promise<unknown> {
         return await this.brickWrite("/api/bricks/items", {});
@@ -2202,14 +2296,30 @@ export class BotApiService {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/did${query}`, {});
     }
 
+    async slowHeldCheck(brickId: string, itemId: string, waitId: string, minutes: number): Promise<boolean> {
+        const result = (await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ action: "slowHeld", waitId, minutes }),
+        })) as { item?: { id?: string; heldSince?: string; cadence?: { type?: string; minutes?: number } } };
+        const item = result?.item;
+        return item?.id === itemId && item.heldSince === waitId && item.cadence?.type === "every" && item.cadence.minutes === minutes;
+    }
+
     /**
      * The owner's own tap on a goal or task (game #2002): Pause, Resume, Mark done, Reopen, Snooze, Keep going or Run now. Answers `{ item }`
-     * (and `{ run }` for Run now). `key` is Run now's own idempotency key: the same tap sent twice is one run.
+     * (and `{ run }` for Run now). `key` is Run now's own idempotency key: the same tap sent twice is one run. `onKey` is the AI
+     * account the waiting card's "Go on" named, so the word is for that one only.
      */
-    async tapBrickItem(brickId: string, itemId: string, action: string, key?: string): Promise<unknown> {
+    async tapBrickItem(
+        brickId: string,
+        itemId: string,
+        action: string,
+        key?: string,
+        onKey?: string
+    ): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}`, {
             method: "PATCH",
-            body: JSON.stringify(key === undefined ? { action } : { action, key }),
+            body: JSON.stringify({ action, key, onKey }),
         });
     }
 
@@ -2236,6 +2346,45 @@ export class BotApiService {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/files?${query.toString()}`, {});
     }
 
+    /** The person's Drive: room used and what is newest; with words, the files and Pages named like them. */
+    async getDrive(words?: string): Promise<unknown> {
+        const query = words === undefined ? "" : `?${new URLSearchParams({ q: words }).toString()}`;
+        return await this.brickWrite(`/api/bricks/drive${query}`, {});
+    }
+
+    /** A first page, when this Orbit has a converter. Full files from chat readers never take this route. */
+    async filePreview(body: FormData, signal: AbortSignal): Promise<Response> {
+        return this.fetch("/api/bricks/drive/preview", { method: "POST", body, signal, redirect: "error" });
+    }
+
+    /** What "Free up space" can clear. */
+    async getDriveClearable(): Promise<unknown> {
+        return await this.brickWrite("/api/bricks/drive/clear", {});
+    }
+
+    /** Clears what is ticked, for good. Leftovers go the next time each computer is on; none is turned on for it. */
+    async clearDrive(what: { trash: boolean; leftovers: boolean; copies: boolean }): Promise<unknown> {
+        return await this.brickWrite("/api/bricks/drive/clear", { method: "POST", body: JSON.stringify(what) });
+    }
+
+    /** The files deleted in the last 30 days. */
+    async getDeletedFiles(): Promise<unknown> {
+        return await this.brickWrite("/api/bricks/drive/trash", {});
+    }
+
+    /** Puts a deleted file back with its Brick, or removes it for good. */
+    async changeDeletedFile(action: "restore" | "remove", id: string): Promise<unknown> {
+        return await this.brickWrite("/api/bricks/drive/trash", {
+            method: "POST",
+            body: JSON.stringify({ action, id }),
+        });
+    }
+
+    /** "Get more": asks for more Drive space. Asking charges nothing and gives nothing. */
+    async askMoreDriveSpace(): Promise<unknown> {
+        return await this.brickWrite("/api/bricks/drive/more", { method: "POST" });
+    }
+
     /** Deletes a file the owner sent their Brick: the one change the files list allows. */
     async deleteBrickFile(brickId: string, fileId: string): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/files/${encodeURIComponent(fileId)}`, {
@@ -2247,9 +2396,10 @@ export class BotApiService {
      * One file a Brick's computer made for its owner, as bytes. Opened with the owner's own sign-in (the file is theirs alone), so it is read here and
      * saved from the page rather than followed as a link. Throws when Orbit refuses or has no such file.
      */
-    async getBrickResult(brickId: string, fileId: string): Promise<Blob> {
+    async getBrickResult(brickId: string, fileId: string, signal?: AbortSignal): Promise<Blob> {
         const response = await this.fetch(
-            `/api/bricks/${encodeURIComponent(brickId)}/files/results/${encodeURIComponent(fileId)}`
+            `/api/bricks/${encodeURIComponent(brickId)}/files/results/${encodeURIComponent(fileId)}`,
+            { signal }
         );
         return await response.blob();
     }
@@ -2294,13 +2444,20 @@ export class BotApiService {
     }
 
     /** The look before creating a Brick from a template (`{ template }`). Rejects with status 404 when it is not there. */
-    async getTemplatePreview(templateId: string): Promise<unknown> {
-        return await this.brickWrite(`/api/brick-templates/${encodeURIComponent(templateId)}`, {});
+    async getTemplatePreview(templateId: string, fromDiscover = false): Promise<unknown> {
+        // From Discover, Orbit credits the maker by their public name only
+        const from = fromDiscover ? "?from=discover" : "";
+        return await this.brickWrite(`/api/brick-templates/${encodeURIComponent(templateId)}${from}`, {});
     }
 
     /** "Create Brick": the person's own new Brick from a template. Answers with its card and where it came from. */
-    async useTemplate(templateId: string, name?: string): Promise<unknown> {
-        return await this.brickWrite(`/api/brick-templates/${encodeURIComponent(templateId)}/use`, {
+    async useTemplate(templateId: string, name?: string, fromDiscover = false, version?: number): Promise<unknown> {
+        const query = new URLSearchParams();
+        if (fromDiscover) query.set("from", "discover");
+        // The version they read: Orbit refuses ("changed") when the maker has shared a newer one since
+        if (version !== undefined) query.set("version", String(version));
+        const asked = query.toString() ? `?${query.toString()}` : "";
+        return await this.brickWrite(`/api/brick-templates/${encodeURIComponent(templateId)}/use${asked}`, {
             method: "POST",
             body: JSON.stringify(name ? { name } : {}),
         });
@@ -2671,6 +2828,31 @@ export class BotApiService {
         const result = ((await response.json()) as { result?: unknown } | null)?.result;
         if (result === "sent" || result === "already" || result === "wait") return result;
         throw new Error("The bot server answered with something the game does not understand");
+    }
+
+    /** The server chooses and persists the Brick's own first words, never text from a device. */
+    async saveBrickHello(
+        botId: string,
+        chatId: string,
+        roomId: string,
+        signal: AbortSignal
+    ): Promise<BrickHelloStatus> {
+        let response: Response;
+        try {
+            response = await this.fetchBotServer(`/api/bots/${encodeURIComponent(botId)}/brick-hello`, {
+                method: "POST",
+                headers: { "Accept-Language": document.documentElement.lang || "en-US" },
+                body: JSON.stringify({ chatId, roomId }),
+                signal,
+            });
+        } catch (error) {
+            // The server answers 503 {"status":"wait"} while its look-up is down for a moment: that is "ask again", not "unavailable"
+            const refusal = error as { status?: number; body?: { status?: unknown } | null } | null;
+            if (refusal?.status === 503 && refusal.body?.status === "wait") return "wait";
+            throw error;
+        }
+        const status = ((await response.json()) as { status?: unknown } | null)?.status;
+        return status === "saved" || status === "existing" || status === "wait" ? status : "unavailable";
     }
 
     /**

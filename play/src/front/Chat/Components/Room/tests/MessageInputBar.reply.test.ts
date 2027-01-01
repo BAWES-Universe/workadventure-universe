@@ -33,7 +33,10 @@ vi.mock("../../../Services/DraftMessageService", () => ({
     },
 }));
 vi.mock("../../../../Phaser/Game/GameManager", () => ({
-    gameManager: { getCurrentGameScene: () => ({ room: { isChatUploadEnabled: true } }) },
+    gameManager: {
+        currentMapRoom: { isChatUploadEnabled: true },
+        getCurrentGameScene: () => ({ room: { isChatUploadEnabled: true } }),
+    },
 }));
 vi.mock("../../../../Phaser/Entity/CharacterLayerManager", () => ({ CharacterLayerManager: {} }));
 vi.mock("../../../../Rules/StatusRules/statusChangerFunctions", () => ({}));

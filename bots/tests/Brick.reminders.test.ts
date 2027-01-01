@@ -245,6 +245,48 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
         expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Reminder: Pick up the car', 'net.bawes.universe.alone': true }, 'brick-run:run-1');
     });
 
+    it('sends a status card in the owner’s chat without replacing the message or its work reference', async () => {
+        const { bridge, sendMessage } = bridgeWith({});
+        const card = { buttons: [{ label: 'See what stopped', href: '#status' }] };
+        const extra = { work: 'work-1', content: { 'universe.brick_card': card, body: 'ignored', msgtype: 'm.notice' } };
+        expect(await bridge.speakInDirectChat(BRICK, SARA, 'Apps are resting.', 'tell-status', extra)).toEqual({ ok: true, eventId: '$said' });
+        expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, {
+            msgtype: 'm.text',
+            body: 'Apps are resting.',
+            'net.bawes.universe.alone': true,
+            'universe.brick_card': card,
+            'universe.brick_work': { v: 1, id: 'work-1', at: 'end' },
+        }, 'tell-status');
+    });
+
+    it('updates a waiting card quietly and keeps direct chat fields on the replacement', async () => {
+        const { bridge, sendMessage } = bridgeWith({});
+        const held = { v: 1, itemId: 'task', kind: 'watch', words: 'Check my flight', resumesAt: '2026-12-31T20:00:00Z' };
+        const check = { v: 1 as const, runId: 'run-1', itemId: 'task', items: [{ name: null }], told: 'abc0123456789def' };
+        const extra = {
+            replaces: '$earlier',
+            work: 'work-1',
+            check,
+            fields: { 'universe.held': held, body: 'ignored' },
+            content: { 'universe.brick_card': { buttons: [] }, msgtype: 'm.notice' },
+        };
+        await bridge.speakInDirectChat(BRICK, SARA, 'Still waiting.', 'brick-held:later', extra);
+        expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, {
+            msgtype: 'm.notice',
+            body: '* Still waiting.',
+            'm.relates_to': { rel_type: 'm.replace', event_id: '$earlier' },
+            'm.new_content': {
+                msgtype: 'm.text',
+                body: 'Still waiting.',
+                'net.bawes.universe.alone': true,
+                'universe.held': held,
+                'universe.check': check,
+                'universe.brick_card': { buttons: [] },
+                'universe.brick_work': { v: 1, id: 'work-1', at: 'end' },
+            },
+        }, 'brick-held:later');
+    });
+
     it('says whether an earlier try’s words are what is in the chat, only when a try handed out again asks', async () => {
         const { bridge, client } = bridgeWith({});
         const getEvent = vi.fn(async () => ({ content: { body: 'One parcel arrived.' } }));
@@ -313,6 +355,22 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
                 'computer-told:j:done:file:f1'
             );
             expect(sendMessage).toHaveBeenNthCalledWith(3, BRICK_USER, ROOM, expect.objectContaining({ msgtype: 'm.image', filename: 'photo.png' }), 'computer-told:j:done:file:f2');
+        });
+
+        it('changes the "Worked on its computer" line so its step opens to the first file', async () => {
+            const { bridge, sendMessage } = bridgeWith({});
+            sendMessage.mockResolvedValueOnce('$steps').mockResolvedValueOnce('$said').mockResolvedValueOnce('$file1');
+            const field = { v: 1, state: 'done', line: 'Worked on its computer', startedAt: 1, steps: [{ doing: 'Working on its computer', done: 'Worked on its computer', state: 'done' }] } as never;
+            await bridge.speakInDirectChat(BRICK, SARA, 'Visa form is done.', 'computer-told:j:done', { steps: { field, text: 'Worked on its computer' }, files: [file('f1', 'visa-receipt.pdf', 'application/pdf', Buffer.from('%PDF'))] });
+            expect(sendMessage).toHaveBeenLastCalledWith(
+                BRICK_USER,
+                ROOM,
+                expect.objectContaining({
+                    'm.relates_to': { rel_type: 'm.replace', event_id: '$steps' },
+                    'm.new_content': expect.objectContaining({ 'universe.steps': expect.objectContaining({ steps: [expect.objectContaining({ open: '$file1' })] }) }),
+                }),
+                'computer-told:j:done:steps:open'
+            );
         });
 
         it('says each file is delivered only after the chat took it, so a restart never uploads one twice, and a file that did not go is never marked', async () => {
@@ -640,7 +698,12 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
                 keepHeldTold: async () => true,
                 report: async () => ({ tellPerson: false }),
             },
-            { say: (brickId, matrixUserId, text, transactionId) => bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId) },
+            {
+                say: async (brickId, matrixUserId, text, transactionId, extra) => {
+                    const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra);
+                    return 'eventId' in spoke ? spoke : { ok: false, reason: spoke.reason === 'origin_gone' || spoke.reason === 'refused' ? 'unsure' : spoke.reason };
+                },
+            },
             { warn: () => undefined }
         );
         expect(await runner.tick()).toBe(1);

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AIService } from '../ai/AIService';
+import { ReplySteps } from '../ai/ToolSteps';
 import { MCPConnector } from '../mcp/MCPConnector';
 import { isOwnUpload } from '../services/OurUploads';
 import { openToolGate } from './helpers/openToolGate';
@@ -102,6 +103,23 @@ describe('make_file in AIService', () => {
         const [sent] = await service()['executeToolCalls']([sheetCall()], here as never, undefined, undefined, 'uuid-1', 'bubble-1', 'bot1', 7, undefined, undefined, false, undefined, undefined, ['uuid-sara']);
         expect(here.sendFile).toHaveBeenCalledWith('bubble-1', LINK, 'Calendar notes.xlsx', 7, XLSX_MIME, undefined, expect.any(Function));
         expect(sent.result).toMatchObject({ success: true });
+    });
+
+    it('knows two made files with one name apart, so each step opens to its own', async () => {
+        const memory: Record<string, unknown> = { userUuid: 'uuid-9', playerName: 'Alice', dmRoomId: '!dm:matrix.test', pendingMedia: [] };
+        uploadAttachmentWithLink.mockResolvedValueOnce({ location: 'https://files.example/a/plan.md' }).mockResolvedValueOnce({ location: 'https://files.example/b/plan.md' });
+        const ai = service(memory);
+        const plan = (content: string, id: string) => sheetCall({ format: 'md', name: 'plan', sheets: undefined, content }, id);
+        const results = await ai['executeToolCalls']([plan('# One', 't1'), plan('# Two', 't2')], undefined, undefined, undefined, 'uuid-9', 'matrix', 'bot1', 7);
+        expect(results.map((result) => ai['stepFilesOf'](result as never))).toEqual([['https://files.example/a/plan.md'], ['https://files.example/b/plan.md']]);
+        expect(JSON.stringify(results.map((result) => result.result))).not.toContain('https://');
+
+        const steps = new ReplySteps(0);
+        steps.start(results.map((result) => ({ id: result.id, doing: 'Making a file', done: 'Made a file', group: 'make_file' })));
+        steps.finish(results.map((result) => ({ id: result.id, ok: true, files: ai['stepFilesOf'](result as never) })));
+        // Only the second reaching the chat opens the second step, never the first
+        expect(steps.link(['https://files.example/b/plan.md'], '$two')).toBe(true);
+        expect(steps.field().steps.map((step) => step.open)).toEqual([undefined, '$two']);
     });
 
     it('in a direct message: queues the file with the reply, as a new file that goes on the person\'s list', async () => {

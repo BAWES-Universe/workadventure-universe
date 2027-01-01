@@ -31,14 +31,14 @@
     // says nothing rather than a number that may be wrong.
     let usersByRoom: Readable<UsersByRoom> = readable(new Map());
     function watchPeople(scene: typeof $gameSceneStore) {
+        usersByRoom = readable(new Map());
         scene?.userProviderMerger
             ?.then((merger) => {
-                usersByRoom = merger.usersByRoomStore;
+                if (scene === $gameSceneStore) usersByRoom = merger.usersByRoomStore;
             })
             .catch((error) => console.warn("Could not read who is in the room", error));
     }
     $: watchPeople($gameSceneStore);
-    $: people = peopleInRoom($usersByRoom, link.url);
 
     // Whether the reader may open the room, as Orbit says now: a card stays in the chat long after they could. Until it says
     // they may, the card counts nobody.
@@ -46,6 +46,8 @@
     let asked: string | undefined;
     let again: ReturnType<typeof setInterval> | undefined;
     let going = false;
+    let latest = 0;
+    $: people = access === "open" && !link.later ? peopleInRoom($usersByRoom, link.url) : 0;
 
     $: path = readRoomLink(link.url, new URL(link.url).origin)?.path;
     $: ask(path, $roomCardAccountStore);
@@ -62,17 +64,22 @@
         again = setInterval(() => read(wantedPath, wanted), ANSWER_KEPT_MS + 1_000);
     }
 
+    function updateAccess(request: number, wanted: string | undefined, answer: RoomCardAnswer | undefined) {
+        if (asked === wanted && latest === request) access = answer?.status;
+    }
+
     function read(wantedPath: string, wanted: string) {
+        const request = ++latest;
         roomCardAnswer(wantedPath)
-            .then((answer) => {
-                // No answer this time keeps what was known
-                if (asked === wanted && answer) access = answer.status;
-            })
-            .catch((error) => console.error(error));
+            .then((answer) => updateAccess(request, wanted, answer))
+            .catch(() => updateAccess(request, wanted, undefined));
     }
 
     async function visit() {
-        if (going) return;
+        if (going || access !== "open" || !path) return;
+        const wanted = asked;
+        const url = link.url;
+        const request = ++latest;
         going = true;
         try {
             // Asked again at the tap. With no answer the tap goes on: the room itself refuses who may not enter
@@ -82,8 +89,10 @@
                       return undefined;
                   })
                 : undefined;
+            // A stale answer cannot open another account's or another message's room.
+            if (request !== latest || wanted !== asked || url !== link.url) return;
             if (answer && answer.status !== "open") {
-                access = answer.status;
+                updateAccess(request, wanted, answer);
                 return;
             }
             visitBotRoom(link, inCardsRoom, currentRoomUrl);
@@ -125,6 +134,10 @@
                 </button>
             {/if}
         </div>
+    </div>
+{:else if access !== "open"}
+    <div class="bot-room-card" data-testid="botRoomCard" aria-busy="true">
+        <span class="bot-room-card-muted">{$LL.chat.loading()}</span>
     </div>
 {:else}
     <div class="bot-room-card" data-testid="botRoomCard">

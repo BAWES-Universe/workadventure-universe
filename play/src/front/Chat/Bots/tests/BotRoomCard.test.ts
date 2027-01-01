@@ -46,6 +46,10 @@ vi.mock("../../../Stores/GameSceneStore", async () => {
         }),
     };
 });
+// Supply the context symbol without starting the map and its live presence services.
+vi.mock("../../Components/Room/DirectChat/DirectPartnerStore", () => ({
+    DIRECT_PARTNER_CONTEXT: Symbol("directPartner"),
+}));
 // Where Visit goes is decided by the real resolver: only the two ways of going there are stood in for
 vi.mock("../../Components/Room/DirectChat/PartnerActions", () => ({
     walkToPartner: (...args: unknown[]) => walkToPartner(...args),
@@ -81,7 +85,7 @@ describe("a Brick's room card", () => {
         const partner = brickAt ? { user: { playUri: brickAt }, actions: { walkTo: true, locate: true } } : undefined;
         card = new BotRoomCard({
             target,
-            props: { ...props, botName: "Sami" },
+            props: { ...props, botName: "Brick" },
             context: new Map([[DIRECT_PARTNER_CONTEXT, store(partner)]]),
         });
         await settle();
@@ -117,6 +121,8 @@ describe("a Brick's room card", () => {
         await draw({ link: { ...link, later: true } });
         expect(find("botRoomCard")).not.toBeNull();
         expect(find("botRoomCardPeople")).toBeNull();
+        expect(find("botRoomCardPicture")).not.toBeNull();
+        expect(find("botRoomCardVisit")).not.toBeNull();
     });
 
     it("counts nobody until Orbit says the room may be opened", async () => {
@@ -124,6 +130,27 @@ describe("a Brick's room card", () => {
         await draw();
         expect(find("botRoomCard")).not.toBeNull();
         expect(find("botRoomCardPeople")).toBeNull();
+        expect(find("botRoomCardPicture")).toBeNull();
+        expect(find("botRoomCardVisit")).toBeNull();
+        expect(target.textContent).not.toContain("Lounge");
+    });
+
+    it("discards a Visit response when its card has been removed", async () => {
+        await draw();
+        let finish!: (value: unknown) => void;
+        answer.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    finish = resolve;
+                })
+        );
+        await tap();
+        card?.$destroy();
+        card = undefined;
+        finish(open);
+        await settle();
+        expect(goToPage).not.toHaveBeenCalled();
+        expect(walkToPartner).not.toHaveBeenCalled();
     });
 
     it("says an old card's room cannot be opened any more, and names or counts nothing of it", async () => {

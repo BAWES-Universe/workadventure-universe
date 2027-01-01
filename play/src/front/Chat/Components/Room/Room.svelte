@@ -34,6 +34,8 @@
     import { statusDotColour } from "../Status/ChatStatus";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import { brickPicture, myBricksByChatId } from "../../Bricks/MyBricksStore";
+    import { brickComputers } from "../../Bricks/Computer/BrickComputerStore";
+    import { jobUnderName } from "../../Bricks/Computer/JobPill";
     import { ownBrickInChat } from "../../Bricks/Brick";
     import { brickHello } from "../../Bricks/BrickHello";
     import RowPreview from "../RowPreview.svelte";
@@ -101,7 +103,8 @@
     $: isSelected = $selectedRoomStore?.id === room.id;
 
     $: typingLine = formatTypingLine(
-        $typingMembers.map((member) => member.name),
+        // The names people go by now, not the ones the chat server still has (a renamed Brick)
+        $typingMembers.map((member) => personName($nameByChatId, member.id, member.name ?? "")),
         {
             one: $LL.chat.topRow.typingOne,
             two: $LL.chat.topRow.typingTwo,
@@ -135,6 +138,8 @@
         : undefined;
     // Your own Brick's chat with nothing written yet keeps its hello under its name, as before the chat existed (#1995)
     $: ownBrick = partnerId ? $myBricksByChatId.get(partnerId) : undefined;
+    // While a job runs on its computer the row says that instead (decision 36)
+    $: job = ownBrick ? jobUnderName($LL, $brickComputers.get(ownBrick.id), true) : undefined;
     $: previewLead = latestMessageText && latestMessageSender ? `${latestMessageSender}: ` : "";
     $: previewWords = latestMessageText
         ? latestMessageText
@@ -210,6 +215,11 @@
             <span class="flex min-w-0 grow" data-testid="roomRowPreview">
                 {#if typingLine}
                     <span class="truncate text-secondary-400">{typingLine}…</span>
+                {:else if job}
+                    <span
+                        class="truncate font-semibold {job.needsYou ? 'text-[#f5a524]' : 'text-[#c4b5fd]'}"
+                        data-testid="roomRowJob">{job.words}</span
+                    >
                 {:else}
                     <RowPreview lead={previewLead} words={previewWords} />
                 {/if}

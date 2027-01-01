@@ -1,12 +1,23 @@
 <script lang="ts">
     import { LL } from "../../../i18n/i18n-svelte";
+    import { drawEveryHeldMessage } from "../Components/Room/DrawnMessages";
+    import { flashMessage } from "../Components/Room/Details/Pins";
     import { stepMore, tookWords, type BotStep } from "./BotSteps";
-    import { IconCheck, IconChevronDown, IconClock, IconHelpCircle, IconMinus, IconX } from "@wa-icons";
+    import {
+        IconArrowDown,
+        IconCheck,
+        IconChevronDown,
+        IconClock,
+        IconHelpCircle,
+        IconMinus,
+        IconX,
+    } from "@wa-icons";
 
     /**
      * One finished call of a bot's steps line (#1723): what it did, in full, with what it was about or why it didn't
      * work under it, and how long it took (#2061). Used for the calls listed while the bot still works and for the list of a
-     * folded summary. In a direct message a step that sent something opens in place to say what it sent and got back.
+     * folded summary. In a direct message a step that sent something opens in place to say what it sent and got back,
+     * and a step that made a file goes to it when tapped.
      */
     export let step: BotStep;
     export let iconSize = 15;
@@ -14,6 +25,14 @@
     let showing = false;
     $: more = stepMore(step);
     $: opens = !!step.shows?.length;
+
+    /** To the file this step made, further down the chat (it came after this line, so it is already here). */
+    async function goToFile(messageId: string) {
+        const find = () => document.querySelector(`[data-event-id="${CSS.escape(messageId)}"]`);
+        if (!find()) await drawEveryHeldMessage();
+        const target = find();
+        if (target instanceof HTMLElement) flashMessage(target);
+    }
 </script>
 
 <li data-testid="botStepItem">
@@ -29,12 +48,26 @@
     {:else}
         <IconCheck class="bot-steps-icon" font-size={iconSize} />
     {/if}
-    <span class="bot-steps-words">
-        <span>{step.done}</span>
-        {#if more}
-            <small>{more}</small>
-        {/if}
-    </span>
+    {#if step.open}
+        <button
+            type="button"
+            class="step-go bot-steps-words"
+            data-testid="botStepGo"
+            on:click={() => goToFile(step.open ?? "").catch((error) => console.error(error))}
+        >
+            <span>{step.done}<IconArrowDown class="step-go-arrow" font-size={13} /></span>
+            {#if more}
+                <small>{more}</small>
+            {/if}
+        </button>
+    {:else}
+        <span class="bot-steps-words">
+            <span>{step.done}</span>
+            {#if more}
+                <small>{more}</small>
+            {/if}
+        </span>
+    {/if}
     {#if step.again}
         <em>{$LL.chat.botSteps.again()}</em>
     {/if}
@@ -71,6 +104,31 @@
     }
     li :global(.bot-steps-words) {
         flex: 1 1 0;
+    }
+    .step-go {
+        all: unset;
+        box-sizing: border-box;
+        display: grid;
+        flex: 1 1 0;
+        min-width: 0;
+        min-height: 40px;
+        align-content: center;
+        line-height: 1.35;
+        cursor: pointer;
+        border-radius: 8px;
+    }
+    .step-go:hover > span {
+        text-decoration: underline;
+    }
+    .step-go:focus-visible {
+        outline: 2px solid #c4b5fd;
+        outline-offset: 1px;
+    }
+    .step-go :global(.step-go-arrow) {
+        display: inline;
+        margin-inline-start: 4px;
+        vertical-align: -2px;
+        color: #c4b5fd;
     }
     .step-secs {
         flex: none;

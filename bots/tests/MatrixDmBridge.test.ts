@@ -17,6 +17,10 @@ const ALICE = '@alice:matrix.test';
 const BOB = '@bob:matrix.test';
 const ROOM = '!dm:matrix.test';
 
+const lobbyFor = async (_bot: string, _user: string, ask: { roomUrl: string }) => [
+    { roomUrl: ask.roomUrl, room: 'Lobby', world: 'BAWES HQ', universe: 'BAWES' },
+];
+
 // Loosely typed so tests can reach the vi.fn helpers on each method.
 function makeClient(): any {
     return {
@@ -113,6 +117,13 @@ describe('MatrixDmBridge', () => {
             [REPLY_LIMIT_KEY]: { limit: 'universe-ai', resetsAt: '2026-10-27T20:20:00.000Z', who: 'member' },
         });
         expect((bridge as any).localWaiting.size).toBe(0);
+    });
+
+    it('keeps the reply limit expiry without promising a time when there is no allowance', () => {
+        const limit = { limit: 'universe-ai', resetsAt: '2026-10-28T09:05:00.000Z', who: 'member', noTime: true } as const;
+        const notice = replyLimitContent(limit, 'Brick');
+        expect(notice[REPLY_LIMIT_KEY]).toEqual(limit);
+        expect(notice.body).toBe('No Universe AI replies are available for your account.');
     });
 
     it("names the bot's own limit and a guest's on the card's words", () => {
@@ -960,6 +971,19 @@ describe('MatrixDmBridge', () => {
         expect(client.sendText).not.toHaveBeenCalled();
     });
 
+    it.each(['another person', 'unknown members', 'a changed recipient'])('answers without the room card when the chat has %s', async (change) => {
+        await bridge.onEvent(invite());
+        const roomLink = { url: 'https://play.example/@/bawes/hq/lobby', room: 'Lobby', world: 'BAWES HQ', universe: 'BAWES' };
+        deps.reply.mockImplementationOnce(async () => {
+            if (change === 'unknown members') client.getJoinedMembers.mockRejectedValueOnce(new Error('offline'));
+            else client.getJoinedMembers.mockResolvedValueOnce(change === 'another person' ? [BOT_USER, ALICE, BOB] : [BOT_USER, BOB]);
+            return { text: 'I can help.', media: [], roomLink };
+        });
+        await bridge.onEvent(message('where u at'));
+        expect(client.sendMessage.mock.calls.some(([, , content]) => content['universe.room_link'])).toBe(false);
+        expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'I can help.');
+    });
+
     it('sends the Reconnect card after the reply, for the game to pin above the message box (#1819)', async () => {
         await bridge.onEvent(invite());
         const toolSignIn = { lost: [{ serverId: 'srv-1', name: 'Tavily', since: '2026-11-05T09:54:00.000Z', kind: 'oauth' }] };
@@ -1157,6 +1181,20 @@ describe('MatrixDmBridge', () => {
             'm.relates_to': { rel_type: 'm.replace', event_id: '$steps' },
         });
         expect(client.sendText).toHaveBeenLastCalledWith(BOT_USER, ROOM, 'Here they are.');
+    });
+
+    it('tells the reply where each card landed, then sends the steps line again, after the answer', async () => {
+        const card = { id: 'art-1', version: 1, title: 'Moon base', kind: 'app' as const, maker: 'Brick' };
+        const order: string[] = [];
+        client.sendMessage.mockResolvedValueOnce('$card');
+        client.sendText.mockImplementationOnce(async () => (order.push('text'), '$text'));
+        const fileSent = vi.fn(() => void order.push('linked'));
+        const showFileLinks = vi.fn(async () => void order.push('line again'));
+        deps.reply.mockResolvedValueOnce({ text: 'Here you go.', media: [], artifacts: [card], fileSent, showFileLinks });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('make a page'));
+        expect(fileSent).toHaveBeenCalledWith(['artifact:art-1'], '$card');
+        expect(order).toEqual(['text', 'linked', 'line again']);
     });
 
     it('still answers when the steps line fails to send', async () => {
@@ -4117,6 +4155,25 @@ describe('DmReplyService history', () => {
         ]);
     });
 
+    it('lets each step open to its file once the chat says where the file went', async () => {
+        const service = await stepsService(async function* () {
+            yield { content: '', done: false, toolSteps: [{ id: 'a', doing: 'Making a song', done: 'Made a song', group: 'tool:song' }] };
+            yield { content: '', done: false, toolStepResults: [{ id: 'a', ok: true, files: ['https://cdn.test/song.mp3'] }] };
+            yield { content: 'Here it is.', done: false };
+            yield { content: '', done: true, metadata: {} };
+        });
+        const shown: Array<[any, boolean | undefined]> = [];
+        const reply = await (service as any).replyNow(BOT, { matrixUserId: ALICE, uuid: 'uuid-alice', name: 'Alice', isGuest: false }, 'make a song', [], {
+            onSteps: async (field: any, _text: string, _fromReview?: boolean, answered?: boolean) => void shown.push([structuredClone(field), answered]),
+        });
+        const before = shown.length;
+        await reply.showFileLinks();
+        expect(shown).toHaveLength(before);
+        reply.fileSent(['https://cdn.test/song.mp3'], '$song');
+        await reply.showFileLinks();
+        expect(shown.at(-1)).toMatchObject([{ state: 'done', steps: [{ open: '$song' }] }, true]);
+    });
+
     it('says the line before a tool and starts the steps as the tool begins, so the chat shows the work from the first second', async () => {
         const order: string[] = [];
         const service = await stepsService(async function* () {
@@ -4485,7 +4542,7 @@ describe('DmReplyService history', () => {
             loadedBots: new Set([BOT]),
             botManager: { getBot: () => live },
             roomCards: new Map(),
-            adminApiService: { getRoomMetadata: vi.fn(async () => ({ universeName: 'BAWES', worldName: 'BAWES HQ', roomName: 'Lobby' })) },
+            adminApiService: { getRoomMetadata: vi.fn(async () => ({ universeName: 'BAWES', worldName: 'BAWES HQ', roomName: 'Lobby' })), findPlaces: lobbyFor },
             getBotConfig: async () => ({ botId: BOT, name: 'Guide', aiProviderRef: 'p', roomUrl: room }),
             aiService: { generateBotResponseStream: answering },
             conversationMemory: new PersistentMemory({}),
@@ -4504,7 +4561,7 @@ describe('DmReplyService history', () => {
         const room = 'https://play.example/@/bawes/hq/lobby';
         const configs: Record<string, unknown> = { [BOT]: { botId: BOT, roomUrl: room }, roomless: { botId: 'roomless' } };
         Object.assign(service, {
-            adminApiService: { getRoomMetadata: vi.fn(async () => ({ universeName: 'BAWES', worldName: 'BAWES HQ', roomName: 'Lobby' })) },
+            adminApiService: { getRoomMetadata: vi.fn(async () => ({ universeName: 'BAWES', worldName: 'BAWES HQ', roomName: 'Lobby' })), findPlaces: lobbyFor },
             getBotConfig: async (botId: string) => configs[botId] ?? null,
         });
         expect(await service.roomOf(BOT)).toEqual({ url: room, room: 'Lobby', world: 'BAWES HQ', universe: 'BAWES' });
@@ -4682,7 +4739,7 @@ describe('DmReplyService history', () => {
             loadedBots: new Set([BOT]),
             roomCards: new Map(),
             botManager: { getBot: () => null },
-            adminApiService: { getRoomMetadata: vi.fn(async () => ({ universeName: 'BAWES', worldName: 'BAWES HQ', roomName: 'Lobby' })) },
+            adminApiService: { getRoomMetadata: vi.fn(async () => ({ universeName: 'BAWES', worldName: 'BAWES HQ', roomName: 'Lobby' })), findPlaces: lobbyFor },
             getBotConfig: async () => ({ botId: BOT, name: 'Guide', aiProviderRef: 'p', roomUrl: 'https://play.example/@/bawes/hq/lobby' }),
             aiService: { generateBotResponseStream: answering },
             conversationMemory: new PersistentMemory({}),
@@ -4719,7 +4776,7 @@ describe('DmReplyService history', () => {
             loadedBots: new Set([BOT]),
             roomCards: new Map(),
             botManager: { getBot: () => live },
-            adminApiService: { getRoomMetadata },
+            adminApiService: { getRoomMetadata, findPlaces: lobbyFor },
             getBotConfig: async () => ({ botId: BOT, name: 'Guide', aiProviderRef: 'p', roomUrl: 'https://play.example/@/bawes/hq/lobby' }),
             aiService: { generateBotResponseStream: answering },
             conversationMemory: new PersistentMemory({}),
@@ -4750,7 +4807,7 @@ describe('DmReplyService history', () => {
             loadedBots: new Set([BOT]),
             roomCards: new Map(),
             botManager: { getBot: () => null },
-            adminApiService: { getRoomMetadata: vi.fn(async () => ({ universeName: 'BAWES', worldName: 'BAWES HQ', roomName: 'Lobby' })) },
+            adminApiService: { getRoomMetadata: vi.fn(async () => ({ universeName: 'BAWES', worldName: 'BAWES HQ', roomName: 'Lobby' })), findPlaces: lobbyFor },
             getBotConfig: async () => ({ botId: BOT, name: 'Guide', aiProviderRef: 'p', roomUrl: 'https://play.example/@/bawes/hq/lobby' }),
             aiService: { generateBotResponseStream: answering },
             responseProcessor: { processResponse: (_b: string, _p: number, text: string) => ({ cleaned: text }) },
@@ -4777,7 +4834,7 @@ describe('DmReplyService history', () => {
             loadedBots: new Set([BOT]),
             botManager: { getBot: () => null },
             roomCards: new Map(),
-            adminApiService: { getRoomMetadata: vi.fn(async () => ({ universeName: 'BAWES', worldName: 'BAWES HQ', roomName: 'Lobby' })) },
+            adminApiService: { getRoomMetadata: vi.fn(async () => ({ universeName: 'BAWES', worldName: 'BAWES HQ', roomName: 'Lobby' })), findPlaces: lobbyFor },
             getBotConfig: async () => ({ botId: BOT, name: 'Guide', aiProviderRef: 'p', roomUrl: 'https://play.example/@/bawes/hq/lobby' }),
             aiService: { generateBotResponseStream: answering },
             conversationMemory: new PersistentMemory({}),
@@ -5598,6 +5655,68 @@ describe('MatrixDmBridge a reply made from a file review\'s notes, and a third p
     });
 });
 
+describe('a turn spoken on a linked device, in the chat (device link part 8)', () => {
+    const brick = { botId: BOT, name: 'Guide', enabled: true, aiProviderRef: 'p' } as never;
+
+    it("puts the answer in the person's own chat and nothing of what they said, in no other room", async () => {
+        const client = makeClient();
+        const deps = makeDeps();
+        const bridge = new MatrixDmBridge(config, client as never, deps);
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        client.sendText.mockClear();
+        client.sendMessage.mockClear();
+        await bridge.deliverSpokenReply(BOT, ROOM, ALICE, brick, { text: 'It is noon.' });
+        const sends = [...client.sendText.mock.calls, ...client.sendMessage.mock.calls] as unknown[][];
+        expect(sends.length).toBeGreaterThan(0);
+        expect(sends.every((call) => call[0] === BOT_USER && call[1] === ROOM)).toBe(true);
+        expect(JSON.stringify(sends)).toContain('It is noon.');
+    });
+
+    it('puts nothing in the chat once the turn is over, also while the name for a card was looked up', async () => {
+        const client = makeClient();
+        const bridge = new MatrixDmBridge(config, client as never, makeDeps());
+        const stillOn = vi.fn(async () => false);
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        client.sendText.mockClear();
+        client.sendMessage.mockClear();
+        await bridge.deliverSpokenReply(BOT, ROOM, ALICE, brick, { text: 'It is noon.' }, stillOn);
+        await bridge.deliverSpokenReply(BOT, ROOM, ALICE, brick, { text: '', replyLimit: { limit: 'universe-ai', resetsAt: '2027-01-01T00:00:00Z', who: 'member' } }, stillOn);
+        expect(stillOn).toHaveBeenCalledTimes(2);
+        expect(client.sendText).not.toHaveBeenCalled();
+        expect(client.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it.each(['words', 'card'])('sends no %s once someone else has joined while the turn was asked about', async (which) => {
+        const client = makeClient();
+        const bridge = new MatrixDmBridge(config, client as never, makeDeps());
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        client.sendText.mockClear();
+        client.sendMessage.mockClear();
+        const stillOn = vi.fn(async () => {
+            await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: '@carol:matrix.test', event_id: '$cj', state_key: '@carol:matrix.test', content: { membership: 'join' } });
+            return true;
+        });
+        const reply = which === 'words' ? { text: 'It is noon.' } : { text: '', replyLimit: { limit: 'universe-ai' as const, resetsAt: '2027-01-01T00:00:00Z', who: 'member' as const } };
+        await bridge.deliverSpokenReply(BOT, ROOM, ALICE, brick, reply, stillOn);
+        expect(stillOn).toHaveBeenCalledTimes(1);
+        expect(client.sendText).not.toHaveBeenCalled();
+        expect(client.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('says whether the person may talk to the Brick, or that it cannot tell', async () => {
+        const deps = makeDeps();
+        const bridge = new MatrixDmBridge(config, makeClient() as never, deps);
+        expect(await bridge.mayTalk(BOT, ALICE)).toBe(true);
+        deps.checkAccess.mockResolvedValue({ allowed: false, reason: 'restricted', user: null });
+        expect(await bridge.mayTalk(BOT, ALICE)).toBe(false);
+        deps.checkAccess.mockResolvedValue({ allowed: false, reason: 'admin_api_unreachable', user: null });
+        expect(await bridge.mayTalk(BOT, ALICE)).toBeNull();
+    });
+});
+
 describe('how much a Brick says: the card and its Undo', () => {
     let client: any;
     let deps: any;
@@ -5668,6 +5787,72 @@ describe('how much a Brick says: the card and its Undo', () => {
         };
         await bridge.checkWaiting();
         expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ 'universe.answers': card }), 'txn-1');
+        expect(stored.size).toBe(0);
+    });
+
+    const sharedStore = (entries: [string, object][] = []) => {
+        const stored = new Map(entries.map(([id, value]) => [id, JSON.stringify(value)]));
+        deps.rooms = {
+            ...deps.rooms,
+            rememberOwedAnswerCard: vi.fn(async (txnId: string, value: string) => void stored.set(txnId, value)),
+            owedAnswerCards: vi.fn(async () => [...stored].map(([txnId, value]) => ({ txnId, value }))),
+            clearOwedAnswerCard: vi.fn(async (txnId: string) => void stored.delete(txnId)),
+        };
+        return stored;
+    };
+    const asked = (value: object = {}) => ({ botId: BOT, roomId: ROOM, matrixUserId: ALICE, at: Date.now() - OWED_ANSWERS_AFTER_MS - 1000, ...value });
+
+    it('keeps an Undo whose card could not be changed, and changes it later without asking again', async () => {
+        const stored = sharedStore();
+        client.getEvent = vi.fn(async () => ({ sender: BOT_USER, content: { 'universe.answers': card } }));
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        client.sendMessage.mockRejectedValueOnce(new Error('the homeserver did not answer'));
+        await bridge.onEvent(tap());
+        expect(stored.has('answers-edit-$card')).toBe(true);
+        client.sendMessage.mockClear();
+        await bridge.onEvent({ ...tap(), event_id: '$tap-again' });
+        expect(deps.undoAnswers).toHaveBeenCalledTimes(1);
+        expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ 'm.relates_to': { rel_type: 'm.replace', event_id: '$card' } }), 'answers-edit-$card');
+        expect(stored.size).toBe(0);
+    });
+
+    it('sends an owed change of a card on its own, once it has waited', async () => {
+        const stored = sharedStore([['answers-edit-$card', asked({ card: { ...card, state: 'undone' }, editOf: '$card' })]]);
+        await bridge.checkWaiting();
+        expect(sentContents().find((content: any) => content?.['m.new_content'])?.['m.new_content']).toMatchObject({ 'universe.answers': { state: 'undone' } });
+        expect(stored.size).toBe(0);
+    });
+
+    it('takes the cards owed to a cleared chat, and no others, out of the shared store', async () => {
+        const stored = sharedStore([['save-1', asked({ card })], ['save-2', asked({ card, roomId: '!other:matrix.test' })]]);
+        const drop = () => (bridge as any).dropOwedAnswersIn(ROOM);
+        deps.rooms.clearOwedAnswerCard.mockRejectedValueOnce(new Error('down'));
+        await expect(drop()).rejects.toThrow('down');
+        deps.rooms.clearOwedAnswerCard.mockImplementationOnce(async () => undefined);
+        await expect(drop()).rejects.toThrow('still there');
+        await drop();
+        expect([...stored.keys()]).toEqual(['save-2']);
+    });
+
+    it('coalesces two simultaneous taps on the same change', async () => {
+        const stored = sharedStore();
+        client.getEvent = vi.fn(async () => ({ sender: BOT_USER, content: { 'universe.answers': card } }));
+        await Promise.all([bridge.onEvent(tap()), bridge.onEvent(tap())]);
+        expect(deps.undoAnswers).toHaveBeenCalledTimes(1);
+        expect(sentContents().filter((content: any) => content?.['m.new_content'])).toHaveLength(1);
+        expect(stored.size).toBe(0);
+    });
+
+    it('drops the pending edit when the chat clears while the result is being recorded', async () => {
+        const stored = sharedStore();
+        client.getEvent = vi.fn(async () => ({ sender: BOT_USER, content: { 'universe.answers': card } }));
+        deps.rooms.rememberOwedAnswerCard.mockImplementationOnce(async (id: string, value: string) => {
+            (bridge as any).clearEpochs.set(ROOM, 1);
+            stored.set(id, value);
+        });
+        await bridge.onEvent(tap());
+        expect(deps.undoAnswers).toHaveBeenCalledTimes(1);
+        expect(sentContents().filter((content: any) => content?.['m.new_content'])).toEqual([]);
         expect(stored.size).toBe(0);
     });
 

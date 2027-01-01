@@ -3,6 +3,7 @@ import { botApiService } from "../../external-modules/bots/services/BotApiServic
 import { navChat } from "../../Chat/Stores/ChatStore";
 import { selectedRoomStore } from "../../Chat/Stores/SelectRoomStore";
 import { chatVisibilityStore } from "../../Stores/ChatStore";
+import { beforeMap } from "../../Chat/FirstConversation/link";
 import type { PushActivityReport } from "./PushChat";
 
 /**
@@ -54,10 +55,13 @@ function newTabId(): string {
     return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** The chat shown in this tab: the chat panel is open, on a chat, and that chat is selected. */
+/**
+ * The chat shown in this tab: the chat panel is open, on a chat, and that chat is selected; or it is the one on the
+ * conversation screen that comes before the map.
+ */
 const openChatRoomIdStore: Readable<string | null> = derived(
-    [selectedRoomStore, navChat, chatVisibilityStore],
-    ([room, nav, visible]) => (visible && nav.key === "chat" && room ? room.id : null)
+    [selectedRoomStore, navChat, chatVisibilityStore, beforeMap],
+    ([room, nav, visible, screen]) => (room && (screen || (visible && nav.key === "chat")) ? room.id : null)
 );
 
 let stopActivity: (() => void) | undefined;

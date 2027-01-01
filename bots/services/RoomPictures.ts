@@ -4,17 +4,15 @@
  * the picture when the copy is ready, else with a plain tile, and the copy is made meanwhile for the next one.
  */
 import { SafeFetcher } from './SafeFetch';
-import { makeThumbnail } from './ImageThumbnail';
+import { makeThumbnail, THUMBNAIL_SIDE_PX } from './ImageThumbnail';
+import { CardPictureFinder, FETCH_TIMEOUT_MS, PICTURE_MAX_BYTES } from './CardPictures';
+import { PICTURE_LOOKUP_BUDGET_MS, storeBudgetMs, storeWithin } from '../ai/ReplyCards';
 
-/** The longest side of the copy: the card draws it about 300 px wide, so this is twice that. */
-export const ROOM_PICTURE_SIDE_PX = 600;
-const MAX_BYTES = 4_000_000;
-const TIMEOUT_MS = 8_000;
 const KEPT = 200;
 /** A picture that could not be copied is not tried again for this long. */
 export const RETRY_AFTER_MS = 10 * 60_000;
 
-type Upload = (botId: string, data: Buffer, mime: string) => Promise<string>;
+type Upload = (botId: string, data: Buffer, mime: string, signal: AbortSignal) => Promise<string>;
 
 export class RoomPictures {
     private readonly copies = new Map<string, string>();
@@ -22,10 +20,14 @@ export class RoomPictures {
     private readonly failed = new Map<string, number>();
     private upload?: Upload;
 
+    private readonly finder: CardPictureFinder;
+
     constructor(
-        private readonly fetcher: Pick<SafeFetcher, 'fetch'> = new SafeFetcher(),
+        fetcher: Pick<SafeFetcher, 'fetch'> = new SafeFetcher(),
         private readonly thumbnail: typeof makeThumbnail = makeThumbnail
-    ) {}
+    ) {
+        this.finder = new CardPictureFinder(fetcher);
+    }
 
     /** The chat server's upload, given by the bridge when it starts. */
     useUploader(upload: Upload): void {
@@ -51,13 +53,21 @@ export class RoomPictures {
 
     private async copy(botId: string, url: string, upload: Upload): Promise<void> {
         try {
-            const picture = await this.fetcher.fetch(url, {
-                maxBytes: MAX_BYTES,
-                timeoutMs: TIMEOUT_MS,
+            const started = Date.now();
+            const deadline = started + PICTURE_LOOKUP_BUDGET_MS;
+            const picture = await this.finder.gatedFetch(url, {
+                maxBytes: PICTURE_MAX_BYTES,
+                timeoutMs: Math.min(FETCH_TIMEOUT_MS, PICTURE_LOOKUP_BUDGET_MS),
                 accept: ['image/png', 'image/jpeg', 'image/jpg', 'image/pjpeg', 'image/gif', 'image/webp'],
             });
-            const small = await this.thumbnail(picture.body, picture.contentType, Date.now() + TIMEOUT_MS, undefined, ROOM_PICTURE_SIDE_PX);
-            this.copies.set(url, await upload(botId, small.data, small.mime));
+            const small = await this.thumbnail(picture.body, picture.contentType, deadline);
+            if (![small.width, small.height].every((side) => Number.isInteger(side) && side > 0 && side <= THUMBNAIL_SIDE_PX)) {
+                throw new Error('Unexpected room picture size');
+            }
+            if (Date.now() >= deadline) throw new Error('Room picture expired');
+            const copy = await storeWithin((signal) => upload(botId, small.data, small.mime, signal), storeBudgetMs(Date.now() - started));
+            if (!copy) throw new Error('Room picture not stored');
+            this.copies.set(url, copy);
             if (this.copies.size > KEPT) this.copies.delete(this.copies.keys().next().value!);
         } catch (error) {
             // Reason only, never the address

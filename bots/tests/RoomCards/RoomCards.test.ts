@@ -3,10 +3,12 @@
  * Universe without the words ever waiting for it.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { AdminApiService } from '../../server/AdminApiService';
+import { AdminApiService, type PlaceView } from '../../server/AdminApiService';
 import { chooseRoom, showRoomDefinition } from '../../ai/RoomCards';
-import { RETRY_AFTER_MS, ROOM_PICTURE_SIDE_PX, RoomPictures } from '../../services/RoomPictures';
-import type { PlaceView } from '../../server/AdminApiService';
+import { RETRY_AFTER_MS, RoomPictures } from '../../services/RoomPictures';
+import { FETCH_TIMEOUT_MS, PICTURE_MAX_BYTES } from '../../services/CardPictures';
+import { CARD_PICTURES_BUDGET_MS, PICTURE_LOOKUP_BUDGET_MS } from '../../ai/ReplyCards';
+import { THUMBNAIL_SIDE_PX } from '../../services/ImageThumbnail';
 
 const place = (room: string, world = 'HQ'): PlaceView => ({
     roomUrl: `https://play.example.test/@/bawes/${world.toLowerCase()}/${room.toLowerCase()}`,
@@ -68,10 +70,10 @@ describe('which room comes first', () => {
 
 describe('copying a room picture', () => {
     const fetched = { body: Buffer.from('picture'), contentType: 'image/png', finalUrl: 'https://cdn.example.test/a.png' };
-    const small = { data: Buffer.from('small'), mime: 'image/jpeg' as const, width: 600, height: 300 };
+    const small = { data: Buffer.from('small'), mime: 'image/jpeg' as const, width: THUMBNAIL_SIDE_PX, height: THUMBNAIL_SIDE_PX / 2 };
 
     function make() {
-        const fetcher = { fetch: vi.fn(async () => fetched) };
+        const fetcher = { fetch: vi.fn(async (_url: string, _options: { timeoutMs: number }) => fetched) };
         const thumbnail = vi.fn(async () => small);
         const upload = vi.fn(async () => 'mxc://chat.example.test/abc');
         const pictures = new RoomPictures(fetcher as never, thumbnail);
@@ -87,8 +89,54 @@ describe('copying a room picture', () => {
         await pictures.warm('b1', url);
         expect(pictures.ready(url)).toBe('mxc://chat.example.test/abc');
         expect(fetcher.fetch).toHaveBeenCalledTimes(1);
-        expect(thumbnail.mock.calls[0]).toEqual([fetched.body, 'image/png', expect.any(Number), undefined, ROOM_PICTURE_SIDE_PX]);
-        expect(upload).toHaveBeenCalledWith('b1', small.data, 'image/jpeg');
+        expect(fetcher.fetch).toHaveBeenCalledWith(url, expect.objectContaining({ maxBytes: PICTURE_MAX_BYTES }));
+        expect(fetcher.fetch.mock.calls[0][1].timeoutMs).toBeLessThanOrEqual(FETCH_TIMEOUT_MS);
+        expect(thumbnail.mock.calls[0]).toEqual([fetched.body, 'image/png', expect.any(Number)]);
+        expect(upload).toHaveBeenCalledWith('b1', small.data, 'image/jpeg', expect.any(AbortSignal));
+    });
+
+    it.each(['width', 'height'])('never sends an oversize thumbnail by %s', async (side) => {
+        const { thumbnail, upload, pictures } = make();
+        thumbnail.mockResolvedValueOnce({ ...small, [side]: THUMBNAIL_SIDE_PX + 1 });
+        const url = 'https://cdn.example.test/wide.png';
+        await pictures.warm('b1', url);
+        expect(upload).not.toHaveBeenCalled();
+        expect(pictures.ready(url)).toBeUndefined();
+    });
+
+    it('uses one picture budget for fetching and decoding', async () => {
+        const { thumbnail, upload, pictures } = make();
+        vi.useFakeTimers();
+        try {
+            thumbnail.mockImplementationOnce(async () => {
+                vi.advanceTimersByTime(PICTURE_LOOKUP_BUDGET_MS);
+                return small;
+            });
+            await pictures.warm('b1', 'https://cdn.example.test/late.png');
+            expect(upload).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('cancels storage when the shared picture budget is spent', async () => {
+        const { pictures } = make();
+        let signal: AbortSignal | undefined;
+        pictures.useUploader((_bot, _data, _mime, stop) => {
+            signal = stop;
+            return new Promise<string>(() => undefined);
+        });
+        vi.useFakeTimers();
+        try {
+            const url = 'https://cdn.example.test/timeout.png';
+            const work = pictures.warm('b1', url);
+            await vi.advanceTimersByTimeAsync(CARD_PICTURES_BUDGET_MS);
+            await work;
+            expect(signal?.aborted).toBe(true);
+            expect(pictures.ready(url)).toBeUndefined();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('keeps the plain tile when the picture cannot be copied, and tries again only later', async () => {
@@ -120,5 +168,28 @@ describe('asking Orbit for rooms', () => {
         await ask(false);
         expect(call.mock.calls[0][3]).toEqual({ userId: 'u1', signedIn: 'true', q: 'lounge' });
         expect(call.mock.calls[1][3]).toEqual({ userId: 'u1', q: 'lounge' });
+    });
+});
+
+describe('the card for the person in this chat', () => {
+    it('checks the exact destination again, including a home room, and uses the current names from Orbit', async () => {
+        const { DmReplyService } = await import('../../server/DmReplyService');
+        const service = Object.create(DmReplyService.prototype);
+        const target = place('Lounge');
+        const person = { uuid: 'u1', isGuest: false, matrixUserId: '@alice:test' };
+        const findPlaces = vi.fn().mockResolvedValue([place('Lobby')]);
+        Object.assign(service, {
+            adminApiService: { getRoomMetadata: async () => ({ roomName: 'Lounge', worldName: 'HQ', universeName: 'BAWES' }), findPlaces },
+            roomCards: new Map(),
+        });
+        expect(await service.roomLinkFor(target.roomUrl, 'Lounge', true, 'b1', person)).toBeUndefined();
+        expect(findPlaces).toHaveBeenCalledWith('b1', 'u1', { roomUrl: target.roomUrl, signedIn: true });
+        findPlaces.mockResolvedValue([]);
+        expect(await service.permittedRoom(target.roomUrl, 'b1', person)).toBeUndefined();
+        findPlaces.mockRejectedValueOnce(new Error('offline'));
+        expect(await service.permittedRoom(target.roomUrl, 'b1', person)).toBeUndefined();
+        findPlaces.mockResolvedValue([{ ...target, room: 'New name' }]);
+        expect(await service.permittedRoom(target.roomUrl, 'b1', { ...person, isGuest: true }, true)).toMatchObject({ url: target.roomUrl, room: 'New name', later: true });
+        expect(findPlaces).toHaveBeenLastCalledWith('b1', 'u1', { roomUrl: target.roomUrl, signedIn: false });
     });
 });

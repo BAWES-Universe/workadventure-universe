@@ -31,6 +31,7 @@ const base: ComputerReport = {
     through: null,
     pausedWhy: null,
     heldScreen: false,
+    screenYours: false,
 };
 const report = (over: Partial<ComputerReport>): ComputerReport => ({ ...base, ...over });
 
@@ -749,7 +750,7 @@ describe('the late follow-up: an App step the provider confirmed after all', () 
         expect(got.map((one) => [one.jobId, one.kind])).toEqual([['job-1', 'late']]);
         // Asking with accepts=late is what lets Orbit offer it: an older game never asks and never meets the kind
         expect(calls[0].slice(0, 2)).toEqual(['get', 'api/computer/jobs/reports']);
-        expect(calls[0][3]).toEqual({ accepts: 'late,paused,carried_on,can_carry_on,back_in_line' });
+        expect(calls[0][3]).toEqual({ accepts: 'late,paused,carried_on,can_carry_on,back_in_line,screen_back,reminder,screen_yours' });
         expect(await admin.keepComputerReportTold(got[0])).toBe(true);
         expect(calls[1]).toEqual(['post', 'api/computer/jobs/reports', { jobId: 'job-1', kind: 'late', seq: 1, outcome: 'delivered', through: T1 }]);
         expect(await admin.keepComputerReportUndeliverable(got[0], 'origin_gone')).toBe(true);
@@ -1134,6 +1135,47 @@ describe('a job Orbit paused by itself (the month or the person`s own limit), an
         expect(reportText(computerReportOf({ ...raw, kind: 'back_in_line' }) as ComputerReport)).toBe('“Visa form” is back in line. It carries on by itself when its turn comes.');
     });
 
+    it('says once that Brick took the screen back when the person left it, and reminds once halfway through a wait (8 Dec)', () => {
+        const back = computerReportOf({ ...raw, kind: 'screen_back' }) as ComputerReport;
+        expect(reportText(back)).toBe('You closed my screen, so I took it back and carried on with “Visa form”. Tap Take over any time.');
+        const reminder = computerReportOf({ ...raw, kind: 'reminder' }) as ComputerReport;
+        expect(reportText(reminder)).toBe('“Visa form” is still waiting for you. Tap Take over to see what it needs.');
+        // Told by their number, like every telling: one without a number could not be marked for that one only
+        expect(computerReportOf({ ...raw, kind: 'screen_back', seq: undefined })).toBeNull();
+        expect(computerReportOf({ ...raw, kind: 'reminder', seq: undefined })).toBeNull();
+        for (const one of [back, reminder]) expect(reportText(one)).not.toMatch(/\$|\d/);
+    });
+
+    it('says the new screen reports in Arabic for an Arabic job, including what a held step has already done', () => {
+        const ar = { ...raw, title: 'حجز الطاولة', seq: 1 };
+        expect(reportText(computerReportOf({ ...ar, kind: 'screen_back' }) as ComputerReport)).toContain('استعدت التحكم');
+        expect(reportText(computerReportOf({ ...ar, kind: 'reminder' }) as ComputerReport)).toContain('ما زالت تنتظرك');
+        for (const waitingFor of ['details', 'signin', 'upload', 'pay', 'submit', 'answer']) {
+            const job = computerReportOf({ ...ar, kind: 'needs', waitingFor, screenYours: true }) as ComputerReport;
+            const words = reportText({ ...job, effects: [{ kind: 'upload', state: 'done', where: 'table.example' }, { kind: 'pay', state: 'unknown', where: null }], refundPendingMicros: 25000 });
+            expect(words).toContain('الشاشة بيدك');
+            expect(words).toContain('تمّ الرفع في table.example');
+            expect(words).toContain('لست متأكدًا من اكتمال الدفع');
+            expect(words).toContain('قيد الانتظار');
+            expect(words).not.toContain('تولَّ التحكم');
+        }
+    });
+
+    it('a wait the person already holds the screen for says what to do on it, never to take over', () => {
+        for (const waitingFor of ['details', 'signin', 'upload', 'pay', 'submit', 'answer']) {
+            const yours = computerReportOf({ ...raw, kind: 'needs', seq: 1, waitingFor, ready: { what: 'Your name', where: 'visa-portal.example' }, screenYours: true }) as ComputerReport;
+            expect(yours.screenYours).toBe(true);
+            expect(reportText(yours)).toContain('You have the screen');
+            expect(reportText(yours)).not.toContain('Take over');
+            const usual = computerReportOf({ ...raw, kind: 'needs', seq: 1, waitingFor, ready: { what: 'Your name', where: 'visa-portal.example' } }) as ComputerReport;
+            expect(usual.screenYours).toBe(false);
+            expect(reportText(usual)).toContain('Take over');
+        }
+        // Only true says it, and only on a wait
+        expect(computerReportOf({ ...raw, kind: 'needs', seq: 1, waitingFor: 'signin', screenYours: 'yes' })?.screenYours).toBe(false);
+        expect(computerReportOf({ ...raw, kind: 'screen_back', screenYours: true })?.screenYours).toBe(false);
+    });
+
     it('a limit reached while the person held the screen: Brick took the screen back, and says the two section 7 lines once, in place of the usual pause line', () => {
         const month = computerReportOf({ ...raw, kind: 'paused', pausedWhy: 'allowance', heldScreen: true }) as ComputerReport;
         expect(month.heldScreen).toBe(true);
@@ -1149,3 +1191,47 @@ describe('a job Orbit paused by itself (the month or the person`s own limit), an
     });
 });
 
+
+describe('the renewal on an existing computer report', () => {
+    const renewsAt = '2028-03-01T00:00:00.000Z';
+    const origin = { kind: 'dm' as const, ref: '!room:test' };
+    it('keeps the same words, transaction and confirmation on month and allowance-pause reports', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2028-02-29T23:59:58Z'));
+            for (const one of [report({ kind: 'month', origin }), report({ kind: 'paused', pausedWhy: 'allowance', seq: 2, origin, heldScreen: true })]) {
+                const parsed = computerReportOf({ ...one, renewsAt })!;
+                const { runner, speaker, told } = round([parsed]);
+                expect(await runner.tick()).toBe(1);
+                expect(speaker.say).toHaveBeenCalledTimes(1);
+                expect(speaker.say).toHaveBeenCalledWith(one.botId, one.matrixUserId, reportText(one), one.key, { room: origin.ref, fields: { 'universe.computerRenewsAt': renewsAt } });
+                expect(told).toEqual([{ jobId: one.jobId, kind: one.kind, seq: one.seq }]);
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('keeps unrelated, unaddressed and older reports unchanged, including a renewal during delivery', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2028-02-29T23:59:58Z'));
+            const month = report({ kind: 'month', origin });
+            const delayed = computerReportOf({ ...month, renewsAt })!;
+            const others = [report({ kind: 'done', origin }), report({ kind: 'paused', seq: 1, pausedWhy: 'rule', origin })];
+            for (const other of others) expect(computerReportOf({ ...other, renewsAt })?.renewsAt).toBeUndefined();
+            for (const date of [undefined, 'invalid', '2028-02-01T00:00:00.000Z', '2028-04-01T00:00:00.000Z']) {
+                expect(computerReportOf({ ...month, renewsAt: date })?.renewsAt).toBeUndefined();
+            }
+            const noRoom = round([{ ...delayed, origin: null }]);
+            expect(await noRoom.runner.tick()).toBe(1);
+            expect(vi.mocked(noRoom.speaker.say).mock.calls[0][4]?.fields).toBeUndefined();
+            vi.setSystemTime(new Date(renewsAt));
+            const later = round([delayed]);
+            expect(await later.runner.tick()).toBe(1);
+            expect(vi.mocked(later.speaker.say).mock.calls[0][4]?.fields).toBeUndefined();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});

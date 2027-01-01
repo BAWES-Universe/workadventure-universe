@@ -2,6 +2,8 @@ import type { DeepPartial } from "../DeepPartial";
 import type { Translation } from "../i18n-types";
 
 const video: DeepPartial<Translation["video"]> = {
+    botWorking: "يعمل الآن · {work}",
+    botWork: { read: "يقرأ", search: "يبحث", write: "يكتب" },
     connection_issue: "مشكلة في الاتصال!", // Connection issue!
     no_video_stream_received: "لم يتم استقبال تدفق الفيديو.", // No video stream received.
     user_is_muted: "{name} صامت.",

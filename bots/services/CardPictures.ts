@@ -285,7 +285,7 @@ function redirectStaysSeen(link: string, address: string, seen?: ReadonlySet<str
 }
 
 export class CardPictureFinder {
-    constructor(private readonly fetcher: SafeFetcher = new SafeFetcher()) {}
+    constructor(private readonly fetcher: Pick<SafeFetcher, 'fetch'> = new SafeFetcher()) {}
 
     /** One item's picture from its own page, or why there is none. Never throws. */
     async find(item: { title: string; link?: string; seen?: ReadonlySet<string> }, deadline: number, run: FetchRun = this.directRun()): Promise<PictureResult> {
@@ -394,7 +394,7 @@ export class CardPictureFinder {
     }
 
     /** One fetch through the server-wide places: none free soon is a `busy` miss (a tile), never a longer wait for the words' sake. */
-    private async gatedFetch(url: string, options: SafeFetchOptions): Promise<SafeFetchResult> {
+    async gatedFetch(url: string, options: SafeFetchOptions): Promise<SafeFetchResult> {
         // The time of this fetch runs from now: what the wait for a place takes is taken from it, so a place that frees up at the deadline starts nothing
         const until = Date.now() + options.timeoutMs;
         if (!(await cardFetches.acquire(Math.max(0, Math.min(CARD_FETCH_QUEUE_WAIT_MS, options.timeoutMs)), options.signal))) {
