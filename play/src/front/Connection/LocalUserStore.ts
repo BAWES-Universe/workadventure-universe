@@ -109,6 +109,18 @@ interface PlayerVariable {
     isPublic: boolean;
 }
 
+/**
+ * Saves a setting for next time. A storage that refuses the write (full, or blocked by the browser) costs only that:
+ * it must not break off what the setting was changed for, such as turning a device off.
+ */
+function remember(key: string, value: string): void {
+    try {
+        localStorage.setItem(key, value);
+    } catch (e) {
+        console.warn("Could not save a setting", key, e);
+    }
+}
+
 class LocalUserStore {
     private jwt: JwtAuthToken | undefined;
     private name: string | undefined;
@@ -219,7 +231,7 @@ class LocalUserStore {
     }
 
     setRequestedCameraState(value: boolean): void {
-        localStorage.setItem(requestedCameraStateKey, JSON.stringify(value));
+        remember(requestedCameraStateKey, JSON.stringify(value));
     }
 
     getRequestedMicrophoneState(): boolean {
@@ -227,7 +239,7 @@ class LocalUserStore {
     }
 
     setRequestedMicrophoneState(value: boolean): void {
-        localStorage.setItem(requestedMicrophoneStateKey, JSON.stringify(value));
+        remember(requestedMicrophoneStateKey, JSON.stringify(value));
     }
 
     setCharacterTextures(textureIds: string[]): void {
@@ -293,7 +305,7 @@ class LocalUserStore {
     }
 
     setAudioPlayerVolume(value: number): void {
-        localStorage.setItem(audioPlayerVolumeKey, "" + value);
+        remember(audioPlayerVolumeKey, "" + value);
     }
 
     getAudioPlayerVolume(): number {
@@ -301,7 +313,7 @@ class LocalUserStore {
     }
 
     setAudioPlayerMuted(value: boolean): void {
-        localStorage.setItem(audioPlayerMuteKey, value.toString());
+        remember(audioPlayerMuteKey, value.toString());
     }
 
     getAudioPlayerMuted(): boolean {
@@ -309,7 +321,7 @@ class LocalUserStore {
     }
 
     setHelpCameraSettingsShown(): void {
-        localStorage.setItem(helpCameraSettingsShown, "1");
+        remember(helpCameraSettingsShown, "1");
     }
 
     getHelpCameraSettingsShown(): boolean {
@@ -317,7 +329,7 @@ class LocalUserStore {
     }
 
     setFullscreen(value: boolean): void {
-        localStorage.setItem(fullscreenKey, value.toString());
+        remember(fullscreenKey, value.toString());
     }
 
     getFullscreen(): boolean {
@@ -325,14 +337,14 @@ class LocalUserStore {
     }
 
     setBlockAudio(value: boolean): void {
-        localStorage.setItem(blockAudio, value.toString());
+        remember(blockAudio, value.toString());
     }
     getBlockAudio(): boolean {
         return localStorage.getItem(blockAudio) === "true";
     }
 
     setForceCowebsiteTrigger(value: boolean): void {
-        localStorage.setItem(forceCowebsiteTriggerKey, value.toString());
+        remember(forceCowebsiteTriggerKey, value.toString());
     }
 
     getForceCowebsiteTrigger(): boolean {
@@ -340,21 +352,21 @@ class LocalUserStore {
     }
 
     setIgnoreFollowRequests(value: boolean): void {
-        localStorage.setItem(ignoreFollowRequests, value.toString());
+        remember(ignoreFollowRequests, value.toString());
     }
 
     getIgnoreFollowRequests(): boolean {
         return localStorage.getItem(ignoreFollowRequests) === "true";
     }
     setDecreaseAudioPlayerVolumeWhileTalking(value: boolean): void {
-        localStorage.setItem(decreaseAudioPlayerVolumeWhileTalking, value.toString());
+        remember(decreaseAudioPlayerVolumeWhileTalking, value.toString());
     }
     getDecreaseAudioPlayerVolumeWhileTalking(): boolean {
         return localStorage.getItem(decreaseAudioPlayerVolumeWhileTalking) === "true";
     }
 
     setDisableAnimations(value: boolean): void {
-        localStorage.setItem(disableAnimations, value.toString());
+        remember(disableAnimations, value.toString());
     }
     getDisableAnimations(): boolean {
         return localStorage.getItem(disableAnimations) === "true";
@@ -626,7 +638,7 @@ class LocalUserStore {
     }
 
     setNotification(value: boolean): void {
-        localStorage.setItem(notification, value.toString());
+        remember(notification, value.toString());
     }
 
     getNotification(): boolean {
@@ -659,7 +671,7 @@ class LocalUserStore {
     }
 
     setAllowPictureInPicture(value: boolean): void {
-        localStorage.setItem(allowPictureInPicture, value.toString());
+        remember(allowPictureInPicture, value.toString());
     }
 
     getAllowPictureInPicture(): boolean {
@@ -667,7 +679,7 @@ class LocalUserStore {
     }
 
     setChatSounds(value: boolean): void {
-        localStorage.setItem(chatSounds, value.toString());
+        remember(chatSounds, value.toString());
     }
 
     getChatSounds(): boolean {
@@ -728,7 +740,7 @@ class LocalUserStore {
 
     setKnownMediaDevices(keys: string[]) {
         try {
-            localStorage.setItem(knownMediaDevices, JSON.stringify(keys));
+            remember(knownMediaDevices, JSON.stringify(keys));
         } catch (e) {
             // A full or blocked storage must not stop the device list from updating.
             console.warn("Error saving known media devices to localStorage:", e);
@@ -756,7 +768,7 @@ class LocalUserStore {
         // Most recent last, and bounded like the known devices.
         const kept = this.getIgnoredNewMediaDevices().filter((key) => !keys.includes(key));
         try {
-            localStorage.setItem(ignoredNewMediaDevices, JSON.stringify([...kept, ...keys].slice(-100)));
+            remember(ignoredNewMediaDevices, JSON.stringify([...kept, ...keys].slice(-100)));
         } catch (e) {
             console.warn("Error saving ignored media devices to localStorage:", e);
         }
@@ -768,7 +780,7 @@ class LocalUserStore {
             return;
         }
 
-        localStorage.setItem(preferredVideoInputDevice, deviceId);
+        remember(preferredVideoInputDevice, deviceId);
     }
 
     setPreferredAudioInputDevice(deviceId?: string) {
@@ -777,7 +789,7 @@ class LocalUserStore {
             return;
         }
 
-        localStorage.setItem(preferredAudioInputDevice, deviceId);
+        remember(preferredAudioInputDevice, deviceId);
     }
 
     getPreferredVideoInputDevice(): string | undefined {
@@ -833,14 +845,11 @@ class LocalUserStore {
     }
 
     setCameraPrivacySettings(option: boolean) {
-        localStorage.setItem(cameraPrivacySettings, option.toString());
+        remember(cameraPrivacySettings, option.toString());
     }
 
+    // Read while the devices are worked out, so it writes nothing: a default needs no saving
     getCameraPrivacySettings() {
-        //if this setting doesn't exist in LocalUserStore, we set a default value
-        if (localStorage.getItem(cameraPrivacySettings) == null) {
-            localStorage.setItem(cameraPrivacySettings, "false");
-        }
         return localStorage.getItem(cameraPrivacySettings) === "true";
     }
 
@@ -849,19 +858,13 @@ class LocalUserStore {
     }
 
     setMicrophonePrivacySettings(option: boolean) {
-        localStorage.setItem(
-            this.isPhone() ? phoneMicrophonePrivacySettings : microphonePrivacySettings,
-            option.toString()
-        );
+        remember(this.isPhone() ? phoneMicrophonePrivacySettings : microphonePrivacySettings, option.toString());
     }
 
     getMicrophonePrivacySettings() {
         const key = this.isPhone() ? phoneMicrophonePrivacySettings : microphonePrivacySettings;
-        //if this setting doesn't exist in LocalUserStore, we set a default value
-        if (localStorage.getItem(key) == null) {
-            localStorage.setItem(key, this.isPhone() ? "false" : "true");
-        }
-        return localStorage.getItem(key) === "true";
+        const stored = localStorage.getItem(key);
+        return stored === null ? !this.isPhone() : stored === "true";
     }
 
     getAllUserProperties(context: string): Map<string, PlayerVariable> {
@@ -992,7 +995,7 @@ class LocalUserStore {
     }
 
     setSpeakerDeviceId(value: string) {
-        localStorage.setItem(speakerDeviceId, value);
+        remember(speakerDeviceId, value);
     }
 
     getSpeakerDeviceId() {
@@ -1000,7 +1003,7 @@ class LocalUserStore {
     }
 
     setVideoBandwidth(value: number | "unlimited") {
-        localStorage.setItem("videoBandwidth", value.toString());
+        remember("videoBandwidth", value.toString());
     }
 
     getVideoBandwidth(): number | "unlimited" {
@@ -1018,7 +1021,7 @@ class LocalUserStore {
     }
 
     setScreenShareBandwidth(value: number | "unlimited") {
-        localStorage.setItem("screenShareBandwidth", value.toString());
+        remember("screenShareBandwidth", value.toString());
     }
 
     getScreenShareBandwidth(): number | "unlimited" {
@@ -1037,7 +1040,7 @@ class LocalUserStore {
 
     // Microphone noise filter: "standard" (browser), "strong" (on-device model) or "voiceOnly" (browser voice isolation)
     setNoiseFilter(value: string) {
-        localStorage.setItem("noiseFilter", value);
+        remember("noiseFilter", value);
     }
 
     getNoiseFilter(): string | null {
@@ -1046,7 +1049,7 @@ class LocalUserStore {
 
     // Background transformation settings
     setBackgroundMode(value: string) {
-        localStorage.setItem("backgroundMode", value);
+        remember("backgroundMode", value);
     }
 
     getBackgroundMode(): string | null {
@@ -1054,7 +1057,7 @@ class LocalUserStore {
     }
 
     setBackgroundBlurAmount(value: number) {
-        localStorage.setItem("backgroundBlurAmount", value.toString());
+        remember("backgroundBlurAmount", value.toString());
     }
 
     getBackgroundBlurAmount(): number | null {
@@ -1063,7 +1066,7 @@ class LocalUserStore {
     }
 
     setBackgroundImage(value: string) {
-        localStorage.setItem("backgroundImage", value);
+        remember("backgroundImage", value);
     }
 
     getBackgroundImage(): string | null {
@@ -1075,14 +1078,14 @@ class LocalUserStore {
     }
 
     setRequestedStatus(newStatus: RequestedStatus | null) {
-        localStorage.setItem(requestedStatus, String(newStatus));
+        remember(requestedStatus, String(newStatus));
     }
 
     getLastNotificationPermissionRequest(): string | null {
         return localStorage.getItem("lastNotificationPermissionRequest");
     }
     setLastNotificationPermissionRequest() {
-        localStorage.setItem("lastNotificationPermissionRequest", new Date().toString());
+        remember("lastNotificationPermissionRequest", new Date().toString());
     }
 
     setMatrixUserId(value: string | null) {
@@ -1179,11 +1182,11 @@ class LocalUserStore {
     }
 
     setVolumeProximityDiscussion(value: number): void {
-        localStorage.setItem(volumeProximityDiscussion, `${value}`);
+        remember(volumeProximityDiscussion, `${value}`);
     }
 
     setCameraContainerHeight(ratio: number): void {
-        localStorage.setItem(cameraContainerHeightKey, ratio.toString());
+        remember(cameraContainerHeightKey, ratio.toString());
     }
 
     getCameraContainerHeight(): number {
@@ -1221,7 +1224,7 @@ class LocalUserStore {
     }
 
     setBubbleSound(value: "ding" | "wobble"): void {
-        localStorage.setItem(bubbleSound, value);
+        remember(bubbleSound, value);
     }
 
     /**
@@ -1229,7 +1232,7 @@ class LocalUserStore {
      * for "off" and the three others by name; anything else saved is read as the default, talk and listen.
      */
     setVoiceChoice(value: VoiceChoice): void {
-        localStorage.setItem(voiceChoiceKey, value);
+        remember(voiceChoiceKey, value);
     }
 
     getVoiceChoice(): VoiceChoice {

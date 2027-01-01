@@ -24,7 +24,11 @@
     }
 
     function onChangesAskAgain() {
-        localStorage.setItem("notAskAgainHelpWebRtcSettingsPopup", `${notAskAgain}`);
+        try {
+            localStorage.setItem("notAskAgainHelpWebRtcSettingsPopup", `${notAskAgain}`);
+        } catch (e) {
+            console.warn("Could not save a setting", e);
+        }
     }
 
     onMount(() => {
