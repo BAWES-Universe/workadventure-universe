@@ -21,6 +21,7 @@ import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
 import { BrickRunner } from './BrickRunner';
+import { BrickTellings } from './BrickTellings';
 import { createBrickWorkService } from './BrickWorkService';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
@@ -269,6 +270,7 @@ const BRICK_WORK_EVERY_MS = 10 * 1000;
 let brickWork: ReturnType<typeof createBrickWorkService>['runner'] | undefined;
 /** Brick tells the person how a computer job went, in their own chat with it (the report back). */
 let computerReports: ComputerReports | undefined;
+let brickTellings: BrickTellings | undefined;
 const COMPUTER_REPORTS_EVERY_MS = 10 * 1000;
 
 /** Turns direct messages on once Synapse accepts this bot server's registration; leaves them off otherwise. */
@@ -482,6 +484,9 @@ async function setupMatrix(): Promise<void> {
         console
     );
     computerReports.start(COMPUTER_REPORTS_EVERY_MS);
+    // What Orbit wants a person's own Brick to tell them (something stopped, or works again): said in their chat
+    brickTellings = new BrickTellings(adminApiService, { say: (brickId, matrixUserId, text, transactionId, extra) => bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra) }, console);
+    brickTellings.start(COMPUTER_REPORTS_EVERY_MS);
     console.log(`[BotServer] Matrix direct messages on for ${matrixConfig.domain}`);
 }
 // Made in start(), once direct messages are settled: their routes are part of the API.
@@ -526,6 +531,7 @@ async function shutdown(signal: string) {
         brickRunner?.stop();
         brickWork?.stop();
         computerReports?.stop();
+        brickTellings?.stop();
         
         // Stop movement analysis
         stopMovementAnalysis();

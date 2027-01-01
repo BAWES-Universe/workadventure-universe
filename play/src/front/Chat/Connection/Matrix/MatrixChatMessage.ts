@@ -16,6 +16,7 @@ import {
     type ParsedReply,
 } from "@workadventure/shared-utils/src/ReplyCards";
 import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
+import { readBrickTellCard, type BrickTellCard } from "../../Bots/BrickTellCard";
 import { readCardPictures, readReplyBlocks } from "../../Bots/ReplyBlocks";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
 import { readBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
@@ -245,6 +246,7 @@ export class MatrixChatMessage implements ChatMessage {
     botStatus: BotStatusNote | undefined;
     botStatusAt: number | undefined;
     roomLink: BotRoomLink | undefined;
+    tellCard: BrickTellCard | undefined;
     replyLimit: BotReplyLimit | undefined;
     keyRefused: BotKeyRefused | undefined;
     toolSignIn: BotToolSignIn | undefined;
@@ -316,6 +318,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.botStatus = cards.botStatus;
         this.botStatusAt = cards.botStatusAt;
         this.roomLink = cards.roomLink;
+        this.tellCard = cards.tellCard;
         this.replyCards = cards.replyCards;
         this.wordsOutsideCards = cards.wordsOutsideCards;
         this.replyLimit = cards.replyLimit;
@@ -666,6 +669,7 @@ export class MatrixChatMessage implements ChatMessage {
             // The homeserver's clock can differ from ours: the SDK's local timestamp is the send time on our clock.
             botStatusAt: botStatus ? this.event.localTimestamp : undefined,
             roomLink: readBotRoomLink(sender, content, window.location.origin),
+            tellCard: readBrickTellCard(sender, content),
             replyCards: this.readReplyCards(sender, content),
             wordsOutsideCards: this.readWordsOutsideCards(content),
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
@@ -718,6 +722,7 @@ export class MatrixChatMessage implements ChatMessage {
             botStatus: this.botStatus,
             botStatusAt: this.botStatusAt,
             roomLink: this.roomLink,
+            tellCard: this.tellCard,
             replyCards: this.replyCards,
             wordsOutsideCards: this.wordsOutsideCards,
             replyLimit: this.replyLimit,
@@ -849,6 +854,7 @@ export class MatrixChatMessage implements ChatMessage {
             this.botStatus ||
             this.replyLimit ||
             this.toolSignIn ||
+            this.tellCard ||
             this.brickOffer ||
             this.appOffer ||
             this.newJobOffer ||

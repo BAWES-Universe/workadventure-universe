@@ -1461,7 +1461,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; work?: string; check?: CheckMessage; again?: boolean }
+        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; work?: string; check?: CheckMessage; again?: boolean; content?: Record<string, unknown> }
     ): Promise<ComputerSpoke> {
         // `room` is the conversation a computer job began in: what it made goes back there and nowhere else (never a chat made or picked for it)
         const room = await this.roomFor(botId, matrixUserId, extra?.room);
@@ -1486,7 +1486,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Asked again right before the message: someone may have joined while the line above was on its way, and then nothing goes there (the work's own chat is
             // gone; for anything else the next try looks again)
             if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
-            const content = { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true, ...(extra?.check ? { [CHECK_KEY]: extra.check } : {}), ...(extra?.work ? { [BRICK_WORK_KEY]: { v: 1, id: extra.work, at: 'end' } } : {}) };
+            const content = { ...extra?.content, msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true, ...(extra?.check ? { [CHECK_KEY]: extra.check } : {}), ...(extra?.work ? { [BRICK_WORK_KEY]: { v: 1, id: extra.work, at: 'end' } } : {}) };
             if (forgets !== undefined) {
                 this.firstMarks.set(run, forgets);
                 if (this.firstMarks.size > DIRECT_ROOMS_MAX) this.firstMarks.delete(this.firstMarks.keys().next().value!);

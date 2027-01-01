@@ -203,6 +203,7 @@ import {
     instantReceiptTitle,
     instantToolDefinitions,
     instantToolsNote,
+    isResting,
     isInstantTool,
     newInstantTask,
     instantTaskPending,
@@ -2536,7 +2537,7 @@ export class AIService {
                       connectable: offerableApps(brickApps?.apps ?? null, brickApps?.declined ?? []),
                       computer: computerOn,
                       reminders: !!taskSettings,
-                      instant: !!instantListing,
+                      instant: !!instantListing && !isResting(instantListing),
                       canOffer: !!brickApps?.apps && this.appToolsOn(botId, botClient, adminApiService),
                   })
                 : '';
