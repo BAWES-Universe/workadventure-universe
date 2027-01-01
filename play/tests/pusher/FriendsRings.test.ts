@@ -93,6 +93,38 @@ describe("FriendsRings", () => {
         vi.useRealTimers();
     });
 
+    it.each<[string, FriendPlace | null, string]>([
+        [
+            "names a private room to a friend who may be told it",
+            { universe: "Acme", world: "Office", room: "Vault" },
+            "Vault",
+        ],
+        [
+            "names no private room to a friend who may not",
+            { universe: "Acme", world: "Office", room: "Private room", restricted: true },
+            "",
+        ],
+        ["names no private room while Orbit cannot say", null, ""],
+    ])("%s", async (_name, place, roomName) => {
+        const { rings, connect, updatesTo, lookupPlace } = setup();
+        const alice = connect("alice", ROOM_A);
+        alice.getUserData().roomPrivate = true;
+        const bob = connect("bob", ROOM_B);
+        lookupPlace.mockResolvedValueOnce(place);
+
+        await rings.ring(alice, "bob");
+
+        expect(lookupPlace).toHaveBeenCalledWith(ROOM_A, "bob");
+        expect(updatesTo(bob)[0]).toMatchObject({
+            ringIncoming: {
+                playUri: ROOM_A,
+                roomName,
+                worldName: roomName ? "Office" : "",
+                universeName: roomName ? "Acme" : "",
+            },
+        });
+    });
+
     it("rings every tab of the friend with where the caller is", async () => {
         const { rings, connect, updatesTo, getRelationship } = setup();
         const alice = connect("alice", ROOM_A);

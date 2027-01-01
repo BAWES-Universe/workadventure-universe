@@ -4,6 +4,12 @@ import "messages.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/empty.proto";
 
+message RoomRuleRequest {
+  string roomId = 1;
+  string openTo = 2; // Role keys that open the room, joined by commas; empty when it is not kept to roles
+  optional bool roomPrivate = 3; // The room, its world or its universe is private; absent when not said
+}
+
 /**
  * Service handled by the "back". Pusher servers connect to this service.
  */
@@ -15,6 +21,7 @@ service RoomManager {
   rpc sendGlobalAdminMessage(AdminGlobalMessage) returns (google.protobuf.Empty);
   rpc ban(BanMessage) returns (google.protobuf.Empty);
   rpc sendAdminMessageToRoom(AdminRoomMessage) returns (google.protobuf.Empty);
+  rpc setRoomRule(RoomRuleRequest) returns (google.protobuf.Empty); // A room's "Who can enter" changed
   rpc sendWorldFullWarningToRoom(WorldFullWarningToRoomMessage) returns (google.protobuf.Empty);
   rpc sendRefreshRoomPrompt(RefreshRoomPromptMessage) returns (google.protobuf.Empty);
   rpc getRooms(google.protobuf.Empty) returns (RoomsList);

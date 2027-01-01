@@ -76,11 +76,13 @@ export const bricksPageOpenStore = writable(false);
 /** Which sections of the People tab are unfolded. Per tab and in memory. */
 export const peopleSectionsOpenStore = writable<{
     elsewhere: boolean;
+    online: boolean;
     offline: boolean;
     people: boolean;
     bots: boolean;
 }>({
     elsewhere: true,
+    online: true,
     offline: false,
     people: true,
     bots: true,

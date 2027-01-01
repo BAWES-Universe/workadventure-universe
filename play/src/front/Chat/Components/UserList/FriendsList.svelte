@@ -7,7 +7,7 @@
     import { IconRefresh } from "@wa-icons";
 
     /**
-     * The Friends view: Here, In this world, Other worlds, Offline, each alphabetical. When where friends are can't
+     * The Friends view: Here, In this world, Other worlds, Online (no place to tell), Offline, each alphabetical. When where friends are can't
      * be checked, a line says so: friends in this world still show (the world's own list knows), everyone else is
      * listed under "Everyone else" with their status unavailable.
      */
@@ -21,7 +21,7 @@
     $: shown = query === "" ? placed : placed.filter((entry) => entry.friend.name.toLocaleLowerCase().includes(query));
     $: groups = groupFriends(shown);
 
-    $: sections = (["here", "inThisWorld", "otherWorlds", "offline"] as FriendGroupKey[])
+    $: sections = (["here", "inThisWorld", "otherWorlds", "online", "offline"] as FriendGroupKey[])
         .map((key) => ({
             key,
             title:
@@ -31,6 +31,8 @@
                     ? $LL.chat.friends.inThisWorld()
                     : key === "otherWorlds"
                     ? $LL.chat.friends.otherWorlds()
+                    : key === "online"
+                    ? $LL.chat.friends.online()
                     : presenceUnavailable
                     ? $LL.chat.friends.everyoneElse()
                     : $LL.chat.friends.offline(),

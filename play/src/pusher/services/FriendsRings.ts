@@ -8,7 +8,7 @@ import { FriendsError } from "./FriendsService";
 
 type RingsSocketData = Pick<
     SocketData,
-    "userUuid" | "isLogged" | "name" | "roomId" | "roomName" | "disconnecting" | "world"
+    "userUuid" | "isLogged" | "name" | "roomId" | "roomName" | "roomOpenTo" | "roomPrivate" | "disconnecting" | "world"
 >;
 
 export interface RingsSocket {
@@ -25,8 +25,8 @@ export interface FriendsRingsDependencies<S extends RingsSocket> {
     getRelationship(userUuid: string, targetUuid: string): Promise<OrbitFriendRelationship>;
     /** Who a signed-in player lets invite them, from Orbit. May reject with a FriendsError. */
     getSettings(userUuid: string): Promise<{ ringFrom: string }>;
-    /** Display names of a room; null when unknown. Should not reject. */
-    lookupPlace(playUri: string): Promise<FriendPlace | null>;
+    /** Display names of a room as `viewerUuid` may be told them; null when unknown. Should not reject. */
+    lookupPlace(playUri: string, viewerUuid: string): Promise<FriendPlace | null>;
     now?: () => number;
     newId?: () => string;
     /** How long the friend's card rings. */
@@ -136,7 +136,7 @@ export class FriendsRings<S extends RingsSocket> {
 
         const callerData = callerSocket.getUserData();
         const playUri = callerData.roomId;
-        const place = await this.deps.lookupPlace(playUri);
+        const place = await this.deps.lookupPlace(playUri, targetUuid);
 
         // Things may have changed while Orbit was asked: another ring started, a tab closed.
         if (callerData.disconnecting) {
@@ -166,6 +166,7 @@ export class FriendsRings<S extends RingsSocket> {
         this.ringByCaller.set(callerUuid, ring);
         this.ringByTarget.set(targetUuid, ring);
 
+        const kept = !!(callerData.roomOpenTo || callerData.roomPrivate) && (!place || !!place.restricted);
         for (const socket of targetSockets) {
             this.send(socket, {
                 update: {
@@ -175,9 +176,11 @@ export class FriendsRings<S extends RingsSocket> {
                         fromUuid: callerUuid,
                         fromName: callerData.name,
                         playUri,
-                        roomName: place?.room || cleanRoomName(callerData.roomName),
-                        worldName: place?.world ?? "",
-                        universeName: place?.universe ?? "",
+                        // The caller chose to ring from there, so the address goes; the names of a private room only
+                        // to a friend Orbit says may be told them
+                        roomName: kept ? "" : place?.room || cleanRoomName(callerData.roomName),
+                        worldName: kept ? "" : place?.world ?? "",
+                        universeName: kept ? "" : place?.universe ?? "",
                         expiresInMs: this.ringMs,
                     },
                 },

@@ -1,6 +1,7 @@
 import { pipeline } from "stream";
 import { Metadata } from "@grpc/grpc-js";
 import type { Application, Request, Response } from "express";
+import { ErrorScreenMessage } from "@workadventure/messages";
 import type { RoomDescription, RoomsList } from "@workadventure/messages";
 import { z } from "zod";
 import axios from "axios";
@@ -10,6 +11,7 @@ import { socketManager } from "../services/SocketManager";
 import { adminToken } from "../middlewares/AdminToken";
 import { validatePostQuery } from "../services/QueryValidator";
 import { toRoomDetails } from "../services/RoomDetails";
+import { pathOf } from "../models/RoomPrivacy";
 import {
     ChatAccountJobs,
     chatJobRecords,
@@ -45,15 +47,6 @@ const chatFileSchema = chatPersonSchema.extend({
 const chatAccounts = (domain: string) =>
     new ChatAccounts((method, path, data, token) => matrixProvider.call(method, path, data, token), domain);
 
-/** A room URL's path, the part that names the room whatever host it was reached on. */
-function roomPath(roomId: string): string {
-    try {
-        return new URL(roomId).pathname;
-    } catch {
-        return roomId;
-    }
-}
-
 export class AdminController extends BaseHttpController {
     private readonly chatAccountJobs = new ChatAccountJobs(
         chatJobRecords((method, path, data, token) => matrixProvider.call(method, path, data, token)),
@@ -70,6 +63,9 @@ export class AdminController extends BaseHttpController {
         this.receiveRoomEditionPrompt();
         this.getRoomsList();
         this.getRoomsDetails();
+        this.getRoomPeople();
+        this.turnAwayFromRoom();
+        this.setRoomRule();
         this.getPresence();
         this.dispatchGlobalEvent();
         this.dispatchExternalModuleEvent();
@@ -89,8 +85,11 @@ export class AdminController extends BaseHttpController {
         return rooms;
     }
 
-    /** The open rooms as the backs describe them (users, bots, people's names). Same 1 second limit. */
-    private async describeOpenRooms(): Promise<RoomDescription[]> {
+    /**
+     * The open rooms as the backs describe them (users, bots, people's names). Same 1 second limit. With `all`, a back
+     * that does not answer is an error, for callers who must not read silence as "nobody there".
+     */
+    private async describeOpenRooms(all = false): Promise<RoomDescription[]> {
         const roomClients = await apiClientRepository.getAllClients(this.GRPC_MAX_MESSAGE_SIZE);
 
         const promises: Promise<RoomsList>[] = [];
@@ -101,7 +100,7 @@ export class AdminController extends BaseHttpController {
                         {},
                         new Metadata(),
                         {
-                            deadline: Date.now() + 1000,
+                            deadline: Date.now() + (all ? 3000 : 1000),
                         },
                         (error, result) => {
                             if (error) {
@@ -124,10 +123,10 @@ export class AdminController extends BaseHttpController {
             if (roomsListResult.status === "fulfilled") {
                 rooms.push(...roomsListResult.value.roomDescription);
             } else {
-                console.warn(
-                    "One back server did not respond within one second to the call to 'getRooms': ",
-                    roomsListResult.reason
-                );
+                console.warn("One back server did not respond in time to 'getRooms': ", roomsListResult.reason);
+                if (all) {
+                    throw new Error("Not every back server answered");
+                }
             }
         }
 
@@ -191,8 +190,8 @@ export class AdminController extends BaseHttpController {
             // Only the rooms open right now: the player can't be in the others, and the back complains about each.
             // Rooms are matched by path (/@/universe/world/room), so the admin's idea of the play host need not
             // match the one players typed.
-            const wanted = new Set(body.roomIds.map(roomPath));
-            const openRoomIds = Object.keys(await this.getOpenRooms()).filter((roomId) => wanted.has(roomPath(roomId)));
+            const wanted = new Set(body.roomIds.map(pathOf));
+            const openRoomIds = Object.keys(await this.getOpenRooms()).filter((roomId) => wanted.has(pathOf(roomId)));
             // A back that does not answer must not stop the others.
             const results = await Promise.allSettled(
                 openRoomIds.map((roomId) =>
@@ -439,6 +438,212 @@ export class AdminController extends BaseHttpController {
             debug(`AdminController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
             res.setHeader("Cache-Control", "no-store");
             res.json(toRoomDetails(await this.describeOpenRooms()));
+        });
+    }
+
+    /**
+     * @openapi
+     * /room/people:
+     *   post:
+     *     description: The people (not bots) who are in each of the rooms asked about, by id, so the admin can tell who
+     *       a change to a room's rule affects. One request covers many rooms. The request must be authenticated with
+     *       the "authorization" header.
+     *     tags:
+     *      - Admin endpoint
+     *     parameters:
+     *      - name: "roomUrls"
+     *        in: "body"
+     *        required: true
+     *        type: array
+     *        description: At most 1000 rooms (full URLs). Rooms are matched by their path.
+     *        items:
+     *          type: string
+     *     responses:
+     *       200:
+     *         description: "{ people: { [roomUrl]: string[] }, talking: string[] }, with every room asked about; talking holds those of them in a talk right now"
+     *       503:
+     *         description: A back server did not answer, so who is inside is not known.
+     */
+    getRoomPeople(): void {
+        this.app.post("/room/people", [adminToken], async (req: Request, res: Response) => {
+            debug(`AdminController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
+            const body = validatePostQuery(req, res, z.object({ roomUrls: z.array(z.string().min(1)).max(1000) }));
+            if (body === undefined) {
+                return;
+            }
+
+            const rooms = await this.describeOpenRooms(true).catch(() => undefined);
+            if (rooms === undefined) {
+                res.status(503).send("Could not check every back server");
+                return;
+            }
+            const inside = new Map<string, Set<string>>();
+            const asked = new Set(body.roomUrls.map((url) => pathOf(url)));
+            // A talk in a room nobody asked about says nothing, even of somebody who also sits in one that was
+            const talking = new Set<string>();
+            for (const room of rooms) {
+                const path = pathOf(room.roomId);
+                const people = inside.get(path) ?? new Set<string>();
+                for (const userUuid of room.peopleUuids) people.add(userUuid);
+                inside.set(path, people);
+                if (asked.has(path)) for (const userUuid of room.talkingUuids) talking.add(userUuid);
+            }
+            res.setHeader("Cache-Control", "no-store");
+            res.json({
+                people: Object.fromEntries(body.roomUrls.map((url) => [url, [...(inside.get(pathOf(url)) ?? [])]])),
+                talking: [...talking],
+            });
+        });
+    }
+
+    /**
+     * @openapi
+     * /room/turn-away:
+     *   post:
+     *     description: Sends players who may no longer be in a room out of it, to the screen given. The request must be
+     *       authenticated with the "authorization" header.
+     *     tags:
+     *      - Admin endpoint
+     *     parameters:
+     *      - name: "roomUrl"
+     *        in: "body"
+     *        required: true
+     *        type: "string"
+     *      - name: "userUuids"
+     *        in: "body"
+     *        required: true
+     *        type: array
+     *        description: At most 500
+     *        items:
+     *          type: string
+     *      - name: "screen"
+     *        in: "body"
+     *        required: true
+     *        type: "object"
+     *        description: "{ code, title, subtitle, details } of the screen they see"
+     *     responses:
+     *       200:
+     *         description: Will always return "ok".
+     *         example: "ok"
+     *       503:
+     *         description: A back server did not answer; not everybody may have been reached.
+     */
+    turnAwayFromRoom(): void {
+        this.app.post("/room/turn-away", [adminToken], async (req: Request, res: Response) => {
+            debug(`AdminController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
+            const body = validatePostQuery(
+                req,
+                res,
+                z.object({
+                    roomUrl: z.string().min(1),
+                    userUuids: z.array(z.string().min(1)).max(500),
+                    screen: z.object({
+                        code: z.string(),
+                        title: z.string(),
+                        subtitle: z.string(),
+                        details: z.string(),
+                    }),
+                })
+            );
+
+            if (body === undefined) {
+                return;
+            }
+
+            const wanted = pathOf(body.roomUrl);
+            const rooms = await this.describeOpenRooms(true).catch(() => undefined);
+            if (rooms === undefined) {
+                res.status(503).send("Could not check every back server");
+                return;
+            }
+            const openRoomIds = rooms.map((room) => room.roomId).filter((roomId) => pathOf(roomId) === wanted);
+            const results = await Promise.allSettled(
+                openRoomIds.flatMap((roomId) =>
+                    body.userUuids.map((userUuid) =>
+                        socketManager.emitTurnAway(
+                            userUuid,
+                            ErrorScreenMessage.fromPartial({ type: "error", ...body.screen }),
+                            roomId
+                        )
+                    )
+                )
+            );
+            for (const result of results) {
+                if (result.status === "rejected") {
+                    console.warn("Could not turn one player away: ", result.reason);
+                }
+            }
+            if (results.some((result) => result.status === "rejected")) {
+                res.status(503).send("Could not tell every back server");
+                return;
+            }
+
+            res.send("ok");
+        });
+    }
+
+    /**
+     * @openapi
+     * /room/rule:
+     *   post:
+     *     description: Says which roles a room is now open to, so those in it are shown to others accordingly. The
+     *       request must be authenticated with the "authorization" header.
+     *     tags:
+     *      - Admin endpoint
+     *     parameters:
+     *      - name: "roomUrl"
+     *        in: "body"
+     *        required: true
+     *        type: "string"
+     *      - name: "roomPrivate"
+     *        in: "body"
+     *        required: true
+     *        type: "boolean"
+     *        description: The room, its world or its universe is private. Said every time, so that an empty openTo
+     *          means the same to back and to pusher
+     *      - name: "openTo"
+     *        in: "body"
+     *        required: true
+     *        type: "string"
+     *        description: The role keys that open the room, joined by commas; "*" when it is private in a public
+     *          world and no role says who may be named it; empty otherwise
+     *     responses:
+     *       200:
+     *         description: Will always return "ok".
+     *         example: "ok"
+     *       503:
+     *         description: A back server did not answer; not everybody may have been reached.
+     */
+    setRoomRule(): void {
+        this.app.post("/room/rule", [adminToken], async (req: Request, res: Response) => {
+            debug(`AdminController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
+            const body = validatePostQuery(
+                req,
+                res,
+                z.object({ roomUrl: z.string().min(1), openTo: z.string(), roomPrivate: z.boolean() })
+            );
+
+            if (body === undefined) {
+                return;
+            }
+
+            const wanted = pathOf(body.roomUrl);
+            const rooms = await this.describeOpenRooms(true).catch(() => undefined);
+            if (rooms === undefined) {
+                res.status(503).send("Could not check every back server");
+                return;
+            }
+            // The address itself too: somebody on their way into an empty room is not yet in any back's list
+            const roomIds = new Set(rooms.map((room) => room.roomId).filter((roomId) => pathOf(roomId) === wanted));
+            if (roomIds.size === 0) roomIds.add(body.roomUrl);
+            const results = await Promise.allSettled(
+                [...roomIds].map((roomId) => socketManager.emitRoomRule(roomId, body.openTo, body.roomPrivate))
+            );
+            if (results.some((result) => result.status === "rejected")) {
+                res.status(503).send("Could not tell every back server");
+                return;
+            }
+            res.send("ok");
         });
     }
 

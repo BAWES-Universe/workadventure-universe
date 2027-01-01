@@ -123,6 +123,8 @@ export const FriendPlace = z.object({
     universe: z.string(),
     world: z.string(),
     room: z.string(),
+    // Open to chosen roles only, and not to the person asked for: their friend's address there is not passed on
+    restricted: z.boolean().optional(),
 });
 export type FriendPlace = z.infer<typeof FriendPlace>;
 
@@ -148,6 +150,8 @@ interface HttpClient {
     post(url: string, body: unknown, config: AxiosRequestConfig): Promise<{ data: unknown }>;
     put(url: string, body: unknown, config: AxiosRequestConfig): Promise<{ data: unknown }>;
 }
+
+const PLACES_REQUEST_TIMEOUT_MS = 10_000;
 
 /**
  * Client of Orbit's /api/friends routes. Friendships and settings live in the admin; only usable when the
@@ -238,12 +242,13 @@ export class FriendsService {
     }
 
     /** Display names of rooms by play URI (at most FRIEND_PLACES_MAX_URIS); null for a room Orbit does not know. */
-    getPlaces(playUris: string[]): Promise<Record<string, FriendPlace | null>> {
+    getPlaces(playUris: string[], viewerUuid?: string): Promise<Record<string, FriendPlace | null>> {
         return this.call(async () => {
             const response = await this.http.post(
                 this.url("/api/friends/places"),
-                { playUris },
-                { headers: this.headers() }
+                viewerUuid ? { playUris, viewerUuid } : { playUris },
+                // Presence stops waiting long before this; it only ends a request Orbit never answers
+                { headers: this.headers(), timeout: PLACES_REQUEST_TIMEOUT_MS }
             );
             return OrbitFriendPlaces.parse(response.data).places;
         });

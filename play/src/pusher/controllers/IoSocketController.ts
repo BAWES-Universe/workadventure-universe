@@ -540,6 +540,8 @@ export class IoSocketController {
                             world: worldSpaceNamespace(roomId, userData.world),
                             currentChatRoomArea: [],
                             roomName,
+                            roomOpenTo: userData.roomOpenTo,
+                            roomPrivate: userData.roomPrivate,
                             microphoneState,
                             cameraState,
                             megaphoneChannels: undefined,
