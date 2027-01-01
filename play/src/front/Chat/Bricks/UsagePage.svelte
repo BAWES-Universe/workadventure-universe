@@ -17,6 +17,7 @@
         spentLabel,
         storageSize,
         type ActivityItem,
+        type ConnectedAppReceipt,
         type BotSpend,
         type CreditCategory,
         type ExtraCredit,
@@ -100,6 +101,14 @@
         if (item.payer === "you") return text.paidByYou();
         if (item.payer === "universe") return text.paidByUniverse();
         return text.paidByName({ name: item.payerName ?? text.extraCreditUniverse() });
+    }
+
+    function appHint(item: ConnectedAppReceipt, text: Words, locale: string | undefined): string {
+        const time = activityWhen(item.at, text, locale);
+        if (item.basis === "paid_by_other") return time + " · " + text.appExternal();
+        if (item.amountMicros === undefined) return time + " · " + text.appUnknownPrice();
+        const amount = spentLabel(item.amountMicros, locale, text.lessThanTenthOfCent());
+        return time + " · " + (item.basis === "estimated" ? text.appEstimated({ amount }) : text.appRecorded({ amount }));
     }
 
     function activityWhen(at: string, text: Words, locale: string | undefined): string {
@@ -406,7 +415,7 @@
                 <UsageGoals part="runs" goals={shared} />
             {/if}
 
-            {#if usage.activity.length > 0}
+            {#if usage.activity.length > 0 || usage.connectedApps?.length}
                 <div class="sec" data-testid="usageSecActivity">{text.activity()}</div>
                 {#each usage.activity as item (item.id)}
                     <button
@@ -477,7 +486,12 @@
                         </div>
                     {/if}
                 {/each}
-                <PageNote>{text.activityNote()}</PageNote>
+                {#if usage.activity.length > 0}
+                    <PageNote>{text.activityNote()}</PageNote>
+                {/if}
+                {#each usage.connectedApps ?? [] as receipt (receipt)}
+                    <PageRow title={text.appPayer[receipt.payer]()} hint={appHint(receipt, text, $locale)} />
+                {/each}
             {/if}
 
             {#if usage.storageBytes !== null}

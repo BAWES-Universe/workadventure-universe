@@ -814,6 +814,16 @@ const chat: DeepPartial<Translation["chat"]> = {
             botUsesBoth: "التطبيقات والكمبيوتر",
             botNone: "لا شيء بعد هذا الشهر",
             activity: "النشاط",
+            appPayer: {
+                you: "التطبيقات · حسابك",
+                connection: "التطبيقات · صاحب الاتصال",
+                universe: "التطبيقات · Universe",
+                unknown: "التطبيقات · جهة الدفع غير معروفة",
+            },
+            appExternal: "الفاتورة من التطبيق",
+            appUnknownPrice: "السعر غير معروف بعد",
+            appEstimated: "تقديري {amount}",
+            appRecorded: "مسجّل {amount}",
             activityNote:
                 "اضغط على مهمة لترى ما استخدمته. إذا فشلت مهمة بسبب من جهتنا، يُعاد المبلغ تلقائيًا. المهمة التي نُفِّذت تُدفع تكلفتها، حتى لو لم تكن ما أردت. اطلب من Brick المحاولة مرة أخرى.",
             activityNone: "تظهر هنا المهام التي تطلبها من Bricks باستخدام التطبيقات أو الكمبيوتر.",
