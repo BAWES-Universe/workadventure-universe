@@ -26,8 +26,18 @@ import refreshPrompt from "./refreshPrompt";
 import say from "./say";
 import messageScreen from "./messageScreen";
 import locate from "./locate";
+import dailyPublishing from "./dailyPublishing";
+import discover from "./discover";
+import discoverShare from "./discoverShare";
+import savedGallery from "./savedGallery";
+import slides from "./slides";
 
 const ko_KR = merge(en_US, {
+    savedGallery,
+    slides,
+    discoverShare,
+    discover,
+    dailyPublishing,
     area,
     audio,
     camera,

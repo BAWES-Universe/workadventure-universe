@@ -25,8 +25,18 @@ import externalModule from "./externalModule";
 import form from "./form";
 import say from "./say";
 import locate from "./locate";
+import dailyPublishing from "./dailyPublishing";
+import discover from "./discover";
+import discoverShare from "./discoverShare";
+import savedGallery from "./savedGallery";
+import slides from "./slides";
 
 const nl_NL = merge(en_US, {
+    savedGallery,
+    slides,
+    discoverShare,
+    discover,
+    dailyPublishing,
     area,
     audio,
     camera,
