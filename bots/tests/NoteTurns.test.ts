@@ -2,7 +2,7 @@
  * Every bot hears voice notes (plan v3): a note is measured for free, reserved at Orbit before anything is paid, heard once under
  * the hearing stage's lease, and what the provider still holds goes to the cleanup jobs. Orbit and the provider are stand-ins.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HearingError, type ClipHearer } from '../voice/NoteHearing';
 import { NoteTurns, clientTurnIdOf } from '../voice/NoteTurns';
 import type { Lease, NoteHearingAnswer, Reservation, TurnEvent, VoiceNoteOrbit } from '../voice/VoiceNoteOrbit';
@@ -65,6 +65,53 @@ beforeEach(() => {
     };
     measure = vi.fn(async () => ({ ok: true, seconds: 3.9, bytes: new Uint8Array([9]), filename: 'note.ogg' }));
     report = vi.fn();
+});
+
+const WAITING: Reservation = { ok: false, reason: 'reply-limit', allowance: { allowed: false, limit: 'universe-ai', resetsAt: 'soon', who: 'member', waiting: true } };
+const CARD = { ok: false, reason: 'reply-limit', allowance: { limit: 'universe-ai', resetsAt: 'soon', who: 'member' } };
+const clip = () => ({ bytes: new Uint8Array([1, 2, 3]) });
+
+describe('a note while only replies being made are in the way', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it('asks for the same reservation again, and is heard once when there is room', async () => {
+        vi.useFakeTimers();
+        let full = 2;
+        orbit.reserveVoiceNote.mockImplementation(async (input: { clientTurnId: string }) => (input.clientTurnId === 'event-1' && full-- > 0 ? WAITING : reserved()));
+        const t = turns({ measureAtOnce: 1 });
+        const first = t.hear('bot-1', 'event-1', clip(), SENDER);
+        await vi.advanceTimersByTimeAsync(1_000);
+        // No place to measure notes is held while it waits: another note is taken
+        const other = await t.hear('bot-1', 'event-2', clip(), SENDER);
+        expect(other).toMatchObject({ ok: true });
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(await first).toMatchObject({ ok: true, text: 'where is the coffee' });
+        const asked = orbit.reserveVoiceNote.mock.calls.map((call) => call[0]).filter((input) => input.clientTurnId === 'event-1');
+        expect(asked).toHaveLength(3);
+        expect(new Set(asked.map((input) => JSON.stringify(input))).size).toBe(1);
+        expect(hearer.hear).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows the card once it has waited as long as the bot waits, and at once when nothing is on its way', async () => {
+        vi.useFakeTimers();
+        orbit.reserveVoiceNote.mockResolvedValue(WAITING);
+        const waited = turns().hear('bot-1', 'event-1', clip(), { ...SENDER, waitSeconds: 10 });
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(await waited).toEqual(CARD);
+        expect(orbit.reserveVoiceNote).toHaveBeenCalledTimes(5);
+        expect(hearer.hear).not.toHaveBeenCalled();
+
+        orbit.reserveVoiceNote.mockClear().mockResolvedValue({ ok: false, reason: 'reply-limit', allowance: { allowed: false, limit: 'universe-ai', resetsAt: 'soon', who: 'member' } });
+        expect(await turns().hear('bot-1', 'event-2', clip(), SENDER)).toEqual(CARD);
+        expect(orbit.reserveVoiceNote).toHaveBeenCalledTimes(1);
+    });
+
+    it('never holds back a turn spoken on a device: its card comes at once', async () => {
+        orbit.reserveVoiceNote.mockResolvedValue(WAITING);
+        const spoken = await turns().spokenNote({ botId: 'bot-1', userId: 'uuid-sara', turnId: 'dev:1', deviceId: 'd1', bytes: new Uint8Array([1]), contentHash: 'x', source: 'universe-ai' });
+        expect(spoken).toMatchObject({ kind: 'refused', why: 'limit' });
+        expect(orbit.reserveVoiceNote).toHaveBeenCalledTimes(1);
+    });
 });
 
 describe('a note for a bot', () => {

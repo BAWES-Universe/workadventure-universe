@@ -231,6 +231,13 @@ describe("AIService: a reply holds its place while it is being made", () => {
         expect(h.adminApi.replyPlaces.mock.calls).toEqual([[{ ended: [{ botId: "bot-1", replyId: "$unheard" }] }]]);
     });
 
+    it("shows the card at once for a voice note that has already waited before it could be heard", async () => {
+        const h = await harness({ allowance: WAIT, person: { dmEventId: "$note-2", dmCardAtOnce: true } });
+        const chunks = await h.reply("dm");
+        expect(chunks[0].replyLimit).toEqual({ limit: "universe-ai", resetsAt: "2027-01-01T00:00:00Z", who: "member" });
+        expect(h.askedWith()).toHaveLength(1);
+    });
+
     it("stops waiting when the person stops it", async () => {
         const stopped = new AbortController();
         const h = await harness({ allowance: WAIT, person: { dmEventId: "$event-7" } });

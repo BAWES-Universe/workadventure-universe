@@ -2208,8 +2208,8 @@ export class AIService {
                     });
                 let allowance = await ask();
                 // Only replies still being made are in the way: a typed message waits a short while for one to end. Something
-                // said aloud gets the card at once
-                if (!replyTurn?.saidAloud) {
+                // said aloud gets the card at once, as does a voice note that has had that wait before it could be heard
+                if (!replyTurn?.saidAloud && !(channel === 'dm' && turnMemory?.dmCardAtOnce)) {
                     const { limits } = (resolved as Extract<ResolvedProvider, { resting: false }>).config;
                     const giveUpAt = Date.now() + (limits ?? BOT_LIMIT_DEFAULTS).waitSeconds * 1000;
                     while (allowance && 'limit' in allowance && allowance.waiting && Date.now() < giveUpAt) {

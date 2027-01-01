@@ -81,6 +81,20 @@ describe('every bot hears voice notes', () => {
         expect(admin.reserveVoiceNote).toHaveBeenCalledTimes(1);
         expect(admin.reserveVoiceNote.mock.calls[0][0]).toMatchObject({ scope: 'bot', botId: 'bot-1', userId: 'u', isGuest: true, seconds: 3, source: 'own-key' });
     });
+
+    it('waits for room as long as the bot waits for a typed message', async () => {
+        vi.useFakeTimers();
+        admin.reserveVoiceNote.mockResolvedValue({ ok: false, reason: 'reply-limit', allowance: { allowed: false, limit: 'bot', resetsAt: 'soon', who: 'member', waiting: true } });
+        const hearing = build();
+        const wait = vi.fn(() => 6);
+        hearing.useReplySource(async () => 'own-key', wait);
+        const heard = hearing.hear('bot-1', 'e-1', { bytes: new Uint8Array([1]), filename: 'a.m4a' }, { userId: 'u' });
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(await heard).toMatchObject({ ok: false, reason: 'reply-limit' });
+        vi.useRealTimers();
+        expect(wait).toHaveBeenCalledWith('bot-1');
+        expect(admin.reserveVoiceNote).toHaveBeenCalledTimes(3);
+    });
 });
 
 describe('the unclear threshold, a server setting', () => {

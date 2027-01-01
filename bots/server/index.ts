@@ -144,10 +144,13 @@ preRouters.push(createFaultReplayRoute({ token: () => process.env.BOT_SERVICE_TO
 // replies before it is heard, and what the hearing provider still holds is deleted until it confirms
 {
     const hearing = sharedNoteHearing(adminApiService);
-    hearing?.useReplySource(async (botId) => {
-        const config = botManager.getBot(botId)?.getFullConfig() ?? (await adminApiService.getBotConfiguration(botId, 5000, { bricks: true }).catch(() => null));
-        return config?.aiProviderRef ? aiService.replySource(config.aiProviderRef, botId) : null;
-    });
+    hearing?.useReplySource(
+        async (botId) => {
+            const config = botManager.getBot(botId)?.getFullConfig() ?? (await adminApiService.getBotConfiguration(botId, 5000, { bricks: true }).catch(() => null));
+            return config?.aiProviderRef ? aiService.replySource(config.aiProviderRef, botId) : null;
+        },
+        (botId) => aiService.botLimitsFor(botId).waitSeconds
+    );
     hearing?.startCleaning();
 }
 const nearbyAsks = new NearbyAsks({

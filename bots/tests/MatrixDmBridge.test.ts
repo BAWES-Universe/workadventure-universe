@@ -3308,7 +3308,7 @@ describe('MatrixDmBridge', () => {
             deps.noteHearing.hear.mockResolvedValue({ ok: false, reason: 'reply-limit', allowance: { limit: 'universe-ai', resetsAt: 'soon', who: 'member' } });
             await bridge.onEvent(note);
             expect(transcripts()).toEqual([]);
-            expect(deps.reply).toHaveBeenCalledWith(BOT, expect.anything(), '', [expect.objectContaining({ mediaType: 'audio' })], expect.anything());
+            expect(deps.reply).toHaveBeenCalledWith(BOT, expect.anything(), '', [expect.objectContaining({ mediaType: 'audio' })], expect.objectContaining({ cardAtOnce: true }));
         });
 
         it('promises nothing to a bot that cannot hear: no row, and the note reaches it as the file', async () => {
