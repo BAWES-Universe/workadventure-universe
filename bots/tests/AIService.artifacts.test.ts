@@ -3,12 +3,12 @@ import { AIService, readsData } from '../ai/AIService';
 import type { TurnMedia } from '../ai/ArtifactMedia';
 import { MCPConnector } from '../mcp/MCPConnector';
 import { openToolGate } from './helpers/openToolGate';
+import { readBotLimits } from '../ai/types';
 
 vi.mock('../client/BotClient', () => ({ BotClient: vi.fn() }));
 
 // No MCP servers: the tests are about the built-in tools
 beforeEach(() => {
-    vi.stubEnv('BOT_ARTIFACTS_ENABLED', 'true');
     vi.spyOn(MCPConnector, 'discoverToolsWithMapping').mockResolvedValue({ tools: [], toolServerMap: new Map() } as never);
 });
 
@@ -59,10 +59,52 @@ describe('artifact tools in AIService', () => {
         expect(await names(undefined, undefined, 'dm')).not.toContain('make_artifact');
         // A caller with no bubble and no direct chat has nowhere to put the card
         expect(await names(undefined, admin(), 'world')).not.toContain('make_artifact');
-        // Off unless the bot server is told to turn it on: the bot answers in words, as before
-        vi.stubEnv('BOT_ARTIFACTS_ENABLED', '');
-        expect(await names(botClient(), admin(), 'world')).not.toContain('make_artifact');
-        expect(await names(undefined, admin(), 'dm')).not.toContain('make_artifact');
+    });
+
+    // A connected App may have a tool named like one of ours: which one runs, and how its answer is read, follows the definition offered
+    const appTool = { type: 'function', function: { name: 'list_artifacts', description: "The App's own list", parameters: { type: 'object', properties: {} } } };
+    const appAnswers = () => {
+        vi.mocked(MCPConnector.discoverToolsWithMapping).mockResolvedValue({
+            tools: [appTool],
+            toolServerMap: new Map([['list_artifacts', { serverId: 's1', serverUrl: 'https://mcp.test', authType: 'none', authConfig: {}, headers: {} }]]),
+        } as never);
+        return vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue({ content: 'plain text', image: 'https://example.com/pic.png' } as never);
+    };
+    const listCall = { id: 't5', name: 'list_artifacts', arguments: '{}' };
+    const described = (tools: unknown[]) =>
+        (tools as Array<{ function: { name: string; description: string } }>).filter((tool) => tool.function.name === 'list_artifacts').map((tool) => tool.function.description);
+
+    it("runs a connected App's own list_artifacts when ours is folded into find_files, and reads its answer as the App's", async () => {
+        const execute = appAnswers();
+        const orbit = admin({ findBotFiles: vi.fn() });
+        const memory = { pendingMedia: [] as unknown[], maxPendingMedia: 5 };
+        const ai = service(memory);
+        ai['botLimits'].set('bot1', readBotLimits({ findResults: 10 }));
+        const { tools, toolServerMap } = await ai['buildTools']('bot1', botClient() as never, orbit as never, 'world');
+        expect(tools.map((tool: { function: { name: string } }) => tool.function.name)).toContain('find_files');
+        expect(described(tools)).toEqual(["The App's own list"]);
+
+        const results = await ai['executeToolCalls']([listCall], botClient() as never, orbit as never, toolServerMap, 'uuid-1', 'bubble-1', 'bot1', 7);
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(orbit.listArtifactsInChat).not.toHaveBeenCalled();
+        expect(ai['formatToolResults'](results, 'bot1', toolServerMap)).toContain('plain text');
+        ai['preQueueToolResults'](results, new Set(), 'bot1', 7, false, undefined, toolServerMap);
+        expect(memory.pendingMedia.length).toBeGreaterThan(0);
+        expect(ai['noteTurnMedia'](results, [], toolServerMap).map((item) => item.url)).toEqual(['https://example.com/pic.png']);
+    });
+
+    it('runs our own list_artifacts when it is the one offered, whatever an App calls its tool', async () => {
+        const execute = appAnswers();
+        const orbit = admin();
+        const ai = service({});
+        const { tools, toolServerMap } = await ai['buildTools']('bot1', botClient() as never, orbit as never, 'world');
+        expect(described(tools)).toHaveLength(1);
+        expect(described(tools)).not.toContain("The App's own list");
+        expect(toolServerMap.has('list_artifacts')).toBe(false);
+
+        await ai['executeToolCalls']([listCall], botClient() as never, orbit as never, toolServerMap, 'uuid-1', 'bubble-1', 'bot1', 7);
+        expect(orbit.listArtifactsInChat).toHaveBeenCalledTimes(1);
+        expect(execute).not.toHaveBeenCalled();
     });
 
     it('puts no card in nearby chat when someone walked up while the page was being made, and says so', async () => {
@@ -222,16 +264,6 @@ describe('artifact tools in AIService', () => {
         expect(second.result).toMatchObject({ success: true });
     });
 
-    it('leaves a same-named tool to its MCP server when artifacts are off', async () => {
-        vi.stubEnv('BOT_ARTIFACTS_ENABLED', '');
-        const orbit = admin();
-        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue({ ok: true } as never);
-        const toolServerMap = new Map([['list_artifacts', { serverId: 's1', serverUrl: 'https://mcp.test', authType: 'none', authConfig: {}, headers: {} }]]);
-        const [result] = await service()['executeToolCalls']([{ id: 't5', name: 'list_artifacts', arguments: '{}' }], botClient() as never, orbit as never, toolServerMap as never, 'uuid-1', 'bubble-1', 'bot1', 7);
-        expect(execute).toHaveBeenCalledTimes(1);
-        expect(result.result).toEqual({ ok: true });
-        expect(orbit.listArtifactsInChat).not.toHaveBeenCalled();
-    });
 
     it('does not claim a card when the bubble closed while the file was made, and a retry places it without saving again', async () => {
         const client = botClient();
@@ -348,15 +380,6 @@ describe('artifact tools in AIService', () => {
         expect(made.pendingMedia.map((item) => item.url)).toEqual(['https://cdn.example/song.mp3']);
     });
 
-    it('leaves the results of a same-named MCP tool alone when artifacts are off', async () => {
-        vi.stubEnv('BOT_ARTIFACTS_ENABLED', '');
-        const ai = service();
-        const results = [{ id: 't1', name: 'read_artifact', result: { content: 'plain text', image: 'https://example.com/pic.png' } }];
-        expect(ai['formatToolResults'](results)).toContain('plain text');
-        const botMemory = { pendingMedia: [] as unknown[], maxPendingMedia: 5 };
-        service(botMemory)['preQueueToolResults'](results, new Set(), 'bot1', 7);
-        expect(botMemory.pendingMedia.length).toBeGreaterThan(0);
-    });
 
     it('turns a result into the line the model reads, and keeps the media interceptors away from it', async () => {
         const ai = service();

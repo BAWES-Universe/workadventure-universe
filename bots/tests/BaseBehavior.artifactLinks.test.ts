@@ -37,7 +37,6 @@ const orbit = { isConfigured: () => true, orbitUrls: () => ['https://orbit.examp
 describe('a Universe share address in the message', () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        vi.stubEnv('BOT_ARTIFACTS_ENABLED', 'true');
     });
     afterEach(() => vi.unstubAllEnvs());
 
@@ -61,9 +60,6 @@ describe('a Universe share address in the message', () => {
     });
 
     it("reads it as a page where the bot has no artifact reader, and another site's /a/ address always", async () => {
-        vi.stubEnv('BOT_ARTIFACTS_ENABLED', '');
-        expect(await new TestableBehavior(orbit).read(LINK, LINK)).toContain('WEB PAGE CONTENT');
-        vi.stubEnv('BOT_ARTIFACTS_ENABLED', 'true');
         expect(await new TestableBehavior().read(LINK, LINK)).toContain('WEB PAGE CONTENT');
         const other = `https://other.example/a/${ID}`;
         expect(await new TestableBehavior(orbit).read(other, other)).toContain('WEB PAGE CONTENT');

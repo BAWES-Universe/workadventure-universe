@@ -167,7 +167,6 @@ describe("AIService – the steps a reply shows (#1545)", () => {
     });
 
     it("ends the Reading step of a Universe share address, which ran as read_artifact, with how the read went", async () => {
-        vi.stubEnv("BOT_ARTIFACTS_ENABLED", "true");
         const { admin, memory } = buildMocks();
         admin.orbitUrls = () => ["https://orbit.example"];
         // Orbit refuses it: the step must end as not done, never be left for the line to call done

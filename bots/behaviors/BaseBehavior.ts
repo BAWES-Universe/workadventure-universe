@@ -19,7 +19,6 @@ import { copyHeard, namedOthers, viewFor, type Heard } from '../memory/Heard';
 import type { ResponseProcessor, ProcessedResponse } from '../ai/ResponseProcessor';
 import { parseEmotionsFromResponse, appendStreamedChunk, detectEmotionPrefixAtEnd } from '../ai/EmotionParser';
 import { universeArtifactIdOf } from '../ai/ArtifactReferences';
-import { artifactsEnabled } from '../ai/ArtifactTools';
 import type { BotMetricsCollector } from '../metrics/BotMetricsCollector';
 import { BotBusyError } from '../utils/summonErrors';
 import type { ParsedFile } from '../services/FileParser';
@@ -2757,9 +2756,9 @@ export abstract class BaseBehavior {
         const linked = [...new Set([url, ...(galleryUrls || [])])];
         // A Universe share address (`<Orbit>/a/<id>`) is an artifact, not a page to fetch: its page is only a frame around it,
         // so reading it gave the bot a title and nothing inside (10 Dec). The bot is told to read it with read_artifact, where
-        // Orbit still decides what it may see. Only where artifacts are on; read_artifact is not offered in every turn (a visitor's,
+        // Orbit still decides what it may see. read_artifact is not offered in every turn (a visitor's,
         // a guest's), so the line says what to do without it too.
-        const orbitUrls = artifactsEnabled() && this.adminApiService?.isConfigured?.() ? this.adminApiService.orbitUrls?.() : undefined;
+        const orbitUrls = this.adminApiService?.isConfigured?.() ? this.adminApiService.orbitUrls?.() : undefined;
         const artifactLinks = linked.map((link) => universeArtifactIdOf(link, orbitUrls)).filter((id): id is string => !!id);
         const allUrls = linked.filter((link) => !universeArtifactIdOf(link, orbitUrls));
         const readChars = readCharsOverride ?? this.aiService?.readCharsFor(botId ?? this.bot?.getBotId());

@@ -126,7 +126,6 @@ describe("AIService – a bot's limits from Orbit", () => {
 
     beforeEach(async () => {
         vi.clearAllMocks();
-        vi.stubEnv("BOT_ARTIFACTS_ENABLED", "true");
         mockGenerateStream.mockReset();
         const mod = await import("../ai/AIService");
         AIService = mod.AIService;

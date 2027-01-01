@@ -322,7 +322,6 @@ describe('what the parser process is given to run with', () => {
             BOT_ZIP_MAX_MEMBER_MB: '1',
             BOT_OFFICE_MAX_TOTAL_MB: '64',
             BOT_ZIP_MAX_ENTRIES: 'not a number',
-            BOT_ZIP_READING: 'off',
         });
         expect(env).toEqual({ NODE_ENV: 'production', PATH: '/usr/bin', BOT_ZIP_MAX_MEMBER_MB: '1', BOT_OFFICE_MAX_TOTAL_MB: '64' });
     });

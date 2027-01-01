@@ -28,7 +28,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve4, resolve6 } from 'dns/promises';
 import { extractWebContent } from './WebPageExtractor';
-import { isZipType, zipReadingOn, zipSizesForRead } from './filereading/limits';
+import { isZipType, zipSizesForRead } from './filereading/limits';
 import type { ZipSizeLimits } from './filereading/types';
 import { DOWNLOAD_CAP_BYTES, ParserPool, PoolRefusal, type Priority, type Ticket } from './filereading/ParserPool';
 import { READER_LABEL, ReadRefusal, type ReadOutcome, type ReaderKind } from './filereading/types';
@@ -162,17 +162,8 @@ export class FileParser {
             return FileParser.readWithPool('presentation', url, base, maxChars, options);
         }
 
-        // ZIP archives: switchable on their own (BOT_ZIP_READING=off), and never read on this thread
+        // ZIP archives: never read on this thread
         if (isZipType(mt)) {
-            if (!zipReadingOn()) {
-                return {
-                    ...base,
-                    type: 'document',
-                    text: "[Couldn't read this ZIP file: reading ZIP files is switched off for now. Ask them to send the files one by one]",
-                    summary: 'ZIP file — reading is switched off',
-                    outcome: 'unsupported',
-                };
-            }
             const zip = await zipSizesForRead(options.botId);
             // Not opened under sizes that may not be Orbit's; only the model is told
             if (!zip) return { ...base, type: 'document', summary: 'ZIP file not read: it could not be read just now', outcome: 'cancelled' };

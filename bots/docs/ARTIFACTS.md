@@ -4,11 +4,9 @@ Bots make mini apps, pages, Markdown documents and SVG drawings for the person t
 edits, and read them back. Orbit keeps the list, every version and who may open or change each one (see
 `docs/bots/ARTIFACTS.md` in the Orbit repo); the bot server only calls Orbit and puts a card in the chat.
 
-## Turning it on
+## What it needs
 
-Off unless `BOT_ARTIFACTS_ENABLED=true` on the bot server (and Orbit set up with `ARTIFACTS_S3_*`). Off, a bot answers in
-words as before. Turn it on once Orbit and the game have the artifact release, so a card is never sent to a game that
-cannot draw it.
+Orbit set up with `ARTIFACTS_S3_*`. There is no switch on the bot server.
 
 Self-hosting: the addresses artifacts are served from (Orbit's own, and the files' `ARTIFACTS_PUBLIC_URL`) must have a
 host name of letters, digits, hyphens and dots. A frame at a host with an underscore, such as `my_files.example`, stays

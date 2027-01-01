@@ -70,7 +70,6 @@ function context(extra: Partial<FileToolContext> = {}): FileToolContext & { admi
         },
         call,
         limits: { findResults: 10, partChars: 8000, fileTextChars: 2_000_000 },
-        artifacts: true,
         linkOf: vi.fn(async () => 'https://cdn.example.com/signed/song.mp3?X-Amz-Signature=abc'),
         send: vi.fn(async () => null),
         ...extra,
@@ -94,13 +93,6 @@ describe('find_files', () => {
         expect(ctx.admin.findBotFiles).toHaveBeenLastCalledWith(call, { limit: 10, source: 'person' });
     });
 
-    it('finds files only when artifacts are off here', async () => {
-        const ctx = context({ artifacts: false });
-        const result = await runFileTool('find_files', {}, ctx);
-        expect(ctx.admin.findBotFiles).toHaveBeenCalledWith(call, { limit: 10, kinds: ['document', 'image', 'audio', 'video', 'other'] });
-        expect((result.items as unknown[]).length).toBe(2);
-        expect(await runFileTool('find_files', { type: 'artifact' }, ctx)).toEqual({ error: "Artifacts aren't available here." });
-    });
 
     it('turns down a type or a day it does not know, without asking Orbit', async () => {
         const ctx = context();
@@ -239,12 +231,6 @@ describe('send_again for an artifact card (#1815)', () => {
         expect(await runFileTool('send_again', { id: 'art-1' }, context({ sendArtifact: vi.fn() }))).toEqual({ error: 'Give a file id like f12 or an artifact id (find_files gives them).' });
     });
 
-    it('says it can put an artifact card here again only where artifacts are on', () => {
-        const on = JSON.stringify(fileToolDefinitions({ artifacts: true }));
-        expect(on).toContain("or an artifact's card, in this chat again");
-        expect(on).toContain('read_artifact, change_artifact and send_again');
-        expect(JSON.stringify(fileToolDefinitions({ artifacts: false }))).not.toContain('artifact');
-    });
 });
 
 describe("Orbit's answers, in words the bot can pass on", () => {
@@ -316,11 +302,10 @@ describe('in a reply other people read (game #1993)', () => {
 });
 
 describe('the tools', () => {
-    it('find artifacts too when they are on here, and list_artifacts folds into find_files', () => {
+    it('find artifacts too, and list_artifacts folds into find_files', () => {
         const names = (tools: Array<{ function: { name: string; description: string } }>) => tools.map((tool) => tool.function.name);
-        expect(names(fileToolDefinitions({ artifacts: true }))).toEqual(['find_files', 'open_file', 'send_again']);
-        expect(JSON.stringify(fileToolDefinitions({ artifacts: true })[0])).toContain('"artifact"');
-        expect(JSON.stringify(fileToolDefinitions({ artifacts: false })[0])).not.toContain('artifact');
+        expect(names(fileToolDefinitions())).toEqual(['find_files', 'open_file', 'send_again']);
+        expect(JSON.stringify(fileToolDefinitions()[0])).toContain('"artifact"');
         expect(names(artifactToolDefinitions())).toContain('list_artifacts');
         const folded = artifactToolDefinitions({ findWith: 'find_files' });
         expect(names(folded)).toEqual(['make_artifact', 'change_artifact', 'read_artifact']);
@@ -349,7 +334,6 @@ describe('a link a kept file opens at now', () => {
 
 describe('the file tools in AIService', () => {
     beforeEach(() => {
-        vi.stubEnv('BOT_ARTIFACTS_ENABLED', 'true');
         vi.spyOn(MCPConnector, 'discoverToolsWithMapping').mockResolvedValue({ tools: [], toolServerMap: new Map() } as never);
     });
     afterEach(() => {

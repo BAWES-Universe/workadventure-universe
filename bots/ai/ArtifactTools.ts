@@ -27,14 +27,6 @@ export const LIST_ARTIFACTS_TOOL = 'list_artifacts';
 
 export const ARTIFACT_TOOL_NAMES: readonly string[] = [MAKE_ARTIFACT_TOOL, CHANGE_ARTIFACT_TOOL, READ_ARTIFACT_TOOL, LIST_ARTIFACTS_TOOL];
 
-/**
- * Live artifacts are off until BOT_ARTIFACTS_ENABLED=true: a bot then answers in words, as it always did. Turn it on
- * once the game and Orbit have the artifact release, so a card is never sent to a game that cannot draw it.
- */
-export function artifactsEnabled(env: Record<string, string | undefined> = process.env): boolean {
-    return env.BOT_ARTIFACTS_ENABLED === 'true';
-}
-
 export function isArtifactTool(name: string): boolean {
     return ARTIFACT_TOOL_NAMES.includes(name);
 }
