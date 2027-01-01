@@ -1848,6 +1848,22 @@ export class BotApiService {
         return await this.appsCall("/api/me/apps");
     }
 
+    /**
+     * The pages of the person's that take payments through one of their apps, with what was paid since `since` (game #2330).
+     * Without an app, their pages on every app.
+     */
+    async getAppPages(appId?: string, since?: string): Promise<unknown> {
+        const query = new URLSearchParams();
+        if (appId) query.set("connectionId", appId);
+        if (since) query.set("since", since);
+        return await this.appsCall(`/api/me/apps/pages?${query.toString()}`);
+    }
+
+    /** Stops one page taking payments, at once. A checkout already open can still finish. */
+    async stopAppPage(jobId: string): Promise<unknown> {
+        return await this.appsCall(`/api/me/apps/pages/${encodeURIComponent(jobId)}`, { method: "DELETE" });
+    }
+
     /** What the safe form for a key shows (game #2044): the service, where the key will be sent, and what is checked. Only for the person it was opened for. */
     async getKeyForm(formId: string): Promise<unknown> {
         return await this.appsCall(`/api/me/apps/key-forms/${encodeURIComponent(formId)}`);

@@ -155,6 +155,27 @@ describe("AIService – the steps a reply shows (#1545)", () => {
         expect(chunks.map((chunk) => chunk.content).join("")).toBe("Here it is.");
     });
 
+    it("passes on what a call says about its own step while it is still out", async () => {
+        const { admin, memory } = buildMocks();
+        mockGenerateStream.mockImplementationOnce(calls({ id: "c1", name: "generate_music", args: { prompt: "funk" } })).mockImplementationOnce(says("Here it is."));
+        const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
+        let land: () => void = () => undefined;
+        // The call is still out when it says so: the update must arrive before it lands
+        vi.spyOn(service, "executeToolCalls").mockImplementation((async (...args: any[]) => {
+            args[args.length - 1]({ id: "c1", doing: "Checking whether it ran" });
+            await new Promise<void>((resolve) => (land = resolve));
+            return [{ id: "c1", name: "generate_music", result: { content: [{ type: "text", text: "ok" }] } }];
+        }) as never);
+        const chunks: any[] = [];
+        for await (const chunk of service.generateBotResponseStream("bot-1", 42, "make me a song", "You are a bot.", "universe-ai", "!dm:matrix.test", "", undefined, undefined, undefined, undefined, "dm")) {
+            chunks.push(chunk);
+            if (chunk.toolStepUpdates) land();
+        }
+        const said = chunks.find((chunk) => chunk.toolStepUpdates);
+        expect(said).toEqual({ content: "", done: false, toolStepUpdates: [{ id: "c1", doing: "Checking whether it ran" }] });
+        expect(chunks.indexOf(said)).toBeLessThan(chunks.indexOf(chunks.find((chunk) => chunk.toolStepResults)));
+    });
+
     it("shows reading a page, one of our own tools, in its own words", async () => {
         const { admin, memory } = buildMocks();
         mockGenerateStream

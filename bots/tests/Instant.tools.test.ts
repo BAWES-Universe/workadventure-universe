@@ -599,6 +599,19 @@ describe('one Instant run', () => {
         }
     });
 
+    it('says it is checking once, only when an answer did not come', async () => {
+        for (const first of [{ status: 'unreachable', retry: true }, { status: 'checking' }] as InstantRunAnswer[]) {
+            const onChecking = vi.fn();
+            await go(answers(first, first, { status: 'done', data: 1, chargedMicros: 1 }), { onChecking });
+            expect(onChecking).toHaveBeenCalledTimes(1);
+        }
+        const quiet = vi.fn();
+        await go(answers({ status: 'done', data: 1, chargedMicros: 1 }), { onChecking: quiet });
+        // Nothing is asked again after an answer that cannot be retried, so nothing is being checked
+        await go(answers({ status: 'unreachable', retry: false }), { onChecking: quiet });
+        expect(quiet).not.toHaveBeenCalled();
+    });
+
     it('sends nothing after the deadline: a wait that used the time up ends as unsure, without another asking', async () => {
         for (const first of [{ status: 'unreachable', retry: true }, { status: 'checking' }] as InstantRunAnswer[]) {
             const instantRun = answers(first, { status: 'done', data: 1, chargedMicros: 1 });
@@ -1056,6 +1069,37 @@ describe('in a Brick’s owner chat (AIService)', () => {
         await ai.runInstantToolCall('instant_app_exa_search', { query: 'q' }, where);
         expect(orbit.instantRun).toHaveBeenCalledTimes(3);
         expect(new Set(orbit.instantRun.mock.calls.map((c) => c[1].callId)).size).toBe(3);
+    });
+
+    it('every step that shares a run is told when Orbit is checking it, also one that joins late', async () => {
+        vi.useFakeTimers();
+        try {
+            let land: (answer: InstantRunAnswer) => void = () => undefined;
+            const instantRun = vi
+                .fn()
+                .mockResolvedValueOnce({ status: 'checking' })
+                .mockImplementationOnce(() => new Promise<InstantRunAnswer>((resolve) => (land = resolve)));
+            const { ai } = service({ instantRun });
+            ai.noteBrick(BRICK, { isDefault: false });
+            const [first, second, late, after] = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
+            const ask = (onChecking: () => void) => ai.runInstantToolCall('instant_app_exa_search', { query: 'q' }, { ...where, onChecking });
+            const runs = [ask(first), ask(second)];
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(instantRun).toHaveBeenCalledTimes(2);
+            expect(first).toHaveBeenCalledTimes(1);
+            expect(second).toHaveBeenCalledTimes(1);
+            runs.push(ask(late));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(late).toHaveBeenCalledTimes(1);
+            land({ status: 'done', data: 1, chargedMicros: 1 });
+            await Promise.all(runs);
+            // A run that has landed is not being checked any more
+            await ask(after);
+            expect(after).not.toHaveBeenCalled();
+            expect(instantRun).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('a refused run may be asked again later, and credit that ran out is read again from Orbit', async () => {

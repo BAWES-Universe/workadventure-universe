@@ -222,6 +222,8 @@ export interface InstantRunContext {
     callId?: string;
     sleep?: (ms: number) => Promise<void>;
     now?: () => number;
+    /** Said once, when an answer did not come and the run is being asked about again. */
+    onChecking?: () => void;
 }
 
 /** How a run ended for its task's receipt. */
@@ -354,6 +356,12 @@ export async function runInstantTool(context: InstantRunContext): Promise<Instan
 
     let noAnswers = 0;
     let checks = 0;
+    let saidChecking = false;
+    const checking = () => {
+        if (saidChecking) return;
+        saidChecking = true;
+        context.onChecking?.();
+    };
     // An earlier asking got no answer, or Orbit said it was checking: that run may have started, and a refusal of only the asking
     // that follows does not undo it, so nothing is then said to have not run
     const earlierAttempt = () => noAnswers > 0 || checks > 0;
@@ -372,6 +380,7 @@ export async function runInstantTool(context: InstantRunContext): Promise<Instan
                 if (!answer.retry || noAnswers >= NO_ANSWER_TRIES || now() - started >= TOTAL_WAIT_MS) {
                     return unsure();
                 }
+                checking();
                 await sleep(1_000 * noAnswers);
                 // The wait may have used up the time: nothing is sent after the deadline
                 if (now() - started >= TOTAL_WAIT_MS) return unsure();
@@ -380,6 +389,7 @@ export async function runInstantTool(context: InstantRunContext): Promise<Instan
                 if (checks >= CHECK_WAITS_MS.length || now() - started >= TOTAL_WAIT_MS) {
                     return unsure();
                 }
+                checking();
                 await sleep(CHECK_WAITS_MS[checks++]);
                 if (now() - started >= TOTAL_WAIT_MS) {
                     return unsure();
