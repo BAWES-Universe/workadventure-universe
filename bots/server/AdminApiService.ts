@@ -624,8 +624,10 @@ export const COMPUTER_START_ATTEMPT_HEADER = 'X-Computer-Start-Attempt';
  * answers `earlier` with that job. A start without it is confirmed at creation (an older game is unchanged).
  */
 export const COMPUTER_START_ACKS_HEADER = 'X-Computer-Start-Acks';
-/** What the chat server's clock (a start key is timed on it) reads as the start is sent: Orbit compares it with its own to tell whether a job was over before they asked. */
-export const COMPUTER_SENT_AT_HEADER = 'X-Computer-Sent-At';
+/** The most, in milliseconds, that the chat server's clock (a start key is timed on it) can be ahead of Orbit's: how Orbit tells, on its own clock, whether a job was over before they asked. */
+export const COMPUTER_CLOCK_AHEAD_HEADER = 'X-Computer-Clock-Ahead';
+/** How many of Orbit's last answers the clock bound is taken from. */
+const ORBIT_DATES_KEPT = 20;
 /**
  * "Try again" of an ended job (piece 8): the job to carry on in the conversation of, named by Orbit's own look (`computerState`'s `retry`). A header, so the start's body stays as Orbit
  * takes it: an Orbit without it reads an ordinary fresh start. Orbit decides again from its own record, and says `continued: true` only when the new job does carry on.
@@ -1566,7 +1568,7 @@ export class AdminApiService {
     private async brickCall<T>(method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, body?: unknown, params?: Record<string, string>, timeoutMs: number = BRICK_CALL_TIMEOUT_MS, extraHeaders?: Record<string, string>): Promise<AxiosResponse<T>> {
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
         if (!this.isConfigured() || !botServiceToken) throw new Error('Orbit is not set up for Bricks');
-        return axios.request<T>({
+        const response = await axios.request<T>({
             method,
             url: resolveAdminApiEndpoint(this.adminApiUrl, path),
             ...(body === undefined ? {} : { data: body }),
@@ -1574,6 +1576,24 @@ export class AdminApiService {
             headers: { Authorization: `Bearer ${botServiceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(extraHeaders ?? {}) },
             timeout: timeoutMs,
         });
+        this.noteOrbitDate(response?.headers?.date);
+        return response;
+    }
+
+    /** This server's clock less the `Date` of each of Orbit's last answers. The answer was stamped before it arrived here, so each is at least how far ahead of Orbit this server is. */
+    private readonly aheadOfOrbit: number[] = [];
+
+    private noteOrbitDate(date: unknown): void {
+        const at = typeof date === 'string' ? Date.parse(date) : Number.NaN;
+        if (!Number.isFinite(at)) return;
+        this.aheadOfOrbit.push(Date.now() - at);
+        if (this.aheadOfOrbit.length > ORBIT_DATES_KEPT) this.aheadOfOrbit.shift();
+    }
+
+    /** The header that bounds the chat clock against Orbit's; none before Orbit has answered once (it then takes no finished job to be older than the ask). */
+    private clockAhead(): Record<string, string> {
+        if (!this.aheadOfOrbit.length) return {};
+        return { [COMPUTER_CLOCK_AHEAD_HEADER]: String(Math.ceil(Math.min(...this.aheadOfOrbit) + serverNow() - Date.now())) };
     }
 
     /**
@@ -2494,7 +2514,7 @@ export class AdminApiService {
             undefined,
             COMPUTER_START_TIMEOUT_MS,
             // This start's own key, in a header (the body stays as it was): Orbit keeps it with the job, and a start that repeats it is answered with that job and never makes a second
-            { [COMPUTER_START_ATTEMPT_HEADER]: startKey, [COMPUTER_START_ACKS_HEADER]: '1', [COMPUTER_SENT_AT_HEADER]: String(Math.round(serverNow())), ...(ask.continuesJobId && START_KEY_SHAPE.test(ask.continuesJobId) ? { [COMPUTER_CONTINUES_HEADER]: ask.continuesJobId } : {}) }
+            { [COMPUTER_START_ATTEMPT_HEADER]: startKey, [COMPUTER_START_ACKS_HEADER]: '1', ...this.clockAhead(), ...(ask.continuesJobId && START_KEY_SHAPE.test(ask.continuesJobId) ? { [COMPUTER_CONTINUES_HEADER]: ask.continuesJobId } : {}) }
         );
         const data = response.data;
         const job = data?.job;
