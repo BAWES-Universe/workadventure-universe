@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryReplyRecords, RunningReplies, type ReplyRecords } from '../server/ReplyRecords';
-import { SharedTurns, type MidReplyAction } from '../server/SharedTurn';
+import { alreadyFinishedLine, SharedTurns, type MidReplyAction } from '../server/SharedTurn';
 
 const OWNER = { botId: 'bot', chat: '!dm:matrix.test', askerId: '@alice:matrix.test' };
 
@@ -155,5 +155,29 @@ describe('quick answers waiting behind a reply', () => {
         await turn.end();
         expect(said).toEqual([]);
         await expect(writer.verdictFor('$a')).resolves.toEqual({ take: 'done' });
+    });
+});
+
+describe('a Stop still being weighed when the next reply is being written', () => {
+    it('says the one it meant had finished, and the next one is left alone', async () => {
+        const turns = new SharedTurns(createMemoryReplyRecords());
+        const said: string[] = [];
+        const first = turns.begin(OWNER, 'task');
+        await settle();
+        const slow = gate();
+        turns.arrive(
+            { id: '$stop', chat: OWNER.chat, askerId: OWNER.askerId, words: 'leave it please', plain: true },
+            { ...hooks(said, 'cancel', 'Stopped.'), classify: async () => (await slow.closed, { action: 'cancel', message: 'Stopped.' }) }
+        );
+        await first.end();
+        const next = turns.begin(OWNER, 'another task');
+        await settle();
+        slow.open();
+        await expect(turns.verdictFor('$stop')).resolves.toEqual({ take: 'done' });
+        await settle();
+        expect(next.running.signal.aborted).toBe(false);
+        expect(next.writing).toBe(true);
+        expect(said).toEqual([alreadyFinishedLine('leave it please')]);
+        await next.end();
     });
 });
