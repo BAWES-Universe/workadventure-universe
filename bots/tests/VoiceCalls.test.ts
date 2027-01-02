@@ -8,6 +8,7 @@ import { RECONNECT_DELAYS_MS, REVIEW_TTL_MS, VoiceCalls, parseSignal, type GameS
 import type { FromWorker, ToWorker, VoiceDraft, VoiceStatus } from '../voice/protocol';
 import type { VoiceLink } from '../voice/VoiceLink';
 import { BotAttention } from '../client/BotAttention';
+import { BotVoiceSettings, type VoiceActiveAnswer, type VoiceOrbit } from '../voice/VoiceSettings';
 
 const SPACE = 'proximity-1';
 const BOT = 'room_9';
@@ -579,6 +580,43 @@ describe('VoiceCalls: what a person says to the bot', () => {
         t.say(final);
         expect(t.game.drafts).toEqual([['room_7', { turnId: '1-1', state: 'review', text: final.text, reason: 'unavailable' }]]);
         expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
+    });
+
+    /** A group call where whether this bot checks is read for real, from an Orbit that answers as `orbit` does. */
+    function reading(orbit: () => Promise<VoiceActiveAnswer>) {
+        const t = talking();
+        const settings = new BotVoiceSettings('bot-1', { getVoiceActive: orbit } as unknown as VoiceOrbit, { timeoutMs: 1000, activeCacheMs: 0, limitsCacheMs: 0 });
+        Object.assign(t.calls, { settings });
+        t.calls.sideTalkCheck = () => (t.calls as unknown as { readSideTalkCheck(): Promise<boolean> }).readSideTalkCheck();
+        const states = () => t.game.drafts.map(([, draft]) => (draft as { state: string }).state);
+        return { ...t, settings, states };
+    }
+
+    it('takes a first read that fails for a check that is down: the line waits for the speaker', async () => {
+        const t = reading(() => Promise.reject(new Error('down')));
+        t.calls.checkAddressed = vi.fn(() => ({ outcome: 'review', reason: 'unavailable' } as const));
+        t.say(final);
+        await vi.waitFor(() => expect(t.states()).toContain('review'));
+        expect(t.states()).not.toContain('final');
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
+    });
+
+    it('sends after a first read that fails when the check says none is in use', async () => {
+        const t = reading(() => Promise.reject(new Error('down')));
+        t.calls.checkAddressed = vi.fn(() => ({ outcome: 'review', reason: 'no_live_route' } as const));
+        t.say(final);
+        await vi.waitFor(() => expect(t.states()).toContain('final'));
+    });
+
+    it('keeps a bot known to have no check as it is when Orbit stops answering', async () => {
+        let up = true;
+        const t = reading(() => (up ? Promise.resolve({ speaks: false, reason: 'off', sideTalkCheck: false } as VoiceActiveAnswer) : Promise.reject(new Error('down'))));
+        t.calls.checkAddressed = vi.fn(() => no);
+        await t.settings.sideTalkCheck();
+        up = false;
+        t.say(final);
+        await vi.waitFor(() => expect(t.states()).toContain('final'));
+        expect(t.calls.checkAddressed).not.toHaveBeenCalled();
     });
 
     it('a bot that does not check who a line is for sends it as before, and the words go to nobody', () => {
