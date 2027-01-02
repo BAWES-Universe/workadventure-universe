@@ -585,6 +585,26 @@ describe('what an answer makes, in the team chat', () => {
         expect(sent.every((content) => content[TEAM_FOR_KEY] === OMAR)).toBe(true);
     });
 
+    it('asks once more who is in the chat before it withholds a card', async () => {
+        const w = world();
+        await w.open();
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        w.reply.mockImplementationOnce(async () => {
+            const rooms = (w.bridge as any).teamRooms;
+            const check = rooms.check.bind(rooms);
+            let asked = 0;
+            vi.spyOn(rooms, 'check').mockImplementation(async (...args: unknown[]) => {
+                // The first asking after the words is the one that fails
+                if (++asked === 2) throw new Error('down');
+                return check(...args);
+            });
+            return { text: 'Done.', made: { artifacts: [CARD], files: [] } };
+        });
+        await w.say(OMAR, 'Social Brick, make the autumn plan as a page');
+        expect(w.botSaid()).toEqual(['Done.', 'Autumn plan · Page · Version 1']);
+        vi.restoreAllMocks();
+    });
+
     it('sends no file when the chat stops matching the Brick while it is made ready', async () => {
         const w = world();
         await w.open();

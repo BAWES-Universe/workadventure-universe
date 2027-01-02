@@ -6005,8 +6005,14 @@ ${toolsOffClosing()}`;
                     results.push({ id: call.id, name: call.name, text: cutOff });
                     continue;
                 }
-                // `null` is valid JSON: read as no arguments, so a later call never loses what an earlier one made
-                const args = this.safeParseToolArgs(call.arguments || '{}') ?? {};
+                // Neither `null` nor words beyond repair end the reply: a later call never loses what an earlier one made
+                let args: Record<string, unknown>;
+                try {
+                    args = this.safeParseToolArgs(call.arguments || '{}') ?? {};
+                } catch {
+                    results.push({ id: call.id, name: call.name, text: JSON.stringify({ error: 'Those arguments could not be read. Send the call again.' }) });
+                    continue;
+                }
                 if (box && call.name !== READ_WEB_PAGE_TOOL) {
                     results.push({ id: call.id, name: call.name, text: await box.run(call.name, args) });
                     continue;

@@ -920,9 +920,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const botUserId = this.botUserId(botId);
         const send = (content: Record<string, unknown>) => this.say(botId, () => this.client.sendMessage(botUserId, roomId, { ...content, [TEAM_FOR_KEY]: forSender }));
         const lost = (error: unknown) => console.warn(`[MatrixDmBridge] Could not send what bot ${botId} made to its team chat:`, error instanceof Error ? error.message : error);
+        // Asked twice before a card or file is withheld: one brief error must not drop what the chat was just told is coming
         const matched = async () => {
-            const state = await this.teamRooms?.check(botId, roomId);
-            if (!state || state.blocked) throw new Error("the chat's people do not match the Brick's just now");
+            const ask = async () => {
+                const state = await this.teamRooms?.check(botId, roomId);
+                if (!state || state.blocked) throw new Error("the chat's people do not match the Brick's just now");
+            };
+            await ask().catch(ask);
         };
         for (const card of made.artifacts) {
             const { body, field } = artifactDirectMessage(card);

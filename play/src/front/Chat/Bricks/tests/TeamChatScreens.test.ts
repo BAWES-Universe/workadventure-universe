@@ -262,6 +262,23 @@ describe("the two chats' tabs and the team chat's header", () => {
         expect(document.querySelector('[data-testid="teamChatSees"]')?.textContent).toBe("Adam and Sara see this");
     });
 
+    it("names someone taken out but still in the room when a teammate has left it", async () => {
+        const person = (name: string) => ({ uuid: name, name, part: "uses", invited: false });
+        api.getBrickPeople.mockResolvedValue({ brick: social, you: "uses", people: [person("Adam"), person("Sara")] });
+        const member = (name: string, membership = "join") => ({
+            id: `@${name.toLowerCase()}:matrix.test`,
+            name: writable(name),
+            membership: writable(membership),
+        });
+        const members = [member("Adam"), member("Sara", "leave"), member("Omar")];
+        new TeamChatTitle({ target: document.body, props: { brick: social, members, onOpen: vi.fn() } });
+        await settle();
+
+        expect(document.querySelector('[data-testid="teamChatSees"]')?.textContent).toBe(
+            "Adam, Sara, and Omar see this"
+        );
+    });
+
     it("names everyone who reads it, and not someone only invited", async () => {
         const person = (name: string, invited = false) => ({ uuid: name, name, part: "uses", invited });
         api.getBrickPeople.mockResolvedValue({

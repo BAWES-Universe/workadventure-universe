@@ -49,14 +49,18 @@
 
     /**
      * Who is in the room besides those named. Only looked for when more people are in it, or invited, than the Brick has:
-     * someone's chat name can differ from their name in the Brick, and that alone never names them twice.
+     * someone's chat name can differ from their name in the Brick, and that alone never names them twice. A named person
+     * who has left the room does not count for anyone still in it.
      */
     function othersIn(_standing: string, named: string[]): string[] {
         const people = members.filter(
             (member) =>
                 !member.id.startsWith(`@bot_${brick.id}:`) && ["join", "invite"].includes(get(member.membership))
         );
-        if (named.length === 0 || people.length <= named.length) return [];
+        const present = new Set(people.map((member) => get(member.name)));
+        const left = new Set(members.filter((member) => !people.includes(member)).map((member) => get(member.name)));
+        const expected = named.filter((name) => present.has(name) || !left.has(name)).length;
+        if (named.length === 0 || people.length <= expected) return [];
         const unmatched = [...named];
         return people.flatMap((member) => {
             if (get(member.membership) !== "join") return [];

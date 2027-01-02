@@ -7,7 +7,7 @@ import { BOT_LIMIT_DEFAULTS } from '../ai/types';
 import { isOwnUpload } from '../services/OurUploads';
 
 /** One reply of a shared Brick's team chat, with a model that calls what each round says and an Orbit that records what it is asked. */
-function team(rounds: Array<Array<{ name: string; args: Record<string, unknown> | null }> | string>, metadata: Record<string, unknown> = {}) {
+function team(rounds: Array<Array<{ name: string; args: Record<string, unknown> | string | null }> | string>, metadata: Record<string, unknown> = {}) {
     const orbit = {
         isConfigured: () => true,
         checkReplyAllowance: vi.fn(async () => ({ allowed: true })),
@@ -31,7 +31,7 @@ function team(rounds: Array<Array<{ name: string; args: Record<string, unknown> 
         seen.push({ system, tools: (tools ?? []).map((tool: any) => tool.function.name), steps: JSON.stringify(replySteps ?? null) });
         const next = rounds[round++];
         if (typeof next === 'string') yield { content: next };
-        else for (const [i, call] of (next ?? []).entries()) yield { toolCalls: [{ id: `c${round}-${i}`, name: call.name, arguments: JSON.stringify(call.args) }] };
+        else for (const [i, call] of (next ?? []).entries()) yield { toolCalls: [{ id: `c${round}-${i}`, name: call.name, arguments: typeof call.args === 'string' ? call.args : JSON.stringify(call.args) }] };
         yield { done: true, metadata: typeof next === 'string' ? {} : metadata };
     }) as never);
     const ask = () => ai.runTeamReply({ botId: 'bot1', providerId: 'p', askerUuid: 'uuid-omar', askerName: 'Omar', roomId: '!team:matrix.test', system: 'You are Social.', user: 'Omar says now:\nfind it' });
@@ -115,6 +115,12 @@ describe('a team reply whose tool calls are not whole', () => {
     it('keeps what an earlier call made when a later one has `null` for its arguments', async () => {
         const t = team([[{ name: 'make_file', args: { name: 'Plan', format: 'md', content: '# Plan' } }, { name: 'read_web_page', args: null }], '']);
         expect(await t.ask()).toMatchObject({ text: 'Here it is.', made: { files: [{ name: 'Plan.md' }] } });
+    });
+
+    it('keeps what an earlier call made when a later one has arguments beyond repair', async () => {
+        const t = team([[{ name: 'make_file', args: { name: 'Plan', format: 'md', content: '# Plan' } }, { name: 'read_web_page', args: '{"url":"a"}{"url":"b"}' }], 'Done.']);
+        expect(await t.ask()).toMatchObject({ made: { files: [{ name: 'Plan.md' }] } });
+        expect(t.seen[1].steps).toContain('could not be read');
     });
 });
 
