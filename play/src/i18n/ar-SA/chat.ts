@@ -2,6 +2,28 @@ import type { DeepPartial } from "../DeepPartial";
 import type { Translation } from "../i18n-types";
 
 const chat: DeepPartial<Translation["chat"]> = {
+    botAsk: {
+        needsAnswer: "{name} يحتاج إلى إجابتك",
+        previousCard: "البطاقة السابقة",
+        nextCard: "البطاقة التالية",
+        pager: "{at} من {total}",
+        closeCard: "إغلاق دون تنفيذ أي إجراء",
+        open: "فتح",
+        typeYourOwnAnswer: "أو اكتب إجابتك",
+        continueWith: "متابعة بالخيارات المحددة ({count})",
+        answeredByTyping: "أجبت بالكتابة",
+        answeredOutLoud: "أجبت بصوتك",
+        picked: "اخترت {label}",
+        closed: "أغلقت هذه البطاقة فلم يُنفَّذ أي إجراء",
+        expired: "انقضت {minutes} دقيقة دون إجابة، فلم يُنفَّذ أي إجراء",
+        askAgain: "اسألني مرة أخرى",
+        moreTime: "وقت إضافي",
+        closesSoon: "تُغلق هذه البطاقة بعد دقيقة",
+        queuedClosesSoon: "تُغلق البطاقة {at} من {total} بعد دقيقة",
+        showIt: "عرضها",
+        sendFailed: "تعذّر إرسال إجابتك. حاول مرة أخرى.",
+        onlyYouSeeCard: "أنت وحدك ترى هذه البطاقة",
+    },
     fileViewer: {
         from: "من {name}",
         fromYou: "منك",

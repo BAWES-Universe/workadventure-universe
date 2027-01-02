@@ -16,6 +16,19 @@ as a phone (428x926, touch) and as a desktop (1440x900), before a build goes on 
 - `report.mjs`: turns a run into the summary line for the go-live note.
 - `tools/render-checklist.mjs`: renders the checklist (and, given a results file, each row's last result) as markdown.
 
+## Automatic runs
+
+The **Player safety net** workflow runs quick checks on each push to `universe-develop`. It passes
+`--quick` to the selector to include the smoke set and rows related to the changed files, even when the
+manual selector would recommend skipping or running everything. A missing prior revision uses the smoke set.
+
+At 01:17 UTC each day the workflow checks out `universe-develop` and compares its commit with the previous
+scheduled job’s recorded target. A new commit or the first run starts the full suite. An unchanged day stops
+before installing dependencies. The schedule starts once the workflow is on the repository’s default branch.
+
+The first line of `results/summary.md` goes to the job summary. The report is also an artifact on test failures.
+Run `node --test tools/ci.test.mjs` with Bash, Git and jq to check the scheduling and reporting scripts offline.
+
 ## Running it on a candidate build
 
 ```sh
@@ -69,7 +82,9 @@ Keep `smoke.json` short and keep the checklist's Hooks column up to date: that c
 
 There is no Matrix chat server, no Orbit (no login, tags or admin API), no uploader and no LiveKit, and the browser
 uses fake camera and microphone devices. Rows that need those stay in the checklist with their `runs` reason and are
-checked by hand. Once dev-only test accounts exist, the same specs (minus `@local`) can run against real dev with
+checked by hand. Four local checks use fixture responses for Discover, the team Library, Drive and a guest
+asking a Brick a question. They exercise the real screens without an account, a model call or a real team.
+Once dev-only test accounts exist, the same specs (minus `@local`) can run against real dev with
 `SAFETY_NET_URL=https://dev.bawes.net` after a sign-in step; that is the dev smoke test planned in the
 "Faster dev and release flow" thread.
 

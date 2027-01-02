@@ -2,10 +2,11 @@
 // plain git and the checklist. Prints the tier, why, and the Playwright command to run.
 //
 // Usage: node tools/pick-tier.mjs --base <rev> [--head <rev>] [--game-dir <checkout>]
-//          [--ci-green] [--owner-checked] [--daily] [--prs <n>] [--json]
+//          [--ci-green] [--owner-checked] [--quick|--daily] [--prs <n>] [--json]
 //   --base/--head     the build on dev now, and the candidate (head defaults to HEAD)
 //   --ci-green        the candidate's own CI is green
 //   --owner-checked   the owning thread ran its phone and desktop check on the candidate
+//   --quick           always run the smoke set and affected rows on a development push
 //   --daily           the once-a-day run on the dev head: always full
 //   --prs <n>         how many PRs the switch bundles (default: merge commits on the first-parent line, at least 1)
 //
@@ -28,7 +29,7 @@ const flag = (name) => args.includes(name);
 const base = arg("--base");
 if (!base) {
     console.error(
-        "Usage: node tools/pick-tier.mjs --base <rev> [--head <rev>] [--game-dir <dir>] [--ci-green] [--owner-checked] [--daily] [--prs <n>] [--json]"
+        "Usage: node tools/pick-tier.mjs --base <rev> [--head <rev>] [--game-dir <dir>] [--ci-green] [--owner-checked] [--quick|--daily] [--prs <n>] [--json]"
     );
     process.exit(2);
 }
@@ -113,7 +114,10 @@ const fallbackRows = rows
 // The decision.
 let tier;
 let why;
-if (flag("--daily")) {
+if (flag("--quick")) {
+    tier = "quick";
+    why = "development push: affected rows and the smoke set";
+} else if (flag("--daily")) {
     tier = "full";
     why = "the once-a-day run on the dev head";
 } else if (prs >= 2) {

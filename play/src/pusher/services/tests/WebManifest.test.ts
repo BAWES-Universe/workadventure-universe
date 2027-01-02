@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { RequiredMetaTagsData } from "@workadventure/messages";
 import {
@@ -140,6 +142,20 @@ describe("buildWebManifest", () => {
 
     it("brings the open window forward when a Universe link is opened", () => {
         expect(manifest.launch_handler).toEqual({ client_mode: ["navigate-existing", "auto"] });
+    });
+
+    it("ships phone and desktop install previews with the advertised PNG dimensions", () => {
+        expect(manifest.screenshots.map((shot) => shot.form_factor).sort()).toEqual(["narrow", "wide"]);
+        for (const shot of manifest.screenshots) {
+            expect(shot.type).toBe("image/png");
+            expect(shot.src).toMatch(/^\/static\/images\/install\/[a-z-]+\.png$/);
+            const image = readFileSync(resolve(__dirname, "../../../../public", shot.src.slice(1)));
+            expect(image.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+            const width = image.readUInt32BE(16);
+            const height = image.readUInt32BE(20);
+            expect(shot.sizes).toBe(`${width}x${height}`);
+            expect(width > height).toBe(shot.form_factor === "wide");
+        }
     });
 
     it("uses the icons and colours Orbit sent", () => {

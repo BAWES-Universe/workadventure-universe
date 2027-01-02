@@ -454,6 +454,58 @@ describe("the card a bot shows before it changes something", () => {
             expect(onTap.mock.calls[0][1]).toEqual({ action: "pick", choices: ["c2"] });
         });
 
+        it("marks only the pending choice across phone sheet changes and a chat remount, until the edit", async () => {
+            const card = question();
+            await show(card, { docked: true });
+            await click(choices()[1]);
+            expect(choices().map((button) => button.getAttribute("aria-pressed"))).toEqual(["false", "true", "false"]);
+            expect(choices()[1].querySelector(".ask-tick")).not.toBeNull();
+            expect(byId("botAskPicked")).toBeNull();
+            shown?.$set({ compact: true });
+            await tick();
+            expect(choices()).toHaveLength(0);
+            shown?.$destroy();
+            await show(card, { docked: true });
+            expect(choices()[1].getAttribute("aria-pressed")).toBe("true");
+            await click(choices()[0]);
+            expect(onTap).toHaveBeenCalledTimes(1);
+            shown?.$set({ ask: question({ answer: { picked: ["c1"] } }), docked: false });
+            await tick();
+            expect(byId("botAskPicked")?.textContent).toContain("Upbeat pop");
+            expect(choices()).toHaveLength(0);
+        });
+
+        it("clears a refused single choice and allows another tap", async () => {
+            onTap.mockResolvedValueOnce(false);
+            await show(question(), { docked: true });
+            await click(choices()[0]);
+            await tick();
+            expect(choices()[0].getAttribute("aria-pressed")).toBe("false");
+            expect(byId("botAskSendFailed")).not.toBeNull();
+            await click(choices()[2]);
+            expect(choices()[2].getAttribute("aria-pressed")).toBe("true");
+            expect(onTap).toHaveBeenCalledTimes(2);
+        });
+
+        it("a new revision ignores a late failure for the previous question", async () => {
+            let refuse!: () => void;
+            onTap.mockReturnValueOnce(
+                new Promise<boolean>((resolve) => {
+                    refuse = () => resolve(false);
+                })
+            );
+            await show(question());
+            await click(choices()[0]);
+            shown?.$set({ ask: question({ revision: 2 }) });
+            await tick();
+            await click(choices()[1]);
+            refuse();
+            await tick();
+            await tick();
+            expect(choices()[1].getAttribute("aria-pressed")).toBe("true");
+            expect(byId("botAskSendFailed")).toBeNull();
+        });
+
         it("ignores a second tap while the first is on its way", async () => {
             onTap.mockReturnValue(
                 new Promise<boolean>(() => {
