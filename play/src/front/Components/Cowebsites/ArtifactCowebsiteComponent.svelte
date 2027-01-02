@@ -387,6 +387,8 @@
         import("../../Artifacts/askToChange")
             .then(({ watchChangeTarget }) => {
                 if (destroyed || watchedChange !== key) return;
+                // An earlier load for this same key may have landed first
+                stopChangeWatch?.();
                 stopChangeWatch = watchChangeTarget(chat, { id, version, maker }, (target) => (changeTarget = target));
             })
             .catch((error) => console.error("Could not offer to ask for a change:", error));
@@ -2919,7 +2921,7 @@
         min-width: 240px;
     }
     /* A document scrolls past the button that floats over its foot */
-    .stage.asking .document {
+    .stage.asking :global(.document) {
         padding-bottom: 80px;
     }
     .ask-change {

@@ -14,6 +14,8 @@ let unsettled = false;
 const CHANGED_KEY = "universe.seenPagesChangedAt";
 /** The change this page made itself, which does not make it an older page. */
 let changedHere: string | null = null;
+/** Set on sign-out, which leaves this page a moment longer: an answer still on its way adds nothing. */
+let signedOut = false;
 
 function noteChange(): void {
     changedHere = String(Date.now());
@@ -26,7 +28,7 @@ function noteChange(): void {
 
 /** Whether this page may add to the list. */
 function mayAdd(): boolean {
-    if (isUnsettled()) return false;
+    if (signedOut || isUnsettled()) return false;
     try {
         const changed = localStorage.getItem(CHANGED_KEY);
         return changed === null || changed === changedHere || Number(changed) <= performance.timeOrigin;
@@ -108,6 +110,7 @@ function removeOwner(): void {
 
 /** On sign-out: the next person on this device learns nothing of what was opened before them. */
 export function forgetSeenPages(): void {
+    signedOut = true;
     noteChange();
     // The owner is only removed along with the pages
     const removed = removePages();
@@ -120,6 +123,7 @@ export function forgetSeenPages(): void {
  * opened as a guest stay, as long as a sign-in can be written down beside them.
  */
 export function claimSeenPages(userUuid: string, signedIn: boolean): void {
+    signedOut = false;
     let owner: string | null | undefined;
     try {
         owner = localStorage.getItem(OWNER_KEY);

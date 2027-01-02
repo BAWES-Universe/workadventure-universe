@@ -57,26 +57,35 @@ export function watchChangeTarget(
 ): Unsubscriber {
     let stopped = false;
     let unsubscribe: Unsubscriber | undefined;
+    let unwatchCard: Unsubscriber | undefined;
     found(undefined);
-    const offer = (room: ChatRoom, message: ChatMessage | undefined) =>
+    // `pick` again when the card offered is deleted: a deletion alone leaves the list of messages as it was
+    const offer = (room: ChatRoom, pick: () => ChatMessage | undefined) => {
+        unwatchCard?.();
+        unwatchCard = undefined;
+        const message = pick();
         found(message ? { room, message, bot: message.sender?.username } : undefined);
+        unwatchCard = message?.isDeleted.subscribe((deleted) => {
+            if (deleted) offer(room, pick);
+        });
+    };
 
     const watch = async (): Promise<void> => {
         if (!chat) return;
         if (chat.kind === "nearby") {
             const room = gameManager.getCurrentGameScene().proximityChatRoom;
-            unsubscribe = room.messages.subscribe((messages) => {
-                const message =
+            unsubscribe = room.messages.subscribe((messages) =>
+                offer(room, () =>
                     room.currentSpaceName === chat.ref
                         ? cardToReplyTo(messages, shown, (card) => room.isHere(card.sender?.spaceUserId))
-                        : undefined;
-                offer(room, message);
-            });
+                        : undefined
+                )
+            );
             return;
         }
         const room = (await gameManager.getChatConnection()).getRoomByID(chat.ref);
         if (stopped || !room) return;
-        unsubscribe = room.messages.subscribe((messages) => offer(room, cardToReplyTo(messages, shown)));
+        unsubscribe = room.messages.subscribe((messages) => offer(room, () => cardToReplyTo(messages, shown)));
     };
     // A chat that cannot be read here only means there is nothing to offer
     watch().catch(() => undefined);
@@ -84,12 +93,14 @@ export function watchChangeTarget(
     return () => {
         stopped = true;
         unsubscribe?.();
+        unwatchCard?.();
     };
 }
 
 /** Opens that chat with a reply to the card picked and the box that says what is changing; on a phone the chat stays low. */
 export async function askToChange(target: ChangeTarget, about: Omit<ChangingArtifact, "messageId">): Promise<void> {
-    changingArtifactStore.set({ ...about, messageId: target.message.id });
+    const changing = { ...about, messageId: target.message.id };
+    changingArtifactStore.set(changing);
     showRoom(target.room);
     // The box of the chat that was open must be gone first, or it would take the reply for its own draft
     await tick();
@@ -97,7 +108,8 @@ export async function askToChange(target: ChangeTarget, about: Omit<ChangingArti
     // Sent or put away: an ordinary reply to the same card later is just a reply
     const stop = selectedChatMessageToReply.subscribe((picked) => {
         if (picked?.id === target.message.id) return;
-        changingArtifactStore.set(undefined);
+        // Not when a later request has taken its place
+        if (get(changingArtifactStore) === changing) changingArtifactStore.set(undefined);
         queueMicrotask(() => stop());
     });
     chatComposerFocusRequestStore.set(Date.now());
