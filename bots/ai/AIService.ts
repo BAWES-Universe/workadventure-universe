@@ -217,7 +217,7 @@ import {
 import { brickFollowUpRules } from './brickRules';
 import { brickAbilitiesNote } from './BrickYou';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
-import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, ASK_BRICK_TOOL, LIST_BRICK_WORK_TOOL, STOP_BRICK_WORK_TOOL, type TaskSettings, type WorkTurn } from './BrickTasks';
+import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_QUIET_HOURS_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, ASK_BRICK_TOOL, LIST_BRICK_WORK_TOOL, STOP_BRICK_WORK_TOOL, type TaskSettings, type WorkTurn } from './BrickTasks';
 import { linkOfStore } from '../services/ChatFiles';
 import { addTurnMedia, startTurnMedia, turnMediaNotice, type TurnMedia } from './ArtifactMedia';
 import { charsToFree, StepRoom, stepOf, stepsAsText, withStepsAsText, type ReplySteps } from './replySteps';
@@ -6849,6 +6849,7 @@ ${toolsOffClosing()}`;
                     case MY_TASKS_TOOL:
                     case CHANGE_TASK_TOOL:
                     case KEEP_WORKDAYS_TOOL:
+                    case SET_QUIET_HOURS_TOOL:
                     case ASK_BRICK_TOOL:
                     case LIST_BRICK_WORK_TOOL:
                     case STOP_BRICK_WORK_TOOL:

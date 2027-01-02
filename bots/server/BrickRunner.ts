@@ -54,6 +54,8 @@ export interface DueRun {
     history?: CheckHistory | null;
     /** A single extra occurrence for one or more personal reminders on this check. */
     itemReminder?: boolean;
+    /** A reminder on a time of day the person stated: its message arrives in their quiet hours too. */
+    atStatedTime?: boolean;
 }
 
 export type RunCheck = { ok: true } | { ok: false; reason: string };
@@ -167,7 +169,7 @@ export type SpokeAnswer = { ok: true; eventId: string; earlier?: EarlierWords } 
 
 /** Says something in a person's own chat with a Brick. */
 export interface BrickSpeaker {
-    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { check?: CheckMessage; steps?: { field: StepsField; text: string }; again?: boolean }): Promise<SpokeAnswer>;
+    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { check?: CheckMessage; steps?: { field: StepsField; text: string }; again?: boolean; askedTime?: boolean }): Promise<SpokeAnswer>;
 }
 
 /** The kinds of run this server can run, asked of Orbit's due list so it never hands out (and burns) what nothing here will try. Without a model, only reminders. */
@@ -213,6 +215,7 @@ export function dueRunOf(raw: unknown): DueRun | null {
         ...(checkpoint ? { checkpoint } : {}),
         ...(history ? { history } : {}),
         ...(run.itemReminder === true ? { itemReminder: true } : {}),
+        ...(run.atStatedTime === true ? { atStatedTime: true } : {}),
     };
 }
 
@@ -489,7 +492,7 @@ export class BrickRunner {
         const check = checkMessage(run, report?.raised, names);
         // A try handed out again whose earlier one kept no delivery: it may have sent other words under this transaction id
         const again = run.attempt > 1 && ((report?.raised?.length ?? 0) > 0 || (report?.held?.length ?? 0) > 0 || report?.complete === true);
-        const extra = { ...(check ? { check } : {}), ...(again ? { again: true } : {}) };
+        const extra = { ...(check ? { check } : {}), ...(again ? { again: true } : {}), ...(run.atStatedTime ? { askedTime: true } : {}) };
         const spoke = Object.keys(extra).length > 0
             ? await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId, extra)
             : await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId);

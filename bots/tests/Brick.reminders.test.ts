@@ -260,6 +260,12 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
         expect(await bridge.speakInDirectChat(BRICK, SARA, 'One parcel arrived.', 'brick-run:run-1', { again: true, check: { ...check, told: 'other-things' } })).toMatchObject({ earlier: { sameThings: false } });
     });
 
+    it('marks the message of a reminder going out on its stated time, so it rings in quiet hours', async () => {
+        const { bridge, sendMessage } = bridgeWith({});
+        await bridge.speakInDirectChat(BRICK, SARA, 'Reminder: Call mum', 'brick-run:run-1', { askedTime: true });
+        expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Reminder: Call mum', 'net.bawes.universe.alone': true, 'net.bawes.universe.asked_time': true }, 'brick-run:run-1');
+    });
+
     it('carries which check and items a check’s message tells, and nothing extra on other messages', async () => {
         const { bridge, sendMessage } = bridgeWith({});
         const check = { v: 1 as const, runId: 'run-1', itemId: 'item-1', items: [{ name: 'Postline' }, { name: null }], told: 'abc0123456789def' };
