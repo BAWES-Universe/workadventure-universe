@@ -456,6 +456,20 @@ describe('a finished line still being judged when the audio path changes', () =>
         expect(t.calls.acceptSpoken(SPACE, KHALID, turnId, LINE)).toBe('new');
     });
 
+    it.each(paths)('is offered back when %s, after a tap on Send while access is asked again', async (_name, change) => {
+        const t = room();
+        const turnId = t.wait();
+        let allow!: (allowed: boolean) => void;
+        t.calls.canPostSpeech = () => new Promise<boolean>((resolve) => (allow = resolve));
+        t.from(KHALID, { $case: 'voiceModeChoice', voiceModeChoice: { confirmVoiceTurn: turnId } });
+        change(t);
+        allow(true);
+        await settle();
+        expect(t.drafts.filter((d) => d.turnId === turnId).at(-1)).toEqual(offered(turnId));
+        expect(t.sentLines()).toEqual([]);
+        expect(t.calls.acceptSpoken(SPACE, KHALID, turnId, LINE)).toBe('reviewed');
+    });
+
     it('is not given to someone else who has their place by then', async () => {
         const t = room();
         t.calls.canPostSpeech = never;

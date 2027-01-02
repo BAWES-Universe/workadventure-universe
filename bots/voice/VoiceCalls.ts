@@ -1711,8 +1711,9 @@ export class VoiceCalls {
     }
 
     /**
-     * The audio path under these lines is going, or being opened again. A finished line still being judged is offered back to
-     * whoever said it: never sent by itself, and never just gone. Lines that wait for a yes end as with `cancelChecks`.
+     * The audio path under these lines is going, or being opened again. A finished line still being judged, or one they chose to
+     * send while access is asked again, is offered back to whoever said it: never sent by itself, and never just gone. Lines
+     * that still wait for a yes end as with `cancelChecks`.
      */
     private pathGone(spaceName?: string, personId?: string): void {
         for (const [id, check] of [...this.checking]) {
@@ -1725,6 +1726,15 @@ export class VoiceCalls {
             this.onAddressDecision?.('cancelled');
             this.remember(check.spaceName, participantId, turnId, text);
             this.draft(check.spaceName, participantId, { turnId, state: 'lost', text, reason: 'path' });
+        }
+        for (const [id, review] of [...this.reviews]) {
+            const { participantId, turnId, text } = review;
+            if (!review.confirming || (spaceName !== undefined && spaceName !== review.spaceName) || (personId !== undefined && personId !== participantId)) continue;
+            if (this.roster.get(review.spaceName)?.get(participantId)?.uuid !== review.speakerUuid) continue;
+            this.dropReview(id, false);
+            review.abort.abort();
+            this.remember(review.spaceName, participantId, turnId, text, true);
+            this.draft(review.spaceName, participantId, { turnId, state: 'lost', text, reason: 'path' });
         }
         this.cancelChecks(spaceName, personId);
     }
