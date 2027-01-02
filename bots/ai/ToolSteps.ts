@@ -65,13 +65,18 @@ export interface ToolStepResult {
     at?: number;
     /** The call asked a question or changed nothing: neither done nor failed, so it never counts as "didn't work" (the step's own words say what happened). */
     noChange?: boolean;
+    /** The reply was cut while it ran or before it could: how the line ends says whether that was the person's own Stop. */
+    cancelled?: boolean;
     /** What the step says once it has ended, when "Forgot" or "Read a page" would be untrue ("Didn't forget anything"). */
     done?: string;
     /** What the step counts with in the finished line, when not with the other calls of its tool. */
     group?: string;
 }
 
-/** unknown: the call went out and no answer came back, so it may have run (#1692). waiting: a card waits for the person's OK (#2061). */
+/**
+ * unknown: the call went out and no answer came back, so it may have run (#1692). waiting: a card waits for the person's OK (#2061).
+ * running, once the line is over: the person's own Stop came first, so it neither failed nor finished.
+ */
 export type StepState = 'running' | 'done' | 'failed' | 'unknown' | 'waiting';
 
 export interface ShownStep {
@@ -306,7 +311,7 @@ export function resultOf(id: string, result: unknown, name?: string): ToolStepRe
             const why = typeof r.error === 'string' ? r.error : typeof r.message === 'string' ? r.message : undefined;
             // A tool server call that may have run is not a failure; a cancelled turn stays as it was
             const unknown = r.outcome === 'uncertain' && r.cancelled !== true;
-            return { id, ok: false, ...(unknown ? { unknown } : {}), note: noteOf(why) };
+            return { id, ok: false, ...(unknown ? { unknown } : {}), ...(r.cancelled === true ? { cancelled: true } : {}), note: noteOf(why) };
         }
     }
     return { id, ok: true };
@@ -317,7 +322,7 @@ export function resultOf(id: string, result: unknown, name?: string): ToolStepRe
  * result only changes the step it belongs to.
  */
 export class ReplySteps {
-    private steps: Array<ToolStep & { state: StepState; again?: boolean; note?: string; began: number; ms?: number; shows?: StepLine[] }> = [];
+    private steps: Array<ToolStep & { state: StepState; again?: boolean; note?: string; began: number; ms?: number; shows?: StepLine[]; cut?: boolean }> = [];
     private state: StepsField['state'] = 'working';
     private endedAt: number | undefined;
     private now: StepsNow | undefined;
@@ -381,6 +386,13 @@ export class ReplySteps {
         for (const result of results) {
             const step = this.steps.find((s) => s.id === result.id && s.state === 'running');
             if (!step) continue;
+            // Cut short is not how the call went: it stays unfinished until the line ends
+            if (result.cancelled) {
+                step.cut = true;
+                if (result.note) step.note = result.note;
+                if (result.shows?.length) step.shows = result.shows;
+                continue;
+            }
             step.state = result.ok || result.noChange ? 'done' : result.waiting ? 'waiting' : result.unknown ? 'unknown' : 'failed';
             step.ms = msBetween(step.began, result.at ?? now);
             if (result.shows?.length) step.shows = result.shows;
@@ -392,11 +404,11 @@ export class ReplySteps {
         return changed;
     }
 
-    /** The answer came: anything still running counts as done, since its result was used. */
+    /** The answer came: anything still running counts as done, since its result was used. One that was cut short was not. */
     end(now = Date.now()): void {
         for (const step of this.steps) {
             if (step.state !== 'running') continue;
-            step.state = 'done';
+            step.state = step.cut ? 'failed' : 'done';
             step.ms = msBetween(step.began, now);
         }
         this.proceed(now);
@@ -405,14 +417,20 @@ export class ReplySteps {
         this.endedAt = now;
     }
 
-    /** The reply failed part-way, or the person stopped it: what didn't finish stays unfinished. */
+    /**
+     * The reply failed part-way, or the person stopped it. A failed reply's unfinished steps didn't work. The person's own
+     * Stop is not a failure: those stay unfinished and say what was being done, never that it was.
+     */
     stop(now = Date.now(), byPerson = false): void {
         this.proceed(now);
         this.byPerson = byPerson;
         for (const step of this.steps) {
             if (step.state !== 'running') continue;
-            step.state = 'failed';
             step.ms = msBetween(step.began, now);
+            if (byPerson) {
+                step.done = step.doing;
+                delete step.note;
+            } else step.state = 'failed';
         }
         this.settleBuild();
         this.state = 'stopped';

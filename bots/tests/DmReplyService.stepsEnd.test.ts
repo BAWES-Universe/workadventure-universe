@@ -418,6 +418,20 @@ describe('a reply the person stopped (#2346)', () => {
         expect(reply).toEqual({ text: '', media: [], stopped: true });
         expect(fields.at(-1)).toMatchObject({ state: 'stopped', byPerson: true });
     });
+
+    it.each([
+        ['before its result came', [] as Chunk[]],
+        ['and its call came back cancelled', [{ content: '', done: false, toolStepResults: [{ id: 'c1', ok: false, cancelled: true, note: 'Tool call cancelled' }] }] as Chunk[]],
+    ])('does not mark the step it interrupted as failed, %s', async (_name, after) => {
+        const stopper = new AbortController();
+        const dm = await service(async function* () {
+            yield { content: '', done: false, toolSteps: [start] };
+            stopper.abort();
+            yield* after;
+        });
+        const { field } = await lastLine(dm, { signal: stopper.signal });
+        expect(field).toMatchObject({ state: 'stopped', byPerson: true, steps: [{ state: 'running', done: 'Using Fetch emails' }] });
+    });
 });
 
 describe('a direct reply the person stopped (#2346)', () => {
