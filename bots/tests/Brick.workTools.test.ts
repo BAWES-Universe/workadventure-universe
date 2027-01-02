@@ -47,6 +47,7 @@ function fixture(change: Partial<WorkTurn> = {}) {
             setBrickItem: vi.fn(),
             listBrickItems: vi.fn(),
             changeBrickItem: vi.fn(),
+            setBrickQuietHours: vi.fn(),
         },
         botId: fromId,
         userId,
