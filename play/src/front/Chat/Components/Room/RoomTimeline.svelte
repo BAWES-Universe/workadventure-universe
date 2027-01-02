@@ -604,9 +604,7 @@
         (memberships) => memberships.filter(holdsTheChat).length
     );
     $: live =
-        matrixRoom && partnerBotId && $inChat === 2
-            ? observeReply(matrixRoom, partnerBotId)
-            : readable<LiveState>({});
+        matrixRoom && partnerBotId && $inChat === 2 ? observeReply(matrixRoom, partnerBotId) : readable<LiveState>({});
     // Nearby, the bot says when it is writing to this person, and Stop goes as their own line, marked with the reply.
     $: nearbyReply = room instanceof ProximityChatRoom ? room.replyToStop : readable(undefined);
     $: stopNearby = stopFor(room, $nearbyReply);
