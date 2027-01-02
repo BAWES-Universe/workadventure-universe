@@ -43,6 +43,9 @@ import type {
 } from "../ChatConnection";
 import { ChatPermissionLevel, InvitationNoLongerAvailableError } from "../ChatConnection";
 import { isAChatRoomIsVisible, navChat, selectedChatMessageToReply, botsChatIds } from "../../Stores/ChatStore";
+import { freshenFileLimits, mediaCeiling, sendLimit } from "../../../FileViewer/FileLimits";
+import { botIdFromChatId } from "../../Bots/BotChatStatus";
+import { UploadFailure } from "../../Components/Room/UploadFailure";
 import { readBotSteps } from "../../Bots/BotSteps";
 import { brickAnswersChanged, readBotAnswers } from "../../Bots/BotAnswers";
 import { readNoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
@@ -1406,6 +1409,7 @@ export class MatrixChatRoom
         const list = Array.from(files);
         // The message being replied to is taken now, before any upload: the composer's reply target is global
         const replyTo = get(selectedChatMessageToReply)?.id;
+        await this.refuseOverLimit(list);
         const built = await Promise.allSettled(list.map((file) => this.fileContent(file, undefined, undefined, true)));
         const contents: Record<string, unknown>[] = [];
         const failedToUpload: number[] = [];
@@ -1448,6 +1452,36 @@ export class MatrixChatRoom
         }
     }
 
+    private async refuseOverLimit(list: File[]): Promise<void> {
+        freshenFileLimits();
+        const limit = sendLimit(this.includesBrick(), await this.mediaUploadCeiling());
+        if (list.some((file) => file.size > limit.bytes))
+            throw new UploadFailure("tooBig", 413, "file-too-big", limit.bytes);
+        if (list.length > limit.count) throw new UploadFailure("refused", 400, "too-many-files");
+    }
+
+    /** The chat server's own upload ceiling, as last read. */
+    knownMediaCeiling: number | undefined;
+
+    /** Answers with the last one read, and reads it again behind: a send waits only for the first. */
+    async mediaUploadCeiling(): Promise<number | undefined> {
+        const read = mediaCeiling(() => this.matrixRoom.client.getMediaConfig()).then((ceiling) => {
+            this.knownMediaCeiling = ceiling ?? this.knownMediaCeiling;
+            return this.knownMediaCeiling;
+        });
+        return this.knownMediaCeiling ?? read;
+    }
+
+    includesBrick(): boolean {
+        return (
+            !!this.members &&
+            get(this.members).some(
+                (member) =>
+                    botIdFromChatId(member.id) !== undefined && ["join", "invite"].includes(get(member.membership))
+            )
+        );
+    }
+
     /**
      * Files sent with words typed beside them. The first file carries the words as its caption (Matrix v1.10: `body` is the
      * words, `filename` the name), so the other side gets ONE message: a Brick then answers the picture and the question
@@ -1466,6 +1500,8 @@ export class MatrixChatRoom
         const caption = words.trim();
         // The message being replied to is taken now, before any upload: the composer's reply target is global, and a chat opened while a big file uploads must not give this send its target
         const replyTo = get(selectedChatMessageToReply)?.id;
+        // A limit or the membership may have changed since the files appeared in the tray.
+        await this.refuseOverLimit(list);
         // Every file is uploaded FIRST (together), and only then are the messages sent, back to back and in the order the files were picked.
         // So a send of several files reaches the other side within a moment and in order, and the number written on each file is exact:
         // a Brick that answers once for the whole send knows when the last file has come (the bot server reads `universe.send_total`)
