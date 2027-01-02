@@ -241,6 +241,20 @@
         void go("why");
     }
 
+    // Try again goes while it reads, and the keyboard would fall to the page with it: it moves to the back button first,
+    // and stays in the panel if what was read sends the panel to the main page
+    let retrying = false;
+    async function readAgain() {
+        root?.querySelector<HTMLElement>("[data-back]")?.focus();
+        retrying = true;
+        await discovery.read();
+        retrying = false;
+        await tick();
+        if (page === "main" && document.activeElement === document.body) {
+            root?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+        }
+    }
+
     function list() {
         actions.listOnDiscover();
         void go("main");
@@ -814,9 +828,9 @@
             >
         {:else if page === "why" && !status}
             <!-- "See why" opens straight here, so this page says for itself that it is reading, or could not -->
-            {#if row.kind === "unknown"}
+            {#if row.kind === "unknown" && !retrying}
                 <p class="note bad" role="alert">{words.unknown}</p>
-                <button type="button" class="quiet" data-testid="shareWhyRetry" on:click={discovery.read}
+                <button type="button" class="quiet" data-testid="shareWhyRetry" on:click={readAgain}
                     >{words.retry}</button
                 >
             {:else}
