@@ -59,6 +59,13 @@ describe("cameraHelpKindFor", () => {
 });
 
 describe("retryPlanFor", () => {
+    it("asks with the camera for a microphone the same refusal switched off", () => {
+        expect(retryPlanFor({ cameraRefused: true, microphoneRequested: false, microphoneRefused: true })).toEqual({
+            camera: true,
+            microphone: true,
+        });
+    });
+
     it("asks for a refused camera again, which asks for the microphone in the same request", () => {
         expect(retryPlanFor({ cameraRefused: true, microphoneRequested: true })).toEqual({
             camera: true,

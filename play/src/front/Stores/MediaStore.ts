@@ -953,6 +953,8 @@ export const rawLocalStreamStore = derived<[typeof mediaStreamConstraintsStore],
                                 // but we need to show the user that the webcam is on because we just got a stream)
                                 requestedCameraState.enableWebcam();
                                 clearCameraRefused();
+                                // A camera that works ends that refusal: the player has carried on since
+                                clearMicrophoneRefused();
                             }
                             if (currentStream.getAudioTracks().length > 0) {
                                 const audioTrackSettings = currentStream.getAudioTracks()[0]?.getSettings();

@@ -856,6 +856,27 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
         done();
     });
 
+    it("asks for the camera alone once the camera has worked since both were refused", async () => {
+        const { media, wait, fail, done } = await comingIn({ camera: "prompt", microphone: "prompt" });
+        const { retryCameraAccess } = await import("./CameraRetryStore");
+        await fail(refusal());
+        media.requestedCameraState.enableWebcam();
+        await wait();
+        media.requestedCameraState.disableWebcam();
+        await wait();
+        vi.spyOn(navigator.mediaDevices, "getUserMedia").mockImplementationOnce(() => Promise.reject(refusal()));
+        media.requestedCameraState.enableWebcam();
+        await wait();
+        await wait();
+        devices.requests.length = 0;
+        retryCameraAccess();
+        await wait();
+
+        expect(devices.requests).toEqual(["video"]);
+        expect(get(media.requestedMicrophoneState)).toBe(false);
+        done();
+    });
+
     it.each([
         {
             how: "only the camera is blocked",
