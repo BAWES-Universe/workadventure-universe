@@ -83,7 +83,7 @@ interface Waiting {
 export class BotSpeech {
     private readonly started = new Map<string, number>();
     private readonly said = new Set<string>();
-    private readonly segments = new Map<string, { spaceName: string; responseId: string; heard: boolean; rest?: boolean }>();
+    private readonly segments = new Map<string, { spaceName: string; responseId: string; heard: boolean; restOf?: string }>();
     /** Replies whose audio is not over yet, with the space each is in. */
     private readonly unfinished = new Map<string, string>();
     /** The segments people are hearing now (round 8): the reply shows Stop speaking until its audio is over, however it ends. */
@@ -213,7 +213,7 @@ export class BotSpeech {
             const segmentId = `s${++this.seq}`;
             const maxMs = Math.max(1000, this.limits.maxSeconds * 1000);
             const sent = onlyFor === undefined ? this.voice.say(spaceName, segmentId, words, maxMs) : this.voice.say(spaceName, segmentId, words, maxMs, onlyFor);
-            if (sent) this.sent(spaceName, segmentId, responseId, onlyFor, true);
+            if (sent) this.sent(spaceName, segmentId, responseId, onlyFor, fromSegment);
         };
         const ask = this.voice.beforeSpeaking;
         if (!ask) {
@@ -337,7 +337,7 @@ export class BotSpeech {
         if (!segment || segment.spaceName !== spaceName) return;
         this.segments.delete(segmentId);
         // The rest of a reply that was heard in part stays counted
-        if (!segment.rest) this.giveUp(spaceName, segment.responseId);
+        if (segment.restOf === undefined) this.giveUp(spaceName, segment.responseId);
     }
 
     /** Some of this segment has been played to someone: the reply stays counted, whatever happens to the session next. */
@@ -345,6 +345,8 @@ export class BotSpeech {
         const segment = this.segments.get(segmentId);
         if (!segment || segment.spaceName !== spaceName) return;
         segment.heard = true;
+        // The rest is being heard: it takes the place of what it went on from, which is not said again
+        if (segment.restOf !== undefined) this.asSaid.delete(segment.restOf);
         if (this.unfinished.has(segmentId) && !this.speakingNow.has(segmentId)) {
             this.speakingNow.set(segmentId, { spaceName, responseId: segment.responseId });
             this.onSpeaking?.(spaceName, segment.responseId, true);
@@ -547,9 +549,9 @@ export class BotSpeech {
         return 'spoken';
     }
 
-    /** A segment is with the voice. `rest`: it goes on a reply already heard in part. */
-    private sent(spaceName: string, segmentId: string, responseId: string, onlyFor?: string, rest = false): void {
-        this.segments.set(segmentId, { spaceName, responseId, heard: rest, ...(rest ? { rest } : {}) });
+    /** A segment is with the voice. `restOf`: it goes on, from that segment, a reply already heard in part. */
+    private sent(spaceName: string, segmentId: string, responseId: string, onlyFor?: string, restOf?: string): void {
+        this.segments.set(segmentId, { spaceName, responseId, heard: restOf !== undefined, ...(restOf !== undefined ? { restOf } : {}) });
         remember(this.asSaid, segmentId, { spaceName, responseId, ...(onlyFor !== undefined ? { onlyFor } : {}) });
         remember(this.unfinished, segmentId, spaceName);
         for (const oldest of this.segments.keys()) {

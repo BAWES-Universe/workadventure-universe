@@ -486,23 +486,49 @@ describe('the rest of a reply, asked about again', () => {
 });
 
 describe('keep going, once the rest has been said', () => {
-    it('does not go back to the older stop when the rest played to its end', async () => {
-        const t = room();
+    const REST = 'Bring your own gloves and a hat. The shed key is under the blue pot by the door.';
+    const stopped = (options?: Parameters<typeof room>[0]) => {
+        const t = room(options);
         t.speaking(3000);
         t.report(3000, true, 'barge_in');
+        return t;
+    };
+
+    it('still says it after a stop that the bot answered with a short line of its own', async () => {
+        const t = room({ decision: send });
+        t.speaking(3000);
+        await t.say('Nova, stop');
+        t.report(3000, true, 'barge_in');
+        await t.wait(1000);
+        t.speech.final(SPACE, id(2), 'Okay.');
+        t.report(500, true, 'completed', undefined, 500);
+        await t.say('keep going');
+        expect(t.says().map((s) => s.text)).toEqual([REPLY, 'Okay.', REST]);
+    });
+
+    it('is not said again once heard to its end, and the line is then a line like any', async () => {
+        const t = stopped();
         await t.say('keep going');
         t.report(5000, true, 'completed', undefined, 5000);
+        t.decisions.next = send;
         await t.say('keep going');
         expect(t.says()).toHaveLength(2);
+        expect(t.posted()).toEqual(['keep going']);
     });
 
     it('goes on with the rest when that is stopped too', async () => {
-        const t = room();
-        t.speaking(3000);
-        t.report(3000, true, 'barge_in');
+        const t = stopped();
         await t.say('keep going');
         t.report(4000, true, 'barge_in', undefined, 5000);
         await t.say('keep going');
-        expect(t.says().map((s) => s.text).at(-1)).toBe('The shed key is under the blue pot by the door.');
+        expect(t.says().at(-1)!.text).toBe('The shed key is under the blue pot by the door.');
+    });
+
+    it('can be asked for again when it was never heard', async () => {
+        const t = stopped();
+        await t.say('keep going');
+        t.report(0, true, 'lane_loss');
+        await t.say('keep going');
+        expect(t.says().map((s) => s.text)).toEqual([REPLY, REST, REST]);
     });
 });
