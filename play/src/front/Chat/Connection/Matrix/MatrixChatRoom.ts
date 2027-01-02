@@ -47,6 +47,7 @@ import { readBotSteps } from "../../Bots/BotSteps";
 import { brickAnswersChanged, readBotAnswers } from "../../Bots/BotAnswers";
 import { readNoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import { BOT_ASK_ANSWER_EVENT, botAskAnswerContent, type BotAsk, type BotAskTap } from "../../Bots/BotAsk";
+import { BOT_STOP_EVENT } from "../../Bots/botReply";
 import {
     APP_CONNECTED_EVENT,
     BRICK_MAKE_KEY,
@@ -1062,6 +1063,15 @@ export class MatrixChatRoom
             this.matrixRoom.roomId,
             BOT_ASK_ANSWER_EVENT as never,
             botAskAnswerContent(ask, tap) as never
+        );
+    }
+
+    /** Stop on the line of the reply a bot is making for this person (#2346): only the bot server reads it. It names that reply. */
+    async stopBotReply(replyId: string): Promise<void> {
+        await this.matrixRoom.client.sendEvent(
+            this.matrixRoom.roomId,
+            BOT_STOP_EVENT as never,
+            { reply: replyId } as never
         );
     }
 

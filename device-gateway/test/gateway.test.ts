@@ -494,6 +494,28 @@ describe("connections and limits", () => {
 });
 
 describe("what goes out and what is written down", () => {
+    it("keeps an answer within 4 KB by shortening what is only read", () => {
+        const answer = (letter: string) => ({
+            t: "answer",
+            turn: "dev:AAAAAAAAAAAAAAAAAAAAAA",
+            caption: letter.repeat(200),
+            more: false,
+            words: letter.repeat(600),
+            rest: `${letter.repeat(9)} `.repeat(60).trim(),
+            lang: "ar",
+        });
+        // All three full in Arabic fit as they are
+        expect(frame(answer("م"))).toBe(JSON.stringify(answer("م")));
+        // Wider letters don't: only `rest` gives way, and the board is told there is more
+        const sent = answer("語");
+        const text = frame(sent);
+        expect(Buffer.byteLength(text)).toBeLessThanOrEqual(4096);
+        const read = JSON.parse(text) as typeof sent;
+        expect(read).toMatchObject({ caption: sent.caption, words: sent.words, more: true });
+        expect(read.rest.endsWith("語…")).toBe(true);
+        expect(sent.rest.startsWith(read.rest.slice(0, -1))).toBe(true);
+    });
+
     it("cleans names and keeps a frame within 4 KB", async () => {
         expect(cleanName("  Pi\u202Ep\u0007\n‏  ")).toBe("Pip");
         expect(cleanName("🧱".repeat(50))).toBe("🧱".repeat(40));

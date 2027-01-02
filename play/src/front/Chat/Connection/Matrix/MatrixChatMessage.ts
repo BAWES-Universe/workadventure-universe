@@ -292,6 +292,22 @@ export class MatrixChatMessage implements ChatMessage {
     groupTag: MediaGroupTag | undefined;
     /** The Matrix id of the sender, which only the same sender's messages can join a send with. */
     readonly senderId: string | undefined;
+
+    /**
+     * Only an original Brick answer in a chat of the two of them can take over a local preview: a direct chat, or one of two that the
+     * chat server has not typed as direct (the person's own Brick).
+     */
+    get liveReplyId(): string | undefined {
+        const two = () => this.room.getJoinedMemberCount() + this.room.getInvitedMemberCount() === 2;
+        if (this.isMyMessage || !botIdFromChatId(this.senderId) || (!this.isDirect && !two())) return undefined;
+        const id: unknown = this.event.getOriginalContent()["universe.live_reply"];
+        return typeof id === "string" ? id : undefined;
+    }
+
+    /** The words of a Brick's reply the person stopped: marked "Stopped". */
+    get stopped(): boolean {
+        return !!this.liveReplyId && this.event.getOriginalContent()["universe.stopped"] === true;
+    }
     /** The messages of the gallery this one opens, this one first (set once it is the gallery of its send). */
     private groupMembers: Writable<MatrixChatMessage[]> | undefined;
     /** This message as the single file it is, inside its gallery: its own type and its own content (the gallery's are the whole send's). */
@@ -706,7 +722,8 @@ export class MatrixChatMessage implements ChatMessage {
         Object.assign(this, cards);
         this.content.set(this.getMessageContent());
         this.loadMediaUrl();
-        if (changed) this.onCardsChanged?.();
+        // A reply that only now shows it was being written live: the list is what takes its preview away
+        if (changed || this.liveReplyId) this.onCardsChanged?.();
         if (this.groupTag === undefined && this.groupMembers === undefined) {
             this.groupTag = readMediaGroup(this.event.getOriginalContent());
             if (this.groupTag !== undefined) this.onTagged?.();

@@ -1685,8 +1685,12 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
         // If the user sent a file, use FileParser to extract content
         // (after the early-return guard so we don't waste fetch work
         // when the bot won't respond anyway)
+        const place = url ? this.placeInLine(senderId) : undefined;
         if (url) {
-            const files = await this.readBubbleFiles(spaceName, senderId, message, url, mimeType || 'application/octet-stream', mediaType, galleryUrls, uploads);
+            const files = await this.readBubbleFiles(spaceName, senderId, message, url, mimeType || 'application/octet-stream', mediaType, galleryUrls, uploads).catch((error: unknown) => {
+                this.leaveLine(senderId, place);
+                throw error;
+            });
             message = files.augmented;
             historyMessage = files.line;
             keepFiles = files.keep;
@@ -1707,6 +1711,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
         if (!userUuid) {
             console.warn(`[PatrolBehavior] UUID not found for user ${senderId}. This should not happen if InitSpaceUsersMessage is working correctly.`);
             // Don't proceed without UUID - conversation cannot be stored correctly
+            this.leaveLine(senderId, place);
             return;
         }
         
@@ -1746,7 +1751,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
         // Interruption-safe generation (handles queue, abort, update, generation tracking)
         await this.safeGenerateResponse(spaceName, senderId, originalUserMessage, message, botId,
             (signal, images) => this.generateAIResponseStream(spaceName, senderId, message, botId, signal, images),
-            url, mediaType, mimeType, galleryUrls, heardAt
+            url, mediaType, mimeType, galleryUrls, heardAt, undefined, place
         );
     }
 
@@ -1976,6 +1981,8 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
                     // No need to record separately here - prevents duplicate metrics
 
                     // Send processed message via stream final chunk
+                    // Stopped while its words were checked: the bubble keeps what was shown, and no more of it is said or kept
+                    if (abortSignal?.aborted) break;
                     if (processedMessage.trim()) {
                         // Send the final chunk with the complete cleaned message
                         this.bot?.sendStreamMessage(spaceName, responseId, '', true, processedMessage, false, undefined, false, undefined, moodOf(parsedResponse.emotions));

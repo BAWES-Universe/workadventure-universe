@@ -13,29 +13,6 @@ import type { OutputFrame, OutputTarget } from './transport.ts';
 
 /** Segments waiting behind the current one. More than this are refused. */
 export const MAX_QUEUED_SEGMENTS = 16;
-/** The frames last sent that are kept, to go back to the start of a phrase: 3 s of them. */
-const KEPT_FRAMES = 3000 / FRAME_MS;
-/** This many quiet frames in a row (120 ms) are a short gap between phrases, ... */
-const GAP_FRAMES = 6;
-/** ... quiet being this RMS of 16-bit samples, or less. */
-const GAP_RMS = 200;
-
-const isQuiet = (pcm: Int16Array): boolean => pcm.reduce((sum, v) => sum + v * v, 0) <= GAP_RMS * GAP_RMS * pcm.length;
-
-/** Where the phrase being played began: just after the last short gap in these frames. Their end when there is none. */
-function phraseStart(frames: readonly Int16Array[]): number {
-    let run = 0;
-    let after = frames.length;
-    for (let i = frames.length - 1; i >= 0; i--) {
-        if (isQuiet(frames[i])) {
-            if (run++ === 0) after = i + 1;
-            if (run >= GAP_FRAMES) return after;
-        } else {
-            run = 0;
-        }
-    }
-    return frames.length;
-}
 
 interface Segment {
     id: string;
@@ -91,9 +68,6 @@ export class Speaker {
     private release?: () => void;
     /** Played at this fraction of its volume while lowered (a comparison only, never the default). */
     private gain = 1;
-    /** The frames of this reply sent last, and those to be sent again before any new one. */
-    private recent: Int16Array[] = [];
-    private again: Int16Array[] = [];
     private readonly encoder: Encoder = newOpusEncoder(32000);
     private readonly done: Promise<void>;
 
@@ -128,13 +102,9 @@ export class Speaker {
         return this.current.id;
     }
 
-    /**
-     * Goes on from the frame where `hold` stopped it, if that reply is still the one playing. `fromPhrase`: from just
-     * after the last short gap in what was sent, at most 3 s back; with no gap there, from that same frame.
-     */
-    resume(segmentId: string, fromPhrase = false): boolean {
+    /** Goes on from the frame where `hold` stopped it, if that reply is still the one playing. */
+    resume(segmentId: string): boolean {
         if (!this.holding || this.current?.id !== segmentId) return false;
-        if (fromPhrase) this.again = [...this.recent.splice(phraseStart(this.recent)), ...this.again];
         this.holding = false;
         this.host.counters.inc('playback_resumes');
         this.letGo();
@@ -229,8 +199,6 @@ export class Speaker {
             this.current = undefined;
             this.holding = false;
             this.gain = 1;
-            this.recent = [];
-            this.again = [];
         }
     }
 
@@ -265,8 +233,6 @@ export class Speaker {
         let firstAudioAt = 0;
         let timed = false;
         let frame = 0;
-        /** Frames sent a second time: they are not more of the reply. */
-        let repeated = 0;
         let lastProgress = 0;
         let reason: PlaybackReason = 'completed';
         while (true) {
@@ -274,12 +240,12 @@ export class Speaker {
                 reason = this.cancel ?? 'voice_stop';
                 break;
             }
-            if ((frame - repeated) * FRAME_MS >= segment.maxMs) {
+            if (frame * FRAME_MS >= segment.maxMs) {
                 reason = 'limit';
                 break;
             }
             // A reply with nothing left to send is never kept by a hold: it ends as it would have
-            if (this.holding && (!stream.usedUp || this.again.length)) {
+            if (this.holding && !stream.usedUp) {
                 // Held: time stands still for the reply, as while waiting for the provider, so nothing comes out in a burst after.
                 // Let go by a resume or a stop; also woken if the reply runs out of audio meanwhile, to end it as above.
                 const heldFrom = performance.now();
@@ -290,8 +256,7 @@ export class Speaker {
                 if (started) startedAt += heldMs;
                 continue;
             }
-            const replayed = this.again.shift();
-            const pcm24k = replayed ?? stream.take();
+            const pcm24k = stream.take();
             if (!pcm24k) {
                 if (stream.ended) break;
                 // The provider has not sent the next frame yet: time stands still for the reply until it does
@@ -317,7 +282,7 @@ export class Speaker {
                 const pcm = gain >= 1 ? pcm24k : Int16Array.from(pcm24k, (v) => Math.round(v * gain));
                 const out: OutputFrame = { pcm24k: pcm, opus: () => (opus ??= Buffer.from(this.encoder.encode(up.process(pcm)))) };
                 for (const listener of listeners) listener.sendFrame(out, onlyFor);
-                if (!replayed) segment.playedMs += FRAME_MS;
+                segment.playedMs += FRAME_MS;
                 if (!timed) {
                     timed = true;
                     const sentAt = performance.now();
@@ -326,9 +291,6 @@ export class Speaker {
             } else {
                 segment.deliveredAll = false;
             }
-            this.recent.push(pcm24k);
-            if (this.recent.length > KEPT_FRAMES) this.recent.shift();
-            if (replayed) repeated++;
             frame++;
             if (performance.now() - lastProgress > 500) {
                 lastProgress = performance.now();

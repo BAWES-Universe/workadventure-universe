@@ -4,7 +4,6 @@
  * This service tracks bot configuration and usage across rooms, worlds, and universes.
  */
 
-import { addressDecision, type AddressDecision, type AddressInput } from '../voice/AddressedSpeech';
 import type { RedeemedTurn } from '../devices/types';
 import { randomUUID } from 'crypto';
 import axios, { type AxiosResponse } from 'axios';
@@ -197,17 +196,7 @@ export interface BrickReportSend {
     retried: boolean;
     effect: 'stopped' | 'slowed' | 'idea';
     draftWords?: string;
-    context?: {
-        model?: string;
-        ownKey?: boolean;
-        gameVersion?: string;
-        /** Counts of a reply cut off at its length limit, and who set the limit. */
-        reply?: { used: number; limit?: number; thinking?: number; by?: 'universe' | 'key' | 'brick' };
-        /** On the owner's own key: the kind of model, never its name. */
-        ai?: { type: 'openai' | 'anthropic' | 'lmstudio'; custom: boolean };
-        /** Times, the failed call's status and the Brick's own tools that ran before. */
-        run?: { ms?: number; firstMs?: number; http?: number; before?: string[]; workedLater?: boolean; unconfirmed?: boolean };
-    };
+    context?: { model?: string; ownKey?: boolean; gameVersion?: string; tools?: string[] };
 }
 
 /** The note as Orbit kept it: what the chat shows under "What was sent". */
@@ -222,9 +211,7 @@ export class ArtifactCallError extends Error {
     constructor(
         public readonly code: string,
         public readonly status: number,
-        message: string,
-        /** The call went out and no answer settles it: a save may or may not have been kept. */
-        public readonly unconfirmed = false
+        message: string
     ) {
         super(message);
         this.name = 'ArtifactCallError';
@@ -1687,8 +1674,7 @@ export class AdminApiService {
     }
 
     async reportWork(body: object): Promise<import('./ReportDelivery').ReportWork> {
-        // `states=2`: this game can say a fix has no version (a setting). An older Orbit ignores it
-        const response = await this.brickCall<import('./ReportDelivery').ReportWork>('post', 'api/bricks/reports/work', body, { states: '2' });
+        const response = await this.brickCall<import('./ReportDelivery').ReportWork>('post', 'api/bricks/reports/work', body);
         const { action } = body as { action?: unknown };
         // An acknowledgement counts only when Orbit says so: a 200 from something in between (a page, say) must not clear the records
         if ((action === 'event' || action === 'notice') && (response.data as { ok?: unknown } | undefined)?.ok !== true) {
@@ -2872,21 +2858,6 @@ export class AdminApiService {
         return { Authorization: `Bearer ${botServiceToken}` };
     }
 
-    /** Orbit owns the measured decision deadline. The existing voice transport ceiling only bounds a hung request. */
-    async checkAddressed({ line, brickName, people, askedQuestion, secondsSinceReply }: AddressInput, signal: AbortSignal, timeoutMs: number): Promise<AddressDecision> {
-        try {
-            const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/voice/addressed'),
-                { line, brickName, people, askedQuestion, secondsSinceReply },
-                { headers: { ...this.voiceHeaders(), 'Cache-Control': 'no-store' }, timeout: timeoutMs, signal, maxRedirects: 0 }
-            );
-            return addressDecision(response.data);
-        } catch (error) {
-            // Axios errors include the request body and authorization. Do not log, throw or attach them to telemetry.
-            const timeout = axios.isAxiosError(error) && (error.code === 'ETIMEDOUT' || error.code === 'ECONNABORTED');
-            return { outcome: 'review', reason: timeout ? 'timeout' : 'unavailable' };
-        }
-    }
-
     /**
      * Uses the one-time ticket of a turn spoken on a linked device (POST /api/devices/turns/redeem): whose turn it is, for which
      * Brick. Null when the ticket is no good; throws when Orbit can't be asked.
@@ -2978,12 +2949,11 @@ export class AdminApiService {
     }
 
     /** What a voice bot speaks with now. Null when Orbit does not know the bot. */
-    async getVoiceActive(botId: string, timeoutMs: number, options: { recheck?: boolean } = {}): Promise<VoiceActiveAnswer | null> {
+    async getVoiceActive(botId: string, timeoutMs: number): Promise<VoiceActiveAnswer | null> {
         try {
             const response: AxiosResponse<VoiceActiveAnswer> = await axios.get(resolveAdminApiEndpoint(this.adminApiUrl, `api/bots/${encodeURIComponent(botId)}/voice/active`), {
                 headers: { ...this.voiceHeaders(), 'Cache-Control': 'no-store' },
                 timeout: timeoutMs,
-                ...(options.recheck === false ? { params: { recheck: 0 } } : {}),
             });
             return response.data;
         } catch (error) {
@@ -3655,15 +3625,14 @@ export class AdminApiService {
             const status = axios.isAxiosError(error) ? error.response?.status : undefined;
             const data = axios.isAxiosError(error) ? error.response?.data : undefined;
             if (status && status < 500 && data && typeof data.error === 'string') {
-                // A request that timed out (408) may still have been kept, whatever its body says
-                throw new ArtifactCallError(data.error, status, typeof data.message === 'string' ? data.message : data.error, status === 408);
+                throw new ArtifactCallError(data.error, status, typeof data.message === 'string' ? data.message : data.error);
             }
             if (status === 503 && data?.error === 'storage_not_configured') {
                 throw new ArtifactCallError('storage_not_configured', 503, 'Artifact storage is not set up.');
             }
             // Only where it broke: the request holds the person's file
             Sentry.captureException(new Error(`Artifact call ${path} failed (${status ?? 'no answer'})`), { tags: { area: 'bot-artifacts' } });
-            throw new ArtifactCallError('orbit_unavailable', status ?? 503, 'Orbit could not be reached.', !status || status === 408 || status >= 500);
+            throw new ArtifactCallError('orbit_unavailable', status ?? 503, 'Orbit could not be reached.');
         }
     }
 
@@ -3861,6 +3830,8 @@ export class AdminApiService {
         greeting?: boolean;
         /** A look Universe AI's vision took at an image (G7): the person's Universe AI use, never counted as a reply. */
         imageRead?: boolean;
+        /** The check of a message sent mid-reply: its cost, never a reply. Always sent with `greeting`, which no reply limit counts. */
+        midReplyCheck?: boolean;
     }): Promise<boolean> {
         if (!this.isConfigured()) {
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -3900,6 +3871,7 @@ export class AdminApiService {
                 // A look at an image is also marked a greeting, so an Orbit from before image looks still keeps it out of every reply
                 // count; an Orbit that knows `imageRead` stores it as a look at an image and not as a greeting
                 ...(usage.imageRead ? { imageRead: true, greeting: true } : {}),
+                ...(usage.midReplyCheck ? { midReplyCheck: true } : {}),
             };
 
             if (process.env.ENABLE_BOT_DEBUG === 'true') {

@@ -289,7 +289,9 @@ export function taskToolDefinitions(work?: WorkTurn): ToolDefinition[] {
 }
 
 /** What a Brick that has these tools is told with its instructions. Pure. */
-export function taskToolsNote(settings: TaskSettings, now: number): string {
+export function taskToolsNote(settings: TaskSettings, now: number, nearby = false): string {
+    // Said on the map, what is kept still comes to them in their private chat with the Brick
+    const comes = nearby ? 'that it comes to them in their private chat with you' : 'that it comes here in this chat';
     const lines = [
         'What you keep for this person: when they ask, you set a reminder (set_reminder: your fixed words at a time), a briefing (set_briefing: you bring them something on a schedule), a watch (set_watch: you check something and speak only when their condition is met) or a goal (set_goal: you work toward an outcome and speak only when something changed or you need them). ' +
             'You see what you keep for them with my_tasks, and snooze, pause, resume, change or cancel one with change_task. You set nothing they did not ask for, and never set one on your own idea.',
@@ -301,7 +303,7 @@ export function taskToolsNote(settings: TaskSettings, now: number): string {
     );
     lines.push(
         'Rules: never guess a time they did not give, ask once (a question card when it fits). A plain "yes" sets something only when it answers a specific offer you made in your message just before. ' +
-            'When you set one, say it in one message: what you will say, when (naming their time zone), that it comes here in this chat, and that they can ask you here to change, snooze or stop it, or do it any time in [Goals and tasks](#goals) (write that link exactly as it is). ' +
+            'When you set one, say it in one message: what you will say, when (naming their time zone), ' + comes + ', and that they can ask you here to change, snooze or stop it, or do it any time in [Goals and tasks](#goals) (write that link exactly as it is). ' +
             'When they ask to snooze, or to be reminded again, after one came, find the one that went off last with my_tasks and snooze it. ' +
             'Never say you set, changed or cancelled one unless the tool said it worked. ' +
             'Pick the kind by what they want: a reminder says their own words at a time; a briefing brings them something every time it is due; a watch speaks only when its condition is met; a goal needs steps and time and speaks only when something changed. Never use one kind to stand in for another. ' +
