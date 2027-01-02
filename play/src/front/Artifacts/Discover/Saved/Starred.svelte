@@ -2,7 +2,7 @@
     import { onDestroy } from "svelte";
     import { locale } from "../../../../i18n/i18n-svelte";
     import { savedWords } from "../../../../i18n/savedGallery";
-    import { getStarred, type DiscoverCard } from "../api";
+    import { getStarred, type DiscoverCard, type DiscoverPage } from "../api";
     import { append, emptyPage, onStar } from "../model";
     import Card from "../Card.svelte";
 
@@ -13,7 +13,7 @@
     export let depth = 1;
 
     $: w = savedWords($locale);
-    let page = emptyPage();
+    let page = emptyPage() as DiscoverPage;
     let loading = false;
     let error = false;
     let turn = 0;

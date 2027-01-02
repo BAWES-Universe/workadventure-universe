@@ -29,7 +29,6 @@ import {
 } from '@workadventure/messages';
 import type { PositionInterface, ViewportInterface } from '../../play/src/front/Connection/ConnexionModels';
 import { BotState } from './BotState';
-import { BOT_STOP_ID_PREFIX } from '../ai/ToolSteps';
 import type { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotPathfindingManager } from '../utils/BotPathfindingManager';
 import { PathSmoother } from '../utils/PathSmoother';
@@ -2307,8 +2306,6 @@ export class BotClient {
     private streamHiders?: Map<string, StreamHider>;
     /** Replies whose filter was let go of: nothing more of them is said until they end or start over. */
     private letGoStreams?: Set<string>;
-    /** Replies the person stopped, by space and id: nothing more is said under one. */
-    private stoppedStreams?: Set<string>;
 
 
     /**
@@ -2326,20 +2323,11 @@ export class BotClient {
         errorMessage?: string,
         reset?: boolean,
         steps?: string,
-        mood?: string,
-        /** With isFinal: the person stopped this reply. Its words so far stay, and nothing more is said under this id */
-        stopped?: boolean
-    ): string | undefined {
+        mood?: string
+    ): void {
         const spaceUserId = this.spaces.get(spaceName);
         if (!spaceUserId) {
             return;
-        }
-        // Finished or stopped is decided once: a stream that was stopped and ends afterwards changes nothing
-        const ended = (this.stoppedStreams ??= new Set<string>());
-        if (ended.has(`${spaceName}:${responseId}`)) return;
-        if (stopped) {
-            ended.add(`${spaceName}:${responseId}`);
-            while (ended.size > MAX_STREAM_HIDERS) ended.delete(ended.values().next().value as string);
         }
 
         // No part of a key, token, password or login code is said on the map either (mock "tell once" 6 Dec, frame 1). A streamed reply is read as one text, so a key
@@ -2381,8 +2369,7 @@ export class BotClient {
             }
             // The end of the reply is its whole text, replacing what was streamed: held words and anything the pieces could not hide come with it. A final text that is
             // empty on purpose stays empty (the words went into cards)
-            // A reply the person stopped keeps only the words already shown: read whole, half a password or key does not look like one yet
-            if (isFinal && finalContent === undefined && hider?.started) finalContent = stopped ? hider.shown : hider.all();
+            if (isFinal && finalContent === undefined && hider?.started) finalContent = hider.all();
             if (isFinal || isError) hiders.delete(key);
             if (finalContent) finalContent = hideSecrets(finalContent);
             if (errorMessage) errorMessage = hideSecrets(errorMessage);
@@ -2418,7 +2405,6 @@ export class BotClient {
                                 ...(steps !== undefined ? { steps } : {}),
                                 ...(mood ? { mood } : {}),
                                 ...(onlyFor ? { onlyFor } : {}),
-                                ...(stopped ? { stopped } : {}),
                             },
                         },
                     },
@@ -2435,8 +2421,7 @@ export class BotClient {
         // the voice is handed their name with it, and does not say it at all when it cannot keep it to them (#1993)
         if (this.speech && steps === undefined && !isError) {
             if (isFinal) {
-                // Stopped words are not read out
-                if (finalContent && !stopped) {
+                if (finalContent) {
                     if (onlyFor === undefined) this.speech.final(spaceName, responseId, finalContent);
                     else this.speech.final(spaceName, responseId, finalContent, onlyFor);
                 }
@@ -2444,34 +2429,6 @@ export class BotClient {
                 this.speech.begin(responseId);
             }
         }
-        if (stopped) return finalContent;
-    }
-
-    /** Says that a reply to this person is being written, or is over (`playerId` left out): their message box offers Stop meanwhile. */
-    sendWriting(spaceName: string, replyId: string, playerId?: number): void {
-        if (!this.spaces.get(spaceName)) return;
-        this.send({
-            message: {
-                $case: 'publicEvent',
-                publicEvent: {
-                    spaceName,
-                    spaceEvent: {
-                        event: {
-                            $case: 'spaceStreamMessage',
-                            spaceStreamMessage: {
-                                responseId: `bot-writing-${replyId}`,
-                                token: '',
-                                isFinal: false,
-                                isError: false,
-                                reset: false,
-                                writingId: replyId,
-                                ...(playerId !== undefined ? { writingFor: playerId } : {}),
-                            },
-                        },
-                    },
-                },
-            },
-        });
     }
 
     /**
@@ -2671,7 +2628,7 @@ export class BotClient {
      * Show one person, and only them, the fixed card for a reply limit they reached (#1159). Sent as a private event
      * to that person in the bot's nearby chat; the pusher passes it on only when a bot sends it.
      */
-    sendReplyLimitCard(spaceName: string, playerId: number, card: { limit: string; resetsAt: string; who: string; noTime?: true }): void {
+    sendReplyLimitCard(spaceName: string, playerId: number, card: { limit: string; resetsAt: string; who: string; team?: boolean; ownKey?: boolean }): void {
         // The person's own id in this space (in a call, the caller's, not the bot's call-only one)
         const receiverUserId = this.spaceUserIdOf(spaceName, playerId);
         if (!receiverUserId) return;
@@ -2684,7 +2641,7 @@ export class BotClient {
                     spaceEvent: {
                         event: {
                             $case: 'botReplyLimit',
-                            botReplyLimit: { ...card, botId: this.config.botId, botName: this.config.name },
+                            botReplyLimit: { ...card, team: card.team === true, ownKey: card.ownKey === true, botId: this.config.botId, botName: this.config.name },
                         },
                     },
                 },
@@ -3083,7 +3040,7 @@ export class BotClient {
                 ...(spaceMessage.voiceDurationMs ? { seconds: spaceMessage.voiceDurationMs / 1000 } : {}),
                 ...(expect.length ? { expect } : {}),
             },
-            sender,
+            { ...sender, roomUrl: this.config.roomUrl },
             // "Listening…" once the note is on its way to be heard; never for a note refused before that
             () => this.sendTranscript(spaceName, note, 'listening')
         );
@@ -4117,14 +4074,6 @@ export class BotClient {
                     if (senderId > 0 && !BotClient.isBot(senderId)) {
                         if (!this.behavior) {
                             console.warn(`[Bot ${this.config.botId}] Behavior is null, cannot handle chat message`);
-                            break;
-                        }
-                        // The Stop button on the steps line (#2346): ends this person's own reply at once. It is never read, saved, judged, queued or
-                        // answered, and it needs no permission to chat: stopping costs nothing. The id names the reply it is for
-                        if (spaceMessage.id?.startsWith(BOT_STOP_ID_PREFIX)) {
-                            // A config change rebuilds the behaviour while an older one may still be answering: the reply is stopped by whichever made it
-                            const replyId = spaceMessage.id.slice(BOT_STOP_ID_PREFIX.length).split('~')[0];
-                            for (const owner of [this.behavior, ...this.pastBehaviors.map((past) => past.deref())]) owner?.stopReply(spaceName, senderId, replyId);
                             break;
                         }
                         // A line made from what someone said to a voice bot is for that bot alone: any other bot in

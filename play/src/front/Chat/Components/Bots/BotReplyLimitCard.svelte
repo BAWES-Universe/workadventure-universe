@@ -13,11 +13,15 @@
      * answers again in their own clock, and the one way out that fits them. Only they see it; no AI wrote it.
      */
     export let replyLimit: BotReplyLimit;
+    /** The message the card came with. */
+    export let cardId: string;
 
     $: kind = replyLimitCardKind(replyLimit);
     $: name = replyLimit.botName;
     $: time = replyLimitTime(replyLimit.resetsAt, $locale);
-    $: askKey = `${replyLimit.botId}|${replyLimit.resetsAt}`;
+    // In a shared Brick an ask for more is answered within the same window and can be used up again, so it is remembered
+    // for the one card only; asking the maker counts once per window
+    $: askKey = `${replyLimit.botId}|${replyLimit.resetsAt}${kind === "team" ? `|${cardId}` : ""}`;
     $: asked = $askedBotMakers.has(askKey);
 
     let asking = false;
@@ -41,10 +45,8 @@
         <IconClock class="reply-limit-icon" />
         <div class="flex min-w-0 flex-col gap-0.5">
             <b class="reply-limit-title" dir="auto">
-                {#if kind === "member" || kind === "maker"}
-                    {replyLimit.noTime
-                        ? $LL.chat.replyLimit.titleUniverseAiNoTime()
-                        : $LL.chat.replyLimit.titleUniverseAi()}
+                {#if kind === "member" || kind === "team" || kind === "maker"}
+                    {$LL.chat.replyLimit.titleUniverseAi()}
                 {:else if kind === "guest"}
                     {$LL.chat.replyLimit.titleGuest()}
                 {:else}
@@ -52,12 +54,11 @@
                 {/if}
             </b>
             <p class="reply-limit-line m-0" dir="auto">
-                {#if kind === "member" && replyLimit.noTime}
-                    {$LL.chat.replyLimit.lineMemberNoTime()}
-                {:else if kind === "maker" && replyLimit.noTime}
-                    {$LL.chat.replyLimit.lineMakerNoTime({ name })}
-                {:else if kind === "member"}
+                {#if kind === "member"}
                     {$LL.chat.replyLimit.lineMember({ name, time })}
+                {:else if kind === "team"}
+                    {$LL.chat.replyLimit.lineTeam({ name, time })}
+                    {#if replyLimit.ownKey}{$LL.chat.replyLimit.teamOwnKey()}{/if}
                 {:else if kind === "maker"}
                     {$LL.chat.replyLimit.lineMaker({ name, time })}
                 {:else if kind === "guest"}
@@ -68,7 +69,7 @@
             </p>
         </div>
     </div>
-    {#if kind === "member"}
+    {#if kind === "member" || kind === "team"}
         <button
             class="reply-limit-cta"
             class:done={asked}
@@ -79,9 +80,14 @@
             {#if asked}
                 <IconCheck />{$LL.chat.replyLimit.asked()}
             {:else}
-                <IconBell />{$LL.chat.replyLimit.askMaker({ name })}
+                <IconBell />{kind === "team"
+                    ? $LL.chat.replyLimit.askForMore()
+                    : $LL.chat.replyLimit.askMaker({ name })}
             {/if}
         </button>
+        {#if kind === "team"}
+            <span class="reply-limit-goes" data-testid="botReplyLimitAskGoes">{$LL.chat.replyLimit.askGoesTo()}</span>
+        {/if}
         {#if askFailed}
             <span class="reply-limit-hint" role="status">{$LL.chat.replyLimit.askFailed()}</span>
         {/if}
@@ -151,6 +157,12 @@
         background: rgba(167, 139, 250, 0.18);
         box-shadow: none;
         color: rgba(255, 255, 255, 0.85);
+    }
+    .reply-limit-goes {
+        font-size: 12px;
+        line-height: 16px;
+        text-align: center;
+        color: rgba(255, 255, 255, 0.65);
     }
     .reply-limit-hint {
         font-size: 12px;

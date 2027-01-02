@@ -64,6 +64,11 @@ export function readTemplateLists(): Promise<Read<TemplateLists>> {
 const starChanges = writable(0);
 export const templateStarChanges: Readable<number> = { subscribe: starChanges.subscribe };
 
+/** A star given through Discover, where it is counted: lists of templates drawn earlier read themselves again. */
+export function templateStarChanged(): void {
+    starChanges.update((count) => count + 1);
+}
+
 /** Star keeps a template for later. False when Orbit refused or could not be reached. */
 export async function setTemplateStar(templateId: string, starred: boolean): Promise<boolean> {
     try {

@@ -1596,6 +1596,145 @@ export class BotApiService {
         return response.json();
     }
 
+    /** Who is in a shared Brick (`{ brick, you, people, teams, needsSuccessor }`), for someone in it or asked to join. */
+    async getBrickPeople(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/people`, {});
+    }
+
+    /** Who someone who runs the Brick could add: friends and people in their universes (`{ people, universes }`). */
+    async getBrickCandidates(brickId: string, query = ""): Promise<unknown> {
+        const search = query ? `&q=${encodeURIComponent(query)}` : "";
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/people?add=1${search}`, {});
+    }
+
+    /** Adds people to a Brick, or everyone in a universe. Answers with who is in it now. */
+    async addBrickPeople(
+        brickId: string,
+        add: { people: { uuid: string; part: "runs" | "uses" }[]; universeId?: string }
+    ): Promise<unknown> {
+        const answer = await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/people`, {
+            method: "POST",
+            body: JSON.stringify(add),
+        });
+        this.matchTeamChat(brickId);
+        return answer;
+    }
+
+    async changeBrickPart(brickId: string, personUuid: string, part: "runs" | "uses"): Promise<unknown> {
+        return await this.brickWrite(
+            `/api/bricks/${encodeURIComponent(brickId)}/people/${encodeURIComponent(personUuid)}`,
+            { method: "PATCH", body: JSON.stringify({ part }) }
+        );
+    }
+
+    /** The AI key of the person's own that their chats with a shared Brick use; null goes back to as usual. */
+    async setMyBrickKey(brickId: string, keyId: string | null): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/my-key`, {
+            method: "POST",
+            body: JSON.stringify({ keyId }),
+        });
+    }
+
+    async removeBrickPerson(brickId: string, personUuid: string): Promise<unknown> {
+        const answer = await this.brickWrite(
+            `/api/bricks/${encodeURIComponent(brickId)}/people/${encodeURIComponent(personUuid)}`,
+            { method: "DELETE" }
+        );
+        this.matchTeamChat(brickId);
+        return answer;
+    }
+
+    async removeBrickUniverse(brickId: string, universeId: string): Promise<unknown> {
+        const answer = await this.brickWrite(
+            `/api/bricks/${encodeURIComponent(brickId)}/team/${encodeURIComponent(universeId)}`,
+            { method: "DELETE" }
+        );
+        this.matchTeamChat(brickId);
+        return answer;
+    }
+
+    /**
+     * The team chat of a shared Brick (step 2): the bot server makes it the first time and puts the person in it, and
+     * answers with its room (`{ roomId }`). Throws with a `code` when it can't.
+     */
+    async openTeamChat(brickId: string): Promise<unknown> {
+        return await this.withDeadline(
+            "The bot server did not answer in time",
+            BRICK_WRITE_TIMEOUT_MS,
+            async (signal) => {
+                const response = await this.fetchBotServer(`/api/bots/${encodeURIComponent(brickId)}/team-chat`, {
+                    method: "POST",
+                    body: "{}",
+                    signal,
+                });
+                return (await response.json()) as unknown;
+            }
+        );
+    }
+
+    /**
+     * The people of a Brick changed: its team chat is matched to them now. Not waited for, and nothing is said when it
+     * fails: the bot server matches every team chat again each minute.
+     */
+    private matchTeamChat(brickId: string): void {
+        if (!this.botServerUrl) return;
+        this.fetchBotServer(`/api/bots/${encodeURIComponent(brickId)}/team-chat/sync`, {
+            method: "POST",
+            body: "{}",
+        }).catch((error) => console.warn("The team chat will be matched again shortly", error));
+    }
+
+    /**
+     * Join or Not now, for a Brick the person is asked to join. `part` is the one the invitation showed, so a Join is
+     * refused when it has changed since; `handOver` answers its holder asking them to take it over.
+     */
+    async answerBrickInvite(
+        brickId: string,
+        join: boolean,
+        shown: { part: "runs" | "uses"; handOver: boolean }
+    ): Promise<unknown> {
+        const answer = await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/invite`, {
+            method: "POST",
+            body: JSON.stringify(shown.handOver ? { join, handOver: true } : { join, part: shown.part }),
+        });
+        this.matchTeamChat(brickId);
+        return answer;
+    }
+
+    /**
+     * Leaves a shared Brick. Its holder's leaving hands it on; `handTo` says to whom, and someone who only uses it is
+     * asked first (`{ asked }`). `holder` is what the person was told they are, so a leave that would now mean something
+     * else is refused.
+     */
+    async leaveBrick(brickId: string, leave: { holder: boolean; handTo?: string; ask?: boolean }): Promise<unknown> {
+        const answer = await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/leave`, {
+            method: "POST",
+            body: JSON.stringify(leave),
+        });
+        this.matchTeamChat(brickId);
+        return answer;
+    }
+
+    /** The holder stays after asking someone to take the Brick over. */
+    async keepBrick(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/leave`, { method: "DELETE" });
+    }
+
+    /** What someone who runs a shared Brick can change about it (`{ brick }`). */
+    async getSharedBrick(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}`, {});
+    }
+
+    async changeSharedBrick(
+        brickId: string,
+        change: { name?: string; description?: string; chatInstructions?: string; characterTextureId?: string }
+    ): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}`, {
+            method: "PATCH",
+            body: JSON.stringify(change),
+        });
+    }
+
     /** Turns one of the person's own Bricks on or off. Answers with the Brick as it is now. */
     async setBrickEnabled(brickId: string, enabled: boolean): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}`, {
@@ -1821,7 +1960,7 @@ export class BotApiService {
      * Orbit reads none as the computer's). Only a request to the Universe team: no debt. Throws when Orbit refuses or
      * can't be reached.
      */
-    async askForMoreUsage(category?: "apps" | "computer" | "replies"): Promise<unknown> {
+    async askForMoreUsage(category?: "apps" | "computer"): Promise<unknown> {
         const response = await this.fetch("/api/me/usage/ask-for-more", {
             method: "POST",
             ...(category
@@ -2275,19 +2414,12 @@ export class BotApiService {
 
     /**
      * The owner's own tap on a goal or task (game #2002): Pause, Resume, Mark done, Reopen, Snooze, Keep going or Run now. Answers `{ item }`
-     * (and `{ run }` for Run now). `key` is Run now's own idempotency key: the same tap sent twice is one run. `onKey` is the AI
-     * account the waiting card's "Go on" named, so the word is for that one only.
+     * (and `{ run }` for Run now). `key` is Run now's own idempotency key: the same tap sent twice is one run.
      */
-    async tapBrickItem(
-        brickId: string,
-        itemId: string,
-        action: string,
-        key?: string,
-        onKey?: string
-    ): Promise<unknown> {
+    async tapBrickItem(brickId: string, itemId: string, action: string, key?: string): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}`, {
             method: "PATCH",
-            body: JSON.stringify({ action, key, onKey }),
+            body: JSON.stringify(key === undefined ? { action } : { action, key }),
         });
     }
 
@@ -2880,16 +3012,6 @@ export class BotApiService {
             // No session (a guest): the game token alone is enough for them.
         }
         return headers;
-    }
-
-    /** The words of a reply as they are written, for this signed-in person's direct chat alone. Never stored. */
-    liveWords(botId: string, room: string, signal: AbortSignal): Promise<Response> {
-        return this.fetchBotServer(`/api/bots/${encodeURIComponent(botId)}/live-words`, {
-            method: "POST",
-            body: JSON.stringify({ room }),
-            cache: "no-store",
-            signal,
-        });
     }
 
     /**

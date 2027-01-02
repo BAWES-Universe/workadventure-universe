@@ -1,5 +1,4 @@
 import type { BotRegistry } from './BotRegistry';
-import type { LiveRelayed } from './LiveWords';
 
 /**
  * What the bot server does when an owner says their Brick changed (#1996): it drops its own copy now, and tells every
@@ -28,20 +27,14 @@ export function brickChangedEverywhere(
 export function listenForBrickChanges(
     registry: Pick<BotRegistry, 'onBrickChanged'>,
     heard: (botId: string, ownerId: string) => void,
-    {
-        firstRetryMs = 1_000,
-        maxRetryMs = 60_000,
-        stopped: replyStopped,
-        words,
-    }: { firstRetryMs?: number; maxRetryMs?: number; stopped?: (replyId: string, keepWaiting?: boolean) => void; words?: (message: LiveRelayed) => void } = {}
+    { firstRetryMs = 1_000, maxRetryMs = 60_000 }: { firstRetryMs?: number; maxRetryMs?: number } = {}
 ): { stop: () => void; firstTry: Promise<void> } {
     let stopped = false;
     let timer: NodeJS.Timeout | undefined;
     const attempt = async (retryMs: number): Promise<void> => {
         if (stopped) return;
         try {
-            if (words) await registry.onBrickChanged(heard, replyStopped, words);
-            else await (replyStopped ? registry.onBrickChanged(heard, replyStopped) : registry.onBrickChanged(heard));
+            await registry.onBrickChanged(heard);
         } catch (error) {
             if (stopped) return;
             console.warn(`[BotServer] Not hearing Brick changes from other bot servers, trying again in ${Math.round(retryMs / 1000)} s:`, error);

@@ -15,14 +15,13 @@ import { installEmailRedaction } from "./redactEmails";
 
 import { randomUUID } from 'crypto';
 import { BotManager } from './BotManager';
-import { BotAPI } from './BotAPI';
-import { deliverBudgetWarnings, deliverReports, saidNotices } from './ReportDelivery';
+import { BotAPI, type BotAPIOptions } from './BotAPI';
+import { deliverReports, saidNotices } from './ReportDelivery';
 import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
-import { liveWords } from './LiveWords';
-import { BrickRunner } from './BrickRunner';
-import { BrickTellings } from './BrickTellings';
+import { BrickGoodNews } from './BrickGoodNews';
+import { BrickRunner, type BrickSpeaker } from './BrickRunner';
 import { createBrickWorkService } from './BrickWorkService';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
@@ -46,8 +45,6 @@ import { RedisEvidenceStore, RedisSharedCalls } from './ComputerEvidenceStore';
 import { wireComputerStartKeys } from './ComputerStartKeys';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { RedisToolCallsSettingStore, type ToolCallsRedis } from './ToolCallsSettingStore';
-import { RedisDraftStore } from '../ai/ArtifactDrafts';
-import { createMemoryReplyRecords, createSharedReplyRecords } from './ReplyRecords';
 import { createComputerRunner, probeRelay, relayUrlFromEnv, runnerOrbitFor, type ComputerRunner } from './ComputerRunner';
 import { createScreenGateway, screenOrbitFor, type ScreenGateway } from './ComputerScreenGateway';
 import { stopInOrder } from './stopInOrder';
@@ -55,6 +52,8 @@ import { pretendRunnerOn } from '../ai/ComputerPretendRunner';
 import { ChatPurgeSweeper } from '../services/ChatPurges';
 import { linkOfStore } from '../services/ChatFiles';
 import { COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, fileJobEntry, fileJobVerdict, isBuiltInFileAction } from '../mcp/ComputerFileCard';
+import { TEAM_SHARE_TOOL, isBuiltInTeamAction, teamEntry, teamShareWords, teamVerdict } from '../mcp/TeamCard';
+import { runTeamChange } from '../ai/TeamTools';
 import { askAgainWhenOn, startFileJob } from '../ai/ComputerFileJob';
 import { createMatrixAppServiceRouter, type MatrixAppServiceRouter } from '../matrix/MatrixAppServiceRouter';
 import { createEventInbox, RECOVER_EVERY_MS } from '../matrix/MatrixEventInbox';
@@ -117,8 +116,6 @@ let dmCards: CardSurface | undefined;
 const aiService = botManager.getAIService();
 // The key of a computer job's start waits in the shared store while its outcome is open, so a restart between a start and its answer never makes a second job (a second charge)
 wireComputerStartKeys(aiService, () => botRegistry.evidenceClient(), () => botRegistry.sharedStoreExpected());
-// A file written in parts that is not finished yet waits in the shared store, so "Finish it" still finds it after a release (#2346)
-aiService.setArtifactDraftStore(new RedisDraftStore(() => botRegistry.evidenceClient()));
 // A bot whose owner turned "Show app use" off stays off through a restart of this server while Orbit does not answer (game #2173)
 BaseBehavior.setToolCallsSettingStore(new RedisToolCallsSettingStore(() => botRegistry.evidenceClient() as unknown as ToolCallsRedis | null));
 // The address a Brick's computer calls for its AI (OpenAI format, /v1): Orbit checks the key and the room, the provider's key stays here
@@ -211,10 +208,10 @@ const approvals = new ToolApprovals({
     cards: cardSurface,
     nearby: nearbyAsks,
     questions,
-    // The two cards of a chat file going to the Brick's computer are asked and run here, never through a tool server: the gate always says "ask" for them
-    gate: { decide: async (call) => (isBuiltInFileAction(call.toolName, call.serverId) ? fileJobVerdict(call.toolName) : aiService.gate.decide(call)) },
+    // The two cards of a chat file going to the Brick's computer, and the card of a change to a shared Brick, are asked and run here, never through a tool server: the gate always says "ask" for them
+    gate: { decide: async (call) => (isBuiltInFileAction(call.toolName, call.serverId) ? fileJobVerdict(call.toolName) : isBuiltInTeamAction(call.toolName, call.serverId) ? teamVerdict() : aiService.gate.decide(call)) },
     tools: {
-        find: async (botId, toolName, serverId) => (isBuiltInFileAction(toolName, serverId) ? fileJobEntry(botId, toolName) : aiService.findToolEntry(botId, toolName, serverId)),
+        find: async (botId, toolName, serverId) => (isBuiltInFileAction(toolName, serverId) ? fileJobEntry(botId, toolName) : isBuiltInTeamAction(toolName, serverId) ? teamEntry(botId, toolName) : aiService.findToolEntry(botId, toolName, serverId)),
         run: async (botId, entry, toolName, args, playerUuid, use) => {
             // The tap on "Start on the computer": the job starts from the arguments the card was saved with
             if (isBuiltInFileAction(toolName, entry.serverId) && toolName === COMPUTER_FILE_JOB_TOOL) return startFileJob(adminApiService, botId, playerUuid, args, use.callId, Date.now(), use.afterCard, use.approvedAt);
@@ -227,6 +224,10 @@ const approvals = new ToolApprovals({
                     return proposed.kind === 'run' ? { error: 'That could not be asked.' } : proposed.result;
                 });
             }
+            // The tap on "Send to team": exactly the words the card showed go to the team chat, and nothing else
+            if (isBuiltInTeamAction(toolName, entry.serverId) && toolName === TEAM_SHARE_TOOL) return sendToTeam(botId, playerUuid, args);
+            // The tap on a change to a shared Brick: Orbit does it, and checks the person who tapped on every step
+            if (isBuiltInTeamAction(toolName, entry.serverId)) return runTeamChange(adminApiService, botId, playerUuid, args);
             const config = botManager.getBot(botId)?.getFullConfig() ?? (await dmReplies?.getBotConfig(botId).catch(() => null));
             return aiService.runApprovedTool(botId, entry, toolName, args, playerUuid, config?.toolTimeoutSeconds, use);
         },
@@ -250,18 +251,16 @@ aiService.useApprovals(approvals);
 aiService.useNearbyAsks(nearbyAsks);
 let dmRoom: ((botId: string) => Promise<DmRoomLink | undefined>) | undefined;
 let directChat: ((botId: string, chatId: string) => Promise<DirectChatAnswer>) | undefined;
+let teamChat: BotAPIOptions['teamChat'];
 let brickChanged: ((botId: string, ownerId: string) => boolean) | undefined;
 let carryGuestChat: ((botId: string, chatId: string, carryId: string, lines: GuestChatNote[], part?: CarriedPart | null) => Promise<'sent' | 'already' | 'wait' | 'not_brick'>) | undefined;
 let carryBrick: ((botId: string) => Promise<boolean>) | undefined;
 /** How often Orbit is asked to remove deleted Bricks whose days are over (#1996). Nothing depends on when it runs. */
 const BRICK_SWEEP_EVERY_MS = 60 * 60 * 1000;
-/** How often Orbit is asked to settle what Instant Apps runs left open. */
-const INSTANT_SWEEP_EVERY_MS = 5 * 60 * 1000;
 // A job that stopped renewing its room is stopped safely and jobs in line are tried again (#2000)
 const COMPUTER_SWEEP_EVERY_MS = 60 * 1000;
 const COMPUTER_RUNNER_EVERY_MS = 10 * 1000;
 let brickSweepInterval: NodeJS.Timeout | undefined;
-let instantSweepInterval: NodeJS.Timeout | undefined;
 let matrixRecoverInterval: NodeJS.Timeout | undefined;
 let computerSweepInterval: NodeJS.Timeout | undefined;
 let computerRunner: ComputerRunner | undefined;
@@ -278,7 +277,9 @@ const BRICK_WORK_EVERY_MS = 10 * 1000;
 let brickWork: ReturnType<typeof createBrickWorkService>['runner'] | undefined;
 /** Brick tells the person how a computer job went, in their own chat with it (the report back). */
 let computerReports: ComputerReports | undefined;
-let brickTellings: BrickTellings | undefined;
+// Good news about a person's work (Orbit allows one a week each, so asking now and then is enough)
+let brickGoodNews: BrickGoodNews | undefined;
+const GOOD_NEWS_EVERY_MS = 30 * 60 * 1000;
 const COMPUTER_REPORTS_EVERY_MS = 10 * 1000;
 
 /** Turns direct messages on once Synapse accepts this bot server's registration; leaves them off otherwise. */
@@ -298,12 +299,6 @@ function resumeEvidence(attempt = 0): void {
         const timer = setTimeout(() => resumeEvidence(attempt + 1), delays[attempt + 1]);
         timer.unref?.();
     });
-}
-
-function startInstantSweep(): void {
-    if (instantSweepInterval) return;
-    instantSweepInterval = setInterval(() => void adminApiService.sweepInstant(), INSTANT_SWEEP_EVERY_MS);
-    instantSweepInterval.unref?.();
 }
 
 function startComputers(): void {
@@ -332,6 +327,15 @@ function startComputers(): void {
     computerRunner.start(COMPUTER_RUNNER_EVERY_MS);
 }
 
+/** The tap on the card that sends words from a person's own chat to the team chat: checked again, and said as it went. */
+async function sendToTeam(botId: string, userUuid: string, args: unknown): Promise<unknown> {
+    const words = teamShareWords(args);
+    const sent = words && matrixBridge ? await matrixBridge.shareWithTeam(botId, userUuid, words) : 'failed';
+    if (sent === 'sent') return 'Sent to the team chat: these words only.';
+    const why = { no_team: 'There is no team chat for them any more', held: "Someone in the team chat can't use this Brick any more", failed: 'The team chat could not be reached' }[sent];
+    return { error: `${why}, so nothing was sent.`, outcome: 'not_sent' };
+}
+
 async function setupMatrix(): Promise<void> {
     const matrixConfig = readMatrixConfig();
     if (!matrixConfig) return;
@@ -354,14 +358,9 @@ async function setupMatrix(): Promise<void> {
     };
     matrixBridge = new MatrixDmBridge(matrixConfig, matrixClient, {
         approvals,
-        // One record for each reply being written, so Stop means that reply on whichever bot server it lands (#2346)
-        replies: botRegistry.sharedStoreExpected()
-            ? createSharedReplyRecords({
-                  eval: (script, options) => botRegistry.evidenceClient()?.eval(script, options) ?? Promise.reject(new Error('The shared store is not connected')),
-              })
-            : createMemoryReplyRecords(),
         getBotConfig: (botId, fresh) => dmReplyService.getBotConfig(botId, fresh),
         checkAccess: (botId, chatId) => adminApiService.checkDmAccess(botId, chatId),
+        noteSaid: (botId, userUuid, at) => adminApiService.instructionsTold(botId, userUuid, at),
         appConnected: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).some((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected),
         appName: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).find((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected)?.name ?? null,
         undoAnswers: (botId, userUuid, from, to, change) => adminApiService.undoAnswerLength(botId, userUuid, from, to, change),
@@ -369,11 +368,10 @@ async function setupMatrix(): Promise<void> {
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
         reply: (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks),
-        classify: (botId, person, task, words) => dmReplyService.weighMidReply(botId, person, task, words),
-        noteExchange: (botId, person, asked, said) => dmReplyService.noteExchange(botId, person, asked, said),
         keepPosted: (botId, person, words, at, eventId, posted) => dmReplyService.keepPosted(botId, person, words, at, eventId, posted),
         forgetMark: (botId) => dmReplyService.forgetMark(botId),
         rooms: botRegistry,
+        team: { orbit: adminApiService, reply: (botId, ask) => dmReplyService.teamReply(ask) },
         uploadAttachment,
         noteHearing: (noteHearing = sharedNoteHearing(adminApiService)) ?? undefined,
         noteLanguages: (botId, person) => dmReplyService.typedLanguagesFor(botId, person),
@@ -381,6 +379,10 @@ async function setupMatrix(): Promise<void> {
         waiting: botRegistry,
         wokaPicture: (config) => botWokaPicture(config, { wokaList: (roomUrl, botId) => adminApiService.getBotWokaList(roomUrl, botId) }),
     });
+    // From a person's own chat, a shared Brick can read its team chat
+    const teamBridge = matrixBridge;
+    aiService.teamChatPort = { available: (botId, userUuid) => teamBridge.hasTeamChat(botId, userUuid), read: (botId, userUuid) => teamBridge.readTeamChat(botId, userUuid) };
+    teamChat = { open: (botId, userUuid) => teamBridge.openTeamChat(botId, userUuid), sync: (botId) => teamBridge.syncTeamChat(botId) };
     // An answer one person got in nearby chat, with others around, is found again in their direct messages (#1993)
     const answersBridge = matrixBridge;
     aiService.keepPrivateAnswersIn({
@@ -402,13 +404,15 @@ async function setupMatrix(): Promise<void> {
     }
     const saidReportNotices = saidNotices(() => botRegistry.evidenceClient());
     // Every half minute: the events whose server went away are taken up here, oldest first
-    // What Orbit has waiting is said in the Brick's direct chat with that one person, and nowhere else
-    const sayInDirectChat = async (botId: string, address: string, text: string, key: string) =>
-        'eventId' in (await answersBridge.speakInDirectChat(botId, address, text, key));
     matrixRecoverInterval = setInterval(() => {
         void matrixRouter?.recover();
-        void deliverReports((body) => adminApiService.reportWork(body), sayInDirectChat, undefined, undefined, saidReportNotices);
-        void deliverBudgetWarnings((body) => adminApiService.budgetWarnings(body), sayInDirectChat, saidReportNotices);
+        void deliverReports(
+            (body) => adminApiService.reportWork(body),
+            async (botId, address, text, key) => 'eventId' in (await answersBridge.speakInDirectChat(botId, address, text, key)),
+            undefined,
+            undefined,
+            saidReportNotices
+        );
     }, RECOVER_EVERY_MS);
     matrixRecoverInterval.unref?.();
     // The game shows a bot's state in its chat header and the People list. Same cached lookup the replies use.
@@ -450,6 +454,16 @@ async function setupMatrix(): Promise<void> {
     };
     brickSweepInterval = setInterval(() => void adminApiService.sweepBricks(), BRICK_SWEEP_EVERY_MS);
     brickSweepInterval.unref?.();
+    const brickSpeaker: BrickSpeaker = {
+        // A goal or reminder has no conversation it began in and no result to keep: a chat that turned it down is tried again, as it always was
+        say: async (brickId, matrixUserId, text, transactionId, extra) => {
+            const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra);
+            return 'eventId' in spoke ? spoke : { ok: false, reason: spoke.reason === 'origin_gone' || spoke.reason === 'refused' ? 'unsure' : spoke.reason };
+        },
+    };
+    // Good news about a person's own work on Discover, in the same chat
+    brickGoodNews = new BrickGoodNews({ claim: () => adminApiService.claimGoodNews(), keepTold: (id) => adminApiService.keepGoodNewsTold(id) }, brickSpeaker);
+    brickGoodNews.start(GOOD_NEWS_EVERY_MS);
     // Reminders (#2002): what Orbit says is due is said in the owner's own chat with their Brick
     brickRunner = new BrickRunner(
         {
@@ -459,16 +473,9 @@ async function setupMatrix(): Promise<void> {
             report: (runId, report) => adminApiService.reportItemRun(runId, report),
             keepTold: (runId) => adminApiService.keepItemTold(runId),
             keepAsked: (runId) => adminApiService.keepItemAsked(runId),
-            keepHeldTold: (itemId, waitId, eventId, delivery) =>
-                adminApiService.keepItemHeldTold(itemId, waitId, eventId, delivery),
+            keepHeldTold: (itemId, waitId) => adminApiService.keepItemHeldTold(itemId, waitId),
         },
-        {
-            // A goal or reminder has no conversation it began in and no result to keep: a chat that turned it down is tried again, as it always was
-            say: async (brickId, matrixUserId, text, transactionId, extra) => {
-                const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra);
-                return 'eventId' in spoke ? spoke : { ok: false, reason: spoke.reason === 'origin_gone' || spoke.reason === 'refused' ? 'unsure' : spoke.reason };
-            },
-        },
+        brickSpeaker,
         console,
         // Watches, briefings and goals run on the Brick's own model, as system jobs
         new ModelTaskRunner({
@@ -505,9 +512,6 @@ async function setupMatrix(): Promise<void> {
         console
     );
     computerReports.start(COMPUTER_REPORTS_EVERY_MS);
-    // What Orbit wants a person's own Brick to tell them (something stopped, or works again): said in their chat
-    brickTellings = new BrickTellings(adminApiService, { say: (brickId, matrixUserId, text, transactionId, extra) => bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra) }, console);
-    brickTellings.start(COMPUTER_REPORTS_EVERY_MS);
     console.log(`[BotServer] Matrix direct messages on for ${matrixConfig.domain}`);
 }
 // Made in start(), once direct messages are settled: their routes are part of the API.
@@ -549,12 +553,10 @@ async function shutdown(signal: string) {
         stopGameLoop();
         // No more tries at hearing Brick changes, even when the game loop never started
         stopBrickListening?.();
-        if (instantSweepInterval) clearInterval(instantSweepInterval);
-        instantSweepInterval = undefined;
         brickRunner?.stop();
         brickWork?.stop();
         computerReports?.stop();
-        brickTellings?.stop();
+        brickGoodNews?.stop();
         
         // Stop movement analysis
         stopMovementAnalysis();
@@ -586,7 +588,7 @@ async function start() {
 
         // Before any bot connects: a bot shows Message only when Synapse accepted the registration
         await setupMatrix();
-        botAPI = new BotAPI(botManager, adminApiService, botRegistry, preRouters, { dmStatus, dmRoom, directChat, brickChanged, carryGuestChat, carryBrick, noteHearing: noteHearing ?? undefined });
+        botAPI = new BotAPI(botManager, adminApiService, botRegistry, preRouters, { dmStatus, dmRoom, directChat, teamChat, brickChanged, carryGuestChat, carryBrick, noteHearing: noteHearing ?? undefined });
 
         // Initialize bot manager
         await botManager.initialize();
@@ -602,14 +604,8 @@ async function start() {
         // A Brick deleted through another bot server stops here at once too (#1996). Without it, within the minute.
         const replies = dmReplies;
         if (replies) {
-            // A chat's tab may be open on another bot server than its reply is written on (#2503)
-            liveWords.relayThrough((message) => void botRegistry.tellLiveWords(message).catch(() => undefined));
             // The stop is kept before the first try ends, so a shutdown meanwhile ends the retries too
-            const listening = listenForBrickChanges(botRegistry, (botId, ownerId) => void replies.forgetBrickOf(botId, ownerId), {
-                // A reply another bot server marked stopped ends here at once (#2346)
-                stopped: (replyId, keepWaiting) => matrixBridge?.stoppedElsewhere(replyId, keepWaiting),
-                words: (message) => liveWords.heard(message),
-            });
+            const listening = listenForBrickChanges(botRegistry, (botId, ownerId) => void replies.forgetBrickOf(botId, ownerId));
             stopBrickListening = listening.stop;
             await listening.firstTry;
         }
@@ -620,8 +616,6 @@ async function start() {
         screenGateway = createScreenGateway({ orbit: screenOrbitFor(adminApiService) });
         botAPI.addUpgradeHandler((request, socket, head) => screenGateway?.handleUpgrade(request, socket, head) ?? false);
         startComputers();
-        // Held credit and late Instant Apps runs are Orbit's to settle, with or without chat
-        startInstantSweep();
         matrixBridge?.start();
 
         console.log(`[BotServer] Bot server started on port ${BOT_SERVER_PORT}`);

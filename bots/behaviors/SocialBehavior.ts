@@ -712,7 +712,6 @@ export class SocialBehavior extends BaseBehavior {
         // Find and remove conversation
         for (const [playerId, state] of this.activeConversations.entries()) {
             if (state.spaceName === spaceName) {
-                state.left = true;
                 this.activeConversations.delete(playerId);
                 const config = this.config as SocialBehaviorConfig;
                 this.conversationHistory.set(playerId, Date.now());
@@ -771,7 +770,6 @@ export class SocialBehavior extends BaseBehavior {
         let keepFiles: () => void = () => undefined;
         // With files, who heard the message when it came: someone who walks up while they are read never got it (#1993)
         let arrived: { heard: Heard | undefined } | undefined;
-        const place = url ? this.placeInLine(senderId) : undefined;
         if (url) {
             const files = await this.readBubbleFiles(spaceName, senderId, message, url, mimeType || 'application/octet-stream', mediaType, galleryUrls, uploads);
             message = files.augmented;
@@ -859,7 +857,7 @@ export class SocialBehavior extends BaseBehavior {
         // Interruption-safe generation (handles queue, abort, update, generation tracking)
         await this.safeGenerateResponse(spaceName, senderId, originalUserMessage, message, botId,
             (signal, images) => this.generateAIResponseStream(spaceName, senderId, message, botId, signal, images),
-            url, mediaType, mimeType, galleryUrls, heardAt, undefined, place
+            url, mediaType, mimeType, galleryUrls, heardAt
         );
     }
 
@@ -1108,8 +1106,6 @@ export class SocialBehavior extends BaseBehavior {
                     // No need to record separately here - prevents duplicate metrics
                     
                     // Send processed message via stream final chunk
-                    // Stopped while its words were checked: the bubble keeps what was shown, and no more of it is said or kept
-                    if (abortSignal?.aborted) break;
                     if (processedMessage.trim()) {
                         // Send the final chunk with the complete cleaned message
                         this.bot?.sendStreamMessage(spaceName, responseId, '', true, processedMessage, false, undefined, false, undefined, moodOf(parsedResponse.emotions));
@@ -2546,8 +2542,7 @@ export class SocialBehavior extends BaseBehavior {
     private cleanupConversations(config: SocialBehaviorConfig, currentTime: number): void {
         for (const [playerId, state] of this.activeConversations.entries()) {
             const duration = currentTime - state.startTime;
-            // One being replied to is left until the reply is out: removed mid-reply, its Stop would stay on screen and do nothing
-            if (duration > config.maxConversationDuration && !state.isGenerating) {
+            if (duration > config.maxConversationDuration) {
                 // Conversation too long, end it
                 this.activeConversations.delete(playerId);
                 this.conversationHistory.set(playerId, currentTime);

@@ -16,11 +16,9 @@ import {
     type ParsedReply,
 } from "@workadventure/shared-utils/src/ReplyCards";
 import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
-import { readBrickTellCard, type BrickTellCard } from "../../Bots/BrickTellCard";
 import { readCardPictures, readReplyBlocks } from "../../Bots/ReplyBlocks";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
 import { readBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
-import { readBotHeld, type BotHeld } from "../../Bots/BotHeld";
 import { readBotKeyRefused, type BotKeyRefused } from "../../Bots/BotKeyRefused";
 import { readBotToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
 import { readBotGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubAccess";
@@ -247,9 +245,7 @@ export class MatrixChatMessage implements ChatMessage {
     botStatus: BotStatusNote | undefined;
     botStatusAt: number | undefined;
     roomLink: BotRoomLink | undefined;
-    tellCard: BrickTellCard | undefined;
     replyLimit: BotReplyLimit | undefined;
-    held: BotHeld | undefined;
     keyRefused: BotKeyRefused | undefined;
     toolSignIn: BotToolSignIn | undefined;
     githubAccess: BotGitHubAccess | undefined;
@@ -296,22 +292,6 @@ export class MatrixChatMessage implements ChatMessage {
     groupTag: MediaGroupTag | undefined;
     /** The Matrix id of the sender, which only the same sender's messages can join a send with. */
     readonly senderId: string | undefined;
-
-    /**
-     * Only an original Brick answer in a chat of the two of them can take over a local preview: a direct chat, or one of two that the
-     * chat server has not typed as direct (the person's own Brick).
-     */
-    get liveReplyId(): string | undefined {
-        const two = () => this.room.getJoinedMemberCount() + this.room.getInvitedMemberCount() === 2;
-        if (this.isMyMessage || !botIdFromChatId(this.senderId) || (!this.isDirect && !two())) return undefined;
-        const id: unknown = this.event.getOriginalContent()["universe.live_reply"];
-        return typeof id === "string" ? id : undefined;
-    }
-
-    /** The words of a Brick's reply the person stopped: marked "Stopped". */
-    get stopped(): boolean {
-        return !!this.liveReplyId && this.event.getOriginalContent()["universe.stopped"] === true;
-    }
     /** The messages of the gallery this one opens, this one first (set once it is the gallery of its send). */
     private groupMembers: Writable<MatrixChatMessage[]> | undefined;
     /** This message as the single file it is, inside its gallery: its own type and its own content (the gallery's are the whole send's). */
@@ -336,11 +316,9 @@ export class MatrixChatMessage implements ChatMessage {
         this.botStatus = cards.botStatus;
         this.botStatusAt = cards.botStatusAt;
         this.roomLink = cards.roomLink;
-        this.tellCard = cards.tellCard;
         this.replyCards = cards.replyCards;
         this.wordsOutsideCards = cards.wordsOutsideCards;
         this.replyLimit = cards.replyLimit;
-        this.held = cards.held;
         this.keyRefused = cards.keyRefused;
         this.toolSignIn = cards.toolSignIn;
         this.githubAccess = cards.githubAccess;
@@ -688,11 +666,9 @@ export class MatrixChatMessage implements ChatMessage {
             // The homeserver's clock can differ from ours: the SDK's local timestamp is the send time on our clock.
             botStatusAt: botStatus ? this.event.localTimestamp : undefined,
             roomLink: readBotRoomLink(sender, content, window.location.origin),
-            tellCard: readBrickTellCard(sender, content),
             replyCards: this.readReplyCards(sender, content),
             wordsOutsideCards: this.readWordsOutsideCards(content),
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
-            held: readBotHeld(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             keyRefused: readBotKeyRefused(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             toolSignIn: readBotToolSignIn(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             githubAccess: readBotGitHubAccess(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
@@ -730,8 +706,7 @@ export class MatrixChatMessage implements ChatMessage {
         Object.assign(this, cards);
         this.content.set(this.getMessageContent());
         this.loadMediaUrl();
-        // A reply that only now shows it was being written live: the list is what takes its preview away
-        if (changed || this.liveReplyId) this.onCardsChanged?.();
+        if (changed) this.onCardsChanged?.();
         if (this.groupTag === undefined && this.groupMembers === undefined) {
             this.groupTag = readMediaGroup(this.event.getOriginalContent());
             if (this.groupTag !== undefined) this.onTagged?.();
@@ -743,11 +718,9 @@ export class MatrixChatMessage implements ChatMessage {
             botStatus: this.botStatus,
             botStatusAt: this.botStatusAt,
             roomLink: this.roomLink,
-            tellCard: this.tellCard,
             replyCards: this.replyCards,
             wordsOutsideCards: this.wordsOutsideCards,
             replyLimit: this.replyLimit,
-            held: this.held,
             keyRefused: this.keyRefused,
             toolSignIn: this.toolSignIn,
             githubAccess: this.githubAccess,
@@ -875,9 +848,7 @@ export class MatrixChatMessage implements ChatMessage {
         return !(
             this.botStatus ||
             this.replyLimit ||
-            this.held ||
             this.toolSignIn ||
-            this.tellCard ||
             this.brickOffer ||
             this.appOffer ||
             this.newJobOffer ||

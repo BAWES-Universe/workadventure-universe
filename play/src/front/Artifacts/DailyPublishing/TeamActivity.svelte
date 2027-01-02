@@ -7,7 +7,7 @@
     export let words: Words;
     export let locale: string;
     export let openTeamCopy: ((teamId: string, copyId: string, version: number) => void) | undefined = undefined;
-    export let teamId: string;
+    let teamId = me.teams[0]?.id;
     let team: Team | undefined;
     let failed = false;
     let turn = 0;
@@ -17,7 +17,7 @@
         failed = false;
         if (!id) return;
         try {
-            const result = await loadTeam(id, me.account);
+            const result = await loadTeam(id);
             if (req === turn && result.teamId === id) team = result;
         } catch {
             if (req === turn) failed = true;

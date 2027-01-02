@@ -53,8 +53,7 @@
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import type { ChatMessage, ChatRoom } from "../../Connection/ChatConnection";
     import type { ProximitySession } from "../../Connection/Proximity/ProximitySessions";
-    import LL, { locale } from "../../../../i18n/i18n-svelte";
-    import StopWriting from "../../LiveWords/StopWriting.svelte";
+    import LL from "../../../../i18n/i18n-svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
     import KeyPasteStrip from "../../Bricks/Apps/KeyPasteStrip.svelte";
@@ -136,10 +135,6 @@
     export let inputHint: string | undefined = undefined;
     /** Whether the mic shows. A bot's direct messages hide it until bots can hear notes. */
     export let allowVoiceNotes = true;
-    export let stopWriting: (() => void) | undefined = undefined;
-    export let hasLiveWords = false;
-    /** Told whether this box shows its own Stop just now: a draft, a file or a voice note has Send in its place. */
-    export let onStopShown: (shown: boolean) => void = () => undefined;
     /** Words only: no files, GIFs or voice notes. The Brick for guests (#1997) can only read what is written. */
     export let textOnly = false;
 
@@ -810,10 +805,6 @@
 
     // A cleared or sent message box starts again with every preview on.
     $: if (isEmptyMessage(message) && closedLinkPreviews.length > 0) closedLinkPreviews = [];
-    $: showsSend = !voiceActive && (!isEmptyMessage(message) || files.length !== 0);
-    $: showsStop = !!stopWriting && !voiceActive && !showsSend;
-    $: onStopShown(showsStop);
-    onDestroy(() => onStopShown(false));
 
     function onInputHandler() {
         // The field itself: the bound message can still hold what was there before this key.
@@ -1580,9 +1571,7 @@
 >
     <!-- Above the field: who is typing, what the message replies to, then the preview of the link being typed. -->
     <div class="above-field flex flex-col gap-2 p-2 absolute top-0 -translate-y-full w-full pointer-events-none">
-        {#if !hasLiveWords}
-            <TypingUsers typingMembers={$typingMembers} />
-        {/if}
+        <TypingUsers typingMembers={$typingMembers} />
         {#if $selectedChatMessageToReply !== null}
             <ReplyPreview message={$selectedChatMessageToReply} onClose={unselectChatMessageToReply} />
         {/if}
@@ -1686,11 +1675,11 @@
         bind:this={voiceComposer}
         bind:active={voiceActive}
         onStart={startVoiceNote}
-        canRecord={canRecordVoice && !stopWriting}
+        canRecord={canRecordVoice}
         onSend={sendVoiceNote}
         onError={(text) => showUploadError(text)}
     />
-    {#if showsSend}
+    {#if !voiceActive && (!isEmptyMessage(message) || files.length !== 0)}
         <button
             data-testid="sendMessageButton"
             class="send-button disabled:opacity-30 disabled:!cursor-none text-white py-0 px-3 m-0 h-full rounded-none"
@@ -1699,9 +1688,6 @@
         >
             <IconSend />
         </button>
-    {:else if showsStop && stopWriting}
-        <!-- In the send button's place while the box is empty (the approved drawing) -->
-        <StopWriting stop={stopWriting} locale={$locale} />
     {/if}
 </div>
 

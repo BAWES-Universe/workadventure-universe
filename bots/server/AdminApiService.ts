@@ -4,6 +4,7 @@
  * This service tracks bot configuration and usage across rooms, worlds, and universes.
  */
 
+import { teamRosterOf, type TeamRoster } from '../matrix/TeamRooms';
 import type { RedeemedTurn } from '../devices/types';
 import { randomUUID } from 'crypto';
 import axios, { type AxiosResponse } from 'axios';
@@ -17,8 +18,8 @@ import type { VoiceActiveAnswer, VoiceCredentialsAnswer, VoiceHealthReport, Voic
 import type { CleanupJob, CleanupOutcome, Lease, NoteHearingAnswer, Reservation, ReserveInput, TurnEvent, VoiceNoteCapabilities } from '../voice/VoiceNoteOrbit';
 import { brickLimitFrom } from '../ai/BrickLimit';
 import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './ComputerReports';
-import { brickTellingOf, type BrickTelling } from './BrickTellings';
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
+import { goodNewsOf, type GoodNews } from './BrickGoodNews';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
 import { parseAnswerSetting, type AnswerLength, type AnswerSetting } from '../../libs/shared-utils/src/AnswerSetting';
@@ -40,9 +41,7 @@ export type ReplyLimitKind = (typeof REPLY_LIMIT_KINDS)[number];
 /** Who reached it, so the card shows the one button that fits them: Sign in, Ask the maker, or Use my AI key. */
 export const REPLY_ASKERS = ['guest', 'member', 'maker'] as const;
 export type ReplyAsker = (typeof REPLY_ASKERS)[number];
-/** What Orbit answers when asked for budget warnings. */
-type BudgetWarnings = { messages?: import('./ReportDelivery').BudgetWarningMessage[] };
-export type ReplyAllowance = { allowed: true } | { allowed: false; limit: ReplyLimitKind; resetsAt: string; who: ReplyAsker; noTime?: true };
+export type ReplyAllowance = { allowed: true } | { allowed: false; limit: ReplyLimitKind; resetsAt: string; who: ReplyAsker; team?: boolean; ownKey?: boolean };
 
 export function resolveAdminApiEndpoint(adminApiUrl: string | URL, endpoint: string): string {
     const baseUrl = new URL(adminApiUrl.toString());
@@ -353,6 +352,10 @@ export interface BrickItemView {
 /** Orbit's answer to "can this person do this with this bot?" (POST /api/bots/:id/access). */
 export interface BotAccessAnswer {
     allowed: boolean;
+    /** Allowed as someone the Brick is shared with: asked about again every time, so someone removed is out at once. */
+    member?: boolean;
+    /** For them, a line to say once: someone changed what the Brick is told to do. */
+    note?: { line: string; at: string };
     code: 'allowed' | 'sign_in_required' | 'not_allowed' | 'no_room_access' | 'unknown_person' | 'shared_chat_id' | 'banned';
     /** A line to show as it is. Null when allowed. */
     reason: string | null;
@@ -485,7 +488,9 @@ export interface InstantListing {
 }
 
 /** Who an Instant call is for: a person's own chat message, or the Brick working for its owner on its own. */
-export type InstantWho = { requesterKey: string; forOwner?: undefined } | { forOwner: true; requesterKey?: undefined };
+export type InstantWho =
+    /** `team`: asked in a shared Brick's team chat, where whoever asked pays. */
+    { requesterKey: string; forOwner?: undefined; team?: boolean } | { forOwner: true; requesterKey?: undefined; team?: undefined };
 
 /**
  * What Orbit said to one Instant run (`POST /api/instant/run`, always HTTP 200 or 202). `refused` and `failed` carry a fixed reason and
@@ -603,8 +608,6 @@ export type GuestBrickAllowance =
     | { allowed: false; limit: 'guest' | 'universe'; resetsAt: string };
 
 const BRICK_CALL_TIMEOUT_MS = 8_000;
-/** The Instant sweep looks a batch of runs up at the provider, so it may take longer than one Brick call. */
-const INSTANT_SWEEP_TIMEOUT_MS = 60_000;
 /** Claiming due checks reads what each was told before, for a batch of up to fifty. */
 const BRICK_CLAIM_TIMEOUT_MS = 30_000;
 /** What this bot server can do that Orbit must know before it hands the work out. */
@@ -1016,6 +1019,8 @@ export type BotAiCredentialsAnswer =
           movedFromKey?: string;
           /** Orbit says the answer is for someone the Brick does not belong to (#2005): its owner's apps, files and computer stay out of the reply. */
           forOthers?: boolean;
+          /** Set with `forOthers` when the asker is someone the Brick is shared with: one of its team, not a stranger. */
+          member?: { part: 'runs' | 'uses'; holderName: string | null };
           /** Where the bot's images go, when that isn't left to its own model (the Vision row). Missing: as it always was. */
           vision?: BotVisionPlan;
       })
@@ -1059,8 +1064,6 @@ export type AiHealthReport = ({ ok: true } | { ok: false; rejected: boolean; sta
 };
 
 export class AdminApiService {
-    // One sweep per bot process, even if more than one service instance ticks while Orbit is still answering.
-    private static instantSweepRunning = false;
     private adminApiUrl: string;
     // Cache for room metadata (room URL -> metadata, cached for 5 minutes)
     private roomMetadataCache: Map<string, { data: { universeName: string; worldName: string; roomName: string }; cachedAt: number }> = new Map();
@@ -1530,6 +1533,8 @@ export class AdminApiService {
         allowed: boolean;
         reason: string | null;
         user: { uuid: string; name: string | null; isGuest: boolean } | null;
+        member?: boolean;
+        note?: { line: string; at: string };
     }> {
         const denied = (reason: string) => ({ allowed: false, reason, user: null });
         if (!this.isConfigured() || !process.env.BOT_SERVICE_TOKEN) {
@@ -1560,7 +1565,18 @@ export class AdminApiService {
             allowed: true,
             reason: null,
             user: { uuid: person.uuid, name: typeof person.name === 'string' ? person.name : null, isGuest: false },
+            ...(answer.member === true ? { member: true } : {}),
+            ...(typeof answer.note?.line === 'string' && typeof answer.note.at === 'string' ? { note: answer.note } : {}),
         };
+    }
+
+    /** The line about changed instructions was said to this person: Orbit does not give it again. Never throws. */
+    async instructionsTold(botId: string, userId: string, at: string): Promise<void> {
+        try {
+            await this.brickCall('post', `api/bots/${encodeURIComponent(botId)}/instructions-told`, { userId, at });
+        } catch (error) {
+            console.warn('[AdminApiService] Could not note that a line was said:', error instanceof Error ? error.message : error);
+        }
     }
 
     private async brickCall<T>(method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, body?: unknown, params?: Record<string, string>, timeoutMs: number = BRICK_CALL_TIMEOUT_MS, extraHeaders?: Record<string, string>): Promise<AxiosResponse<T>> {
@@ -1589,6 +1605,49 @@ export class AdminApiService {
         const brick = brickCardOf(response.data?.brick);
         if (!brick) throw new Error('Orbit answered without a Brick');
         return { made: response.data?.made === true, brick };
+    }
+
+    /**
+     * The Bricks of the person writing to this Brick and the ones they are in; with `brickId`, who is in that one; with
+     * `find`, who could be added by that name. Orbit answers only for their own chat (their Brick, or one shared with them).
+     */
+    async readTeam(viaBotId: string, userId: string, ask: { brickId?: string | null; find?: string } = {}): Promise<unknown> {
+        const params = { userId, ...(ask.brickId ? { brickId: ask.brickId } : {}), ...(ask.find !== undefined ? { find: ask.find } : {}) };
+        return (await this.brickCall<unknown>('get', `api/bots/${encodeURIComponent(viaBotId)}/team`, undefined, params)).data;
+    }
+
+    /** The person tapped yes on a change to a shared Brick: Orbit does each step it lets them do, and says which. */
+    async changeTeam(viaBotId: string, userId: string, change: Record<string, unknown>): Promise<unknown> {
+        const answer = (await this.brickCall<unknown>('post', `api/bots/${encodeURIComponent(viaBotId)}/team`, { userId, ...change })).data;
+        // New settings or a new holder: no copy read before the tap answers the next message
+        if (change.settings || change.leave || change.takeOver) await this.onBrickSaved?.(typeof change.brickId === 'string' ? change.brickId : viaBotId);
+        return answer;
+    }
+
+    /** A shared Brick's team chat and who may be in it now; null for no such Brick. Throws when Orbit cannot say. */
+    async teamRoom(botId: string): Promise<TeamRoster | null> {
+        try {
+            const data = (await this.brickCall<unknown>('get', `api/bots/${encodeURIComponent(botId)}/team-chat`)).data;
+            const roster = teamRosterOf(data);
+            if (!roster) throw new Error('Orbit answered without the team');
+            return roster;
+        } catch (error) {
+            if (axios.isAxiosError(error) && error.response?.status === 404) return null;
+            throw error;
+        }
+    }
+
+    /** Keeps the room made for a team chat. Answers the room that is the team chat now, which may be one made before. */
+    async keepTeamRoom(botId: string, roomId: string, replaces?: string | null): Promise<string | null> {
+        const data = (await this.brickCall<{ roomId?: unknown }>('put', `api/bots/${encodeURIComponent(botId)}/team-chat`, { roomId, ...(replaces ? { replaces } : {}) })).data;
+        return typeof data?.roomId === 'string' ? data.roomId : null;
+    }
+
+    /** Every team chat, or the one this room is. */
+    async teamRooms(roomId?: string): Promise<{ botId: string; roomId: string }[]> {
+        const data = (await this.brickCall<{ chats?: unknown }>('get', 'api/team-chats', undefined, roomId ? { roomId } : undefined)).data;
+        if (!Array.isArray(data?.chats)) throw new Error('Orbit answered without the team chats');
+        return (data.chats as { botId?: unknown; roomId?: unknown }[]).flatMap((chat) => (typeof chat.botId === 'string' && typeof chat.roomId === 'string' ? [{ botId: chat.botId, roomId: chat.roomId }] : []));
     }
 
     /** Told when a Brick's settings were just saved from its chat, so no copy read before the change answers the next message. */
@@ -1687,12 +1746,6 @@ export class AdminApiService {
         if ((action === 'event' || action === 'notice') && (response.data as { ok?: unknown } | undefined)?.ok !== true) {
             throw new Error('Orbit did not acknowledge');
         }
-        return response.data;
-    }
-
-    /** The budget warnings waiting to be said to super admins in chat ({ action: 'claim' }), and telling Orbit one was ({ action: 'sent', key }). */
-    async budgetWarnings(body: object): Promise<BudgetWarnings> {
-        const response = await this.brickCall<BudgetWarnings>('post', 'api/bricks/budget-warnings', body);
         return response.data;
     }
 
@@ -1978,16 +2031,35 @@ export class AdminApiService {
     }
 
     /** The person was told their goal or task waits for usage. Called only after it went out. True when Orbit kept it. */
-    async keepItemHeldTold(itemId: string, waitId: string, eventId?: string, delivery?: string): Promise<boolean> {
+    async keepItemHeldTold(itemId: string, waitId: string): Promise<boolean> {
         try {
-            await this.brickCall('post', `api/bricks/items/held/${encodeURIComponent(itemId)}/told`, {
-                waitId,
-                ...(eventId ? { eventId } : {}),
-                ...(delivery ? { delivery } : {}),
-            });
+            await this.brickCall('post', `api/bricks/items/held/${encodeURIComponent(itemId)}/told`, { waitId });
             return true;
         } catch (error) {
             console.warn('[AdminApiService] Could not keep that a wait was told:', error instanceof Error ? error.message : error);
+            return false;
+        }
+    }
+
+    /** The good news to tell people about their work on Discover now. None from an Orbit from before this; throws when Orbit cannot be asked. */
+    async claimGoodNews(): Promise<GoodNews[]> {
+        try {
+            const response = await this.brickCall<{ news?: unknown }>('post', 'api/bricks/news/due', {}, undefined, BRICK_CLAIM_TIMEOUT_MS);
+            const news = Array.isArray(response.data?.news) ? response.data.news : [];
+            return news.map(goodNewsOf).filter((one): one is GoodNews => one !== null);
+        } catch (error) {
+            if ((error as { response?: { status?: number } })?.response?.status === 404) return [];
+            throw error;
+        }
+    }
+
+    /** The news went out. Called only after it did. True when Orbit kept it. */
+    async keepGoodNewsTold(id: string): Promise<boolean> {
+        try {
+            await this.brickCall('post', `api/bricks/news/${encodeURIComponent(id)}/told`, {});
+            return true;
+        } catch (error) {
+            console.warn('[AdminApiService] Could not keep that good news was told:', error instanceof Error ? error.message : error);
             return false;
         }
     }
@@ -2044,23 +2116,6 @@ export class AdminApiService {
             if (axios.isAxiosError(error) && error.response?.status === 404) return true;
             console.warn('[AdminApiService] Could not keep that a computer file was delivered:', error instanceof Error ? error.message : error);
             return false;
-        }
-    }
-
-    /** What people's own Bricks are to tell them now (Orbit keeps it; the bot server says it). Throws when Orbit cannot be asked. */
-    async tellings(): Promise<BrickTelling[]> {
-        const response = await this.brickCall<{ tellings?: unknown }>('get', 'api/brick-tellings');
-        const tellings = Array.isArray(response.data?.tellings) ? response.data.tellings : [];
-        return tellings.map(brickTellingOf).filter((telling): telling is BrickTelling => telling !== null);
-    }
-
-    /** That a telling reached the chat, or never can. Never throws: one Orbit did not take is offered again and said as the same message. */
-    async keepTelling(id: string, outcome: { said: true } | { said: false; why: string }): Promise<void> {
-        try {
-            await this.brickCall('post', 'api/brick-tellings', 'why' in outcome ? { id, outcome: 'undeliverable', why: outcome.why.slice(0, 20) } : { id, outcome: 'said' });
-        } catch (error) {
-            if (axios.isAxiosError(error) && error.response?.status === 404) return;
-            console.warn('[AdminApiService] Could not keep that a telling was said:', error instanceof Error ? error.message : error);
         }
     }
 
@@ -2262,8 +2317,8 @@ export class AdminApiService {
     }
 
     /** The Instant tools this Brick may be offered now (Orbit decides: Apps its owner switched on for it, only while Instant can really run). Null when Orbit cannot say. */
-    async instantTools(botId: string): Promise<InstantListing | null> {
-        const answer = await this.instantCall('get', 'api/instant/tools', undefined, { botId }, INSTANT_LIST_TIMEOUT_MS);
+    async instantTools(botId: string, team?: string): Promise<InstantListing | null> {
+        const answer = await this.instantCall('get', 'api/instant/tools', undefined, { botId, ...(team ? { team } : {}) }, INSTANT_LIST_TIMEOUT_MS);
         if (answer.status !== 200) return null;
         const list = Array.isArray(answer.data.tools) ? answer.data.tools : [];
         const tools: InstantToolInfo[] = [];
@@ -2312,6 +2367,7 @@ export class AdminApiService {
                 // The task this run is part of: Orbit's rules about one task count all of its runs
                 ...(ask.taskKey ? { taskKey: ask.taskKey } : {}),
                 ...(ask.forOwner ? { forOwner: true } : { requesterKey: ask.requesterKey }),
+                ...(ask.team ? { team: true } : {}),
             },
             undefined,
             INSTANT_RUN_TIMEOUT_MS
@@ -2349,8 +2405,14 @@ export class AdminApiService {
      * Opens the receipt of a task for the person who asked, for Activity on the Usage page (Orbit `POST /api/bots/:id/task-receipts`). Once for each
      * Brick and task: opening it again finds it. Null when Orbit cannot say or says no: a receipt is never in the way of a reply.
      */
-    async openTaskReceipt(botId: string, userId: string, task: { taskKey: string; title: string; category: 'apps' | 'computer' }): Promise<TaskReceiptOpened | null> {
-        const answer = await this.instantCall('post', `api/bots/${encodeURIComponent(botId)}/task-receipts`, { userId, action: 'open', taskKey: task.taskKey, title: task.title, category: task.category }, undefined, INSTANT_LIST_TIMEOUT_MS);
+    async openTaskReceipt(botId: string, userId: string, task: { taskKey: string; title: string; category: 'apps' | 'computer'; team?: boolean }): Promise<TaskReceiptOpened | null> {
+        const answer = await this.instantCall(
+            'post',
+            `api/bots/${encodeURIComponent(botId)}/task-receipts`,
+            { userId, action: 'open', taskKey: task.taskKey, title: task.title, category: task.category, ...(task.team ? { team: true } : {}) },
+            undefined,
+            INSTANT_LIST_TIMEOUT_MS
+        );
         if (answer.status !== 200 && answer.status !== 201) return null;
         const paid = answer.data.paidBy as { label?: unknown } | undefined;
         const generation = wholeGeneration(answer.data.generation);
@@ -2804,22 +2866,6 @@ export class AdminApiService {
         }
     }
 
-    /**
-     * Has Orbit finish what Instant Apps runs left open: unfinished runs are looked up and settled or released, give-backs and usage
-     * records are mended, trusted prices are checked and page payments nobody watches are asked about. Never throws.
-     */
-    async sweepInstant(): Promise<void> {
-        if (AdminApiService.instantSweepRunning) return;
-        AdminApiService.instantSweepRunning = true;
-        try {
-            await this.brickCall('post', 'api/instant/sweep', {}, undefined, INSTANT_SWEEP_TIMEOUT_MS);
-        } catch (error) {
-            console.warn('[AdminApiService] Could not sweep Instant Apps:', error instanceof Error ? error.message : error);
-        } finally {
-            AdminApiService.instantSweepRunning = false;
-        }
-    }
-
     /** Has Orbit remove every deleted Brick whose days are over (#1996), and names them. Empty when Orbit cannot be asked. */
     async sweepBricks(): Promise<string[]> {
         try {
@@ -2837,7 +2883,7 @@ export class AdminApiService {
      * or (when the owner chose "Stop replying" for a key that is down) with a resting line and no provider at all.
      * Returns null when Orbit does not know the bot or has no such route yet.
      */
-    async getBotAiCredentials(botId: string, forOthers?: { asker: string; roomUrl?: string }): Promise<BotAiCredentialsAnswer | null> {
+    async getBotAiCredentials(botId: string, forOthers?: { asker: string; roomUrl?: string; nearby?: boolean }): Promise<BotAiCredentialsAnswer | null> {
         if (!this.isConfigured()) {
             return null;
         }
@@ -2854,7 +2900,7 @@ export class AdminApiService {
                     headers: { Authorization: `Bearer ${botServiceToken}` },
                     timeout: 15000,
                     // A Brick that walks beside its owner (#2005) is asked about who is about to be answered, and where
-                    ...(forOthers ? { params: { asker: forOthers.asker, ...(forOthers.roomUrl ? { roomUrl: forOthers.roomUrl } : {}) } } : {}),
+                    ...(forOthers ? { params: { asker: forOthers.asker, ...(forOthers.roomUrl ? { roomUrl: forOthers.roomUrl } : {}), ...(forOthers.nearby ? { nearby: '1' } : {}) } } : {}),
                 }
             );
             return response.data;
@@ -3150,13 +3196,12 @@ export class AdminApiService {
                 input,
                 { headers: { Authorization: `Bearer ${botServiceToken}` }, timeout: 5000 }
             );
-            const body = response.data as Partial<{ allowed: boolean; limit: string; resetsAt: string; who: string; noTime: boolean }>;
+            const body = response.data as Partial<{ allowed: boolean; limit: string; resetsAt: string; who: string; team: boolean; ownKey: boolean }>;
             if (body?.allowed !== false) return { allowed: true };
             const limit = REPLY_LIMIT_KINDS.find((kind) => kind === body.limit);
             const who = REPLY_ASKERS.find((asker) => asker === body.who);
             if (!limit || !who || typeof body.resetsAt !== 'string' || Number.isNaN(Date.parse(body.resetsAt))) return { allowed: true };
-            const noTime = body.noTime === true && limit === 'universe-ai' && who !== 'guest' && input.isGuest !== true;
-            return { allowed: false, limit, resetsAt: body.resetsAt, who, ...(noTime ? { noTime: true as const } : {}) };
+            return { allowed: false, limit, resetsAt: body.resetsAt, who, ...(body.team === true ? { team: true } : {}), ...(body.ownKey === true ? { ownKey: true } : {}) };
         } catch (error) {
             const msg = (axios.isAxiosError(error) && error.response?.status) || (error as Error)?.message || 'Unknown error';
             console.warn(`[AdminApiService] Reply limit check failed, letting the reply through: ${msg}`);
@@ -3881,8 +3926,6 @@ export class AdminApiService {
         greeting?: boolean;
         /** A look Universe AI's vision took at an image (G7): the person's Universe AI use, never counted as a reply. */
         imageRead?: boolean;
-        /** The check of a message sent mid-reply: its cost, never a reply. Always sent with `greeting`, which no reply limit counts. */
-        midReplyCheck?: boolean;
     }): Promise<boolean> {
         if (!this.isConfigured()) {
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -3922,7 +3965,6 @@ export class AdminApiService {
                 // A look at an image is also marked a greeting, so an Orbit from before image looks still keeps it out of every reply
                 // count; an Orbit that knows `imageRead` stores it as a look at an image and not as a greeting
                 ...(usage.imageRead ? { imageRead: true, greeting: true } : {}),
-                ...(usage.midReplyCheck ? { midReplyCheck: true } : {}),
             };
 
             if (process.env.ENABLE_BOT_DEBUG === 'true') {

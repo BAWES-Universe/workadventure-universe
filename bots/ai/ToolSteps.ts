@@ -3,9 +3,9 @@
  * message per call. Each step says what the bot does in plain words, about what, and whether it worked. The game draws
  * it from the `universe.steps` field of one direct message that the bot server updates in place.
  */
-import { BROKE_OFF_STEP_NOTE, CHANGE_ARTIFACT_TOOL, CUT_OFF_STEP_NOTE, LIST_ARTIFACTS_TOOL, MAKE_ARTIFACT_TOOL, cutOffStepDone } from './ArtifactTools';
-import type { DraftBuild } from './types';
+import { CHANGE_ARTIFACT_TOOL, CUT_OFF_STEP_NOTE, LIST_ARTIFACTS_TOOL, MAKE_ARTIFACT_TOOL, cutOffStepDone } from './ArtifactTools';
 import { MAKE_BRICK_TOOL } from './BrickTools';
+import { TEAM_READ_TOOL } from './TeamTools';
 import { MAKE_FILE_TOOL } from './MakeFileTool';
 import { REPORT_TOOL } from './ReportTools';
 import { FORGET_MEMORY_TOOL } from './MemoryTools';
@@ -15,9 +15,6 @@ import { CHANGE_TASK_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, 
 import { instantSlugOf, isInstantTool } from './InstantTools';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import { actionName, batchExtras, describeBatch, plainLabel, plainWords, readsAsWords, withoutProvider } from '../mcp/AppBatch';
-
-/** How the game marks the chat line its Stop button sends in a bubble (play: botReply.ts): the bot stops by the mark, never by the words. */
-export const BOT_STOP_ID_PREFIX = 'universe-stop-';
 
 /** What a step is about, for the working emoji beside the bot's Woka (#1667): reading ("📖"), searching ("🔎") or writing ("✍️"). */
 export type StepKind = 'read' | 'search' | 'write';
@@ -41,8 +38,6 @@ export interface ToolStep {
     kind?: StepKind;
     /** A batch call named by what its tools do. A call announced before its arguments were complete is not, and is renamed once they are. */
     byActions?: boolean;
-    /** Given by a reply whose calls are announced before they are made: `yes` until the call has gone to its tool. */
-    unsent?: { yes: boolean };
 }
 
 /** One labelled line of what a step sent or got back, for a step opened in a direct message (#2061). */
@@ -67,20 +62,11 @@ export interface ToolStepResult {
     at?: number;
     /** The call asked a question or changed nothing: neither done nor failed, so it never counts as "didn't work" (the step's own words say what happened). */
     noChange?: boolean;
-    /** The reply was cut while it ran or before it could: how the line ends says whether that was the person's own Stop. */
-    cancelled?: boolean;
-    /** Cut before it left: Stop has nothing to say about it. */
-    notSent?: boolean;
     /** What the step says once it has ended, when "Forgot" or "Read a page" would be untrue ("Didn't forget anything"). */
     done?: string;
-    /** What the step counts with in the finished line, when not with the other calls of its tool. */
-    group?: string;
 }
 
-/**
- * unknown: the call went out and no answer came back, so it may have run (#1692). waiting: a card waits for the person's OK (#2061).
- * running, once the line is over: the person's own Stop came first, so it neither failed nor finished.
- */
+/** unknown: the call went out and no answer came back, so it may have run (#1692). waiting: a card waits for the person's OK (#2061). */
 export type StepState = 'running' | 'done' | 'failed' | 'unknown' | 'waiting';
 
 export interface ShownStep {
@@ -101,15 +87,6 @@ export interface ShownStep {
     shows?: StepLine[];
 }
 
-/** What the bot is doing when no call runs (#2346). The game words it, and runs its clock from `since`. */
-export interface StepsNow {
-    what: 'thinking' | 'working';
-    since: number;
-}
-
-/** A file written in parts, as far as it got: the one card that says it is still being built, or was not finished (#2346). */
-export type StepsBuild = DraftBuild;
-
 /** What the `universe.steps` field carries. */
 export interface StepsField {
     v: 1;
@@ -122,19 +99,6 @@ export interface StepsField {
     /** Once the reply is over: how long the steps took in all, in whole milliseconds (#2061; never a fraction, see `ms`). */
     tookMs?: number;
     steps: ShownStep[];
-    /** Set while working: the model is thinking, or has said nothing for a while (#2346). */
-    now?: StepsNow;
-    build?: StepsBuild;
-    /** How long the model thought in this reply, in whole milliseconds. */
-    thoughtMs?: number;
-    /** The person who asked stopped the reply. */
-    byPerson?: true;
-    /** In nearby chat, which everyone there reads: the player who asked, the only one offered Stop. */
-    askedBy?: number | string;
-    /** The reply this line belongs to: Stop names it, so a late one never reaches the next reply. */
-    replyId?: string;
-    /** An artifact is being made or changed right now (#2346). */
-    making?: 'new' | 'change';
 }
 
 const DETAIL_MAX = 60;
@@ -167,6 +131,8 @@ const OWN_STEPS: Record<string, (args: Record<string, unknown>) => Omit<ToolStep
         const name = shown(args.name);
         return { doing: name ? `Making ${name}` : 'Making a Brick', done: name ? `Made ${name}` : 'Made a Brick', detail: asDetail(shown(args.line)), group: `make_brick:${name ?? ''}`, kind: 'write' };
     },
+    // Who is in a shared Brick. Asking to change it is no step: its card says it
+    [TEAM_READ_TOOL]: () => ({ doing: 'Looking at who can use it', done: 'Looked at who can use it', group: 'shared_brick_people', kind: 'read' }),
     // A note to the Universe team (mock "Brick reports inbox"): "Sent to the Universe team", with its title under it
     [REPORT_TOOL]: () => ({ doing: 'Sending to the Universe team', done: 'Sent to the Universe team', group: 'send_to_universe_team', kind: 'write' }),
     // Forgetting something about the person (game #2003): "Forgot", with their own words under it
@@ -194,12 +160,11 @@ function asDetail(line: string | undefined): string | undefined {
 }
 
 /** How a group reads in the summary, by count. Groups without one say "<done> 3 times". */
-const OWN_GROUPS: Record<string, (count: number, done: string) => string> = {
+const OWN_GROUPS: Record<string, (count: number) => string> = {
     page: (n) => (n === 1 ? 'Read 1 page' : `Read ${n} pages`),
     make_artifact: (n) => (n === 1 ? 'Made an artifact' : `Made ${n} artifacts`),
     make_file: (n) => (n === 1 ? 'Made a file' : `Made ${n} files`),
     change_artifact: (n) => (n === 1 ? 'Changed an artifact' : `Changed an artifact ${n} times`),
-    draft_part: (n, done) => (n === 1 ? done : `Wrote ${n} parts`),
 };
 
 /** The line once every call has finished and the answer is being written. */
@@ -285,22 +250,12 @@ export function tidyName(name: string): string {
 export function resultOf(id: string, result: unknown, name?: string): ToolStepResult {
     if (result && typeof result === 'object' && !Array.isArray(result)) {
         const r = result as Record<string, unknown>;
-        // A step of a file written in parts: what was planned or written, never "Made an artifact" before it is whole (#2346)
-        if (r.draft === true && !r.error && typeof r.total === 'number') {
-            return typeof r.written === 'string'
-                ? { id, ok: true, done: `Wrote part ${r.done} of ${r.total}`, group: 'draft_part' }
-                : { id, ok: true, done: `Planned ${r.total} parts`, group: 'draft_plan' };
-        }
-        // The last part: the file is saved whole, whether the draft made a new one or changed one
-        if (typeof r.finishedDraft === 'string' && r.success === true) return { id, ok: true, done: 'Saved an artifact', group: 'draft_saved' };
         // A make or change cut off at the reply's length limit: said in the person's words, never the model's instruction to build it in parts
         if (r.cutOff === true && (name === MAKE_ARTIFACT_TOOL || name === CHANGE_ARTIFACT_TOOL)) {
-            return { id, ok: false, done: cutOffStepDone(name), note: r.broke === true ? BROKE_OFF_STEP_NOTE : CUT_OFF_STEP_NOTE };
+            return { id, ok: false, done: cutOffStepDone(name), note: CUT_OFF_STEP_NOTE };
         }
         // A file made with make_file cut off the same way: nothing was sent
-        if (r.cutOff === true && name === MAKE_FILE_TOOL) {
-            return { id, ok: false, done: "Couldn't finish the file", note: r.broke === true ? 'The reply broke off. Nothing was sent' : 'Too long for one reply. Nothing was sent' };
-        }
+        if (r.cutOff === true && name === MAKE_FILE_TOOL) return { id, ok: false, done: "Couldn't finish the file", note: 'Too long for one reply. Nothing was sent' };
         // A card is waiting for someone's OK: nothing ran, so the step must not read "Used ..." (#1657)
         if (r.status === 'waiting_for_ok') return { id, ok: false, waiting: true, note: 'Waiting for your OK. Nothing ran yet' };
         // Forgetting that removed nothing (asked which memory they mean, a question, already gone): the step must not read
@@ -315,7 +270,7 @@ export function resultOf(id: string, result: unknown, name?: string): ToolStepRe
             const why = typeof r.error === 'string' ? r.error : typeof r.message === 'string' ? r.message : undefined;
             // A tool server call that may have run is not a failure; a cancelled turn stays as it was
             const unknown = r.outcome === 'uncertain' && r.cancelled !== true;
-            return { id, ok: false, ...(unknown ? { unknown } : {}), ...(r.cancelled === true ? { cancelled: true, ...(r.outcome === 'not_sent' ? { notSent: true } : {}) } : {}), note: noteOf(why) };
+            return { id, ok: false, ...(unknown ? { unknown } : {}), note: noteOf(why) };
         }
     }
     return { id, ok: true };
@@ -326,14 +281,9 @@ export function resultOf(id: string, result: unknown, name?: string): ToolStepRe
  * result only changes the step it belongs to.
  */
 export class ReplySteps {
-    private steps: Array<ToolStep & { state: StepState; again?: boolean; note?: string; began: number; ms?: number; shows?: StepLine[]; cut?: boolean }> = [];
+    private steps: Array<ToolStep & { state: StepState; again?: boolean; note?: string; began: number; ms?: number; shows?: StepLine[] }> = [];
     private state: StepsField['state'] = 'working';
     private endedAt: number | undefined;
-    private now: StepsNow | undefined;
-    private build: StepsBuild | undefined;
-    private thoughtMs = 0;
-    private waited = false;
-    private byPerson = false;
     readonly startedAt: number;
 
     constructor(now = Date.now()) {
@@ -344,32 +294,12 @@ export class ReplySteps {
         return this.steps.length;
     }
 
-    /** The model is thinking, or nothing has come for a while (#2346). */
-    wait(what: StepsNow['what'], since = Date.now()): void {
-        this.waited = true;
-        this.now = { what, since: Math.round(since) };
-    }
-
-    /** Something came: the wait is over. True when the line showed one. */
-    proceed(now = Date.now()): boolean {
-        if (!this.now) return false;
-        if (this.now.what === 'thinking') this.thoughtMs += msBetween(this.now.since, now);
-        this.now = undefined;
-        return true;
-    }
-
-    /** How far a file written in parts has got. A saved one stays on the line, so the chat drops an earlier card of it. */
-    building(build: DraftBuild): void {
-        this.build = { ...build };
-    }
-
     start(steps: ToolStep[], now = Date.now()): void {
         for (const step of steps) {
             // A call is announced when it begins and again when its arguments are complete: the second time only
             // fills in what it is about
             const begun = this.steps.find((s) => s.id === step.id && s.state === 'running');
             if (begun) {
-                if (step.unsent) begun.unsent = step.unsent;
                 // A batch call announced before its tools were known has the provider's title: it takes its real name now
                 if (step.byActions && !begun.byActions) {
                     Object.assign(begun, { doing: step.doing, done: step.done, kind: step.kind, byActions: true });
@@ -391,91 +321,45 @@ export class ReplySteps {
         for (const result of results) {
             const step = this.steps.find((s) => s.id === result.id && s.state === 'running');
             if (!step) continue;
-            // Cut short is not how the call went: it stays unfinished until the line ends
-            if (result.cancelled) {
-                step.cut = true;
-                if (result.notSent) step.unsent = { yes: true };
-                if (result.note) step.note = result.note;
-                if (result.shows?.length) step.shows = result.shows;
-                continue;
-            }
             step.state = result.ok || result.noChange ? 'done' : result.waiting ? 'waiting' : result.unknown ? 'unknown' : 'failed';
             step.ms = msBetween(step.began, result.at ?? now);
             if (result.shows?.length) step.shows = result.shows;
             if (result.note) step.note = result.note;
             if (result.done) step.done = result.done;
-            if (result.group) step.group = result.group;
             changed = true;
         }
         return changed;
     }
 
-    /** The answer came: anything still running counts as done, since its result was used. One that was cut short was not. */
+    /** The answer came: anything still running counts as done, since its result was used. */
     end(now = Date.now()): void {
         for (const step of this.steps) {
             if (step.state !== 'running') continue;
-            step.state = step.cut ? 'failed' : 'done';
+            step.state = 'done';
             step.ms = msBetween(step.began, now);
         }
-        this.proceed(now);
-        this.settleBuild();
         this.state = 'done';
         this.endedAt = now;
     }
 
-    /**
-     * The App actions that change something and had already left when the reply was stopped: the ones that worked, and the ones that may
-     * have (still running, or no answer came back). Read before `stop`, which gives up on the running ones.
-     */
-    wentOut(): { done: string[]; maybe: string[] } {
-        // A call only announced has not left: there is nothing to say about it
-        const named = (states: StepState[]) => [
-            ...new Set(this.steps.filter((step) => step.group?.startsWith('tool:') && step.kind === 'write' && states.includes(step.state) && !(step.state === 'running' && step.unsent?.yes)).map((step) => hideSecrets(step.done.replace(/^Used /, '')))),
-        ];
-        return { done: named(['done']), maybe: named(['running', 'unknown']) };
-    }
-
-    /**
-     * The reply failed part-way, or the person stopped it. A failed reply's unfinished steps didn't work. The person's own
-     * Stop is not a failure: those stay unfinished and say what was being done, never that it was.
-     */
-    stop(now = Date.now(), byPerson = false): void {
-        this.proceed(now);
-        this.byPerson = byPerson;
+    /** The reply failed part-way: what didn't finish stays unfinished. */
+    stop(now = Date.now()): void {
         for (const step of this.steps) {
             if (step.state !== 'running') continue;
+            step.state = 'failed';
             step.ms = msBetween(step.began, now);
-            if (byPerson) {
-                step.done = step.doing;
-                delete step.note;
-            } else step.state = 'failed';
         }
-        this.settleBuild();
         this.state = 'stopped';
         this.endedAt = now;
     }
 
-    /** A file still in parts when the reply is over is not finished; one with no part saved has nothing to show (#2346). */
-    private settleBuild(): void {
-        if (!this.build || this.build.state === 'done') return;
-        this.build = this.build.done > 0 ? { ...this.build, state: 'unfinished' } : undefined;
-    }
-
     field(): StepsField {
-        // A file being written in one piece has no parts to count, but it is still the long work a person may want to stop
-        const running = this.state === 'working' && !this.now ? this.steps.filter((s) => s.state === 'running').at(-1) : undefined;
-        const making = running?.group === MAKE_ARTIFACT_TOOL ? ('new' as const) : running?.group === CHANGE_ARTIFACT_TOOL ? ('change' as const) : undefined;
         return {
             v: 1,
             state: this.state,
-            line: hideSecrets(this.state === 'working' ? this.liveLine() : this.foldedLine()),
+            line: hideSecrets(this.state === 'working' ? this.liveLine() : summaryOf(this.steps)),
             startedAt: this.startedAt,
             ...(this.endedAt !== undefined && this.state !== 'working' ? { tookMs: msBetween(this.startedAt, this.endedAt) } : {}),
-            ...(this.now ? { now: this.now } : {}),
-            ...(making ? { making } : {}),
-            ...(this.build ? { build: { ...this.build, title: hideSecrets(this.build.title) } } : {}),
-            ...(this.thoughtMs && this.state !== 'working' ? { thoughtMs: this.thoughtMs } : {}),
-            ...(this.byPerson ? { byPerson: true as const } : {}),
             // Every word a step carries is read through the secret hider once more here, where the field is made: a detail or a line that came from a tool's
             // answer or arguments by any route never shows part of a key, token or login code
             steps: this.steps.map(({ doing, done, detail, state, again, note, kind, ms, shows }) => ({
@@ -507,34 +391,10 @@ export class ReplySteps {
      * call has finished, the bot is writing its answer, so the line stops saying "Using".
      */
     private liveLine(): string {
-        // The part being written is the one after those saved
-        const part = this.build?.state === 'building' ? `part ${Math.min(this.build.done + 1, this.build.total)} of ${this.build.total}` : undefined;
-        if (this.now?.what === 'thinking') return part ? `Thinking about ${part}` : 'Thinking';
-        if (this.now) return 'Working';
         const running = this.steps.filter((s) => s.state === 'running').at(-1);
-        if (running) return part && WRITES_A_PART.has(running.group) ? `Writing ${part}` : running.doing;
-        if (part) return `Writing ${part}`;
-        return this.steps.length || this.waited ? WRITING_LINE : '';
+        if (running) return running.doing;
+        return this.steps.length ? WRITING_LINE : '';
     }
-
-    /** The line once the reply is over: what its calls did, or with no call, how long it took. */
-    private foldedLine(): string {
-        const took = duration(msBetween(this.startedAt, this.endedAt ?? this.startedAt));
-        if (this.byPerson) return `Stopped after ${took}`;
-        // The card under the line says how far it got
-        if (this.build?.state === 'unfinished') return `Couldn't finish · ${took}`;
-        if (this.steps.length) return summaryOf(this.steps);
-        if (this.state === 'stopped') return `Couldn't finish · ${took}`;
-        return this.thoughtMs ? `Thought for ${duration(this.thoughtMs)}` : `Worked for ${took}`;
-    }
-}
-
-const WRITES_A_PART = new Set([MAKE_ARTIFACT_TOOL, CHANGE_ARTIFACT_TOOL]);
-
-/** "12 s", "1m 32s". */
-function duration(ms: number): string {
-    const seconds = Math.max(1, Math.round(ms / 1000));
-    return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
 /** "Read 1 page · Used Generate music 6 times": every group that worked at least once, in the order it first ran. */
@@ -551,7 +411,7 @@ export function summaryOf(steps: Array<{ group?: string; done: string; state: St
         else groups.set(key, { done: step.done, count: 1 });
     }
     const parts = [...groups.entries()].map(([key, { done, count }]) =>
-        OWN_GROUPS[key] ? OWN_GROUPS[key](count, done) : count > 1 ? `${done} ${count} times` : done
+        OWN_GROUPS[key] ? OWN_GROUPS[key](count) : count > 1 ? `${done} ${count} times` : done
     );
     if (parts.length) return parts.join(' · ');
     // Nothing worked: the line only counts, and says how many didn't work beside it
