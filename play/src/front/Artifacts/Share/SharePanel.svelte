@@ -31,6 +31,7 @@
         IconChevronDown,
         IconChevronLeft,
         IconChevronRight,
+        IconClock,
         IconCompass,
         IconCompassOff,
         IconCopy,
@@ -43,6 +44,7 @@
         IconRefresh,
         IconShare2,
         IconSparkles,
+        IconUserCheck,
         IconUsers,
         IconX,
     } from "@wa-icons";
@@ -122,7 +124,31 @@
     // The row shows the universe the person is in; its page lets them switch
     $: rowTeam = known ? defaultTeam(known) : undefined;
     $: team = known?.find((one) => one.id === teamId) ?? rowTeam;
-    $: fixable = why?.kind === "secret" || (why?.kind === "reason" && why.fix);
+    $: fixable = why?.kind === "secret" || (!!why && why.kind !== "held" && why.fix);
+    // A held page keeps its own button; for a refused one Orbit says whether the maker asked, and what came of it
+    $: review = why && why.kind !== "held" ? status?.review : undefined;
+    $: rule = why?.kind === "rule" ? why.rule : undefined;
+    $: ruleText = rule
+        ? {
+              scam: [words.ruleScam, words.ruleScamBody, words.agreesScam],
+              hate: [words.ruleHate, words.ruleHateBody, words.agreesHate],
+              violence: [words.ruleViolence, words.ruleViolenceBody, words.agreesViolence],
+              sexual: [words.ruleSexual, words.ruleSexualBody, words.agreesSexual],
+          }[rule]
+        : undefined;
+    $: keptOffText = ruleText
+        ? ruleText[2]
+        : why?.kind === "secret"
+        ? words.agreesSecret
+        : status?.reason?.code === "policy"
+        ? words.agreesPolicy
+        : words.agrees;
+
+    function askedLine(at: string | undefined) {
+        const when = day(at ?? new Date().toISOString());
+        const recent = when === library.today || when === library.yesterday;
+        return fill(recent ? words.reviewAsked : words.reviewAskedOn, { when });
+    }
     $: byLink = model.openScope === "link" || model.openScope === "public";
     // What is said and shown as picked: the link only once it opens something
     $: shownScope = shownScopeOf(model.openScope, model.publication);
@@ -207,6 +233,26 @@
             stopping = false;
             void go("main");
         });
+    }
+
+    // The button goes once asked, and the keyboard would fall to the page with it: it moves to the back button
+    function askReview() {
+        void discovery.save({ review: true });
+        void go("why");
+    }
+
+    // Try again goes while it reads, and the keyboard would fall to the page with it: it moves to the back button first,
+    // and stays in the panel if what was read sends the panel to the main page
+    let retrying = false;
+    async function readAgain() {
+        root?.querySelector<HTMLElement>("[data-back]")?.focus();
+        retrying = true;
+        await discovery.read();
+        retrying = false;
+        await tick();
+        if (page === "main" && document.activeElement === document.body) {
+            root?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+        }
     }
 
     function list() {
@@ -780,10 +826,28 @@
                 data-testid="discoverRemove"
                 on:click={takeOff}>{words.takeOff}</button
             >
+        {:else if page === "why" && !status}
+            <!-- "See why" opens straight here, so this page says for itself that it is reading, or could not -->
+            {#if row.kind === "unknown" && !retrying}
+                <p class="note bad" role="alert">{words.unknown}</p>
+                <button type="button" class="quiet" data-testid="shareWhyRetry" on:click={readAgain}
+                    >{words.retry}</button
+                >
+            {:else}
+                <p class="note" data-testid="shareWhyLoading"><IconLoader font-size="18" class="spin" /></p>
+            {/if}
         {:else if page === "why" && status && why}
-            <!-- Part 2 (waits for the strictness answer): a named rule and "I think this is a mistake" go on this page -->
-            <div class="why" data-testid="shareWhy" data-why={why.kind}>
-                {#if why.kind === "secret"}
+            <div class="why" data-testid="shareWhy" data-why={why.kind} data-review={review?.state}>
+                {#if review?.state === "asked"}
+                    <b class="why-title"><IconClock font-size="20" />{words.reviewTitle}</b>
+                    <p>{askedLine(review.at)}</p>
+                {:else if review?.state === "kept_off"}
+                    <b class="why-title"><IconUserCheck font-size="20" />{words.staysOff}</b>
+                    <p>{keptOffText}</p>
+                {:else if ruleText}
+                    <b class="why-title"><IconAlertTriangle font-size="20" />{ruleText[0]}</b>
+                    <p>{ruleText[1]}</p>
+                {:else if why.kind === "secret"}
                     <b class="why-title"><IconKey font-size="20" />{words.secretTitle}</b>
                     <p>{words.secretBody}</p>
                 {:else if why.kind === "held"}
@@ -798,6 +862,9 @@
                     {#if status.reason}<p>{status.reason[language]}</p>{/if}
                 {/if}
             </div>
+            {#if review?.state === "asked"}
+                <p class="calm"><IconRefresh font-size="18" /><span>{words.noNeedToWait}</span></p>
+            {/if}
             {#if model.linkOpens && why.kind !== "secret"}
                 <p class="calm"><IconLink font-size="18" /><span>{words.works}</span></p>
             {/if}
@@ -808,8 +875,7 @@
                         class="go full"
                         disabled={!!$discovery.pending || $discovery.requested || model.busy}
                         data-testid="shareReview"
-                        on:click={() => discovery.save({ review: true })}
-                        >{$discovery.requested ? gallery.requested : gallery.review}</button
+                        on:click={askReview}>{$discovery.requested ? gallery.requested : gallery.review}</button
                     >
                 {/if}
             {:else if actions.askBrick && fixable}
@@ -832,14 +898,25 @@
                 >
             {/if}
             {#if why.kind !== "held"}
-                <!-- The way to stop asking for Discover without giving up the link -->
-                <button
-                    type="button"
-                    class="quiet"
-                    disabled={!!$discovery.pending || model.busy}
-                    data-testid="shareDontShow"
-                    on:click={takeOff}>{words.dontShow}</button
-                >
+                <div class="links">
+                    {#if review?.state === "open" && status.itemId}
+                        <button
+                            type="button"
+                            class="quiet"
+                            disabled={!!$discovery.pending || model.busy}
+                            data-testid="shareReview"
+                            on:click={askReview}>{words.askReview}</button
+                        >
+                    {/if}
+                    <!-- The way to stop asking for Discover without giving up the link -->
+                    <button
+                        type="button"
+                        class="quiet"
+                        disabled={!!$discovery.pending || model.busy}
+                        data-testid="shareDontShow"
+                        on:click={takeOff}>{words.dontShow}</button
+                    >
+                </div>
             {/if}
             {#if $discovery.problem}<p class="note bad" role="alert">{$discovery.problem}</p>{/if}
         {:else if page === "library" && team}

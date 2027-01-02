@@ -266,6 +266,16 @@
     font-weight: 600;
     text-align: center;
 }
+/* Two quiet choices beside each other; they wrap where there is no room */
+.share-panel .links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    column-gap: 20px;
+}
+.share-panel .links button.quiet {
+    width: auto;
+}
 .share-panel button.quiet.red {
     color: #ffb4b8;
 }

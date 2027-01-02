@@ -131,8 +131,18 @@ export function discoverRowOf(input: {
 export type Why =
     | { kind: "secret" }
     | { kind: "held" }
+    /** A broken rule, named in words of its own. */
+    | { kind: "rule"; rule: Rule; fix: true }
     /** Said in the server's own line, so a reason with no page of its own still reads; `fix`: a Brick can change its cause. */
     | { kind: "reason"; fix: boolean };
+
+const RULES = {
+    policy_scam: "scam",
+    policy_hate: "hate",
+    policy_violence: "violence",
+    policy_sexual: "sexual",
+} as const;
+export type Rule = (typeof RULES)[keyof typeof RULES];
 
 /**
  * Causes a new version from the maker's Brick can remove, and the words each is asked with: a Brick cannot publish, so
@@ -161,6 +171,8 @@ export function whyOf(status: DiscoverStatus): Why {
     if (status.held) return { kind: "held" };
     const code = status.reason?.code ?? "";
     if (code === "secret_found") return { kind: "secret" };
+    if (Object.prototype.hasOwnProperty.call(RULES, code))
+        return { kind: "rule", rule: RULES[code as keyof typeof RULES], fix: true };
     return { kind: "reason", fix: !!causeOf(code) };
 }
 
