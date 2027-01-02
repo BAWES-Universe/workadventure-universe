@@ -2303,6 +2303,8 @@ export class VoiceCalls {
         const { spaceName, participantId: to, turnId } = review;
         const id = spokenKey(spaceName, to, turnId);
         review.confirming = true;
+        // They chose to send it, so it no longer expires. The access check has its own time limit, and every way out drops it.
+        clearTimeout(review.timer);
         clearTimeout(review.askTimer);
         const key = callKey(spaceName, to);
         if (this.asked.get(key)?.reviewId === id) this.endAsk(key);

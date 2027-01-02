@@ -36,6 +36,8 @@ interface Played {
     overAt?: number;
     /** Stopped part-way, and when. */
     stoppedAt?: number;
+    /** Heard to its end. */
+    completed?: boolean;
 }
 
 export class PlayedWords {
@@ -59,6 +61,7 @@ export class PlayedWords {
         if (totalMs && (!finished || reason === 'completed')) segment.totalMs = totalMs;
         if (!finished) return;
         segment.overAt = this.now();
+        if (playedMs > 0 && reason === 'completed') segment.completed = true;
         if (playedMs > 0 && (reason === 'barge_in' || reason === 'retract')) segment.stoppedAt = segment.overAt;
     }
 
@@ -93,11 +96,12 @@ export class PlayedWords {
 
     /**
      * The rest of the reply that was stopped last, from the start of the phrase it had got to: only for KEEP_MS, and only
-     * when it was begun after the last thing sent to the bot (`sentAt`).
+     * when it was begun after the last thing sent to the bot (`sentAt`). Not once something said after it was heard to its
+     * end: the rest itself, or a later reply.
      */
     rest(spaceName: string, sentAt: number): { segmentId: string; rest: string } | undefined {
-        const last = [...this.segments.values()].filter((s) => s.spaceName === spaceName && s.stoppedAt !== undefined).at(-1);
-        if (!last || this.now() - last.stoppedAt! > KEEP_MS || last.saidAt < sentAt) return undefined;
+        const last = [...this.segments.values()].filter((s) => s.spaceName === spaceName && (s.stoppedAt !== undefined || s.completed)).at(-1);
+        if (last?.stoppedAt === undefined || this.now() - last.stoppedAt > KEEP_MS || last.saidAt < sentAt) return undefined;
         const { text, playedMs, totalMs, segmentId } = last;
         // Read short of the position, so nothing is skipped: a phrase said twice is better than one lost
         const position = Math.floor(playedMs * (totalMs ? text.length / totalMs : SLOW_PER_MS));

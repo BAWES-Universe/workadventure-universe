@@ -76,6 +76,8 @@ interface Waiting {
     since: number;
     /** The one person it is for, when it was written for them alone. */
     onlyFor?: string;
+    /** Only the rest of a reply stopped part-way waits (`reply`), from this segment. The reply is already counted. */
+    restOf?: string;
 }
 
 export class BotSpeech {
@@ -169,10 +171,15 @@ export class BotSpeech {
         if (parked?.onlyFor !== undefined && !this.voice.hasAudience(spaceName, parked.onlyFor)) return;
         const waiting = this.unpark(spaceName);
         if (!waiting) return;
-        if (this.said.has(waiting.responseId)) return;
+        // A reply once said is not said again; the rest of one is what this waited for
+        if (waiting.restOf === undefined && this.said.has(waiting.responseId)) return;
         // Too long ago, or a line went to the bot since: it stays in the chat
         if (this.now() - waiting.since > this.limits.greetingWaitSeconds * 1000 || this.voice.lastSpokenToAt(spaceName) > waiting.since) {
-            this.giveUp(spaceName, waiting.responseId);
+            this.letGo(spaceName, waiting);
+            return;
+        }
+        if (waiting.restOf !== undefined) {
+            this.sayRest(spaceName, waiting.restOf, waiting.reply);
             return;
         }
         this.offer(spaceName, waiting.responseId, waiting.reply, waiting.since, waiting.onlyFor);
@@ -196,12 +203,16 @@ export class BotSpeech {
         const was = this.asSaid.get(fromSegment);
         if (!was || was.spaceName !== spaceName || this.checking.has(was.responseId)) return false;
         const { responseId, onlyFor } = was;
+        // Asked for again while it waits for audio: this ask takes its place
+        if (this.waiting.get(spaceName)?.restOf !== undefined) this.unpark(spaceName);
         const say = () => {
             if (this.voice.crowded?.(spaceName)) return;
             if (onlyFor !== undefined && this.voice.sharedWith?.(spaceName, onlyFor)) return this.onKeptQuiet?.(spaceName, responseId);
+            const words = this.wordsFor(rest);
+            if (!words) return;
             const segmentId = `s${++this.seq}`;
             const maxMs = Math.max(1000, this.limits.maxSeconds * 1000);
-            const sent = onlyFor === undefined ? this.voice.say(spaceName, segmentId, rest, maxMs) : this.voice.say(spaceName, segmentId, rest, maxMs, onlyFor);
+            const sent = onlyFor === undefined ? this.voice.say(spaceName, segmentId, words, maxMs) : this.voice.say(spaceName, segmentId, words, maxMs, onlyFor);
             if (sent) this.sent(spaceName, segmentId, responseId, onlyFor, true);
         };
         const ask = this.voice.beforeSpeaking;
@@ -209,15 +220,35 @@ export class BotSpeech {
             say();
             return true;
         }
+        const askedAt = this.now();
         this.checking.add(responseId);
         ask.call(this.voice, spaceName, { turnId: responseId, playerId: playerOf(responseId) }).then(
             (decision) => {
                 this.checking.delete(responseId);
-                if (decision.action === 'speak') say();
+                // Its person left while this was asked, or a line went to the bot: it is not said
+                if (this.asSaid.get(fromSegment) !== was || this.voice.lastSpokenToAt(spaceName) > askedAt) return;
+                if (decision.action === 'wait') {
+                    this.park(spaceName, { responseId, reply: rest, since: this.now(), restOf: fromSegment, ...(onlyFor !== undefined ? { onlyFor } : {}) });
+                }
+                if (decision.action !== 'speak') return;
+                this.limits = { ...this.baseLimits, ...decision.limits };
+                say();
             },
             () => this.checking.delete(responseId)
         );
         return true;
+    }
+
+    /**
+     * This person left: a reply written for them alone and stopped part-way is forgotten, so its rest is not said later,
+     * also not to whoever has their place by then.
+     */
+    personLeft(spaceName: string, spaceUserId: string): void {
+        for (const [segmentId, was] of this.asSaid) {
+            if (was.spaceName === spaceName && was.onlyFor === spaceUserId) this.asSaid.delete(segmentId);
+        }
+        const waiting = this.waiting.get(spaceName);
+        if (waiting?.restOf !== undefined && waiting.onlyFor === spaceUserId) this.unpark(spaceName);
     }
 
     /**
@@ -254,7 +285,7 @@ export class BotSpeech {
         const waiting = this.unpark(spaceName);
         if (waiting) {
             remember(this.said, waiting.responseId);
-            this.giveUp(spaceName, waiting.responseId);
+            this.letGo(spaceName, waiting);
         }
         this.ready.drop(spaceName);
         for (const [segmentId, space] of [...this.unfinished]) {
@@ -275,7 +306,7 @@ export class BotSpeech {
         if (waiting && playerOf(waiting.responseId) === personId) {
             this.unpark(spaceName);
             remember(this.said, waiting.responseId);
-            this.giveUp(spaceName, waiting.responseId);
+            this.letGo(spaceName, waiting);
         }
         this.ready.drop(spaceName, (responseId) => playerOf(responseId) === personId);
         for (const [segmentId, space] of [...this.unfinished]) {
@@ -385,7 +416,7 @@ export class BotSpeech {
 
     spaceLeft(spaceName: string): void {
         const waiting = this.unpark(spaceName);
-        if (waiting) this.giveUp(spaceName, waiting.responseId);
+        if (waiting) this.letGo(spaceName, waiting);
         this.ready.drop(spaceName);
         for (const [segmentId, space] of [...this.unfinished]) {
             if (space !== spaceName) continue;
@@ -404,13 +435,13 @@ export class BotSpeech {
     /** A reply waits for someone's audio. One it replaces, or one nobody comes for, is let go. */
     private park(spaceName: string, waiting: Waiting): void {
         const displaced = this.unpark(spaceName);
-        if (displaced && displaced.responseId !== waiting.responseId) this.giveUp(spaceName, displaced.responseId);
+        if (displaced && displaced.responseId !== waiting.responseId) this.letGo(spaceName, displaced);
         this.waiting.set(spaceName, waiting);
         const timer = setTimeout(() => {
             if (this.waiting.get(spaceName)?.responseId !== waiting.responseId) return;
             this.waiting.delete(spaceName);
             this.waitTimers.delete(spaceName);
-            this.giveUp(spaceName, waiting.responseId);
+            this.letGo(spaceName, waiting);
         }, this.limits.greetingWaitSeconds * 1000);
         timer.unref?.();
         this.waitTimers.set(spaceName, timer);
@@ -423,6 +454,11 @@ export class BotSpeech {
         if (timer) clearTimeout(timer);
         this.waitTimers.delete(spaceName);
         return waiting;
+    }
+
+    /** What waited will not be said. The rest of a reply that was heard in part stays counted. */
+    private letGo(spaceName: string, waiting: Waiting): void {
+        if (waiting.restOf === undefined) this.giveUp(spaceName, waiting.responseId);
     }
 
     /** This reply will not be spoken: what was counted for it is given back. A failure there never reaches the reply. */

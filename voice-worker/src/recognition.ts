@@ -140,6 +140,8 @@ interface Person {
     open: Set<Turn>;
     /** After a limit or a failure: nothing is taken until they pause, so one long breath is not cut into many. */
     waitForPause: boolean;
+    /** What is waited out had been taken as speech, so while it goes on nobody is quiet. */
+    waitingOnSpeech: boolean;
     quietMs: number;
     preroll: Int16Array[];
     prerollMs: number;
@@ -192,7 +194,7 @@ export class Recognition {
             person.epoch = frame.epoch;
         }
         if (!person) {
-            person = { epoch: frame.epoch, open: new Set(), waitForPause: false, quietMs: 0, preroll: [], prerollMs: 0 };
+            person = { epoch: frame.epoch, open: new Set(), waitForPause: false, waitingOnSpeech: false, quietMs: 0, preroll: [], prerollMs: 0 };
             this.people.set(frame.participantId, person);
         }
         const ms = frame.pcm16k.length / 16;
@@ -200,6 +202,7 @@ export class Recognition {
 
         if (person.waitForPause) {
             person.quietMs = voiced ? 0 : person.quietMs + ms;
+            if (voiced && person.waitingOnSpeech) this.heardAt = performance.now();
             if (person.quietMs >= this.pauseMs) person.waitForPause = false;
             return;
         }
@@ -248,6 +251,7 @@ export class Recognition {
             c.inc('speech_cap_hit');
             this.finishAs(person, turn, frame.participantId, 'lost', 'cap', turn.text, 'capped');
             person.waitForPause = true;
+            person.waitingOnSpeech = turn.speaking;
             person.quietMs = 0;
         } else if (turn.quietMs >= (turn.recognizer.pauseMs ?? this.pauseMs)) {
             this.pause(person, turn);
@@ -366,6 +370,7 @@ export class Recognition {
                 // Still talking: the rest is not taken as a new stretch until they pause
                 if (stillTalking) {
                     person.waitForPause = true;
+                    person.waitingOnSpeech = turn.speaking;
                     person.quietMs = 0;
                 }
             },

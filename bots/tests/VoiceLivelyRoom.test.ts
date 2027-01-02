@@ -6,7 +6,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrivateEventPusherToFront } from '@workadventure/messages';
 import { VoiceCalls, type GameSide, type LinkHandlers } from '../voice/VoiceCalls';
-import { BotSpeech } from '../voice/BotSpeech';
+import { BotSpeech, type TurnDecision } from '../voice/BotSpeech';
+import { spokenVersion } from '../voice/SpokenText';
 import { isGoAhead, isKeepGoing, isSmallTalk, isStopLine } from '../voice/LineWords';
 import { PlayedWords, KEEP_MS } from '../voice/PlayedWords';
 import { DEFAULT_REPLY_LIMITS } from '../voice/settings';
@@ -408,5 +409,100 @@ describe('keep going', () => {
         t.speaking();
         expect(t.verdicts(await t.say('go on'))).toEqual(['go_on']);
         expect(t.posted()).toEqual([]);
+    });
+});
+
+describe('the rest of a reply, asked about again', () => {
+    const REST = 'Bring your own gloves and a hat. The shed key is under the blue pot by the door.';
+    /** A reply stopped part-way; from here on the bot is asked before it speaks. */
+    const stopped = () => {
+        const t = room();
+        t.speaking(3000);
+        t.report(3000, true, 'barge_in');
+        const answers: ((decision: TurnDecision) => void)[] = [];
+        Object.assign(t.calls, { beforeSpeaking: () => new Promise<TurnDecision>((resolve) => answers.push(resolve)) });
+        const answer = async (decision: TurnDecision) => {
+            answers.shift()!(decision);
+            await t.wait(0);
+        };
+        return { ...t, answer };
+    };
+    /** The rest waits for the bubble's audio to be set up again. */
+    const parked = async () => {
+        const t = stopped();
+        await t.say('keep going');
+        await t.answer({ action: 'wait' });
+        return t;
+    };
+
+    it('is dropped when a line went to the bot meanwhile', async () => {
+        const t = stopped();
+        await t.say('keep going');
+        t.decisions.next = send;
+        await t.wait(10);
+        await t.say('what about dinner');
+        await t.answer({ action: 'speak' });
+        expect(t.says()).toHaveLength(1);
+    });
+
+    it('is said with the limits of the decision', async () => {
+        const t = stopped();
+        await t.say('keep going');
+        await t.answer({ action: 'speak', limits: { maxSeconds: 5, maxChars: 40 } });
+        expect(t.says()[1].maxMs).toBe(5000);
+        expect(t.says()[1].text).toBe(spokenVersion(REST, 40));
+    });
+
+    it('on "wait", only the rest is said when the audio is back, once', async () => {
+        const t = await parked();
+        expect(t.says()).toHaveLength(1);
+        t.speech.audience(SPACE);
+        await t.answer({ action: 'speak' });
+        t.speech.audience(SPACE);
+        expect(t.says().slice(1).map((s) => s.text)).toEqual([REST]);
+        expect(t.given).toEqual([]);
+    });
+
+    it('asked for again while it waits, it is said once', async () => {
+        const t = await parked();
+        await t.say('keep going');
+        await t.answer({ action: 'speak' });
+        t.speech.audience(SPACE);
+        expect(t.says()).toHaveLength(2);
+    });
+
+    it.each<[string, (t: Awaited<ReturnType<typeof parked>>) => unknown]>([
+        ['another bot arrives', (t) => t.speech.crowded(SPACE)],
+        ['their person is done', (t) => t.speech.endFor(SPACE, 7)],
+        ['the bot leaves', (t) => t.speech.spaceLeft(SPACE)],
+        ['nobody comes', (t) => t.wait(DEFAULT_REPLY_LIMITS.greetingWaitSeconds * 1000)],
+    ])('a waiting rest is let go when %s, and nothing is given back', async (_name, end) => {
+        const t = await parked();
+        await end(t);
+        t.speech.audience(SPACE);
+        expect(t.says()).toHaveLength(1);
+        expect(t.given).toEqual([]);
+    });
+});
+
+describe('keep going, once the rest has been said', () => {
+    it('does not go back to the older stop when the rest played to its end', async () => {
+        const t = room();
+        t.speaking(3000);
+        t.report(3000, true, 'barge_in');
+        await t.say('keep going');
+        t.report(5000, true, 'completed', undefined, 5000);
+        await t.say('keep going');
+        expect(t.says()).toHaveLength(2);
+    });
+
+    it('goes on with the rest when that is stopped too', async () => {
+        const t = room();
+        t.speaking(3000);
+        t.report(3000, true, 'barge_in');
+        await t.say('keep going');
+        t.report(4000, true, 'barge_in', undefined, 5000);
+        await t.say('keep going');
+        expect(t.says().map((s) => s.text).at(-1)).toBe('The shed key is under the blue pot by the door.');
     });
 });

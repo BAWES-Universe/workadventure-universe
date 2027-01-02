@@ -490,6 +490,39 @@ describe('a finished line still being judged when the audio path changes', () =>
     });
 });
 
+describe('a line they chose to send, as it would have expired', () => {
+    const sentNearExpiry = async () => {
+        const t = room();
+        const turnId = t.wait();
+        await vi.advanceTimersByTimeAsync(REVIEW_TTL_MS - 1);
+        let allow!: (allowed: boolean) => void;
+        let fail!: (error: Error) => void;
+        t.calls.canPostSpeech = () => new Promise<boolean>((resolve, reject) => ((allow = resolve), (fail = reject)));
+        t.from(KHALID, { $case: 'voiceModeChoice', voiceModeChoice: { confirmVoiceTurn: turnId } });
+        await vi.advanceTimersByTimeAsync(5_000);
+        return { t, turnId, allow: (allowed: boolean) => allow(allowed), fail: () => fail(new Error('down')) };
+    };
+
+    it('still goes while access is asked', async () => {
+        const { t, allow } = await sentNearExpiry();
+        allow(true);
+        await settle();
+        expect(t.sentLines()).toEqual([['confirmed', LINE]]);
+    });
+
+    it.each(['refused', 'failed'])('is dropped when access is %s', async (how) => {
+        const { t, turnId, allow, fail } = await sentNearExpiry();
+        if (how === 'refused') allow(false);
+        else fail();
+        await settle();
+        expect(t.of(turnId).at(-1)).toBe('cleared');
+        t.calls.canPostSpeech = () => true;
+        t.from(KHALID, { $case: 'voiceModeChoice', voiceModeChoice: { confirmVoiceTurn: turnId } });
+        await settle();
+        expect(t.sentLines()).toEqual([]);
+    });
+});
+
 describe('"Was that for me?" when the audio session ends', () => {
     const asked = async () => {
         const t = room();

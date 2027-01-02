@@ -3301,6 +3301,7 @@ export class BotClient {
             this.attention.personLeft(spaceName, player);
             this.lastSpoken.delete(`${spaceName}|${player}`);
             this.readers.personLeft(spaceName, player);
+            this.speech?.personLeft(spaceName, personId);
         };
         const transportTimeoutMs = voiceOrbitSettings().timeoutMs;
         this.voice.checkAddressed = (input, signal) => adminApiService.checkAddressed(input, signal, transportTimeoutMs);
