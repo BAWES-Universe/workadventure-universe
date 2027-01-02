@@ -809,6 +809,19 @@ describe("Maker visibility", () => {
         await click("myMakerPage");
         await shown(w.optInVisitNote);
     });
+    it("offers to count a private star from a maker's page, as Discover does", async () => {
+        const read = galleryRequest("makers", { action: "get", handle: "sara" }, true);
+        const sent = { maker: { ...maker, items: [{ ...page, starred: true, starCounted: false, own: false }] } };
+        const entry = (read?.output.parse(sent) as { maker: Maker }).maker.items[0];
+        expect(asCard(entry)).toMatchObject({ starred: true, starCounted: false, own: false });
+        const card = new ListedCard({ target: document.body, props: { entry, onOpen: vi.fn() } });
+        view = card;
+        await tick();
+        document.querySelector<HTMLButtonElement>('[data-testid="discoverMenu"]')?.click();
+        await tick();
+        expect(document.querySelector('[data-testid="discoverStar"]')?.getAttribute("aria-pressed")).toBe("false");
+        expect(document.querySelector('[data-testid="discoverUnsave"]')).not.toBeNull();
+    });
     it("asks nothing per card when the list already carries this person's star", async () => {
         const read = galleryRequest("makers", { action: "get", handle: "sara" }, true);
         const sent = { maker: { ...maker, items: [{ ...page, starred: true }] } };
