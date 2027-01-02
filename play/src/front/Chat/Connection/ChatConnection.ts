@@ -4,7 +4,7 @@ import type { MapStore } from "@workadventure/store-utils";
 import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import type { AnswersCard } from "@workadventure/shared-utils/src/AnswerSetting";
-import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
+import type { AppOffer, BrickChanged, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
 import type { BrickWorkNote } from "../Bricks/BrickWork";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
@@ -271,6 +271,8 @@ export interface ChatMessage {
     brickMade?: MadeBrick[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"): "Sent to the Universe team" under it. */
     brickReports?: BrickReport[];
+    /** What a Brick changed about itself with this answer: the card with what it was and Undo. */
+    brickChanged?: BrickChanged;
     /** A Brick tried to send a note to the Universe team and never heard back: the line under its answer says so. */
     brickReportUnconfirmed?: boolean;
     /** A Brick's job with another Brick that this message made ("start": the card) or ended ("end": the link). */

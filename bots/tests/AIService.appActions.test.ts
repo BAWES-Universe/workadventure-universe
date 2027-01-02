@@ -816,3 +816,36 @@ describe("a tool server's own tool that has the name of ours for how much to say
         expect(ours).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('a Brick does not change itself after a round that read from outside', () => {
+    // The guard is set in executeToolCalls, round by round: this runs two real rounds of one direct-chat reply
+    const turn = async (first: { name: string; arguments: string }) => {
+        const memory = { userUuid: 'uuid-khalid', dmRoomId: '!dm:matrix.test', playerName: 'Khalid', pendingBricks: [] };
+        const { service } = brickService(gmailPolicy(), { memory: { getMemory: () => memory } });
+        const changeBrickItself = vi.fn(async () => ({ changed: { name: { before: 'Brick', after: 'Chef' } } }));
+        const admin = { isConfigured: () => true, changeBrickItself };
+        const round = (call: { name: string; arguments: string }) =>
+            service['executeToolCalls'](
+                [{ id: 'c1', ...call }], undefined, admin as never, SERVERS as never, 'uuid-khalid', undefined, 'b1', 7,
+                undefined, undefined, false, undefined, undefined, undefined, false, false, false, undefined, 'dm'
+            );
+        await round(first);
+        const [change] = await round({ name: 'change_myself', arguments: '{"name":"Chef"}' });
+        return { change, changeBrickItself };
+    };
+
+    it.each([
+        ['a tool of a tool server', { name: BATCH, arguments: JSON.stringify(batchArgs('GMAIL_FETCH_EMAILS')) }],
+        ['a web page', { name: 'read_web_page', arguments: '{"url":"http://127.0.0.1:9/"}' }],
+    ])('refuses after %s', async (_what, first) => {
+        const { change, changeBrickItself } = await turn(first);
+        expect(changeBrickItself).not.toHaveBeenCalled();
+        expect(change.result.error).toContain('Not done');
+    });
+
+    it('goes through after only the guide to Universe was read', async () => {
+        const { change, changeBrickItself } = await turn({ name: 'universe_guide', arguments: '{"topic":"places"}' });
+        expect(changeBrickItself).toHaveBeenCalledTimes(1);
+        expect(change.result.changed).toBe(true);
+    });
+});
