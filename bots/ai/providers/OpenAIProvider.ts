@@ -12,6 +12,7 @@ import { decryptApiKey } from '../encryption';
 import { fetchFor, providerErrorText, statusFromError } from './ownKeyHttp';
 import { refusalReason } from '../replyProblem';
 import { linkExternalAbort } from './abortUtils';
+import { openRouterSystem } from './openRouterPrompt';
 import { flattenFunctionTools } from './toolSchema';
 import { resolveVisionSupport } from './visionModels';
 import * as Sentry from '@sentry/node';
@@ -402,7 +403,7 @@ export class OpenAIProvider implements AIProvider {
         const body: Record<string, any> = {
             model: config.model,
             messages: [
-                { role: 'system', content: systemPrompt },
+                { role: 'system', content: openRouterSystem(systemPrompt, config) },
                 { role: 'user', content: userMessage },
                 // The reply's steps so far, with the reasoning a thinking model gave for each (it wants it back)
                 ...stepMessages(steps, { reasoning: true }),
