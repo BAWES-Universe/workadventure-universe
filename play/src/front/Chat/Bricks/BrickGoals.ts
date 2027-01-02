@@ -20,8 +20,13 @@ export type GoalAsk = "unsure" | "date_passed";
 export type ItemCadence =
     | { type: "once"; at: number }
     | { type: "daily"; time: string; days: number[] }
-    | { type: "every"; minutes: number }
+    | { type: "every"; minutes: number; from?: string; to?: string }
+    | { type: "calendar"; days: CalendarDays; times: CalendarTimes }
     | { type: "none" };
+/** Which days a calendar one runs on: weekdays (0 is Sunday), days of the month, or one date a year ("03-15"). */
+export type CalendarDays = { weekdays: number[] } | { monthDays: (number | "last")[] } | { date: string };
+/** When it runs on those days: at these times, or every so many minutes between two. */
+export type CalendarTimes = { at: string[] } | { every: number; from: string; to: string };
 
 export interface GoalItem {
     id: string;
@@ -103,9 +108,42 @@ function parseCadence(value: unknown): ItemCadence {
         if (days.length > 0) return { type: "daily", time: one.time, days: days.sort((a, b) => a - b) };
     }
     if (one.type === "every" && typeof one.minutes === "number" && one.minutes > 0) {
-        return { type: "every", minutes: one.minutes };
+        const hours = isTime(one.from) && isTime(one.to) ? { from: one.from, to: one.to } : {};
+        return { type: "every", minutes: one.minutes, ...hours };
+    }
+    if (one.type === "calendar") {
+        const days = parseCalendarDays(one.days);
+        const times = parseCalendarTimes(one.times);
+        if (days && times) return { type: "calendar", days, times };
     }
     return { type: "none" };
+}
+
+const isTime = (value: unknown): value is string =>
+    typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+const isWhole = (value: unknown, min: number, max: number): value is number =>
+    typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+const listOf = <T>(value: unknown, passes: (entry: unknown) => entry is T): T[] | null =>
+    Array.isArray(value) && value.length > 0 && value.every(passes) ? value : null;
+
+function parseCalendarDays(value: unknown): CalendarDays | null {
+    const one = (value ?? {}) as Record<string, unknown>;
+    const weekdays = listOf(one.weekdays, (day): day is number => isWhole(day, 0, 6));
+    if (weekdays) return { weekdays };
+    const monthDays = listOf(one.monthDays, (day): day is number | "last" => day === "last" || isWhole(day, 1, 31));
+    if (monthDays) return { monthDays };
+    return typeof one.date === "string" && /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(one.date)
+        ? { date: one.date }
+        : null;
+}
+
+function parseCalendarTimes(value: unknown): CalendarTimes | null {
+    const one = (value ?? {}) as Record<string, unknown>;
+    const at = listOf(one.at, isTime);
+    if (at) return { at };
+    return isWhole(one.every, 1, 24 * 60) && isTime(one.from) && isTime(one.to)
+        ? { every: one.every, from: one.from, to: one.to }
+        : null;
 }
 
 const groupOf = (state: ItemState, kind: ItemKind): ItemGroup =>
@@ -233,6 +271,54 @@ export function sayDays(days: readonly number[], ll: TranslationFunctions, local
     return sorted.map((day) => dayName(day, locale)).join(", ");
 }
 
+const timeOfDay = (value: string, locale?: string): string => {
+    const [h, m] = value.split(":").map(Number);
+    return clock(h, m, locale);
+};
+
+/** "every 2 hours, 9:00 AM to 6:00 PM": how often, and the hours it keeps to unless they are the whole day. */
+function sayStep(
+    minutes: number,
+    from: string | undefined,
+    to: string | undefined,
+    ll: TranslationFunctions,
+    locale?: string
+): string {
+    const g = ll.chat.brick.goals;
+    const step =
+        minutes % 60 === 0 ? g.stepHours({ count: minutes / 60 }) : g.stepMinutes({ count: Math.round(minutes) });
+    if (!from || !to || (from === "00:00" && to === "23:59")) return step;
+    return `${step}, ${g.daysRange({ from: timeOfDay(from, locale), to: timeOfDay(to, locale) })}`;
+}
+
+/** The times of a day; many of them are said by how many and the first and last. */
+function sayTimes(times: CalendarTimes, ll: TranslationFunctions, locale?: string): string {
+    if ("every" in times) return sayStep(times.every, times.from, times.to, ll, locale);
+    const at = [...times.at].sort();
+    if (at.length <= 4) return at.map((one) => timeOfDay(one, locale)).join(", ");
+    const span = { from: timeOfDay(at[0], locale), to: timeOfDay(at[at.length - 1], locale) };
+    return `${ll.chat.brick.goals.timesADay({ count: at.length })}, ${ll.chat.brick.goals.daysRange(span)}`;
+}
+
+function sayCalendarDays(days: CalendarDays, ll: TranslationFunctions, locale?: string): string {
+    const g = ll.chat.brick.goals;
+    if ("weekdays" in days) return sayDays(days.weekdays, ll, locale);
+    if ("date" in days) {
+        const [month, day] = days.date.split("-").map(Number);
+        const date = new Date(Date.UTC(2028, month - 1, day)).toLocaleDateString(
+            locale?.toLowerCase().startsWith("en") ? "en-GB" : locale,
+            { day: "numeric", month: "short", timeZone: "UTC" }
+        );
+        return g.yearlyOn({ date });
+    }
+    const numbers = days.monthDays
+        .filter((day): day is number => day !== "last")
+        .sort((a, b) => a - b)
+        .join(", ");
+    if (!days.monthDays.includes("last")) return g.monthlyOn({ days: numbers });
+    return numbers ? g.monthlyOnAndLast({ days: numbers }) : g.monthlyLast();
+}
+
 /** The day of a moment as people say it near now: "today", "tomorrow", or "Sun 15 Nov". */
 function sayDay(at: number, now: number, ll: TranslationFunctions, locale?: string): string {
     const day = (ms: number) => {
@@ -300,17 +386,17 @@ function whenWords(
     viewerZone: string
 ): string {
     const c = item.cadence;
+    // A time of day is read on the clock it was set in: when that is not the viewer's, the label names it
+    const zone = item.timeZone !== null && !sameClock(item.timeZone, viewerZone) ? ` ${zoneName(item.timeZone)}` : "";
     switch (c.type) {
         case "once":
             return `${sayDay(c.at, now, ll, locale)}, ${at(c.at, locale)}`;
-        case "daily": {
-            const [h, m] = c.time.split(":").map(Number);
-            // A daily time is read on the clock it was set in: when that is not the viewer's, the label names it
-            const zone =
-                item.timeZone !== null && !sameClock(item.timeZone, viewerZone) ? ` ${zoneName(item.timeZone)}` : "";
-            return `${sayDays(c.days, ll, locale)}, ${clock(h, m, locale)}${zone}`;
-        }
+        case "daily":
+            return `${sayDays(c.days, ll, locale)}, ${timeOfDay(c.time, locale)}${zone}`;
+        case "calendar":
+            return `${sayCalendarDays(c.days, ll, locale)}, ${sayTimes(c.times, ll, locale)}${zone}`;
         case "every":
+            if (c.from && c.to) return `${sayStep(c.minutes, c.from, c.to, ll, locale)}${zone}`;
             return c.minutes % 60 === 0
                 ? ll.chat.brick.goals.everyHours({ count: c.minutes / 60 })
                 : ll.chat.brick.goals.everyMinutes({ count: Math.round(c.minutes) });
