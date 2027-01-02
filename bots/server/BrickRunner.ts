@@ -17,6 +17,7 @@
  */
 
 import type { GoalAsk, TaskResult } from './BrickTaskRun';
+import type { HeldOnce } from './HeldOnce';
 import type { StepsField } from '../ai/ToolSteps';
 import { itemReminder } from './BrickCheckDecision';
 import { hideSecrets } from './hideSecretsInChat';
@@ -133,6 +134,7 @@ export interface FailedNotice {
 
 /** What this part asks of Orbit. */
 export interface BrickRunnerApi {
+    heldOnce?: HeldOnce;
     /** The runs that fell due, and the goals and tasks that wait for usage; throws when Orbit cannot be asked (nothing is lost: they are handed out again). */
     claimDue(kinds: readonly DueRun['kind'][]): Promise<{ runs: DueRun[]; held: HeldNotice[]; failed?: FailedNotice[] }>;
     checkRun(runId: string, attempt: number, paidBy?: 'universe'): Promise<RunCheck>;
@@ -369,6 +371,8 @@ export class BrickRunner {
      */
     private readonly receipts = new Map<string, PendingReceipt>();
     private readonly modelRuns = new Set<Promise<void>>();
+    // Held-notice resets being written to the shared store (see `settleLater`)
+    private readonly settling = new Set<Promise<void>>();
     private activeModelRuns = 0;
     private readonly waitingForSlot: Array<() => void> = [];
 
@@ -440,6 +444,14 @@ export class BrickRunner {
             for (const notice of work.held) {
                 if (this.stopped) break;
                 try {
+                    if (notice.matrixUserId && this.api.heldOnce) {
+                        const action = await this.api.heldOnce.before(notice);
+                        if (action === 'retry') continue;
+                        if (action === 'quiet') {
+                            await this.api.keepHeldTold(notice.itemId, notice.waitId);
+                            continue;
+                        }
+                    }
                     await this.sayHeld(notice);
                 } catch (error) {
                     this.log.warn(`[BrickRunner] Could not say that ${notice.itemId} waits:`, error instanceof Error ? error.message : error);
@@ -455,6 +467,7 @@ export class BrickRunner {
             }
             return handled;
         } finally {
+            await this.settled();
             this.running = false;
         }
     }
@@ -494,6 +507,7 @@ export class BrickRunner {
             ? await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId, extra)
             : await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId);
         if ('eventId' in spoke) {
+            this.settleLater(this.api.heldOnce?.completed(run));
             chat.earlier = spoke.earlier;
             const carried = report && spoke.earlier ? inChatReport(report, spoke.earlier, run.kind) : report;
             // Right after the send and before the report; a crash between the two leaves the same transaction id to say it again as one message
@@ -543,6 +557,7 @@ export class BrickRunner {
             } catch (error) {
                 this.log.warn(`[BrickRunner] A run (${run.runId}) did not finish:`, error instanceof Error ? error.message : error);
             } finally {
+                await this.settled();
                 this.releaseSlot();
                 this.inFlight.delete(run.runId);
             }
@@ -569,7 +584,10 @@ export class BrickRunner {
     private async runWithModel(run: DueRun): Promise<void> {
         if (!this.model) return;
         // Said before and handed out again: it is not said (or run) a second time
-        if (run.deliveredEventId) this.receipts.delete(run.runId);
+        if (run.deliveredEventId) {
+            this.settleLater(this.api.heldOnce?.completed(run));
+            this.receipts.delete(run.runId);
+        }
         if (run.deliveredEventId) {
             // Reported as it was meant to be: from this server's memory, else from what Orbit kept with the delivery, else as plain "said"
             const kept = this.unreported.get(run.runId);
@@ -620,7 +638,8 @@ export class BrickRunner {
             return;
         }
         if (result.kind === 'nothing_new') {
-            await this.api.report(run.runId, { attempt: run.attempt, state: 'done', outcome: 'quiet', result: (result.progress.statusLine ?? 'Nothing new').slice(0, RESULT_MAX), ...(Object.keys(result.progress).length > 0 ? { progress: result.progress } : {}), ...recordsOfReport(result.records) });
+            const recorded = await this.api.report(run.runId, { attempt: run.attempt, state: 'done', outcome: 'quiet', result: (result.progress.statusLine ?? 'Nothing new').slice(0, RESULT_MAX), ...(Object.keys(result.progress).length > 0 ? { progress: result.progress } : {}), ...recordsOfReport(result.records) });
+            if (recorded) await this.api.heldOnce?.completed(run);
             return;
         }
         // Something to say: nothing goes out for a run that was changed while the model worked
@@ -671,13 +690,21 @@ export class BrickRunner {
             ...recordsOfReport(result.records),
         });
         // Orbit did not take it (the run is handed out again), or it says this run does not ask: nothing is said
-        if (!answer?.askPerson) return;
+        if (!answer?.askPerson || !run.matrixUserId) {
+            if (answer) await this.api.heldOnce?.completed(run);
+            return;
+        }
         // Said straight, not through say(): the run is already reported, and a question nobody could be asked is not a failure of the run
-        if (!run.matrixUserId) return;
         const check = checkMessage(run, result.records?.raised, result.names);
-        const spoke = check
-            ? await this.speaker.say(run.brickId, run.matrixUserId, askedText(result.message), transactionIdOfAsk(run.runId), { check })
-            : await this.speaker.say(run.brickId, run.matrixUserId, askedText(result.message), transactionIdOfAsk(run.runId));
+        let spoke: SpokeAnswer;
+        try {
+            spoke = check
+                ? await this.speaker.say(run.brickId, run.matrixUserId, askedText(result.message), transactionIdOfAsk(run.runId), { check })
+                : await this.speaker.say(run.brickId, run.matrixUserId, askedText(result.message), transactionIdOfAsk(run.runId));
+        } finally {
+            // Reported and sent: only now is the item's own notice cleared, off the path between Orbit's grant and the send
+            this.settleLater(this.api.heldOnce?.completed(run));
+        }
         if (!('eventId' in spoke)) {
             this.log.warn(`[BrickRunner] Could not ask the person of run ${run.runId} just now (${spoke.reason}); the next check that asks will ask`);
             return;
@@ -694,6 +721,22 @@ export class BrickRunner {
             this.receipts.delete(run.runId);
         }
         if (!(await this.api.keepAsked?.(run.runId))) this.log.warn(`[BrickRunner] Orbit did not keep that the goal of run ${run.runId} asked; it is asked again by the next check that asks`);
+    }
+
+    /** A reset of a held notice, started now and waited for at the end of the round: what Orbit is told never waits for it. It never throws. */
+    private settleLater(pending: Promise<unknown> | undefined): void {
+        if (!pending) return;
+        const tracked = pending.then(
+            () => undefined,
+            () => undefined
+        );
+        this.settling.add(tracked);
+        void tracked.then(() => this.settling.delete(tracked));
+    }
+
+    /** Waits for the resets that are being written. */
+    private async settled(): Promise<void> {
+        while (this.settling.size > 0) await Promise.all([...this.settling]);
     }
 
     private keepReceipt(runId: string, receipt: PendingReceipt): void {

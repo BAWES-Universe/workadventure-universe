@@ -10,6 +10,8 @@
  */
 
 import "./instrument";
+import { HeldOnce, HeldStore } from './HeldOnce';
+import { answerHeldQuestion } from './HeldQuestion';
 import { installAxiosErrorRedaction } from "./redactAxiosErrors";
 import { installEmailRedaction } from "./redactEmails";
 
@@ -336,9 +338,18 @@ async function setupMatrix(): Promise<void> {
             void (await (matrixBridge ? matrixBridge.sendAsBrick(botId, sendIt) : sendIt()));
         },
     };
+    // A paused goal or task is said once for that pause
+    const heldOnce = new HeldOnce(
+        new HeldStore(() => botRegistry.evidenceClient()),
+        Date.now,
+        // A server that was never given a shared store sends its notices as before; one that has a store that is down waits for it
+        () => botRegistry.sharedStoreExpected(),
+        (brick, owner) => adminApiService.listBrickItems(brick, owner)
+    );
     matrixBridge = new MatrixDmBridge(matrixConfig, matrixClient, {
         approvals,
         getBotConfig: (botId, fresh) => dmReplyService.getBotConfig(botId, fresh),
+        heldQuestion: (brick, owner, text) => answerHeldQuestion(adminApiService, brick, owner, text),
         checkAccess: (botId, chatId) => adminApiService.checkDmAccess(botId, chatId),
         appConnected: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).some((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected),
         appName: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).find((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected)?.name ?? null,
@@ -347,6 +358,7 @@ async function setupMatrix(): Promise<void> {
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
         reply: (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks),
+        keepExchange: (botId, person, said, answered) => dmReplyService.keepExchange(botId, person, said, answered),
         keepPosted: (botId, person, words, at, eventId, posted) => dmReplyService.keepPosted(botId, person, words, at, eventId, posted),
         forgetMark: (botId) => dmReplyService.forgetMark(botId),
         rooms: botRegistry,
@@ -431,6 +443,7 @@ async function setupMatrix(): Promise<void> {
     // Reminders (#2002): what Orbit says is due is said in the owner's own chat with their Brick
     brickRunner = new BrickRunner(
         {
+            heldOnce,
             claimDue: (kinds) => adminApiService.claimDueItems(kinds),
             checkRun: (runId, attempt, paidBy) => adminApiService.checkItemRun(runId, attempt, paidBy),
             keepDelivered: (runId, eventId, report) => adminApiService.keepItemDelivered(runId, eventId, report),

@@ -265,6 +265,9 @@ export interface MatrixDmBridgeDeps {
     /** `fresh` skips any cache, for checking whether a resting bot is back. */
     getBotConfig(botId: string, fresh?: boolean): Promise<BotConfiguration | null>;
     checkAccess(botId: string, chatId: string): Promise<DmAccessResult>;
+    heldQuestion?(brick: string, owner: string, words: string): Promise<string | undefined>;
+    /** Keeps a question and the fixed answer it got without a turn in the chat's history. */
+    keepExchange?(botId: string, person: DmPerson, said: string, answered: string): void;
     /**
      * Whether this person really has this App connected for this Brick (game #2001), asked before the Brick carries on as if they had.
      * Without it, or when Orbit cannot say, the continuation is not carried on.
@@ -3131,6 +3134,24 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     );
                 }
                 throw error;
+            }
+            if (config.brick && !user.isGuest && !catchUp && !attachments.length && this.deps.heldQuestion && this.stillTheirs(event.room_id, botUserId, event.sender)) {
+                const reason = await this.deps.heldQuestion(botId, user.uuid, text);
+                if (reason) {
+                    // The usage and the next time are said only into a room that is still the two of them, by what the bridge knows and then by what the homeserver says now (the bridge can be
+                    // behind a member who has just joined). In any other case they are not said, and the person gets the ordinary answer below, with all its checks.
+                    if (this.stillTheirs(event.room_id, botUserId, event.sender) && (await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) === true) {
+                        const sent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reason }, `held-question:${event.event_id}`);
+                        // The proof that the person was answered, as for any other answer: without the link a server that takes the event over after the paid fence tells the person it was not answered.
+                        // A send that was suppressed (no id) proves nothing.
+                        if (sent) {
+                            this.deps.keepExchange?.(botId, person, text, reason);
+                            await hooks?.answered?.(sent);
+                        }
+                        answered = !!sent;
+                        return;
+                    }
+                }
             }
             paidBegun = true;
             const reply = await this.deps.reply(botId, person, text, attachments, {
