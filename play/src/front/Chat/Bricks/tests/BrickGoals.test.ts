@@ -239,6 +239,33 @@ describe("goals and tasks on a Brick's page (#2002)", () => {
             );
         });
 
+        it("says the hours, several times a day, monthly and yearly", () => {
+            const when = (cadence: unknown, viewer = "Asia/Kuwait") =>
+                plain(sayWhen(item({ cadence, timeZone: "Asia/Kuwait" }), NOW, ll(), "en-US", viewer));
+            const calendar = (days: unknown, times: unknown) => when({ type: "calendar", days, times });
+            const week = { weekdays: [0, 1, 2, 3, 4] };
+            const nine = { at: ["09:00"] };
+            const hours = { every: 120, from: "09:00", to: "18:00" };
+            expect(when({ type: "every", minutes: 120, from: "09:00", to: "18:00" })).toBe(
+                "Every 2 hours, 9:00 AM to 6:00 PM"
+            );
+            expect(calendar(week, hours)).toBe("Sun to Thu, every 2 hours, 9:00 AM to 6:00 PM");
+            expect(calendar(week, { every: 60, from: "00:00", to: "23:59" })).toBe("Sun to Thu, every 1 hour");
+            expect(calendar(week, { at: ["17:00", "09:00", "13:00"] })).toBe("Sun to Thu, 9:00 AM, 1:00 PM, 5:00 PM");
+            expect(calendar({ weekdays: [1] }, { at: ["08:00", "10:00", "12:00", "14:00", "16:00"] })).toBe(
+                "Mon, 5 times a day, 8:00 AM to 4:00 PM"
+            );
+            expect(calendar({ monthDays: [15, 1] }, nine)).toBe("Monthly on day 1, 15, 9:00 AM");
+            expect(calendar({ monthDays: ["last"] }, nine)).toBe("Monthly on the last day, 9:00 AM");
+            expect(calendar({ monthDays: [1, "last"] }, nine)).toBe("Monthly on day 1 and the last day, 9:00 AM");
+            expect(calendar({ date: "03-03" }, nine)).toBe("Yearly on 3 Mar, 9:00 AM");
+            expect(when({ type: "calendar", days: week, times: nine }, "Europe/London")).toBe(
+                "Sun to Thu, 9:00 AM Kuwait"
+            );
+            // One it cannot read is not worded as something else
+            expect(calendar({}, nine)).toBe(calendar(week, {}));
+        });
+
         it("names the clock of a daily time when it is not the viewer's own", () => {
             const daily = item({
                 cadence: { type: "daily", time: "08:00", days: [0, 1, 2, 3, 4, 5, 6] },
