@@ -602,7 +602,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         byPersonWith: "Door {person} met {maker}",
         byYouWith: "Door jou met {maker}",
         yours: "Jouw artefacten",
-        yoursLine: "{count} van alle Bricks en chats",
+        yoursLine: "{count} creaties",
         opening: "Openen…",
         cantOpen: "Kan dit niet openen",
         cantOpenHelp:

@@ -29,6 +29,8 @@ const item = z.object({
     withdrawn: z.boolean(),
     /** The Universe team removed it: only they can put it back. */
     removedByUniverse: z.object({ reason: z.string() }).optional(),
+    // Its own maker took it out: adding it again brings it back
+    removedByMaker: z.boolean().optional(),
     shelfIds: z.array(ref),
     mine: z.boolean().optional(),
     reports: z.number().int().positive().optional(),
@@ -45,7 +47,7 @@ const itemVersion = z.object({
 });
 export type LibraryVersion = z.infer<typeof itemVersion>;
 
-const team = z.object({
+export const libraryTeam = z.object({
     id: ref,
     name: z.string(),
     slug: z.string(),
@@ -57,10 +59,14 @@ const team = z.object({
             updatedAt: z.string(),
             sourceVersion: version.nullable(),
             mine: z.boolean(),
+            // An Orbit from before the Library followed Publish says none of these three
+            follows: z.boolean().optional(),
+            behind: z.boolean().optional(),
+            addedAt: z.string().optional(),
         })
         .optional(),
 });
-export type LibraryTeam = z.infer<typeof team>;
+export type LibraryTeam = z.infer<typeof libraryTeam>;
 
 const shelf = z.object({
     id: ref,
@@ -127,7 +133,7 @@ export const libraryRoutes: Record<string, LibraryRoute> = {
         () => "teams",
         (b) => b,
         z.object({
-            teams: z.array(team),
+            teams: z.array(libraryTeam),
             left: z.array(z.object({ id: ref, name: z.string(), items: z.number().int().positive() })),
         })
     ),
@@ -175,7 +181,8 @@ export const libraryRoutes: Record<string, LibraryRoute> = {
         })
     ),
     add: route(
-        inTeam.extend({ artifactId: ref, version, shelfId: ref.optional(), timeZone }),
+        // `follow`: only to an Orbit that answers the Share panel; one from before refuses a field it does not know
+        inTeam.extend({ artifactId: ref, version, shelfId: ref.optional(), follow: z.boolean().optional(), timeZone }),
         () => "items",
         ({ teamId, timeZone: _zone, ...rest }) => ({ universeId: teamId, ...rest }),
         changed
@@ -185,6 +192,13 @@ export const libraryRoutes: Record<string, LibraryRoute> = {
         (b) => items(b.itemId, "update"),
         ({ itemId: _itemId, timeZone: _zone, ...rest }) => rest,
         changed
+    ),
+    // "Keep it updated": the item takes the published version now, and each one after
+    follow: route(
+        onItem.extend({ timeZone }),
+        (b) => items(b.itemId, "follow"),
+        nothing,
+        z.object({ follows: z.literal(true) })
     ),
     withdraw: route(onItem, (b) => items(b.itemId, "withdraw"), nothing, ok),
     restore: route(onItem, (b) => items(b.itemId, "restore"), nothing, ok),

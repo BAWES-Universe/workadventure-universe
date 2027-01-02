@@ -21,6 +21,8 @@ const { post, session, open, showTemplate, signIn, showWindow } = vi.hoisted(() 
 vi.mock("../../Enum/ComputedConst", () => ({ ABSOLUTE_PUSHER_URL: "https://test.example/" }));
 vi.mock("../../Enum/EnvironmentVariable", () => ({ ADMIN_URL: "" }));
 vi.mock("../openArtifact", () => ({ openArtifactFromCard: open }));
+// Your own page offers Edit only where Orbit opens; the module that opens it reaches much of the game
+vi.mock("../../external-modules/admin-api/index", () => ({ canOpenOrbit: () => false, openOrbitPage: vi.fn() }));
 vi.mock("../openYourArtifacts", () => ({ openYourArtifacts: showWindow }));
 vi.mock("../../Chat/Bricks/Templates/OpenTemplates", () => ({ openTemplateSheet: showTemplate }));
 vi.mock("../../Connection/ConnectionManager", () => ({ connectionManager: { goToSignIn: signIn } }));
@@ -29,6 +31,7 @@ vi.mock("../../Connection/LocalUserStore", () => ({
         isLogged: () => session.token === "member",
         getLocalUser: () => ({ uuid: session.token }),
         getAuthToken: () => session.token,
+        identifierOf: (token: string) => token,
     },
 }));
 vi.mock("../../../i18n/i18n-svelte", () => {
@@ -172,7 +175,7 @@ describe("Discover in the artifact window", () => {
         expect(showWindow).toHaveBeenCalledOnce();
         expect(detail).toHaveBeenCalledWith({ kind: "artifact", subjectId: "quiz" });
         expect(page).not.toHaveBeenCalled();
-        expect(find("nav button").getAttribute("aria-pressed")).toBe("true");
+        expect(find("nav button").getAttribute("aria-current")).toBe("page");
         const changed = vi.fn();
         const stop = inDiscover.subscribe(changed);
         expect(changed).toHaveBeenLastCalledWith(true);
@@ -180,6 +183,48 @@ describe("Discover in the artifact window", () => {
         expect(changed).toHaveBeenLastCalledWith(false);
         stop();
         expect(cards()).toHaveLength(0);
+    });
+
+    it("brings a maker to their own card, first and marked Yours, with the way back to Share", async () => {
+        page.mockImplementation(({ shelf }) => ({
+            items: shelf === "picks" ? [{ ...template }] : [{ ...template }, { ...quiz }],
+            next: null,
+        }));
+        view = new GalleryWindow({ target: list, props: { visible: true } });
+        openDiscover("quiz", undefined, true);
+        await arrived(quiz.title);
+        // The home view, not one card alone, with their card first and only once
+        expect(detail).toHaveBeenCalledWith({ kind: "artifact", subjectId: "quiz" });
+        expect(Array.from(cards(), (card) => card.querySelector("strong")?.textContent)).toEqual([
+            quiz.title,
+            template.title,
+        ]);
+        expect(cards()[0].querySelector('[data-testid="discoverYours"]')?.textContent).toBe("Yours");
+        expect(cards()[1].querySelector('[data-testid="discoverYours"]')).toBeNull();
+        expect(find('[data-testid="discoverBackToShare"]').textContent?.trim()).toBe("Back to Share");
+    });
+
+    it("does not keep the maker's card on screen when the home view is read again and fails", async () => {
+        view = new GalleryWindow({ target: list, props: { visible: true } });
+        openDiscover("quiz", undefined, true);
+        await arrived(quiz.title);
+        await search("quiz");
+        page.mockRejectedValue(new Error("unavailable"));
+        await search("");
+        await arrived(words.offline);
+        expect(list.querySelector('[data-testid="discoverYours"]')).toBeNull();
+        expect(cards()).toHaveLength(0);
+    });
+
+    it("reads as it always does when the maker's card is not listed any more", async () => {
+        detail.mockImplementation(() => {
+            throw new Error("gone");
+        });
+        view = new GalleryWindow({ target: list, props: { visible: true } });
+        openDiscover("quiz", undefined, true);
+        await arrived(quiz.title);
+        expect(list.querySelector('[data-testid="discoverYours"]')).toBeNull();
+        expect(list.querySelector('[role="alert"]')).toBeNull();
     });
 
     it("labels only new listings since the previous visit and leaves the full New shelf available", async () => {
@@ -266,11 +311,14 @@ describe("Discover in the artifact window", () => {
             expect(page).toHaveBeenLastCalledWith({ shelf: "games", format: "brick_template" });
             expect(text()).not.toContain(elsewhere.title);
             expect(text()).toContain(said.gameTemplates);
-            // The shelf stays picked, and its chip leads back to everything on it
-            expect(find('[data-testid="discoverShelf"]', 1).getAttribute("aria-pressed")).toBe("true");
+            // The keyboard goes to the page's way back, so Escape closes the page and not the window
+            await vi.waitFor(() => expect(document.activeElement).toBe(find('[data-testid="savedBack"]')));
+            // A page of its own: no chips, and its way back leads to everything on the shelf, which stays picked
+            expect(list.querySelector('[data-testid="discoverShelf"]')).toBeNull();
             expect(list.querySelector(".games")).toBeNull();
-            await click("Shelf", 1);
+            document.querySelector<HTMLButtonElement>('[data-testid="savedBack"]')?.click();
             await arrived(quiz.title);
+            expect(find('[data-testid="discoverShelf"]', 1).getAttribute("aria-pressed")).toBe("true");
             expect(text()).not.toContain(onGames.title);
         }
     );

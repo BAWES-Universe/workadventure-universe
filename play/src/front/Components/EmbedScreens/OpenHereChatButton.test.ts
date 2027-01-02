@@ -33,10 +33,13 @@ import { selectedRoomStore } from "../../Chat/Stores/SelectRoomStore";
 import { chatVisibilityStore } from "../../Stores/ChatStore";
 import { modalVisibilityStore } from "../../Stores/ModalStore";
 import { openHereTuckedStore, sideWindowInFrontStore } from "../../Stores/SideWindowInFrontStore";
+import { activeCoWebsiteStore, coWebsites, openedFromChat } from "../../Stores/CoWebsiteStore";
+import { SimpleCoWebsite } from "../../WebRtc/CoWebsite/SimpleCoWebsite";
 import OpenHereChatButton from "./OpenHereChatButton.svelte";
 
 // The sheet is up while the sheet store says so.
-const { sheetUp, listOpen } = vi.hoisted(() => ({
+const { sheetUp, listOpen, shareOpen } = vi.hoisted(() => ({
+    shareOpen: { store: undefined as undefined | { set: (value: number) => void } },
     sheetUp: { store: undefined as undefined | { set: (value: boolean) => void } },
     listOpen: { store: undefined as undefined | { set: (value: boolean) => void } },
 }));
@@ -46,7 +49,9 @@ vi.mock("../../Stores/OpenHereSheetStore", async () => {
     sheetUp.store = store;
     const list = writable(false);
     listOpen.store = list;
-    return { openHereSheetUpStore: store, openHereListOpenStore: list };
+    const share = writable(0);
+    shareOpen.store = share;
+    return { openHereSheetUpStore: store, openHereListOpenStore: list, openHereShareOpenStore: share };
 });
 
 describe("the chat button that floats over a phone's sheet", () => {
@@ -54,6 +59,7 @@ describe("the chat button that floats over a phone's sheet", () => {
     let target: HTMLDivElement;
 
     const button = () => target.querySelector<HTMLButtonElement>('[data-testid="openHereChatButton"]');
+    const page = (name: string) => new SimpleCoWebsite(new URL(`https://example.com/${name}`));
 
     beforeEach(async () => {
         target = document.createElement("div");
@@ -61,6 +67,9 @@ describe("the chat button that floats over a phone's sheet", () => {
         openChat.mockClear();
         sheetUp.store?.set(true);
         listOpen.store?.set(false);
+        const tappedInChat = page("from-chat");
+        openedFromChat(tappedInChat);
+        activeCoWebsiteStore.set(tappedInChat);
         component = new OpenHereChatButton({ target });
         await tick();
     });
@@ -73,6 +82,8 @@ describe("the chat button that floats over a phone's sheet", () => {
         modalVisibilityStore.set(false);
         openHereTuckedStore.set(false);
         selectedRoomStore.set(undefined);
+        activeCoWebsiteStore.set(undefined);
+        coWebsites.empty();
     });
 
     it("shows while the sheet is up, and opens the chat as the bar's button does", () => {
@@ -114,11 +125,49 @@ describe("the chat button that floats over a phone's sheet", () => {
         expect(button()).not.toBeNull();
     });
 
+    it("waits while an item's Share sheet is open, where it would cover its buttons", async () => {
+        shareOpen.store?.set(1);
+        await tick();
+        expect(button()).toBeNull();
+        shareOpen.store?.set(0);
+        await tick();
+        expect(button()).not.toBeNull();
+    });
+
     it("stays under Orbit when it is in front of the sheet", async () => {
         sideWindowInFrontStore.set("orbit");
         modalVisibilityStore.set(true);
         await tick();
 
         expect(button()).toBeNull();
+    });
+
+    it("shows only over an item that was opened from a chat, and follows the one on show", async () => {
+        const discover = page("discover");
+        const fromChat = page("creation");
+        openedFromChat(fromChat);
+
+        activeCoWebsiteStore.set(discover);
+        await tick();
+        expect(button()).toBeNull();
+
+        activeCoWebsiteStore.set(fromChat);
+        await tick();
+        expect(button()).not.toBeNull();
+
+        activeCoWebsiteStore.set(discover);
+        await tick();
+        expect(button()).toBeNull();
+    });
+
+    it("comes up over an item already on show once it is tapped in a chat", async () => {
+        const fromMap = page("map");
+        activeCoWebsiteStore.set(fromMap);
+        await tick();
+        expect(button()).toBeNull();
+
+        openedFromChat(fromMap);
+        await tick();
+        expect(button()).not.toBeNull();
     });
 });

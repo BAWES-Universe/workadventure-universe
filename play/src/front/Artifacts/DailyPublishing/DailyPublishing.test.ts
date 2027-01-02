@@ -29,12 +29,16 @@ vi.mock("../../../i18n/i18n-svelte", async () => {
     return { locale: writable("en-US") };
 });
 const account = vi.hoisted(() => ({ signedIn: true }));
-vi.mock("../../Connection/LocalUserStore", () => ({ localUserStore: { isLogged: () => account.signedIn } }));
+vi.mock("../../Connection/LocalUserStore", () => ({
+    localUserStore: { isLogged: () => account.signedIn, getAuthToken: () => null },
+}));
 vi.mock("../../Stores/CoWebsiteStore", () => ({ activeCoWebsiteStore: readable({ artifactId: "quiz" }) }));
 vi.mock("../chatArtifactsList", () => ({
     yourArtifactsList: () => readable({ artifacts: [{ id: "quiz", title: "Quiz" }] }),
 }));
 vi.mock("./api", () => ({ loadPersonal: vi.fn(), loadTeam: vi.fn() }));
+// Your own page offers Edit only where Orbit opens; the module that opens it reaches much of the game
+vi.mock("../../external-modules/admin-api/index", () => ({ canOpenOrbit: () => false, openOrbitPage: vi.fn() }));
 // The Discover maker page in this window reads Orbit's address from the game's settings (window.env in the browser)
 vi.mock("../../Enum/EnvironmentVariable", () => ({ ADMIN_URL: "https://orbit.example/" }));
 
@@ -115,7 +119,11 @@ describe("Sara’s week", () => {
         await tick();
         expect(text()).toContain(quiz.title);
         expect(host.querySelector(".daily.exclusive")).not.toBeNull();
-        click(words.close);
+        // The tapped day is gone: the keyboard is on the way back, so Escape closes the day and not the window
+        await vi.waitFor(() =>
+            expect(document.activeElement).toBe(document.querySelector('[data-testid="savedBack"]'))
+        );
+        document.querySelector<HTMLButtonElement>('[data-testid="savedBack"]')?.click();
         await tick();
         expect(host.querySelector(".daily.exclusive")).toBeNull();
         expect(text()).toContain("Original project");
@@ -138,7 +146,7 @@ describe("Sara’s week", () => {
         shell.$set({ visible: true });
         await vi.waitFor(() => expect(text()).toContain(words.recap));
         expect(tabs()).toEqual([words.yours]);
-        expect(document.querySelector('nav [aria-pressed="true"]')?.textContent).toBe(words.yours);
+        expect(document.querySelector('nav [aria-current="page"]')?.textContent).toBe(words.yours);
     });
 
     it("drops a team’s old work after membership is revoked on return", async () => {
@@ -406,7 +414,7 @@ describe("Sara’s week", () => {
         expect(text()).toContain("Tuesday quiz");
         fail(new Error("offline"));
         await vi.waitFor(() => expect(text()).toContain(words.failed));
-        expect(document.querySelector('nav [aria-pressed="true"]')?.textContent).toBe(words.library);
+        expect(document.querySelector('nav [aria-current="page"]')?.textContent).toBe(words.library);
         expect(text()).toContain("Tuesday quiz");
     });
 });

@@ -95,7 +95,7 @@ describe("Leaving a day, and publishing before Yours was ever opened", () => {
         await type(why, "Half a reason");
         await type(note, "Half a thought");
 
-        click(words.close);
+        document.querySelector<HTMLButtonElement>('[data-testid="savedBack"]')?.click();
         await tick();
         await openDay();
         expect(written()).toEqual(["Half a reason", "Half a thought"]);

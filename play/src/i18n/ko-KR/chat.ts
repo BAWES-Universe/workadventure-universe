@@ -830,7 +830,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         byPersonWith: "만든 이: {person} ({maker}와(과) 함께)",
         byYouWith: "만든 이: 나 ({maker}와(과) 함께)",
         yours: "내 아티팩트",
-        yoursLine: "모든 Brick과 채팅에서 {count}개",
+        yoursLine: "작품 {count}개",
         opening: "여는 중…",
         cantOpen: "열 수 없습니다",
         cantOpenHelp: "삭제되었거나 여기에서 열 권한이 없을 수 있습니다. 만들어진 채팅에서 열어 보세요.",

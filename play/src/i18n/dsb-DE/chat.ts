@@ -516,7 +516,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         byPersonWith: "Wót {person} z {maker}",
         byYouWith: "Wót tebje z {maker}",
         yours: "Twóje artefakty",
-        yoursLine: "{count} wót wšych Brickow a chatow",
+        yoursLine: "Wótwórjenja: {count}",
         opening: "Wócynijo se…",
         cantOpen: "Njedajo se wócyniś",
         cantOpenHelp:

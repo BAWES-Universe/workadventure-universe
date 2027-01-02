@@ -9,7 +9,9 @@ vi.mock("../../../Connection/ConnectionManager", () => ({
 // Room links have their own tests (LinkPreviewRoom); their card reads the game's stores
 vi.mock("../roomLinkOfChat", () => ({ roomLinkOfChat: () => undefined }));
 vi.mock("../RoomLinkCard.svelte", () => ({ default: class {} }));
+const { openedFromChat } = vi.hoisted(() => ({ openedFromChat: vi.fn() }));
 vi.mock("../../../Stores/CoWebsiteStore", () => ({
+    openedFromChat,
     coWebsites: { add: vi.fn() },
     openedByPersonCoWebsite: <T>(coWebsite: T) => coWebsite,
 }));
@@ -206,6 +208,8 @@ describe("a picture in a chat message", () => {
         expect(vi.mocked(lowerChatSheet).mock.invocationCallOrder[0]).toBeLessThan(
             vi.mocked(coWebsites.add).mock.invocationCallOrder[0]
         );
+        // The page that was added is marked as opened from a chat
+        expect(openedFromChat).toHaveBeenCalledWith(vi.mocked(coWebsites.add).mock.calls[0][0]);
     });
 
     it("keeps a link in the message text a link to a new tab", () => {

@@ -7,9 +7,10 @@ vi.mock("../../../Connection/ConnectionManager", () => ({
 // Room links have their own tests (LinkPreviewRoom); their card reads the game's stores
 vi.mock("../roomLinkOfChat", () => ({ roomLinkOfChat: () => undefined }));
 vi.mock("../RoomLinkCard.svelte", () => ({ default: class {} }));
+const { openedFromChat } = vi.hoisted(() => ({ openedFromChat: vi.fn() }));
 vi.mock("../../../Stores/CoWebsiteStore", async () => {
     const { writable } = await import("svelte/store");
-    return { coWebsites: writable([]), openedByPersonCoWebsite: <T>(coWebsite: T) => coWebsite };
+    return { coWebsites: writable([]), openedByPersonCoWebsite: <T>(coWebsite: T) => coWebsite, openedFromChat };
 });
 vi.mock("../../ChatSheetStore", () => ({ lowerChatSheet: vi.fn() }));
 vi.mock("../../../WebRtc/CoWebsite/SimpleCoWebsite", () => ({ SimpleCoWebsite: class {} }));
@@ -145,6 +146,8 @@ describe("an artifact's share link pasted in a chat", () => {
             undefined,
             undefined
         );
+        // Opened from a chat, so a phone keeps the way back to it over the window
+        expect(openedFromChat).toHaveBeenCalled();
     });
 
     it("shows what it opened after a tap: a renamed newer version's title, maker and label", async () => {

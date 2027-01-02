@@ -7,6 +7,7 @@
     import type { ArtifactCard } from "../../Artifacts/artifactCard";
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "../../Artifacts/artifactChatContext";
     import { artifactIdOfLink, linkedArtifactCard } from "../../Artifacts/artifactLinkCard";
+    import { openedFromChat } from "../../Stores/CoWebsiteStore";
     import type { LinkKind } from "./LinkKind";
     import { APP_ICONS, youtubeSvg } from "./appIcons";
     import { classifyChatLink, previewedLinkOf } from "./ChatLinkKind";
@@ -140,7 +141,7 @@
 
     function openHere(url: string, allowPolicy?: string) {
         if ($playingChatVideoStore === previewId) playingChatVideoStore.set(undefined);
-        openChatLinkHere(url, allowPolicy);
+        openedFromChat(openChatLinkHere(url, allowPolicy));
     }
 
     /** A plain click on a web card the page allows opens it in the window; other clicks follow the link to a new tab. */

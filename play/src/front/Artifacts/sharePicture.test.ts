@@ -55,7 +55,8 @@ describe("Share's versioned picture", () => {
     });
     it("has every card ask again after a save, also when Share was closed before the answer", async () => {
         mount();
-        await vi.waitFor(() => expect(button('[data-testid="editPictureLine"]')).toBeTruthy());
+        await vi.waitFor(() => expect(button(".change")).toBeTruthy());
+        await tap(".change");
         await tap('[data-testid="editPictureLine"]');
         let answer: (value: unknown) => void = () => undefined;
         api.save.mockReturnValue(
@@ -99,9 +100,10 @@ describe("Share's versioned picture", () => {
     it("counts combined characters, shows the counter at 60, refuses 81 and can clear the line", async () => {
         expect(characters("👩‍🚀مُ")).toBe(2);
         mount();
-        await vi.waitFor(() => expect(button(".line")).toBeTruthy());
-        await tap(".line");
-        const field = target.querySelector("input")!;
+        await vi.waitFor(() => expect(button(".change")).toBeTruthy());
+        await tap(".change");
+        await tap('[data-testid="editPictureLine"]');
+        const field = target.querySelector<HTMLInputElement>('input[type="text"]')!;
         const type = async (text: string) => {
             field.value = text;
             field.dispatchEvent(new Event("input"));

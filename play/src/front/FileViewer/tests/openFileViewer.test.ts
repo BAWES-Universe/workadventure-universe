@@ -9,7 +9,12 @@ vi.mock("../../Chat/Components/Room/MessageActions/availableActions", () => ({ s
 const { lowerChatSheet } = vi.hoisted(() => ({ lowerChatSheet: vi.fn() }));
 vi.mock("../../Chat/ChatSheetStore", () => ({ lowerChatSheet }));
 
-import { coWebsites, fullScreenCowebsite } from "../../Stores/CoWebsiteStore";
+import {
+    activeCoWebsiteStore,
+    activeFromChatStore,
+    coWebsites,
+    fullScreenCowebsite,
+} from "../../Stores/CoWebsiteStore";
 import { FileViewerCoWebsite } from "../../WebRtc/CoWebsite/FileViewerCoWebsite";
 import type { SharedItem } from "../../Chat/Components/Room/Details/SharedItems";
 import {
@@ -143,8 +148,26 @@ describe("opening a chat file in the viewer", () => {
         expect(opened()[0].source.audio).toMatchObject({
             url: "blob:http://play/song",
             inChat: { tracks, key: "$event 0" },
-            openOther: openChatFileInViewer,
         });
+    });
+
+    it("marks the next of a chat's songs as opened from the chat, as the one before was", () => {
+        const tracks = readable<SharedItem[]>([]);
+        const first = openChatFileInViewer({
+            url: "blob:http://play/one",
+            name: "one.mp3",
+            inChat: { tracks, key: "$event 0" },
+        });
+        activeCoWebsiteStore.set(first);
+        // Nothing marked it: it was not tapped in a chat
+        expect(get(activeFromChatStore)).toBe(false);
+
+        opened()[0].source.audio?.openOther({ url: "blob:http://play/two", name: "two.mp3" });
+        activeCoWebsiteStore.set(opened()[0]);
+
+        expect(opened().map((viewer) => viewer.source.name)).toEqual(["two.mp3"]);
+        expect(get(activeFromChatStore)).toBe(true);
+        activeCoWebsiteStore.set(undefined);
     });
 
     it("holds one song: another song takes its place, and a document stays", () => {
