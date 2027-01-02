@@ -174,6 +174,8 @@ export const SERVER_EVENTS: Record<string, Schema> = {
         results_cut: count,
         results_set_aside: count,
         app_answers_shortened: count,
+        app_answers_content_left_out: count,
+        app_answers_cleaned: count,
         characters_lost: count,
         place: oneOf('direct', 'room', 'goal'),
         room_chars: count,

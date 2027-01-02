@@ -122,12 +122,6 @@ export class GuestBrickChatRoom implements ChatRoom {
     private queue: Promise<void> = Promise.resolve();
     /** The chat that is held was written on the device by this room (or read from it): if the device has none later, it was taken. */
     private savedStartedAt: number | undefined;
-    /** The device's chat could not be read when it was last looked for. */
-    private couldNotRead = false;
-    /** The chat begun while it could not be read: it never takes the place of one kept there. */
-    private blindStartedAt: number | undefined;
-    /** What was last given to the device to keep, so that it is known for this chat's own even if never read back. */
-    private lastGiven: string | undefined;
     /** Which asking of what the Brick takes is the latest: an older answer never overwrites a newer one. */
     private takesAsked = 0;
     /** The note of this line is being heard now: "Listening…" in its bubble. */
@@ -199,22 +193,11 @@ export class GuestBrickChatRoom implements ChatRoom {
         // Files still going up for a chat that is gone take no more words: what is typed now goes on its own
         if (this.pendingUpload && !this.stillOwns(this.pendingUpload.owner)) this.pendingUpload = undefined;
         if (!this.chat && guestId !== null) {
-            const raw = this.kept();
-            this.couldNotRead = raw === undefined;
-            this.chat = parseGuestChat(raw ?? null, guestId, now, this.deps.keepMs);
+            const raw = this.deps.readSaved();
+            this.chat = parseGuestChat(raw, guestId, now, this.deps.keepMs);
             if (this.chat) this.savedStartedAt = this.chat.startedAt;
             // Kept for someone else, or too old: it does not stay on the device
-            if (!this.chat && typeof raw === "string") this.deps.drop();
-        }
-    }
-
-    /** The chat kept on the device, or undefined when it cannot be read, which is not the same as none. */
-    private kept(): string | null | undefined {
-        try {
-            return this.deps.readSaved();
-        } catch (e) {
-            console.warn("Could not read the chat kept here", e);
-            return undefined;
+            if (!this.chat && raw !== null) this.deps.drop();
         }
     }
 
@@ -260,7 +243,6 @@ export class GuestBrickChatRoom implements ChatRoom {
         this.reread();
         if (!this.chat) {
             this.chat = newGuestChat(this.deps.guestId() ?? "", now);
-            if (this.couldNotRead) this.blindStartedAt = this.chat.startedAt;
             this.resetTurns();
         }
         return this.chat;
@@ -271,17 +253,10 @@ export class GuestBrickChatRoom implements ChatRoom {
         if (!chat?.guestId || chat.lines.length === 0) return;
         // Written before, and gone from the device now: it was handed over to an account that signed in (or let go). A late
         // answer never writes the whole of it back
-        const held = this.kept();
-        if (held === undefined) return;
-        if (this.savedStartedAt === chat.startedAt) {
-            if (held === null) return;
-        } else if (held !== null && held !== this.lastGiven && this.blindStartedAt === chat.startedAt) {
-            return;
-        }
-        this.lastGiven = serializeGuestChat(chat);
-        this.deps.save(this.lastGiven);
+        if (this.savedStartedAt === chat.startedAt && this.deps.readSaved() === null) return;
+        this.deps.save(serializeGuestChat(chat));
         // Not written (the device is full or refuses): it is not "written before", so the next line tries again
-        if (typeof this.kept() !== "string") return;
+        if (this.deps.readSaved() === null) return;
         this.savedStartedAt = chat.startedAt;
     }
 

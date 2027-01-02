@@ -3146,7 +3146,7 @@ export class AIService {
                         // provider knows, within "Room for tool results in one reply", so step five still sees step one
                         const stepRoom = new StepRoom((config.limits ?? BOT_LIMIT_DEFAULTS).roomChars);
                         const roomChars = (config.limits ?? BOT_LIMIT_DEFAULTS).roomChars;
-                        const appLoss: AppLoss = { shortened: 0, chars: 0 };
+                        const appLoss: AppLoss = { shortened: 0, leftOut: 0, cleaned: 0, chars: 0 };
                         sendRoomLoss = () => reportRoomLoss(channel === 'dm' ? 'direct' : 'room', roomChars, stepRoom.lost, appLoss);
                         // The steps each App took in this reply: at every 20 the Brick looks again at whether its computer is the better way for the rest
                         const appStepCounts = new Map<string, number>();
@@ -3351,7 +3351,7 @@ export class AIService {
                             // stopped (above), and the media this round made is already queued.
                             const appReview = await this.reviewAppStepCount(toolResults, toolServerMap, appStepCounts, computerOn && !botClient, botId, playerId, adminApiService, abortSignal);
                             appReview.accepted.forEach((app) => reviewedApps.add(app));
-                            // An App's answer is read as a goal reads it, sized to this Brick's room
+                            // An App's answer too long for this Brick's room is cleaned as a goal's is, and sized to it
                             const resultTexts = appResultsInChat(toolResults, {
                                 format: (r, part) => this.formatToolResult(r, botId, toolServerMap.has(r.name), part),
                                 app: (name) => toolServerMap.get(name),

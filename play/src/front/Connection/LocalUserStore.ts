@@ -110,23 +110,13 @@ interface PlayerVariable {
 }
 
 /**
- * What the storage refused to take, so that the choice still holds for as long as the page is open.
- * Null is a removal it refused.
- */
-const unsaved = new Map<string, string | null>();
-/** What could not be read just now: nothing built on it is saved, as it would take the place of what is there. */
-const unread = new Set<string>();
-
-/**
  * Saves a setting for next time. A storage that refuses the write (full, or blocked by the browser) costs only that:
  * it must not break off what the setting was changed for, such as turning a device off.
  */
 function remember(key: string, value: string): void {
     try {
         localStorage.setItem(key, value);
-        unsaved.delete(key);
     } catch (e) {
-        unsaved.set(key, value);
         console.warn("Could not save a setting", key, e);
     }
 }
@@ -137,14 +127,9 @@ function remember(key: string, value: string): void {
  * later "off" would never reach the device.
  */
 function recall(key: string): string | null {
-    const kept = unsaved.get(key);
-    if (kept !== undefined) return kept;
     try {
-        const value = localStorage.getItem(key);
-        unread.delete(key);
-        return value;
+        return localStorage.getItem(key);
     } catch (e) {
-        unread.add(key);
         console.warn("Could not read a setting", key, e);
         return null;
     }
@@ -153,8 +138,7 @@ function recall(key: string): string | null {
 /** A camera or microphone choice: on when never saved, off when it cannot be read. */
 function requested(key: string): boolean {
     try {
-        const value = unsaved.has(key) ? unsaved.get(key) : localStorage.getItem(key);
-        return JSON.parse(value || "true");
+        return JSON.parse(localStorage.getItem(key) || "true");
     } catch (e) {
         console.warn("Could not read a setting", key, e);
         return false;
@@ -164,9 +148,7 @@ function requested(key: string): boolean {
 function forget(key: string): void {
     try {
         localStorage.removeItem(key);
-        unsaved.delete(key);
     } catch (e) {
-        unsaved.set(key, null);
         console.warn("Could not remove a setting", key, e);
     }
 }
@@ -174,8 +156,6 @@ function forget(key: string): void {
 class LocalUserStore {
     private jwt: JwtAuthToken | undefined;
     private name: string | undefined;
-    /** The saved name may be another account's, and that could not be checked. */
-    private nameSetAside = false;
 
     saveUser(localUser: LocalUser) {
         localStorage.setItem("localUser", JSON.stringify(localUser));
@@ -203,7 +183,7 @@ class LocalUserStore {
 
     /** The name this device last got as this account's own (see setName), if it holds one. */
     getAccountName(userUuid: string): string | null {
-        return recall(playerNameIsAccountsKey) === userUuid ? this.getName() : null;
+        return localStorage.getItem(playerNameIsAccountsKey) === userUuid ? this.getName() : null;
     }
 
     /**
@@ -213,10 +193,10 @@ class LocalUserStore {
     backupGuestName(): void {
         // Only a guest's: never the account's name the device kept, also once its sign-in was refused and the device
         // carried on as a guest.
-        if (this.isLogged() || recall(playerNameIsAccountsKey) !== null) return;
+        if (this.isLogged() || localStorage.getItem(playerNameIsAccountsKey) !== null) return;
         // And only one a guest typed: a name an older version stored may be an account's, and nothing tells them apart.
         const name = this.getName();
-        if (name !== null && recall(guestTypedNameKey) === name) localStorage.setItem(guestNameKey, name);
+        if (name !== null && localStorage.getItem(guestTypedNameKey) === name) localStorage.setItem(guestNameKey, name);
     }
 
     /**
@@ -227,11 +207,11 @@ class LocalUserStore {
     restoreGuestName(wasSignedIn = false): void {
         // A guest's own name stays: it is only the account's name the device kept that goes (a guest can get here too,
         // when their token is refused).
-        if (recall(playerNameIsAccountsKey) === null) {
+        if (localStorage.getItem(playerNameIsAccountsKey) === null) {
             const name = this.getName();
-            if (!wasSignedIn || name === null || recall(guestTypedNameKey) === name) return;
+            if (!wasSignedIn || name === null || localStorage.getItem(guestTypedNameKey) === name) return;
         }
-        const backup = recall(guestNameKey);
+        const backup = localStorage.getItem(guestNameKey);
         if (backup && isUserNameValid(backup)) {
             this.setName(backup);
             return;
@@ -247,13 +227,7 @@ class LocalUserStore {
      * guest's own name, or none. True when it did, so the game can be told.
      */
     dropOtherAccountsName(userUuid: string): boolean {
-        const owner = recall(playerNameIsAccountsKey);
-        // Whose the name held is cannot be told, so it is not used this time; nothing is written over
-        this.nameSetAside = unread.has(playerNameIsAccountsKey);
-        if (this.nameSetAside) {
-            this.name = undefined;
-            return true;
-        }
+        const owner = localStorage.getItem(playerNameIsAccountsKey);
         // "true" is a name marked when no user was saved yet: nothing says whose it is.
         if (owner === null || owner === "true" || owner === userUuid) return false;
         this.restoreGuestName();
@@ -264,7 +238,6 @@ class LocalUserStore {
         if (this.name) {
             return this.name;
         }
-        if (this.nameSetAside) return null;
         const value = recall(playerNameKey) || "";
         return isUserNameValid(value) ? value : null;
     }
@@ -274,7 +247,7 @@ class LocalUserStore {
     }
 
     getPlayerCharacterIndex(): number {
-        return parseInt(recall(selectedPlayerKey) || "");
+        return parseInt(localStorage.getItem(selectedPlayerKey) || "");
     }
 
     setCustomCursorPosition(activeRow: number, selectedLayers: number[]): void {
@@ -306,7 +279,7 @@ class LocalUserStore {
     }
 
     getCharacterTextures(): string[] | null {
-        const value = JSON.parse(recall(characterTexturesKey) || "null");
+        const value = JSON.parse(localStorage.getItem(characterTexturesKey) || "null");
         return areCharacterTexturesValid(value) ? value : null;
     }
 
@@ -326,12 +299,12 @@ class LocalUserStore {
      * A woka saved during the logged-in session (e.g. the account's own) always wins.
      */
     restoreGuestCharacterTextures(): boolean {
-        if (this.getCharacterTextures() !== null || unread.has(characterTexturesKey)) {
+        if (this.getCharacterTextures() !== null) {
             return false;
         }
         let backup: unknown;
         try {
-            backup = JSON.parse(recall(guestCharacterTexturesKey) || "null");
+            backup = JSON.parse(localStorage.getItem(guestCharacterTexturesKey) || "null");
         } catch {
             return false;
         }
@@ -350,7 +323,7 @@ class LocalUserStore {
     }
 
     getCompanionTextureId(): string | null {
-        const companion = JSON.parse(recall(companionKey) || "null");
+        const companion = JSON.parse(localStorage.getItem(companionKey) || "null");
 
         if (typeof companion !== "string" || companion === "") {
             return null;
@@ -360,7 +333,7 @@ class LocalUserStore {
     }
 
     wasCompanionSet(): boolean {
-        return recall(companionKey) ? true : false;
+        return localStorage.getItem(companionKey) ? true : false;
     }
 
     setAudioPlayerVolume(value: number): void {
@@ -448,12 +421,10 @@ class LocalUserStore {
     /** What the install card remembers: when it last showed and how it was closed. A malformed record counts as none. */
     readInstallCard(): InstallCardRecord | undefined {
         try {
-            const record = this.parseInstallCard(recall(installCardKey));
+            const record = this.parseInstallCard(localStorage.getItem(installCardKey));
             if (record !== undefined) return record;
-            // Not read is not absent: what is there is not to be written over
-            if (unread.has(installCardKey)) return undefined;
             // The card used to show once, ever (a flag): that last showing counts as now, so it waits the gap.
-            if (recall(installCardSeenKey) !== "true") return undefined;
+            if (localStorage.getItem(installCardSeenKey) !== "true") return undefined;
             const migrated: InstallCardRecord = { lastShownAt: Date.now(), closeStreak: 0, lastClosed: false };
             localStorage.setItem(installCardKey, JSON.stringify(migrated));
             localStorage.removeItem(installCardSeenKey);
@@ -464,7 +435,6 @@ class LocalUserStore {
         }
     }
     writeInstallCard(record: InstallCardRecord): void {
-        if (unread.has(installCardKey)) return;
         try {
             localStorage.setItem(installCardKey, JSON.stringify(record));
         } catch (e) {
@@ -504,7 +474,7 @@ class LocalUserStore {
 
     private readInstallFlag(key: string): boolean {
         try {
-            return recall(key) === "true";
+            return localStorage.getItem(key) === "true";
         } catch (e) {
             console.warn("Could not read the install state from the browser storage", e);
             return false;
@@ -525,11 +495,11 @@ class LocalUserStore {
 
     /** Whether a last room was ever saved here (otherwise getLastRoomUrl gives the start page). */
     hasLastRoomUrl(): boolean {
-        return recall(lastRoomUrl) !== null;
+        return localStorage.getItem(lastRoomUrl) !== null;
     }
 
     getLastRoomUrl(): string {
-        return recall(lastRoomUrl) ?? window.location.protocol + "//" + window.location.host + "/";
+        return localStorage.getItem(lastRoomUrl) ?? window.location.protocol + "//" + window.location.host + "/";
     }
 
     getLastRoomUrlCacheApi(): Promise<string | undefined> {
@@ -555,7 +525,7 @@ class LocalUserStore {
     }
 
     getAuthToken(): string | null {
-        return recall(authToken);
+        return localStorage.getItem(authToken);
     }
 
     /**
@@ -564,14 +534,14 @@ class LocalUserStore {
      * 30 minutes, on logout and when the device gets a new guest.
      */
     keepGuestTokenAside(now = Date.now()): void {
-        const token = recall(authToken);
+        const token = localStorage.getItem(authToken);
         if (!token || this.storedTokenIsAccounts()) return;
         localStorage.setItem(guestTokenAsideKey, JSON.stringify({ token, at: now }));
     }
 
     /** The guest token kept aside, without removing it. Null when there is none or it is too old. */
     peekGuestTokenAside(now = Date.now()): string | null {
-        const raw = recall(guestTokenAsideKey);
+        const raw = localStorage.getItem(guestTokenAsideKey);
         if (!raw) return null;
         try {
             const kept = z.object({ token: z.string().min(1), at: z.number().finite() }).parse(JSON.parse(raw));
@@ -620,7 +590,7 @@ class LocalUserStore {
      * (whose token names an email or an account) and when there is no token.
      */
     guestId(): string | null {
-        const token = recall(authToken);
+        const token = localStorage.getItem(authToken);
         if (!token || this.storedTokenIsAccounts()) return null;
         try {
             const identifier = (LocalUserStore.parseJwt(token) as { identifier?: unknown }).identifier;
@@ -632,22 +602,12 @@ class LocalUserStore {
 
     /** A guest's chat with the Brick as this device kept it (#1997), text as it was saved; never sent anywhere by itself. */
     getGuestBrickChat(): string | null {
-        return recall(guestBrickChatKey);
-    }
-
-    /**
-     * The same, for the room that writes it: a failed read is thrown, so that it is never taken for "nothing kept" and
-     * written over.
-     */
-    readGuestBrickChat(): string | null {
-        // One the storage would not remove is gone all the same
-        return unsaved.has(guestBrickChatKey) ? null : localStorage.getItem(guestBrickChatKey);
+        return localStorage.getItem(guestBrickChatKey);
     }
 
     setGuestBrickChat(value: string): void {
         try {
             localStorage.setItem(guestBrickChatKey, value);
-            unsaved.delete(guestBrickChatKey);
         } catch {
             // No room to keep it: the chat lasts until the page reloads
         }
@@ -658,21 +618,20 @@ class LocalUserStore {
      * even when there is no room left to save the chat again with the mark.
      */
     getGuestBrickChatTaken(): string | null {
-        return recall(guestBrickChatTakenKey);
+        return localStorage.getItem(guestBrickChatTakenKey);
     }
 
     setGuestBrickChatTaken(mark: string): void {
         try {
             localStorage.setItem(guestBrickChatTakenKey, mark);
-            unsaved.delete(guestBrickChatTakenKey);
         } catch {
             // No room even for this: the mark is kept for this page only, by the caller
         }
     }
 
     dropGuestBrickChat(): void {
-        forget(guestBrickChatKey);
-        forget(guestBrickChatTakenKey);
+        localStorage.removeItem(guestBrickChatKey);
+        localStorage.removeItem(guestBrickChatTakenKey);
     }
 
     isLogged(): boolean {
@@ -684,7 +643,7 @@ class LocalUserStore {
      * until the pusher accepts it, so this reads the device.
      */
     storedTokenIsAccounts(): boolean {
-        const token = recall(authToken);
+        const token = localStorage.getItem(authToken);
         if (!token) return false;
         try {
             const accessToken = JwtAuthToken.parse(LocalUserStore.parseJwt(token)).accessToken;
@@ -721,7 +680,7 @@ class LocalUserStore {
     /** This browser's id in Your devices once Orbit saved it (#863), so it is known even while switched off. */
     getPushDeviceId(): string | null {
         try {
-            return recall("pushDeviceId");
+            return localStorage.getItem("pushDeviceId");
         } catch (e) {
             console.warn("Could not read the saved device id", e);
             return null;
@@ -769,14 +728,13 @@ class LocalUserStore {
             return parsed ?? new Set<string>();
         } catch (e) {
             console.warn("Error parsing folders opened from localStorage:", e);
-            forget(foldersOpened);
+            localStorage.removeItem(foldersOpened);
             return new Set<string>();
         }
     }
 
     private setFoldersOpened(folders: Set<string>) {
-        if (unread.has(foldersOpened)) return;
-        remember(foldersOpened, JSON.stringify(Array.from(folders)));
+        localStorage.setItem(foldersOpened, JSON.stringify(Array.from(folders)));
     }
 
     hasFolderOpened(folderId: string): boolean {
@@ -813,7 +771,6 @@ class LocalUserStore {
     }
 
     setKnownMediaDevices(keys: string[]) {
-        if (unread.has(knownMediaDevices)) return;
         try {
             remember(knownMediaDevices, JSON.stringify(keys));
         } catch (e) {
@@ -842,7 +799,6 @@ class LocalUserStore {
     addIgnoredNewMediaDevices(keys: string[]) {
         // Most recent last, and bounded like the known devices.
         const kept = this.getIgnoredNewMediaDevices().filter((key) => !keys.includes(key));
-        if (unread.has(ignoredNewMediaDevices)) return;
         try {
             remember(ignoredNewMediaDevices, JSON.stringify([...kept, ...keys].slice(-100)));
         } catch (e) {
@@ -908,13 +864,12 @@ class LocalUserStore {
 
     /** The objects placed most recently in the room editor, newest first, by prefab id. */
     setRecentEditObjects(ids: string[]): void {
-        if (unread.has(recentEditObjectsKey)) return;
         localStorage.setItem(recentEditObjectsKey, JSON.stringify(ids));
     }
 
     getRecentEditObjects(): string[] {
         try {
-            const parsed: unknown = JSON.parse(recall(recentEditObjectsKey) ?? "[]");
+            const parsed: unknown = JSON.parse(localStorage.getItem(recentEditObjectsKey) ?? "[]");
             return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
         } catch {
             return [];
@@ -940,9 +895,9 @@ class LocalUserStore {
 
     getMicrophonePrivacySettings() {
         const key = this.isPhone() ? phoneMicrophonePrivacySettings : microphonePrivacySettings;
-        let stored: string | null | undefined = unsaved.get(key);
+        let stored: string | null;
         try {
-            stored ??= localStorage.getItem(key);
+            stored = localStorage.getItem(key);
         } catch (e) {
             // Unreadable, not absent: the desktop default would keep a hidden tab capturing, so stop it
             console.warn("Could not read a setting", key, e);
@@ -958,7 +913,7 @@ class LocalUserStore {
             const key = localStorage.key(i);
             if (key) {
                 if (key.startsWith(userProperties + "_" + context + "__|__")) {
-                    const storedValue = recall(key);
+                    const storedValue = localStorage.getItem(key);
                     if (storedValue) {
                         const userKey = key.substring((userProperties + "_" + context + "__|__").length);
 
@@ -1043,8 +998,6 @@ class LocalUserStore {
         for (const data of value.values()) {
             valueToSave.push(data);
         }
-        // Read once as the page loads: after a failed read these are the defaults, which must not replace the person's own
-        if (unread.has(emojiFavorite)) return;
         remember(emojiFavorite, JSON.stringify(valueToSave));
     }
     getEmojiFavorite(): Map<number, Emoji> | null {
@@ -1066,7 +1019,6 @@ class LocalUserStore {
     }
 
     setQuickPhrases(value: QuickPhrase[]) {
-        if (unread.has(quickPhrases)) return;
         remember(quickPhrases, JSON.stringify(value));
     }
     getQuickPhrases(): QuickPhrase[] | null {
@@ -1184,7 +1136,7 @@ class LocalUserStore {
     }
 
     getMatrixUserId(): string | null {
-        return recall(matrixUserId);
+        return localStorage.getItem(matrixUserId);
     }
 
     setMatrixAccessToken(value: string | null) {
@@ -1196,7 +1148,7 @@ class LocalUserStore {
     }
 
     getMatrixAccessToken(): string | null {
-        return recall(matrixAccessToken);
+        return localStorage.getItem(matrixAccessToken);
     }
 
     setMatrixAccessTokenExpireDate(value: Date | null) {
@@ -1208,7 +1160,7 @@ class LocalUserStore {
     }
 
     getMatrixAccessTokenExpireDate(): Date | null {
-        const value = recall(matrixAccessTokenExpireDate);
+        const value = localStorage.getItem(matrixAccessTokenExpireDate);
         if (value === null) {
             return null;
         }
@@ -1224,7 +1176,7 @@ class LocalUserStore {
     }
 
     getMatrixRefreshToken(): string | null {
-        return recall(matrixRefreshToken);
+        return localStorage.getItem(matrixRefreshToken);
     }
 
     setMatrixDeviceId(value: string | null, userUuid: string) {
@@ -1236,7 +1188,7 @@ class LocalUserStore {
     }
 
     getMatrixDeviceId(userUuid: string): string | null {
-        return recall(matrixDeviceId + "_" + userUuid) ?? "";
+        return localStorage.getItem(matrixDeviceId + "_" + userUuid) ?? "";
     }
 
     setMatrixLoginToken(value: string | null) {
@@ -1248,7 +1200,7 @@ class LocalUserStore {
     }
 
     getMatrixLoginToken() {
-        return recall(matrixLoginToken);
+        return localStorage.getItem(matrixLoginToken);
     }
 
     //TODO : Remove duplicate code (getMatrixUserId) and change matrix id to chatID in localStorage
@@ -1257,7 +1209,7 @@ class LocalUserStore {
     }
 
     isGuest(): boolean {
-        return recall(matrixGuest) === "true";
+        return localStorage.getItem(matrixGuest) === "true";
     }
 
     setGuest(isGuest: boolean): void {

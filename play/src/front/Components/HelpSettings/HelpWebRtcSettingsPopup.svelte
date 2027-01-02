@@ -32,12 +32,7 @@
     }
 
     onMount(() => {
-        let notAskAgainValue: string | null = null;
-        try {
-            notAskAgainValue = localStorage.getItem("notAskAgainHelpWebRtcSettingsPopup");
-        } catch (e) {
-            console.warn("Could not read a setting", e);
-        }
+        const notAskAgainValue = localStorage.getItem("notAskAgainHelpWebRtcSettingsPopup");
         if (notAskAgainValue === "true") {
             // Close this popup but show warning message
             // Only a relay that failed stays on the card: one that is just slow to answer may still do so
