@@ -1,25 +1,35 @@
 <script lang="ts">
+    import { onDestroy } from "svelte";
     import { locale } from "../../../i18n/i18n-svelte";
     import { discoverWords } from "../../../i18n/discover";
     import { savedWords } from "../../../i18n/savedGallery";
-    import { sharePanelWords } from "../../../i18n/sharePanel";
+    import { showcaseWords } from "../../../i18n/showcase";
     import { creditLine } from "./credit";
     import { measureDiscovery, type DiscoverCard, type Format } from "./api";
     import Actions from "./Actions.svelte";
     import { requestedMaker } from "./Saved/navigation";
     import AddButton from "./Saved/AddButton.svelte";
     import Cover from "./Cover.svelte";
+    import Numbers from "./Numbers.svelte";
+    import { applyStar, onStar } from "./model";
 
     export let card: DiscoverCard;
     export let onOpen: (card: DiscoverCard) => void;
-    /** The maker's own card, told to them alone: "Yours" takes the place of its kind. */
-    export let yours = false;
-    $: panelWords = sharePanelWords($locale);
+    // On a universe's Showcase, its maker can take their own work out from the card's menu
+    export let takeOut: (() => void) | undefined = undefined;
     $: words = discoverWords($locale);
     let format: Format;
     $: format = card.kind === "brick_template" ? "brick_template" : card.artifactKind ?? "page";
     $: line = creditLine(card, $locale);
     $: credit = line && savedWords($locale).byName.replace("{name}", () => line ?? "");
+
+    onDestroy(
+        onStar((kind, id, star) => {
+            if (card.kind !== kind || card.subjectId !== id) return;
+            applyStar(card, star);
+            card = card;
+        })
+    );
 
     function seen(node: HTMLElement) {
         if (typeof IntersectionObserver === "undefined") return;
@@ -34,21 +44,12 @@
     }
 </script>
 
-<article
-    data-testid="discoverCard"
-    class="discover-card ph-no-capture"
-    class:yours
-    class:rtl={$locale.startsWith("ar")}
-    use:seen
->
+<article data-testid="discoverCard" class="discover-card ph-no-capture" use:seen>
     <button type="button" class="open" data-testid="discoverOpen" on:click={() => onOpen(card)}>
-        <span class="art">
-            <Cover item={card} {format} />
-            {#if yours}<span class="mark" data-testid="discoverYours">{panelWords.yours}</span>{/if}
-        </span>
+        <Cover item={card} {format} />
         <strong dir="auto">{card.title}</strong>
         {#if card.line}<small class="summary" dir="auto">{card.line}</small>{/if}
-        {#if !yours}<span class="sr">{words[format]}</span>{/if}
+        <span class="sr">{words[format]}</span>
         {#if card.kind === "brick_template"}<small>{words.make}</small>{/if}
     </button>
     {#if credit}
@@ -64,7 +65,17 @@
             {:else}<bdi>{credit}</bdi>{/if}
         </div>
     {/if}
-    <Actions {card} compact><AddButton slot="extra" item={card} /></Actions>
+    <Numbers stars={card.stars} opened={card.opened} made={card.made} fresh={card.isNew} />
+    <Actions {card} compact>
+        <svelte:fragment slot="extra">
+            <AddButton item={card} />
+            {#if takeOut}
+                <button type="button" class="take-out" data-testid="showcaseTakeOut" on:click={takeOut}
+                    >{showcaseWords($locale).takeOut}</button
+                >
+            {/if}
+        </svelte:fragment>
+    </Actions>
 </article>
 
 <style>
@@ -95,38 +106,12 @@
         outline: 2px solid #c5b2ff;
         outline-offset: 2px;
     }
-    .art {
-        display: block;
-        position: relative;
-        border-radius: 12px;
-    }
-    .yours .art {
-        box-shadow: 0 0 0 2px #14121e, 0 0 0 4px #a78bfa;
-        margin: 4px;
-    }
-    .mark {
-        position: absolute;
-        inset-inline-start: 7px;
-        top: 7px;
-        z-index: 1;
-        padding: 2px 10px;
-        border-radius: 99px;
-        background: #6d28d9;
-        color: #fff;
-        font-size: 13px;
-        font-weight: 600;
-    }
     .sr {
         position: absolute;
         width: 1px;
         height: 1px;
         overflow: hidden;
         clip-path: inset(50%);
-    }
-    /* A title in another script stays on the reading side of the card */
-    .rtl strong,
-    .rtl .summary {
-        text-align: right;
     }
     .summary,
     strong {
@@ -151,6 +136,11 @@
         text-decoration: underline;
         text-underline-offset: 3px;
         min-height: 26px;
+    }
+    .take-out {
+        min-height: 40px;
+        padding: 6px 8px;
+        font-size: 13px;
     }
     .credit {
         overflow: hidden;

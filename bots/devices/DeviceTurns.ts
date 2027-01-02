@@ -21,7 +21,7 @@ import { SPOKEN_TURN } from '../ai/brickRules';
 import { instructionsFor, type DmReply } from '../server/DmReplyService';
 import type { BotConfiguration } from '../server/AdminApiService';
 import { hideSecrets } from '../server/hideSecretsInChat';
-import { clientTurnIdOf, type SpokenNotes, type SpokenTurn } from '../voice/NoteTurns';
+import type { SpokenNotes, SpokenTurn } from '../voice/NoteTurns';
 import { detectLanguage } from '../matrix/BotStatusNotes';
 import { noLongerThan } from '../server/noLongerThan';
 import { holdsAKey, keyInChatReply } from '../matrix/KeyInChat';
@@ -47,9 +47,7 @@ export interface DeviceTurnsPorts {
     notes: SpokenNotes;
     /** What the answer would run on for this person, so the reply is counted against whoever pays. Null when it can't be told. */
     replySource(providerId: string, botId: string, userId: string): Promise<'universe-ai' | 'provider' | 'own-key' | null>;
-    talk(input: { botId: string; providerId: string; instructions: string; words: string; userId: string; signal: AbortSignal; stillOn: () => Promise<boolean>; replyId?: string }): Promise<TalkAnswer>;
-    /** A heard turn has been dealt with, whether or not a reply was asked for it. */
-    noReply?(botId: string, turnId: string): void;
+    talk(input: { botId: string; providerId: string; instructions: string; words: string; userId: string; signal: AbortSignal; stillOn: () => Promise<boolean> }): Promise<TalkAnswer>;
     chat?: SpokenChat;
     speak(input: SpeakInput): Promise<Buffer | null>;
     now?: () => number;
@@ -119,8 +117,6 @@ export type Submitted = { ok: true } | { ok: false; status: number; reason: Turn
 
 export class DeviceTurns {
     private readonly turns = new Map<string, Turn>();
-    /** The newest try of each turn whose work has not ended yet. */
-    private readonly latest = new Map<string, Turn>();
     /** Which turn each ticket seen opens. A ticket is kept only as its digest. */
     private readonly byTicket = new Map<string, Turn>();
     /** Recordings being read now. */
@@ -259,7 +255,6 @@ export class DeviceTurns {
             changedAt: this.now(),
         };
         this.turns.set(redeemed.turnId, turn);
-        this.latest.set(redeemed.turnId, turn);
         this.byTicket.set(digest, turn);
         const taken = turn;
         const held = redeemed;
@@ -273,13 +268,7 @@ export class DeviceTurns {
             }, this.limits.deadlineMs);
             deadline.unref?.();
         });
-        // Whatever happens to it, a heard turn no reply was asked for stops counting as one on its way
-        // Sent again, a turn is a new try under the same id: a try it replaced has nothing left to say about it
-        const work = this.run(taken, held, bytes).finally(() => {
-            if (this.latest.get(held.turnId) !== taken) return;
-            this.latest.delete(held.turnId);
-            this.ports.noReply?.(held.botId, held.turnId);
-        });
+        const work = this.run(taken, held, bytes);
         this.working.add(work);
         const forget = () => void this.working.delete(work);
         void work.then(forget, forget);
@@ -445,7 +434,6 @@ export class DeviceTurns {
                     userId: held.person.uuid,
                     signal: turn.stop.signal,
                     stillOn,
-                    replyId: clientTurnIdOf(held.turnId),
                 })
                 // The talk call throws only before the model is asked: nothing is bought, so the stage is given back below
                 .catch((error: unknown): TalkAnswer => {

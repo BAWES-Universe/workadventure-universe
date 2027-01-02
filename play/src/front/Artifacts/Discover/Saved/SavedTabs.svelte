@@ -11,6 +11,7 @@
     import Starred from "./Starred.svelte";
     import Curated from "./Curated.svelte";
     import MyCollections from "./MyCollections.svelte";
+    import MakerStats from "./MakerStats.svelte";
     import CollectionPage from "./CollectionPage.svelte";
     import MakerSettings from "./MakerSettings.svelte";
     import MakerPage from "./MakerPage.svelte";
@@ -101,6 +102,7 @@
                 {/if}
             {/key}
         {:else if home && signedIn}
+            {#if yours}<MakerStats />{/if}
             <Starred all={false} {yours} showAll={() => push({ kind: "stars" })} {onOpen} />
             {#if yours}
                 <MyCollections compact show={showMine}>
