@@ -109,8 +109,9 @@ export function watchPreview(
                 none &&= !answer.card;
                 show(none ? { ...answer, none } : answer);
             } else if (kept) {
-                // Refused now: what was shown before goes
+                // Refused now: what was shown before goes. A place already given back stays so, and its date and line go too
                 last = {};
+                if (none) show({ none });
             }
             finished = !answer || !!answer.card;
         } catch (error) {
