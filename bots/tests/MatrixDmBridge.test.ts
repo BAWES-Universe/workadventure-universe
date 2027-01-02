@@ -5688,6 +5688,17 @@ describe('MatrixDmBridge a reply made from a file review\'s notes, and a third p
         expect(sentWith('universe.computer_new_job_offer')).toHaveLength(1);
     });
 
+    it.each([
+        ['with no words', { text: '', newJobAlone: true }],
+        ['with words', { text: 'Here it is.' }],
+    ])('sends the new job card last, after the artifact of an answer %s', async (_what, words) => {
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValueOnce({ media: [], ...words, newJob: { title: 'Find flights', ask: true }, artifacts: [{ id: 'a1', kind: 'page', title: 'Trip', version: 1, roomLine: 'Made Trip' }] });
+        await bridge.onEvent(message('go'));
+        const order = client.sendMessage.mock.calls.map((call: any[]) => Object.keys(call[2] ?? {}).find((key) => key === 'universe.computer_new_job_offer' || /artifact/.test(key))).filter(Boolean);
+        expect(order).toEqual([expect.stringMatching(/artifact/), 'universe.computer_new_job_offer']);
+    });
+
     it('sends no new job card with an answer that says nothing of its own accord', async () => {
         await bridge.onEvent(invite());
         deps.reply.mockResolvedValueOnce({ text: '', media: [], newJob: { title: 'Find flights', ask: true } });

@@ -3542,7 +3542,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             // The button to start a job afresh that Orbit would not carry on (finding 6), after the answer like the one above. The words are already under the answer, so the card
             // carries only its title: the game draws the button from that
-            if (reply.newJob && (reply.text || reply.newJobAlone) && alone()) await sendNewJob(reply.newJob);
+            // Its button shows only while the card is the newest message: after any artifact or file of this answer, when it has one
+            const newJobLast = !!(reply.newJobAlone || reply.artifacts?.length || reply.media?.length);
+            const newJobDue = !!(reply.text || reply.newJobAlone);
+            if (reply.newJob && newJobDue && !newJobLast && alone()) await sendNewJob(reply.newJob);
             // The offer to connect an App (game #2001), after the answer like the one above. Asked once, right before it is sent.
             const appOffer = reply.text ? reply.bricks?.find((note) => note.kind === 'app') : undefined;
             const appTopic = appOffer && appOffer.kind === 'app' && reply.claimApp && alone() ? await reply.claimApp() : null;
@@ -3670,6 +3673,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             answered = true;
             // The GitHub card comes after the Brick's own line about it (permission card mock: words first, then the card)
             await sendGitHubAccess();
+            // With no words to belong to, the card goes only into a chat that is still theirs alone
+            if (reply.newJob && newJobDue && newJobLast && alone() && !this.saysNothing(botId) && (!reply.newJobAlone || this.stillTheirs(event.room_id, botUserId, person.matrixUserId))) await sendNewJob(reply.newJob);
             // An App they asked for is ready: said once, in whichever chat they are in when Orbit has it due. After every part of the answer
             // (words, cards, files) has gone, so the look-up can never delay them
             await this.sayReadyApps(botId, user.uuid, user.isGuest, event.room_id, botUserId, person.matrixUserId, out).catch((error) =>
