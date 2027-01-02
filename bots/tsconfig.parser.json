@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "./dist/parser",
+    "noEmitOnError": true
+  },
+  "include": ["services/filereading/parserChild.ts"]
+}

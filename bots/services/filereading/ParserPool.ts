@@ -415,7 +415,9 @@ function findPrlimit(): string | null {
 
 /** Runs each read in a process of its own, ended afterwards. See the top of this file for its limits. */
 export function processExecutor(options: ProcessExecutorOptions = {}): Executor {
-    const script = options.script ?? join(__dirname, 'parserChild.cjs');
+    // No TypeScript compiler in a packaged reader. Only a source checkout lacks the build.
+    const built = join(__dirname, '../../dist/parser/services/filereading/parserChild.js');
+    const script = options.script ?? (existsSync(built) ? built : join(__dirname, 'parserChild.cjs'));
     const memory = options.memoryBytes ?? envNumber('BOT_PARSER_MEMORY_MB', 1024, 128, 8192) * MiB;
     const maxOutput = options.maxOutputBytes ?? READ_LIMITS.maxOutputBytes;
     const prlimit = options.prlimitPath === undefined ? findPrlimit() : options.prlimitPath;
