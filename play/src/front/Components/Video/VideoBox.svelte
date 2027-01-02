@@ -26,8 +26,7 @@
     setContext("videoSmall", smallStore);
     $: smallStore.set(small);
     $: voiceStore = $streamable?.showVoiceIndicator;
-    $: liveName = videoBox.spaceUser.spaceUserId === "local" ? undefined : videoBox.spaceUser.reactiveUser?.name;
-    $: name = $liveName ?? videoBox.spaceUser.name;
+    $: name = videoBox.spaceUser.name;
     // A raised hand shows on the person's camera (ours is "-1"), not on their screen share: a gold edge, unless they
     // are talking (blue wins), and their place in line on the top-left corner, like on the ✋ button.
     // Our own camera is made before we know our uuid: read it when the hands change.

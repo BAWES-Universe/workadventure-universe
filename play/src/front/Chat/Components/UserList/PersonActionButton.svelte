@@ -1,5 +1,5 @@
 <script lang="ts">
-    // One thumb-sized (40px, with a 44px tap area on a touch screen) icon button for the People tab, with an accessible name and a hover/focus tooltip.
+    // One thumb-sized (40px) icon button for the People tab, with an accessible name and a hover/focus tooltip.
     export let label: string;
     export let ariaLabel: string = label;
     export let testId: string | undefined = undefined;
@@ -22,7 +22,7 @@
     <button
         bind:this={buttonElement}
         type="button"
-        class="m-0 p-0 h-10 w-10 [@media(pointer:coarse)]:relative [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:-inset-0.5 [@media(pointer:coarse)]:after:content-[''] flex items-center justify-center rounded-lg border-0 text-white transition-all duration-150 motion-reduce:transition-none active:scale-90 motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary disabled:cursor-not-allowed disabled:bg-transparent disabled:text-gray-400 disabled:active:scale-100 {primary
+        class="m-0 p-0 h-10 w-10 flex items-center justify-center rounded-lg border-0 text-white transition-all duration-150 motion-reduce:transition-none active:scale-90 motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary disabled:cursor-not-allowed disabled:bg-transparent disabled:text-gray-400 disabled:active:scale-100 {primary
             ? 'bg-secondary/30 hover:bg-secondary/50'
             : 'bg-white/5 hover:bg-white/15'} {className}"
         aria-label={ariaLabel}

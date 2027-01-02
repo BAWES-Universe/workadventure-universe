@@ -21,7 +21,7 @@ import { SPOKEN_TURN } from '../ai/brickRules';
 import { instructionsFor, type DmReply } from '../server/DmReplyService';
 import type { BotConfiguration } from '../server/AdminApiService';
 import { hideSecrets } from '../server/hideSecretsInChat';
-import type { SpokenNotes, SpokenTurn } from '../voice/NoteTurns';
+import { clientTurnIdOf, type SpokenNotes, type SpokenTurn } from '../voice/NoteTurns';
 import { detectLanguage } from '../matrix/BotStatusNotes';
 import { noLongerThan } from '../server/noLongerThan';
 import { holdsAKey, keyInChatReply } from '../matrix/KeyInChat';
@@ -47,7 +47,9 @@ export interface DeviceTurnsPorts {
     notes: SpokenNotes;
     /** What the answer would run on for this person, so the reply is counted against whoever pays. Null when it can't be told. */
     replySource(providerId: string, botId: string, userId: string): Promise<'universe-ai' | 'provider' | 'own-key' | null>;
-    talk(input: { botId: string; providerId: string; instructions: string; words: string; userId: string; signal: AbortSignal; stillOn: () => Promise<boolean> }): Promise<TalkAnswer>;
+    talk(input: { botId: string; providerId: string; instructions: string; words: string; userId: string; signal: AbortSignal; stillOn: () => Promise<boolean>; replyId?: string }): Promise<TalkAnswer>;
+    /** A heard turn has been dealt with, whether or not a reply was asked for it. */
+    noReply?(botId: string, turnId: string): void;
     chat?: SpokenChat;
     speak(input: SpeakInput): Promise<Buffer | null>;
     now?: () => number;
@@ -268,7 +270,8 @@ export class DeviceTurns {
             }, this.limits.deadlineMs);
             deadline.unref?.();
         });
-        const work = this.run(taken, held, bytes);
+        // Whatever happens to it, a heard turn no reply was asked for stops counting as one on its way
+        const work = this.run(taken, held, bytes).finally(() => this.ports.noReply?.(held.botId, held.turnId));
         this.working.add(work);
         const forget = () => void this.working.delete(work);
         void work.then(forget, forget);
@@ -434,6 +437,7 @@ export class DeviceTurns {
                     userId: held.person.uuid,
                     signal: turn.stop.signal,
                     stillOn,
+                    replyId: clientTurnIdOf(held.turnId),
                 })
                 // The talk call throws only before the model is asked: nothing is bought, so the stage is given back below
                 .catch((error: unknown): TalkAnswer => {

@@ -1,6 +1,4 @@
 <script lang="ts">
-    import { onDestroy } from "svelte";
-    import { cleanUserName } from "@workadventure/shared-utils/src/String/cleanUserName";
     import type { Game } from "../../Phaser/Game/Game";
     import type { LoginScene } from "../../Phaser/Login/LoginScene";
     import { LoginSceneName } from "../../Phaser/Login/LoginScene";
@@ -12,25 +10,15 @@
     import { joinDesktopStore } from "../../Stores/JoinDesktopStore";
     import { LL } from "../../../i18n/i18n-svelte";
     import { NameNotValidError, NameTooLongError } from "../../Exception/NameError";
-    import { isUserNameTooLong, isUserNameValid } from "../../Connection/LocalUserUtils";
-    import { analyticsClient } from "../../Administration/AnalyticsClient";
-    import { roomScreenStore } from "../../Stores/RoomScreenStore";
-    import { changeName } from "../You/saveChange";
     import JoinLegal from "../Join/JoinLegal.svelte";
     import MyWoka from "../Join/MyWoka.svelte";
     import { IconAlertTriangle, IconX } from "@wa-icons";
 
     export let game: Game;
 
-    /** Opened on top of the running room (from the menu): saving or closing goes straight back to it. */
-    export let inRoom = false;
-
     const loginScene = game.scene.getScene(LoginSceneName) as LoginScene;
     // Opened from the menu, the room is waiting: the screen can lead back into it without a change.
-    const canGoBack = inRoom || gameManager.canResumeGame;
-    let saving = false;
-    let closed = false;
-    onDestroy(() => (closed = true));
+    const canGoBack = gameManager.canResumeGame;
 
     let name = gameManager.getPlayerName() || "";
     let startValidating = false;
@@ -44,40 +32,13 @@
     $: wokaSize = isDesktop ? 72 : 64;
     $: spotSize = isDesktop ? 128 : 112;
 
-    function setSaving(value: boolean) {
-        saving = value;
-    }
-
-    function back() {
-        if (inRoom) roomScreenStore.set(undefined);
-        else loginScene.back();
-    }
-
-    // The same checks as at the door; then saved and shown to the others, without rejoining
-    async function saveInRoom(typed: string) {
-        if (saving) return;
-        if (isUserNameTooLong(typed)) throw new NameTooLongError();
-        if (!isUserNameValid(typed)) throw new NameNotValidError();
-        saving = true;
-        try {
-            analyticsClient.validationName();
-            const outcome = await changeName(cleanUserName(typed));
-            // Closed while it was saving: the screen open now, if any, is not this one's to close
-            if (outcome === "saved") {
-                if (!closed) back();
-            } else errorName = outcome === "notShown" ? $LL.you.notShown() : $LL.you.nameFailed();
-        } finally {
-            setSaving(false);
-        }
-    }
-
     async function submit() {
         startValidating = true;
 
         let finalName = name.trim();
         if (finalName !== "") {
             try {
-                await (inRoom ? saveInRoom(finalName) : loginScene.login(finalName));
+                await loginScene.login(finalName);
             } catch (err) {
                 if (err instanceof NameTooLongError) {
                     errorName = $LL.login.input.name.tooLongError();
@@ -94,10 +55,8 @@
     $: showError = (name.trim() === "" && startValidating) || errorName !== "";
 </script>
 
-{#if !inRoom}
-    <div class="absolute left-0 top-0 w-full h-full bg-cover z-10" style="background-image: url('{sceneBg}');" />
-    <div class="absolute left-0 top-0 w-full h-full z-20 login-overlay" />
-{/if}
+<div class="absolute left-0 top-0 w-full h-full bg-cover z-10" style="background-image: url('{sceneBg}');" />
+<div class="absolute left-0 top-0 w-full h-full z-20 login-overlay" />
 
 <form
     class="loginScene min-h-dvh flex flex-col items-center justify-start md:justify-center pointer-events-auto relative z-30 px-4 pt-[max(60px,calc(env(safe-area-inset-top)+12px))] pb-6 md:p-6"
@@ -111,7 +70,7 @@
                 data-testid="loginSceneBack"
                 aria-label={$LL.login.close()}
                 title={$LL.login.close()}
-                on:click={back}
+                on:click={() => loginScene.back()}
             >
                 <IconX font-size="20" />
             </button>
@@ -175,7 +134,7 @@
                 {/if}
             </div>
 
-            <button type="submit" disabled={showError || saving} class="u-join-btn u-cta w-full loginSceneFormSubmit"
+            <button type="submit" disabled={showError} class="u-join-btn u-cta w-full loginSceneFormSubmit"
                 >{$LL.login.continue()}</button
             >
 

@@ -18,7 +18,6 @@
     import ChatSidebar from "../Chat/ChatSidebar.svelte";
     import { isBanScreen } from "../Connection/BanApi";
     import { softReconnect, softReconnectGeneration } from "../Connection/SoftReconnect";
-    import { roomScreenStore } from "../Stores/RoomScreenStore";
     import LoginScene from "./Login/LoginScene.svelte";
     import MainLayout from "./MainLayout.svelte";
     import SelectCompanionScene from "./SelectCompanion/SelectCompanionScene.svelte";
@@ -37,7 +36,6 @@
     import WokaRefusedPopup from "./Woka/WokaRefusedPopup.svelte";
     import ReconnectRoomPicture from "./Reconnect/ReconnectRoomPicture.svelte";
     import ReconnectPill from "./Reconnect/ReconnectPill.svelte";
-    import RoomScreen from "./RoomScreen/RoomScreen.svelte";
 
     export let game: Game;
 
@@ -109,10 +107,6 @@
         {/key}
         {#if $gameSceneIsLoadedStore}
             <MainModal />
-
-            {#if $roomScreenStore}
-                <RoomScreen {game} screen={$roomScreenStore} />
-            {/if}
 
             {#if $calendarIsActivatedStore && $isCalendarVisibleStore}
                 <Calendar />

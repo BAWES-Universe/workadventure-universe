@@ -16,12 +16,12 @@
     import { previewRepeatsACard } from "../../Bots/ReplyCards/replyCardLinks";
     import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
-    import BrickTellCard from "../../Bots/BrickTellCard.svelte";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
     import BotAnswersCard from "../../Bots/BotAnswersCard.svelte";
     import BrickWorkCard from "../../Bricks/BrickWorkCard.svelte";
     import BrickWorkedWith from "../../Bricks/BrickWorkedWith.svelte";
     import ArtifactCardView from "../../../Artifacts/ArtifactCardView.svelte";
+    import DiscoverNoticeText from "../../Bricks/DiscoverNoticeText.svelte";
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
     import { bodyShownWithCard, previewedLinkOf } from "../../LinkPreview/ChatLinkKind";
@@ -435,7 +435,7 @@
                 {/if}
 
                 {#if isSteps}
-                    <BotStepsLine {steps} botName={sender?.username ?? ""} />
+                    <BotStepsLine {steps} />
                 {:else if isAnswers}
                     <BotAnswersCard
                         {answers}
@@ -445,7 +445,9 @@
                     {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
                         <MessageForwarded forwarded={$content.forwarded} part="label" />
                     {/if}
-                    {#if artifactCard}
+                    {#if message.discoverNotice}
+                        <DiscoverNoticeText notice={message.discoverNotice} />
+                    {:else if artifactCard}
                         <div class="artifact-card-holder">
                             <ArtifactCardView
                                 card={artifactCard}
@@ -512,9 +514,6 @@
                     {/if}
                     {#if message.roomLink && !$isDeleted}
                         <BotRoomCard link={message.roomLink} botName={sender?.username} />
-                    {/if}
-                    {#if message.tellCard && !$isDeleted}
-                        <BrickTellCard card={message.tellCard} />
                     {/if}
                     {#if message.voiceReply && !$isDeleted}
                         <SpokenReplyControl reply={message.voiceReply} />

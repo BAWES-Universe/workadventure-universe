@@ -49,8 +49,6 @@ import type {
     UpdateSpaceUserMessage,
     UserMovesMessage,
     ViewportMessage,
-    ChangeAppearanceQuery,
-    ChangeAppearanceAnswer,
 } from "@workadventure/messages";
 import {
     FilterType as FilterTypeValue,
@@ -74,8 +72,6 @@ import {
     ENFORCE_AREA_SPACE_RIGHTS,
     GRPC_MAX_MESSAGE_SIZE,
     SECRET_KEY,
-    FRONT_ENVIRONMENT_VARIABLES,
-    OPID_WOKA_NAME_POLICY,
 } from "../enums/EnvironmentVariable";
 import type { SpaceInterface } from "../models/Space";
 import { Space } from "../models/Space";
@@ -96,10 +92,6 @@ import { adminService } from "./AdminService";
 import { chatIdVerifier, verifyChatId, withoutChatIdUpdate, withoutUncheckedChatId } from "./ChatIdVerifier";
 import type { ShortMapDescription } from "./ShortMapDescription";
 import { matrixProvider } from "./MatrixProvider";
-import { AppearanceRefusal, resolveAppearance, withoutAppearance } from "./AppearanceChange";
-import type { AppearanceSources } from "./AppearanceChange";
-import { WokaService } from "./WokaService";
-import { CompanionService } from "./CompanionService";
 import { MatrixAreaMembership } from "./MatrixAreaMembership";
 import { checkCallSpaceRoom, checkSpaceJoin, otherCallAccounts } from "./SpaceJoinPolicy";
 import { toGlobalSpaceName } from "./SpaceNames";
@@ -123,18 +115,6 @@ const debug = Debug("socket");
 export type AdminSocket = WebSocket<AdminSocketData>;
 export type Socket = WebSocket<SocketData>;
 export type SocketUpgradeFailed = WebSocket<UpgradeFailedData>;
-
-/** The browser waits 15 seconds for the answer: a change that is ready later than this is not applied at all. */
-const APPEARANCE_APPLY_WITHIN_MS = 12_000;
-
-/** The lists a live change of avatar or companion is checked against: the same ones the pickers show. */
-const appearanceSources: AppearanceSources = {
-    wokaList: async (roomUrl, identifier) =>
-        WokaService.get(await adminService.getCapabilities()).getWokaList(roomUrl, identifier),
-    wokaMine: (identifier, roomUrl) => adminService.getWokaMine(identifier, roomUrl),
-    companionList: async (roomUrl, identifier) =>
-        CompanionService.get(await adminService.getCapabilities()).getCompanionList(roomUrl, identifier),
-};
 
 export class SocketManager implements ZoneEventListener {
     private rooms: Map<string, PusherRoom> = new Map<string, PusherRoom>();
@@ -169,7 +149,6 @@ export class SocketManager implements ZoneEventListener {
         lookupPlace: (playUri) => this.friendsPresence.placeOf(playUri),
     });
     private readonly friendActionLimiter = new PerSocketRateLimiter<Socket>(20, 60_000);
-    private readonly appearanceLimiter = new PerSocketRateLimiter<Socket>(20, 60_000);
     /** Of its own: the game sends a person's saved Blocks on every load, which must not use up their friend actions. */
     private readonly requestBlockLimiter = new PerSocketRateLimiter<Socket>(20, 60_000);
     private readonly friendSearchLimiter = new PerSocketRateLimiter<Socket>(10, 60_000);
@@ -823,13 +802,7 @@ export class SocketManager implements ZoneEventListener {
             }
         });
 
-        // The room has been told by now: one space failing (the player just left it) must not say nothing changed.
-        for (const result of await Promise.allSettled(spacePromises)) {
-            if (result.status === "rejected") {
-                console.warn("Could not tell a space about a player's new details", result.reason);
-                Sentry.captureException(result.reason);
-            }
-        }
+        await Promise.all(spacePromises);
     }
 
     async handleReportMessage(client: Socket, reportPlayerMessage: ReportPlayerMessage): Promise<void> {
@@ -2020,78 +1993,7 @@ export class SocketManager implements ZoneEventListener {
         client: Socket,
         playerDetailsMessage: SetPlayerDetailsMessage
     ): SetPlayerDetailsMessage {
-        return withoutAppearance(withoutUncheckedChatId(playerDetailsMessage, client.getUserData().chatID));
-    }
-
-    /**
-     * A player changes their name, avatar or companion without leaving the room. The changes of one socket are applied
-     * in the order they were sent.
-     */
-    handleChangeAppearanceQuery(client: Socket, query: ChangeAppearanceQuery): Promise<ChangeAppearanceAnswer> {
-        const socketData = client.getUserData();
-        // One change being applied and one waiting for it, and only so many a minute: each one is shown to everyone.
-        const pending = socketData.pendingAppearanceChanges ?? 0;
-        if (pending >= 2 || !this.appearanceLimiter.take(client)) {
-            return Promise.reject(new AppearanceRefusal("Too many changes, try again in a moment"));
-        }
-        socketData.pendingAppearanceChanges = pending + 1;
-        const askedAt = Date.now();
-        const answer = (socketData.appearanceChange ?? Promise.resolve())
-            .catch(() => {})
-            .then(() => this.changeAppearance(client, query, askedAt))
-            .finally(() => {
-                socketData.pendingAppearanceChanges = (socketData.pendingAppearanceChanges ?? 1) - 1;
-            });
-        socketData.appearanceChange = answer;
-        return answer;
-    }
-
-    private async changeAppearance(
-        client: Socket,
-        query: ChangeAppearanceQuery,
-        askedAt: number
-    ): Promise<ChangeAppearanceAnswer> {
-        const socketData = client.getUserData();
-        const appearance = await resolveAppearance(
-            query,
-            {
-                roomUrl: socketData.roomId,
-                identifier: socketData.userIdentifier ?? socketData.userUuid,
-                isLogged: socketData.isLogged,
-            },
-            appearanceSources,
-            {
-                maxLength: FRONT_ENVIRONMENT_VARIABLES.MAX_USERNAME_LENGTH,
-                isFixed: OPID_WOKA_NAME_POLICY === "force_opid",
-            }
-        );
-        if (socketData.disconnecting) {
-            throw new AppearanceRefusal("The connection is closing");
-        }
-        // Showing it now would tell the others after the player was told that they cannot see it
-        if (Date.now() - askedAt > APPEARANCE_APPLY_WITHIN_MS) {
-            throw new AppearanceRefusal("It took too long, try again in a moment");
-        }
-
-        // Kept on the socket: what a space joined later, a message sent to the world and friends are shown.
-        socketData.name = appearance.name ?? socketData.name;
-        socketData.characterTextures = appearance.characterTextures ?? socketData.characterTextures;
-        if (appearance.removeCompanion) {
-            socketData.companionTexture = undefined;
-        } else if (appearance.companionTexture) {
-            socketData.companionTexture = appearance.companionTexture;
-        }
-        if (appearance.characterTextures) {
-            this.friendsPresence.setWoka(client, appearance.characterTextures);
-        }
-
-        await this.handleSetPlayerDetails(client, SetPlayerDetailsMessageTsProto.fromPartial(appearance));
-
-        return {
-            name: socketData.name,
-            characterTextures: socketData.characterTextures,
-            companionTexture: socketData.companionTexture,
-        };
+        return withoutUncheckedChatId(playerDetailsMessage, client.getUserData().chatID);
     }
 
     async handleOauthRefreshTokenQuery(

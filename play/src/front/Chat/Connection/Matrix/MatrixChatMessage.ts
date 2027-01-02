@@ -16,7 +16,6 @@ import {
     type ParsedReply,
 } from "@workadventure/shared-utils/src/ReplyCards";
 import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
-import { readBrickTellCard, type BrickTellCard } from "../../Bots/BrickTellCard";
 import { readCardPictures, readReplyBlocks } from "../../Bots/ReplyBlocks";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
 import { readBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
@@ -32,6 +31,8 @@ import {
     readBrickMade,
     readBrickOffer,
     readNewJobOffer,
+    readDiscoverNotice,
+    type DiscoverNotice,
     readGuestChat,
     type AppOffer,
     type BrickOffer,
@@ -246,7 +247,6 @@ export class MatrixChatMessage implements ChatMessage {
     botStatus: BotStatusNote | undefined;
     botStatusAt: number | undefined;
     roomLink: BotRoomLink | undefined;
-    tellCard: BrickTellCard | undefined;
     replyLimit: BotReplyLimit | undefined;
     keyRefused: BotKeyRefused | undefined;
     toolSignIn: BotToolSignIn | undefined;
@@ -278,6 +278,8 @@ export class MatrixChatMessage implements ChatMessage {
     appOffer: AppOffer | undefined;
     /** The job Orbit would not carry on (finding 6): the card under the answer offers starting it afresh. */
     newJobOffer: { title: string; ask?: true; running?: string } | undefined;
+    /** A Brick's one message about a page Discover turned down. */
+    discoverNotice: DiscoverNotice | undefined;
     /** The chat someone had with the Brick for guests, brought along when they signed in (#1997). */
     guestChat: GuestChatLine[];
     /** A card a bot's notice asks one answer with (#1657): the bot server edits the same notice as the card ends. */
@@ -318,7 +320,6 @@ export class MatrixChatMessage implements ChatMessage {
         this.botStatus = cards.botStatus;
         this.botStatusAt = cards.botStatusAt;
         this.roomLink = cards.roomLink;
-        this.tellCard = cards.tellCard;
         this.replyCards = cards.replyCards;
         this.wordsOutsideCards = cards.wordsOutsideCards;
         this.replyLimit = cards.replyLimit;
@@ -335,6 +336,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.brickOffer = cards.brickOffer;
         this.appOffer = cards.appOffer;
         this.newJobOffer = cards.newJobOffer;
+        this.discoverNotice = cards.discoverNotice;
         this.guestChat = cards.guestChat;
         this.steps = writable(readBotSteps(event.getSender(), this.stepsContent()));
         this.answers = writable(readBotAnswers(event.getSender(), this.stepsContent()));
@@ -669,7 +671,6 @@ export class MatrixChatMessage implements ChatMessage {
             // The homeserver's clock can differ from ours: the SDK's local timestamp is the send time on our clock.
             botStatusAt: botStatus ? this.event.localTimestamp : undefined,
             roomLink: readBotRoomLink(sender, content, window.location.origin),
-            tellCard: readBrickTellCard(sender, content),
             replyCards: this.readReplyCards(sender, content),
             wordsOutsideCards: this.readWordsOutsideCards(content),
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
@@ -686,6 +687,7 @@ export class MatrixChatMessage implements ChatMessage {
             brickOffer: readBrickOffer(sender, content),
             appOffer: readAppOffer(sender, content),
             newJobOffer: readNewJobOffer(sender, content),
+            discoverNotice: readDiscoverNotice(sender, content),
             guestChat: readGuestChat(sender, content),
         };
     }
@@ -722,7 +724,6 @@ export class MatrixChatMessage implements ChatMessage {
             botStatus: this.botStatus,
             botStatusAt: this.botStatusAt,
             roomLink: this.roomLink,
-            tellCard: this.tellCard,
             replyCards: this.replyCards,
             wordsOutsideCards: this.wordsOutsideCards,
             replyLimit: this.replyLimit,
@@ -739,6 +740,7 @@ export class MatrixChatMessage implements ChatMessage {
             brickOffer: this.brickOffer,
             appOffer: this.appOffer,
             newJobOffer: this.newJobOffer,
+            discoverNotice: this.discoverNotice,
             guestChat: this.guestChat,
         };
     }
@@ -854,10 +856,10 @@ export class MatrixChatMessage implements ChatMessage {
             this.botStatus ||
             this.replyLimit ||
             this.toolSignIn ||
-            this.tellCard ||
             this.brickOffer ||
             this.appOffer ||
             this.newJobOffer ||
+            this.discoverNotice ||
             this.guestChat.length > 0 ||
             this.transcriptNotice ||
             get(this.steps) ||

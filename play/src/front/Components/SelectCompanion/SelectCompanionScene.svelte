@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onDestroy, onMount } from "svelte";
     import { get } from "svelte/store";
-    import type { CompanionTexture, CompanionTextureCollection } from "@workadventure/messages";
+    import type { CompanionTexture } from "@workadventure/messages";
     import { LL } from "../../../i18n/i18n-svelte";
     import type { Game } from "../../Phaser/Game/Game";
     import type { SelectCompanionScene } from "../../Phaser/Login/SelectCompanionScene";
@@ -13,14 +13,10 @@
     import { refusedPickerStore, wokaRefusedStore } from "../../Stores/WokaRefusedStore";
     import MyWoka from "../Join/MyWoka.svelte";
     import SheetSprite from "../Join/SheetSprite.svelte";
-    import { fetchCompanionList, getWokaTextureUrl } from "../Woka/WokaData";
-    import { roomScreenStore } from "../../Stores/RoomScreenStore";
-    import { changeCompanion } from "../You/saveChange";
+    import { getWokaTextureUrl } from "../Woka/WokaData";
     import { IconAlertTriangle, IconBan, IconCheck, IconPaw, IconX } from "@wa-icons";
 
     export let game: Game;
-    /** Opened on top of the running room (from the menu): saving or closing goes straight back to it. */
-    export let inRoom = false;
 
     // The scene may not exist yet when the screen opens from the menu: look it up when a button needs it
     function companionScene(): SelectCompanionScene | null {
@@ -29,13 +25,9 @@
     // Opened from the game's menu: the round close leads back into the room with the companion unchanged. Opened from
     // the "can't come here" popup: it leads back to the popup, because there is no room to return to yet.
     const fromRefusal = get(refusedPickerStore) === "companion";
-    const canGoBack = inRoom || gameManager.canResumeGame || fromRefusal;
+    const canGoBack = gameManager.canResumeGame || fromRefusal;
 
-    // In the room the list is this screen's own, never the store: an answer that comes after the screen closed (another
-    // room may be open by then) changes nothing. Before the first join, the Phaser scene puts it in the store.
-    let roomList: CompanionTextureCollection[] | undefined;
-    $: loaded = inRoom ? roomList : $companionCollectionsStore;
-    $: collections = loaded ?? [];
+    $: collections = $companionCollectionsStore ?? [];
 
     function findCompanion(id: string | null): { collectionIndex: number; texture: CompanionTexture } | undefined {
         if (!id) return undefined;
@@ -51,27 +43,13 @@
     let initialised = false;
 
     // Opens on the companion you have (or None) once the catalog is in; it is no longer cleared when the screen opens
-    $: if (!initialised && loaded) {
+    $: if (!initialised && $companionCollectionsStore) {
         initialised = true;
         const current = findCompanion(localUserStore.getCompanionTextureId());
         collectionIndex = current?.collectionIndex ?? 0;
         selected = current?.texture ?? null;
     }
-    // In the room there is no Phaser scene to load the list: it is asked for here
-    let loadFailed = false;
-    function loadList() {
-        loadFailed = false;
-        fetchCompanionList()
-            .then((list) => (roomList = list))
-            .catch((e) => {
-                console.warn("Could not load the companions", e);
-                loadFailed = true;
-            });
-    }
-    if (inRoom) loadList();
-
     let saving = false;
-    let closed = false;
     // Why the last Continue did not save: the companion you have is unchanged
     let error = "";
 
@@ -89,33 +67,19 @@
         selected = texture;
     }
 
-    function save(id: string | undefined) {
-        if (inRoom) return changeCompanion(id ?? null);
-        const scene = companionScene();
-        if (!scene) return undefined;
-        return id ? scene.selectCompanion(id) : scene.noCompagnion();
-    }
-
     function confirm() {
-        // Before the list is in, "None" is only a default: saving it would take your companion away
-        if (saving || (inRoom && !initialised)) return;
-        const id = selected?.id;
-        const saved = save(id);
-        if (!saved) return;
+        const scene = companionScene();
+        if (saving || !scene) return;
         saving = true;
         error = "";
+        const id = selected?.id;
         if (id) analyticsClient.selectCompanion();
-        saved
+        (id ? scene.selectCompanion(id) : scene.noCompagnion())
             .then((result) => {
-                if (result === "saved") {
-                    // Closed while it was saving: the screen open now, if any, is not this one's to close
-                    if (inRoom && !closed) back();
-                    return;
-                }
+                if (result === "saved") return;
                 // The screen stays open and Continue works again, so you can retry
-                if (result === "notShown") error = $LL.you.notShown();
-                else if (result === "notAllowed") error = $LL.companion.select.saveNotAllowed();
-                else error = $LL.companion.select.saveFailed();
+                error =
+                    result === "notAllowed" ? $LL.companion.select.saveNotAllowed() : $LL.companion.select.saveFailed();
                 saving = false;
             })
             .catch((e) => {
@@ -126,10 +90,6 @@
     }
 
     function back() {
-        if (inRoom) {
-            roomScreenStore.set(undefined);
-            return;
-        }
         if (fromRefusal) {
             refusedPickerStore.set(undefined);
             selectCompanionSceneVisibleStore.set(false);
@@ -184,7 +144,6 @@
     });
 
     onDestroy(() => {
-        closed = true;
         document.removeEventListener("keydown", onKeyDown);
         document.removeEventListener("keyup", onKeyUp);
     });
@@ -310,13 +269,7 @@
         </div>
 
         <footer class="companion-footer">
-            {#if loadFailed}
-                <p class="companion-error" role="alert">
-                    <IconAlertTriangle font-size="18" />
-                    <span class="flex-1">{$LL.you.companionsDidNotLoad()}</span>
-                    <button type="button" class="font-bold underline" on:click={loadList}>{$LL.you.retry()}</button>
-                </p>
-            {:else if error}
+            {#if error}
                 <p class="companion-error" role="alert">
                     <IconAlertTriangle font-size="18" />
                     <span>{error}</span>
@@ -332,7 +285,7 @@
             <button
                 type="button"
                 class="u-join-btn u-cta w-full md:w-auto md:min-w-[180px] selectCompanionSceneFormSubmit"
-                disabled={saving || (inRoom && !initialised)}
+                disabled={saving}
                 on:click={confirm}
             >
                 <span class="md:hidden"

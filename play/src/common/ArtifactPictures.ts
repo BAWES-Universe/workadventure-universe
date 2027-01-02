@@ -22,6 +22,8 @@ export const versionPictureAnswer = z.object({
     line: cardPreview.line,
     credit: z.string().optional(),
     title: z.string().nullish(),
+    /** Told to the owner only: this version is newer than the one their link shows. */
+    newer: z.boolean().optional(),
     pictures: z
         .object({
             card: z.string().nullable(),

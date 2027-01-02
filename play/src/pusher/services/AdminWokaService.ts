@@ -54,8 +54,6 @@ class AdminWokaService implements WokaServiceInterface {
                     ...(context ? { context } : {}),
                     ...(botId ? { botId } : {}),
                 },
-                // A change of avatar waits for this list: without a limit, one that never answers holds up the next.
-                timeout: 10_000,
             })
             .then((res) => {
                 return wokaList.parse(res.data);

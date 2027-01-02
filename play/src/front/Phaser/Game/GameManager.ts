@@ -1,7 +1,6 @@
 import type { Unsubscriber } from "svelte/store";
 import { get } from "svelte/store";
 import * as Sentry from "@sentry/svelte";
-import { playerNameStore } from "../../Stores/PlayerNameStore";
 import { connectionManager } from "../../Connection/ConnectionManager";
 import { localUserStore } from "../../Connection/LocalUserStore";
 import type { Room } from "../../Connection/Room";
@@ -144,18 +143,17 @@ export class GameManager {
 
     public setPlayerName(name: string | null): void {
         this.playerName = name;
-        playerNameStore.set(name ?? "");
     }
 
     public setVisitCardUrl(visitCardUrl: string): void {
         this.visitCardUrl = visitCardUrl;
     }
 
-    public setCharacterTextureIds(textureIds: string[], keepOnDevice = true): void {
+    public setCharacterTextureIds(textureIds: string[]): void {
         this.characterTextureIds = textureIds;
         // Only save the textures if the user is not logged in
         // If the user is logged in, the textures will be fetched from the server. No need to save them locally.
-        if (keepOnDevice && (!localUserStore.isLogged() || !hasCapability("api/save-textures"))) {
+        if (!localUserStore.isLogged() || !hasCapability("api/save-textures")) {
             localUserStore.setCharacterTextures(textureIds);
         }
     }

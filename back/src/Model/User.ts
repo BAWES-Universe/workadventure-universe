@@ -64,11 +64,11 @@ export class User implements Movable, CustomJsonReplacerInterface {
         public readonly tags: string[],
         public readonly canEdit: boolean,
         public readonly visitCardUrl: string | null,
-        public name: string,
-        public characterTextures: CharacterTextureMessage[],
+        public readonly name: string,
+        public readonly characterTextures: CharacterTextureMessage[],
         private readonly variables: PlayerVariables,
         private readonly brothersFinder: BrothersFinder,
-        public companionTexture?: CompanionTextureMessage,
+        public readonly companionTexture?: CompanionTextureMessage,
         private outlineColor?: number,
         private voiceIndicatorShown?: boolean,
         public readonly activatedInviteUser?: boolean,
@@ -313,22 +313,7 @@ export class User implements Movable, CustomJsonReplacerInterface {
         } else if (details.outlineColor !== undefined) {
             this.outlineColor = details.outlineColor;
         }
-        if (details.showVoiceIndicator !== undefined) {
-            this.voiceIndicatorShown = details.showVoiceIndicator;
-        }
-
-        // A new name, avatar or companion put on in the room: those who arrive later see it too.
-        if (details.name) {
-            this.name = details.name;
-        }
-        if (details.characterTextures.length > 0) {
-            this.characterTextures = details.characterTextures;
-        }
-        if (details.removeCompanion) {
-            this.companionTexture = undefined;
-        } else if (details.companionTexture) {
-            this.companionTexture = details.companionTexture;
-        }
+        this.voiceIndicatorShown = details.showVoiceIndicator;
 
         const availabilityStatus = details.availabilityStatus;
         if (availabilityStatus && availabilityStatus !== this.availabilityStatus) {

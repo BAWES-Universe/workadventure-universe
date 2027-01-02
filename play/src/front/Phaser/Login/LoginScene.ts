@@ -1,4 +1,3 @@
-import { cleanUserName } from "@workadventure/shared-utils/src/String/cleanUserName";
 import { loginSceneVisibleIframeStore, loginSceneVisibleStore } from "../../Stores/LoginSceneStore";
 import { localUserStore } from "../../Connection/LocalUserStore";
 import { connectionManager } from "../../Connection/ConnectionManager";
@@ -53,7 +52,7 @@ export class LoginScene extends ResizableScene {
         }
 
         analyticsClient.validationName();
-        name = cleanUserName(name);
+        name = name.trim();
         await connectionManager.saveName(name);
         gameManager.setPlayerName(name);
         // Also kept on this device, signed in or not: a device that kept an older name showed it again (#1192).

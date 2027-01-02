@@ -352,7 +352,6 @@
                     {/if}
                 </div>
             {/if}
-            <!-- "You in this room": your name, avatar and companion -->
             <ExternalComponents zone="centeredPopup" />
         </section>
         <div class="">

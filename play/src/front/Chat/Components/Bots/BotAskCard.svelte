@@ -1,21 +1,3 @@
-<script context="module" lang="ts">
-    import { writable, type Writable } from "svelte/store";
-    import type { BotAsk as Question } from "../../Bots/BotAsk";
-
-    // The pinned card may unmount when the chat closes. Keep only the pending choice on the same
-    // message object. A new revision or an answered edit gets its state from the message instead.
-    type PickState = { choices: string[] } | "failed" | undefined;
-    const picks = new WeakMap<Question, Writable<PickState>>();
-    function pickFor(card: Question) {
-        let state = picks.get(card);
-        if (!state) {
-            state = writable<PickState>();
-            picks.set(card, state);
-        }
-        return state;
-    }
-</script>
-
 <script lang="ts">
     import { onDestroy } from "svelte";
     import {
@@ -76,10 +58,7 @@
     let showAll = false;
     // A question card that lets more than one choice tick: the ids ticked so far
     let ticked: string[] = [];
-    let sendingAction = false;
-    $: pick = pickFor(ask);
-    $: pending = typeof $pick === "object" ? $pick.choices : undefined;
-    $: sending = sendingAction || !!pending;
+    let sending = false;
     let failed = false;
     let seen: BotAsk | undefined;
     // A sent tap waits for the bot server's edit of the card. If none comes (the bot is resting, the tap was refused),
@@ -93,7 +72,7 @@
         // Folded unless the card says its lines are what the person decides on
         showAll = ask.unfolded === true;
         ticked = [];
-        sendingAction = false;
+        sending = false;
         failed = false;
     }
 
@@ -136,20 +115,7 @@
 
     function tap(action: BotAskTap) {
         if (sending) return;
-        if (action.action === "pick") {
-            const state = pick;
-            failed = false;
-            state.set({ choices: action.choices });
-            onTap(ask, action)
-                .then((sent) => {
-                    if (!sent) state.set("failed");
-                    else setTimeout(() => state.set("failed"), EDIT_WAIT_MS);
-                })
-                .catch(() => state.set("failed"));
-            return;
-        }
-        pick.set(undefined);
-        sendingAction = true;
+        sending = true;
         failed = false;
         const tapped = ask;
         onTap(tapped, action)
@@ -157,18 +123,17 @@
                 // A sent tap waits for the bot server's edit of the card, which brings a new card in; a failed one can be retried
                 if (tapped !== ask) return;
                 if (!sent) {
-                    sendingAction = false;
+                    sending = false;
                     failed = true;
                     return;
                 }
                 editTimer = setTimeout(() => {
-                    sendingAction = false;
+                    sending = false;
                     failed = true;
                 }, EDIT_WAIT_MS);
             })
             .catch(() => {
-                if (tapped !== ask) return;
-                sendingAction = false;
+                sending = false;
                 failed = true;
             });
     }
@@ -283,7 +248,7 @@
             {#if question}
                 <div class="ask-options" role="group" aria-label={shown.title}>
                     {#each question.choices as choice (choice.id)}
-                        {@const isTicked = (pending ?? ticked).includes(choice.id)}
+                        {@const isTicked = ticked.includes(choice.id)}
                         <button
                             type="button"
                             class="ask-choice"
@@ -291,12 +256,11 @@
                             disabled={sending}
                             role={question.multiple ? "checkbox" : undefined}
                             aria-checked={question.multiple ? isTicked : undefined}
-                            aria-pressed={question.multiple ? undefined : isTicked}
                             data-testid="botAskChoice"
                             data-choice={choice.id}
                             on:click={() => choose(choice.id)}
                         >
-                            {#if question.multiple || isTicked}
+                            {#if question.multiple}
                                 <span class="ask-tick" aria-hidden="true"
                                     >{#if isTicked}<IconCheck />{/if}</span
                                 >
@@ -443,7 +407,7 @@
             <span class="ask-private" data-testid="botAskPrivate"><IconLock />{$LL.chat.botAsk.onlyYouSeeCard()}</span>
         {/if}
         <!-- A tap on an ended card (Review again, Ask me again) can fail too, so this shows in every state -->
-        {#if failed || ($pick === "failed" && open)}
+        {#if failed}
             <span class="ask-warn" role="status" data-testid="botAskSendFailed"
                 ><IconAlertTriangle />{$LL.chat.botAsk.sendFailed()}</span
             >
@@ -651,7 +615,7 @@
         border-color: rgba(167, 139, 250, 0.6);
         background: rgba(134, 41, 252, 0.28);
     }
-    .ask-choice:disabled:not(.ticked) {
+    .ask-choice:disabled {
         opacity: 0.45;
         cursor: default;
     }

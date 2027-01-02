@@ -18,9 +18,6 @@ export type PlayerDetailsUpdate = {
         showVoiceIndicator: boolean;
         availabilityStatus: boolean;
         sayMessage: boolean;
-        name: boolean;
-        characterTextures: boolean;
-        companionTexture: boolean;
     };
 };
 
@@ -59,9 +56,6 @@ export class RemotePlayersRepository {
                     outlineColor: true,
                     showVoiceIndicator: true,
                     sayMessage: true,
-                    name: true,
-                    characterTextures: true,
-                    companionTexture: true,
                 },
                 player,
             });
@@ -123,9 +117,6 @@ export class RemotePlayersRepository {
                     outlineColor: false,
                     showVoiceIndicator: false,
                     sayMessage: false,
-                    name: false,
-                    characterTextures: false,
-                    companionTexture: false,
                 },
                 player,
             };
@@ -169,22 +160,6 @@ export class RemotePlayersRepository {
         if (details.sayMessage) {
             player.sayMessage = details.sayMessage;
             updateStruct.updated.sayMessage = true;
-        }
-        if (details.name) {
-            player.name = details.name;
-            updateStruct.updated.name = true;
-        }
-        if (details.characterTextures.length > 0) {
-            player.characterTextures = details.characterTextures.map(({ id, url }) => ({ id, url }));
-            updateStruct.updated.characterTextures = true;
-        }
-        if (details.removeCompanion) {
-            player.companionTexture = undefined;
-            updateStruct.updated.companionTexture = true;
-        } else if (details.companionTexture) {
-            const { id, url } = details.companionTexture;
-            player.companionTexture = { id, url };
-            updateStruct.updated.companionTexture = true;
         }
     }
 

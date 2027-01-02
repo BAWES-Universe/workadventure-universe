@@ -26,7 +26,7 @@ export function guestBrickRoom(): GuestBrickChatRoom {
         guestId: () => localUserStore.guestId(),
         roomUrl: () => botApiService.getRoomId(),
         ask: (request) => botApiService.guestBrickReply(request),
-        readSaved: () => localUserStore.readGuestBrickChat(),
+        readSaved: () => localUserStore.getGuestBrickChat(),
         save: (raw) => localUserStore.setGuestBrickChat(raw),
         drop: () => localUserStore.dropGuestBrickChat(),
         now: () => Date.now(),
