@@ -178,6 +178,13 @@ describe('a file written in parts', () => {
         expect(orbit.makeArtifact).toHaveBeenCalledTimes(1);
     });
 
+    it('says what was sent since the lost save is not on it', async () => {
+        const listed = vi.fn().mockResolvedValueOnce({ artifacts: [], hidden: false }).mockResolvedValue({ artifacts: [summary], hidden: false });
+        const { context, id } = await unsaved({ makeArtifact: lostThenOk(), readArtifact: holds('x'), listArtifactsInChat: listed });
+        const again = await runArtifactTool('change_artifact', { id, summary: 'Now with sound' }, context);
+        expect(again.result.note).toContain('without the new summary');
+    });
+
     it('keeps a title and summary sent with a part', async () => {
         const { context, orbit } = setup();
         const id = (await runArtifactTool('make_artifact', { title: 'Tap', kind: 'app', content: '[[PART: a]]' }, context)).result.id as string;
@@ -350,9 +357,10 @@ describe('where drafts are kept', () => {
     /** The two scripts the store runs, over one hash. */
     function fakeEval(hash: Map<string, string>, script: string, args: string[]): number {
         if (script === SAVE_IF_CURRENT) {
-            const [id, value, , expected] = args;
+            const [id, value, , expected, ...own] = args;
             const held = hash.get(id);
-            if (expected === '' ? held !== undefined : held === undefined || String(JSON.parse(held).rev ?? 0) !== expected) return 0;
+            const stored = held === undefined ? undefined : JSON.parse(held);
+            if (stored === undefined ? expected !== '' : !(expected !== '' && String(stored.rev ?? 0) === expected) && !own.includes(stored.wrote)) return 0;
             hash.set(id, value);
             return 1;
         }
@@ -404,6 +412,36 @@ describe('where drafts are kept', () => {
         away = false;
         expect(await store.list('s')).toEqual([]);
         expect(hash.size).toBe(0);
+    });
+
+    it('keeps the newer part when its own unanswered write had landed', async () => {
+        const shared = sharedStore();
+        const store = new RedisDraftStore(() => shared.redis);
+        // The shared store takes the skeleton and the answer is lost
+        shared.redis.eval.mockImplementationOnce(async (script: string, options: { arguments: string[] }) => {
+            fakeEval(shared.hash, script, options.arguments);
+            throw new Error('no answer');
+        });
+        const skeleton = draft('a', Date.now());
+        await store.save('s', skeleton);
+        skeleton.done = 1;
+        await store.save('s', skeleton);
+        expect(JSON.parse(shared.hash.get('a')!).done).toBe(1);
+        expect((await store.list('s')).map((one) => one.done)).toEqual([1]);
+    });
+
+    it('removes it on its own later, with nobody asking about that person again', async () => {
+        vi.useFakeTimers();
+        try {
+            const shared = sharedStore([draft('done', hoursAgo(1))]);
+            shared.redis.hDel.mockRejectedValueOnce(new Error('down'));
+            await new RedisDraftStore(() => shared.redis).remove('s', 'done');
+            expect(shared.hash.size).toBe(1);
+            await vi.advanceTimersByTimeAsync(31_000);
+            expect(shared.hash.size).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('removes it later when the shared store refused the removal', async () => {

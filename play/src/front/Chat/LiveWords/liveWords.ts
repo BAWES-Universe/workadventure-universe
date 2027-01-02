@@ -91,7 +91,7 @@ export function observeLiveWords(
     return readable<LiveState>({}, (publish) => {
         const lifetime = new AbortController();
         let timer: ReturnType<typeof setTimeout> | undefined;
-        let saved = new Set<string>();
+        const saved = new Set<string>();
         let draft = stoppedHere.get(messages);
         let pending: string | undefined;
         let interrupted = false;
@@ -107,9 +107,10 @@ export function observeLiveWords(
             });
         };
         const unsubscribe = messages.subscribe((list) => {
-            saved = new Set(
-                list.flatMap((message) => (!message.isMyMessage && message.liveReplyId ? [message.liveReplyId] : []))
-            );
+            // Kept once seen: a saved reply that is deleted no longer says which it was, and a late piece of it must not show again
+            for (const message of list) {
+                if (!message.isMyMessage && message.liveReplyId) saved.add(message.liveReplyId);
+            }
             if (draft && saved.has(draft.replyId)) {
                 pending = draft = undefined;
                 interrupted = stopFailed = false;

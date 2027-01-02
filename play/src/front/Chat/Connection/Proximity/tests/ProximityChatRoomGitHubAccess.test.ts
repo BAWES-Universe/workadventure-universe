@@ -202,6 +202,9 @@ describe("ProximityChatRoom GitHub card (permission card, 7 Dec 2026)", () => {
         expect(ids[0].startsWith("universe-stop-reply-a~")).toBe(true);
         // Typed by hand it is an ordinary line, judged as before
         expect(ids[1].startsWith("universe-stop-")).toBe(false);
+        // The others can't share the marked id, so a reaction on it would show only here: it takes none
+        const sent = [...room.messages].filter((message) => message.isMyMessage).slice(-2);
+        expect(sent.map((message) => get(message.canReact))).toEqual([false, true]);
     });
 
     it("sends a card's words only while a bubble is joined: with none they are refused, never shown as said", async () => {

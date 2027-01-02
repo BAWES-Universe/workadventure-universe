@@ -974,7 +974,8 @@ export class DmReplyService extends BaseBehavior {
                 if (chunk.toolSteps?.length) ran.start(chunk.toolSteps);
                 if (chunk.toolStepResults) ran.finish(chunk.toolStepResults);
                 if (chunk.reset || chunk.toolSteps?.length) {
-                    live?.reset();
+                    // After a Stop the words shown stay as they were: they are the ones kept
+                    if (!hooks.signal?.aborted) live?.reset();
                     // The model said something before calling tools: in a bubble that stays as its own bubble. Calls that
                     // only began (their arguments are still coming in) say it now too, so the chat shows the work from the
                     // first second instead of after a minute; the reset that follows adds nothing to say.

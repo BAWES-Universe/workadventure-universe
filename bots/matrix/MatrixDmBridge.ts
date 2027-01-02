@@ -2593,8 +2593,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 const user = botId && !this.saysNothing(botId) ? (await this.access(botId, askerId)).user : undefined;
                 return botId && user ? { botId, person: { matrixUserId: askerId, uuid: user.uuid, name: user.name, isGuest: user.isGuest } } : null;
             })());
+        // A reply to a message keeps its own turn: what it points at (an artifact card) is read from its own event
+        const pointsBack = !!content['m.relates_to']?.['m.in_reply_to'];
         this.turns.arrive(
-            { id: event.event_id, chat, askerId, ...(words ? { words } : {}), plain: typed && !!words },
+            { id: event.event_id, chat, askerId, ...(words ? { words } : {}), plain: typed && !!words && !pointsBack },
             {
                 classify: async (task, said) => {
                     const known = await who();
@@ -3243,10 +3245,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         if (verdict?.edited !== undefined && verdict.edited && !holdsAKey(verdict.edited) && (content.msgtype === 'm.text' || content.msgtype === 'm.emote')) text = verdict.edited;
         const leads = verdict?.lead ? [verdict.lead] : [];
+        // Whether the words answered here are more than one message's
+        let joined = false;
         // Typed messages that waited with it get one answer together (#1159)
         if (verdict && event.event_id && attachments.length === 0 && !catchUp) {
             const together = await this.turns.waitingWith(event.event_id, event.room_id, event.sender);
-            text = [text, ...together.words.filter((words) => !holdsAKey(words))].join('\n');
+            const more = together.words.filter((words) => !holdsAKey(words));
+            joined = more.length > 0;
+            text = [text, ...more].join('\n');
             leads.push(...together.leads);
         }
         for (const lead of leads) await this.sayBeside(botId, person, event.room_id, lead, '');
@@ -3317,6 +3323,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // resting Brick that had none (`universe_no_ts`), has none: no clock (this try's, the inbox's arrival) may stand in for it, so a redelivery can never gain new spending permission
                 ...(typeof event.origin_server_ts === 'number' && event.unsigned?.universe_no_ts !== true ? { eventTs: event.origin_server_ts } : {}),
                 pointedArtifactIds,
+                // Words joined from several messages are not one request under the first one's id
+                ...(joined ? { joined: true } : {}),
                 // A starter tapped under a Brick's hello (#1995); a message that waited for a resting Brick is answered as typed
                 ...(content[STARTER_KEY] === STARTER_IDEAS && !catchUp ? { starter: STARTER_IDEAS } : {}),
                 // "Make it" tapped on the Brick's suggestion (#1996)

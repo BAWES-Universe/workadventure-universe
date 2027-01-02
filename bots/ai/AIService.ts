@@ -1678,7 +1678,7 @@ export class AIService {
         const cutOff: CutOffOutcome = { dropped: false };
         const answers = this.heldForGroup(attempt(message, isRetry, turn, first), turn, abortSignal);
         const arabic = detectLanguage(message) === 'ar';
-        for await (const chunk of isRetry ? answers : this.heldWhenCutOff(answers, turn, cutOff, abortSignal, arabic, true)) {
+        for await (const chunk of this.heldWhenCutOff(answers, turn, cutOff, abortSignal, arabic, true, isRetry)) {
             // Callers stop at the first done: it is held until the reply is known to be honest
             if (chunk.done) {
                 done = chunk;
@@ -1872,11 +1872,12 @@ export class AIService {
      * line, in Arabic for an Arabic message, and its card says how far it got; a reply the person stopped says nothing.
      * With `sayMissingFile`, that line also says a file (make_file) cut off in the same turn was not sent: such a turn is not tried again.
      */
-    private async *heldWhenCutOff(chunks: AsyncIterable<AIStreamChunk>, turn: TurnFacts, outcome: CutOffOutcome, abortSignal?: AbortSignal, arabic = false, sayMissingFile = false): AsyncGenerator<AIStreamChunk> {
+    private async *heldWhenCutOff(chunks: AsyncIterable<AIStreamChunk>, turn: TurnFacts, outcome: CutOffOutcome, abortSignal?: AbortSignal, arabic = false, sayMissingFile = false, draftsOnly = false): AsyncGenerator<AIStreamChunk> {
         const held: AIStreamChunk[] = [];
         const holding = () => {
             const now = cutOffs(turn);
-            return now.artifact || now.file || !!turn.drafts?.open.size;
+            // A regeneration is not tried again for a cut-off call, so only a file left in parts holds its words
+            return (!draftsOnly && (now.artifact || now.file)) || !!turn.drafts?.open.size;
         };
         let spoke = false;
         const release = function* (): Generator<AIStreamChunk> {

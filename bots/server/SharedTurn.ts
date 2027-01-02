@@ -7,7 +7,7 @@
  * cancel stops the reply and drops what waited, update stops it and is answered next, answer is said right after the reply, queue
  * waits and is answered in order.
  */
-import { RunningReplies, type ReplyOwner, type ReplyRecords, type RunningReply } from './ReplyRecords';
+import { RunningReplies, soon, type ReplyOwner, type ReplyRecords, type RunningReply } from './ReplyRecords';
 
 export const ALREADY_FINISHED_LINE = 'That one had already finished.';
 const ALREADY_FINISHED_LINE_AR = 'كان ذلك الرد قد اكتمل.';
@@ -218,9 +218,8 @@ export class SharedTurns {
         let task = turn?.task;
         let replyId = turn?.running.replyId;
         if (!turn) {
-            const owner = await hooks.elsewhere?.owner();
-            replyId = owner ? ((await this.records.openReply(owner)) ?? undefined) : undefined;
-            task = replyId ? ((await this.records.taskOf(replyId)) ?? undefined) : undefined;
+            // One deadline for the whole look: a store that doesn't answer leaves this an ordinary message
+            ({ replyId, task } = await soon(this.replyElsewhere(hooks), { replyId: undefined, task: undefined }));
         }
         // No reply is being written: it is an ordinary message, and nothing is kept of it
         if (replyId === undefined || task === undefined) {
@@ -239,12 +238,23 @@ export class SharedTurns {
         if (entry.removed) return { take: 'done' };
         entry.action = action;
         const line = message.trim();
-        const writing = turn ? turn.writing : (await this.records.taskOf(replyId)) !== null;
+        // `undefined`: the store didn't answer, so nothing is claimed either way
+        const writing = turn
+            ? turn.writing
+            : await soon(
+                  this.records.taskOf(replyId).then((still) => still !== null),
+                  undefined
+              );
         const stop = (keepWaiting = false) => this.stop(arrival.chat, arrival.askerId, replyId, hooks.elsewhere?.tell, { before: entry.id, keepWaiting });
         const said = async (text: string): Promise<Verdict> => {
             const answers = action === 'answer';
             if (!turn) return { take: 'done', say: text, ...(answers ? { answers } : {}) };
             await turn.later(entry.id, async () => {
+                // An answer to a message since deleted is not said; one since edited answers the old words, so it is asked afresh at its turn
+                if (answers && (entry.removed || entry.edited !== undefined)) {
+                    entry.unsaid = true;
+                    return;
+                }
                 let reached = false;
                 try {
                     reached = (await hooks.say(text, words)) !== false;
@@ -258,6 +268,8 @@ export class SharedTurns {
         switch (action) {
             case 'cancel': {
                 const stopped = writing && (await stop());
+                // Not known to have stopped or finished: the message gets its own turn
+                if (stopped === undefined) return { take: 'reply' };
                 const answer = stopped ? line : alreadyFinishedLine(words);
                 return answer ? said(answer) : { take: 'done' };
             }
@@ -288,7 +300,7 @@ export class SharedTurns {
         replyId: string,
         tell?: (replyId: string, keepWaiting?: boolean) => Promise<void>,
         { before, keepWaiting = false }: { before?: string; keepWaiting?: boolean } = {}
-    ): Promise<boolean> {
+    ): Promise<boolean | undefined> {
         const key = keyOf(chat, askerId);
         const turn = this.turns.get(key);
         // What waits now, not what arrives while the store is asked
@@ -300,13 +312,14 @@ export class SharedTurns {
         }
         const settle = async () => {
             const where = await this.running.stop(replyId, askerId);
-            if (where !== 'nothing') this.takeBack(turn?.running.replyId === replyId ? turn : undefined, waiting);
+            if (where === 'here' || where === 'elsewhere') this.takeBack(turn?.running.replyId === replyId ? turn : undefined, waiting);
             return where;
         };
         const settled = settle();
         // The reply may end while the record is asked: its waiting lines stay put until the answer is known
         if (turn?.running.replyId === replyId) turn.hold(settled);
         const where = await settled;
+        if (where === 'unknown') return undefined;
         if (where === 'nothing') return false;
         if (where === 'elsewhere') await (keepWaiting ? tell?.(replyId, true) : tell?.(replyId));
         return true;
@@ -324,6 +337,13 @@ export class SharedTurns {
         const turn = [...this.turns.values()].find((candidate) => candidate.running.replyId === replyId);
         const its = this.waitsFor(replyId);
         if (turn) this.takeBack(turn, [...this.arrivals.values()].filter((entry) => entry.key === turn.key && its(entry)));
+    }
+
+    /** The reply another server is writing for the person who sent a message, and what it answers. */
+    private async replyElsewhere(hooks: WeighHooks): Promise<{ replyId?: string; task?: string }> {
+        const owner = await hooks.elsewhere?.owner();
+        const replyId = owner ? ((await this.records.openReply(owner)) ?? undefined) : undefined;
+        return { replyId, task: replyId ? ((await this.records.taskOf(replyId)) ?? undefined) : undefined };
     }
 
     private seen(replyId: string): void {
@@ -356,7 +376,10 @@ export class SharedTurns {
         const verdict = await entry.verdict;
         this.arrivals.delete(id);
         if (entry.removed || entry.answered) return { take: 'done' };
-        if (entry.unsaid) return { take: 'reply', ...(entry.edited === undefined ? {} : { edited: entry.edited }) };
+        // A quick answer still to be said was to the words before an edit
+        if (entry.unsaid || (verdict.answers && entry.edited !== undefined)) {
+            return { take: 'reply', ...(entry.edited === undefined ? {} : { edited: entry.edited }) };
+        }
         return entry.edited === undefined ? verdict : { ...verdict, edited: entry.edited };
     }
 

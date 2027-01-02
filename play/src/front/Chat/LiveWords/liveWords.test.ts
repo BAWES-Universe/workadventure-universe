@@ -81,6 +81,19 @@ describe("Transient words", () => {
         expect(c.current().interrupted).toBeFalsy();
         c.end();
     });
+    it("a deleted reply's late frame never brings it back as a preview", async () => {
+        const c = run();
+        c.list.set([{ isMyMessage: false, liveReplyId: "r" }]);
+        // Deleted: the message no longer says which reply it was
+        c.list.set([{ isMyMessage: false }]);
+        c.write("Late");
+        c.close();
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 0);
+        });
+        expect(c.current().draft).toBeUndefined();
+        c.end();
+    });
     it("freezes the first visible word on Stop and sends no partial body back", async () => {
         const c = run();
         c.write("First");

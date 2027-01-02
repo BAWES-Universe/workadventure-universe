@@ -755,6 +755,8 @@ function missed(context: ArtifactContext, id: string, why: string): ArtifactTool
 
 const hashOf = (text: string): string => createHash('sha256').update(text.replace(/\r\n/g, '\n').trim()).digest('hex');
 const titleOf = (title: string): string => title.replace(/\s+/g, ' ').trim().toLowerCase();
+/** What a save sends beside the text and the title. */
+const besideOf = (draft: ArtifactDraft): string => hashOf(JSON.stringify([draft.summary ?? null, draft.preview ?? null, draft.mediaNames, draft.dropMedia ?? []]));
 
 /**
  * The version a save that was never answered did make, if it did (Orbit takes no key that would make asking twice safe): the artifact
@@ -838,8 +840,10 @@ async function saveDraft(draft: ArtifactDraft, context: ArtifactContext): Promis
             const card = cardOf(landed.artifact, landed.version);
             const changedSince = hashOf(draft.content) !== draft.sent.from;
             const renamed = titleOf(draft.title) !== titleOf(draft.sent.title ?? draft.title);
+            const beside = draft.sent.meta !== undefined && besideOf(draft) !== draft.sent.meta;
             const owed = [
                 ...(changedSince ? [`It was already saved, without what you just sent. Make that change with change_artifact on id ${card.id}.`] : []),
+                ...(beside ? [`It was saved without the new summary, preview or files you sent since: send them with your next change_artifact on id ${card.id}.`] : []),
                 ...(renamed ? [`It is still titled "${card.title}": to rename it "${draft.title}", send that title with change_artifact on id ${card.id}.`] : []),
             ];
             return finished({
@@ -860,7 +864,7 @@ async function saveDraft(draft: ArtifactDraft, context: ArtifactContext): Promis
         sending: async (text) => {
             // Taken before anything is sent: without it a lost answer could not be told from an older artifact with the same text
             const before = (await context.admin.listArtifactsInChat(reachOf(context).list)).artifacts.map((one) => one.id);
-            draft.sent = { text: hashOf(text), from: hashOf(draft.content), title: draft.title, before, ...(draft.of ? { base: draft.of.baseVersion } : {}) };
+            draft.sent = { text: hashOf(text), from: hashOf(draft.content), title: draft.title, meta: besideOf(draft), before, ...(draft.of ? { base: draft.of.baseVersion } : {}) };
             // Refused when something else wrote to the draft since it was read: then this older copy of it is not sent
             if (!(await drafts.store.save(drafts.scope, draft))) throw new Error('The unfinished file changed elsewhere.');
         },
