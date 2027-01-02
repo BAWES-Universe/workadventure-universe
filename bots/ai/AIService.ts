@@ -5629,6 +5629,11 @@ ${toolsOffClosing()}`;
         beforeTool?: () => Promise<boolean>;
         runTool: (name: string, args: Record<string, unknown>, last?: boolean) => Promise<string>;
         final: string;
+        /**
+         * A check's rules for its ending: the last round offers only the ending, and an ending is never taken beside another call. `skipped`
+         * hears of a call that was not run, so the answer does not count as if it had. A work card's job does not give this.
+         */
+        endRules?: { skipped: () => void };
         usage: { runId: string; attempt: number; userId?: string };
     }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'uncounted' | 'failed'; error?: string; status?: number; refusal?: string }> {
         // Asked as the owner, as their own reply is: a Brick that is out visiting is otherwise asked about for nobody, and would be served
@@ -5645,7 +5650,13 @@ ${toolsOffClosing()}`;
         // A model that answers in words instead of calling a tool is asked once more, then it is a no
         let user = opts.user;
         let nudged = false;
+        // With `endRules`, the last round is for ending the run: a run that used every round on reading would otherwise end with nothing to
+        // show for any of it. Only the ending tool is offered then and nothing else is run.
+        const rules = opts.endRules;
+        const finishing = opts.tools.filter((tool) => tool?.function?.name === opts.final);
         for (let round = 1; round <= opts.maxSteps; round++) {
+            const last = !!rules && round >= opts.maxSteps;
+            const asked = last ? `${user}\n\nThis is the last step of this check, so end it now by calling ${opts.final}. Say what you found and what you could not get to.` : user;
             if (opts.signal?.aborted) return { ended: 'failed', error: 'stopped' };
             if (!(await opts.permit(paidBy, route))) return { ended: 'not_permitted' };
             // One ledger for each call: each is a usage row of its own
@@ -5657,7 +5668,7 @@ ${toolsOffClosing()}`;
             const calls = new Map<string, { id: string; name: string; arguments: string }>();
             let failed: string | null = null;
             try {
-                for await (const chunk of this.meteredStream(ledger, config.providerId, opts.system, user, config, opts.tools, opts.signal, undefined, rounds.steps.length > 0 ? rounds : undefined)) {
+                for await (const chunk of this.meteredStream(ledger, config.providerId, opts.system, asked, config, last ? finishing : opts.tools, opts.signal, undefined, rounds.steps.length > 0 ? rounds : undefined)) {
                     if (chunk.content) content += chunk.content;
                     for (const call of chunk.toolCalls ?? []) {
                         // A call that only began (its arguments are still being written) is not a call: nothing here shows a steps line, and a
@@ -5722,12 +5733,21 @@ ${toolsOffClosing()}`;
             const results: { id: string; name: string; text: string }[] = [];
             let finished = false;
             // Uncounted: only an answer already given is still taken. Nothing that would need another model call is started
-            for (const call of uncounted ? pending.slice(0, 1).filter((first) => first.name === opts.final) : pending) {
+            const taken = uncounted ? pending.slice(0, 1).filter((first) => first.name === opts.final) : pending;
+            for (const [at, call] of taken.entries()) {
                 if (!(await (opts.beforeTool ? opts.beforeTool() : opts.permit(paidBy, route)))) return { ended: 'not_permitted' };
                 const args = this.safeParseToolArgs(call.arguments || '{}');
                 let text: string;
                 try {
-                    text = await opts.runTool(call.name, args, round >= opts.maxSteps);
+                    // A call from memory of an earlier round: nothing is run that no later round could read
+                    if (last && call.name !== opts.final) {
+                        rules.skipped();
+                        text = JSON.stringify({ error: `This check is out of steps: call ${opts.final}.` });
+                    } else if (rules && !last && call.name === opts.final && pending.some((other) => other.name !== opts.final)) {
+                        // The calls of a step are all written before any of them is answered: an ending beside something else, before it or
+                        // after it, was written without what that found, so it waits for the next step
+                        text = JSON.stringify({ error: `You have not seen the answers to your other calls yet. Look at them, then call ${opts.final} in the next step.` });
+                    } else text = await opts.runTool(call.name, args, round >= opts.maxSteps);
                 } catch (error) {
                     text = JSON.stringify({ error: 'That did not work just now.' });
                     console.warn(`[AIService] A step of a goal or task failed (${call.name}):`, error instanceof Error ? error.message : error);
@@ -5736,6 +5756,8 @@ ${toolsOffClosing()}`;
                 // The first finish that was accepted ends it: nothing after it in the same round runs or changes what it said
                 if (call.name === opts.final && !text.includes('"error"')) {
                     finished = true;
+                    // What was asked for after the ending is never read
+                    if (pending.slice(at + 1).some((later) => later.name !== opts.final)) rules?.skipped();
                     break;
                 }
             }

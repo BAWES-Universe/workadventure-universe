@@ -82,6 +82,8 @@ export class CheckReads {
     private readonly reads: Read[] = [];
     private size = 0;
     incomplete = false;
+    /** A read the check asked for was never run, for want of a step. Said under a briefing even while a card waits. */
+    skipped = false;
 
     /** An error is never evidence, however confidently a model says it finished. */
     add(text: string, source?: string | null, args?: Record<string, unknown>): string {
