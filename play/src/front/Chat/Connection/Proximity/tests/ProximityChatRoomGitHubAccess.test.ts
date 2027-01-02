@@ -192,6 +192,21 @@ describe("ProximityChatRoom GitHub card (permission card, 7 Dec 2026)", () => {
         expect(cards()).toEqual([]);
     });
 
+    it("marks the Stop button's line, so the bot stops by the mark and never by the words (#2346)", async () => {
+        await room.sendBotStop("Stop", "reply-a");
+        room.sendMessage("Stop");
+        const ids = vi
+            .mocked(fake.space.emitPublicMessage)
+            .mock.calls.map(([sent]) => (sent as unknown as { spaceMessage: { id: string } }).spaceMessage.id);
+        // The mark names the reply, so only the bot writing that one stops
+        expect(ids[0].startsWith("universe-stop-reply-a~")).toBe(true);
+        // Typed by hand it is an ordinary line, judged as before
+        expect(ids[1].startsWith("universe-stop-")).toBe(false);
+        // The others can't share the marked id, so a reaction on it would show only here: it takes none
+        const sent = [...room.messages].filter((message) => message.isMyMessage).slice(-2);
+        expect(sent.map((message) => get(message.canReact))).toEqual([false, true]);
+    });
+
     it("sends a card's words only while a bubble is joined: with none they are refused, never shown as said", async () => {
         await expect(room.sendMessageTracked("Carry on")).resolves.toBeUndefined();
         expect(fake.space.emitPublicMessage).toHaveBeenCalledTimes(1);

@@ -29,6 +29,7 @@ import {
 } from '@workadventure/messages';
 import type { PositionInterface, ViewportInterface } from '../../play/src/front/Connection/ConnexionModels';
 import { BotState } from './BotState';
+import { BOT_STOP_ID_PREFIX } from '../ai/ToolSteps';
 import type { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotPathfindingManager } from '../utils/BotPathfindingManager';
 import { PathSmoother } from '../utils/PathSmoother';
@@ -4074,6 +4075,14 @@ export class BotClient {
                     if (senderId > 0 && !BotClient.isBot(senderId)) {
                         if (!this.behavior) {
                             console.warn(`[Bot ${this.config.botId}] Behavior is null, cannot handle chat message`);
+                            break;
+                        }
+                        // The Stop button on the steps line (#2346): ends this person's own reply at once. It is never read, saved, judged, queued or
+                        // answered, and it needs no permission to chat: stopping costs nothing. The id names the reply it is for
+                        if (spaceMessage.id?.startsWith(BOT_STOP_ID_PREFIX)) {
+                            // A config change rebuilds the behaviour while an older one may still be answering: the reply is stopped by whichever made it
+                            const replyId = spaceMessage.id.slice(BOT_STOP_ID_PREFIX.length).split('~')[0];
+                            for (const owner of [this.behavior, ...this.pastBehaviors.map((past) => past.deref())]) owner?.stopReply(spaceName, senderId, replyId);
                             break;
                         }
                         // A line made from what someone said to a voice bot is for that bot alone: any other bot in

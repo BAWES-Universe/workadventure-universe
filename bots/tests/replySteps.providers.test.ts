@@ -104,6 +104,17 @@ describe('OpenAI-shaped providers (OpenAI, DeepSeek, OpenRouter)', () => {
         expect(chunks.at(-1)).toMatchObject({ done: true, reasoning: 'They want the areas.' });
     });
 
+    it('say once that the model is thinking, before any word of it (#2346)', async () => {
+        answers([
+            { choices: [{ delta: { reasoning_content: 'They want ' } }] },
+            { choices: [{ delta: { reasoning_content: 'the areas.' } }] },
+            { choices: [{ delta: { content: 'Here.' }, finish_reason: 'stop' }] },
+        ]);
+        const chunks = await drain(new OpenAIProvider().generateStream('system', 'hi', config()));
+        expect(chunks.filter((chunk) => chunk.thinking)).toHaveLength(1);
+        expect(chunks[0]).toEqual({ content: '', done: false, thinking: true });
+    });
+
     it('say when the call was turned down as longer than the model takes', async () => {
         refuses(400, `{"error":{"message":"This model's maximum context length is 8192 tokens. However, your messages resulted in 9100 tokens."}}`);
         const chunks = await drain(new OpenAIProvider().generateStream('system', 'hi', config(), [], undefined, undefined, steps));

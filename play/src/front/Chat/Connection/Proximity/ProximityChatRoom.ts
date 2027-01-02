@@ -55,6 +55,7 @@ import {
     type SpokenLine,
 } from "../../Bots/BotVoiceDraft";
 import { msUntilStale, parseBotSteps, stoppedIfStale, type BotSteps } from "../../Bots/BotSteps";
+import { BOT_STOP_ID_PREFIX } from "../../Bots/botReply";
 import {
     clearBotWork,
     cutBotSpeech,
@@ -632,6 +633,33 @@ export class ProximityChatRoom implements ChatRoom {
         return Promise.resolve();
     };
 
+    /**
+     * The Stop button on a bot's steps line (#2346): the word goes as the person's own line, marked so the bot acts on it at once. The
+     * mark names the reply, so only the bot writing that one stops.
+     */
+    readonly sendBotStop = (word: string, replyId: string): Promise<void> => {
+        if (!this._space || this._space.destroyed)
+            return Promise.reject(new Error("No bubble is joined to send this to"));
+        this.sendMessage(
+            word,
+            "proximity",
+            true,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            {
+                idPrefix: `${BOT_STOP_ID_PREFIX}${replyId}~`,
+            }
+        );
+        return Promise.resolve();
+    };
+
     sendMessage(
         message: string,
         action: ChatMessageType = "proximity",
@@ -645,10 +673,12 @@ export class ProximityChatRoom implements ChatRoom {
         spoken?: SpokenLine,
         voice?: VoiceNoteDetails,
         /** The uploader's receipts for the files in this message: for the server alone, which takes them out. */
-        uploadReceipts?: (string | undefined)[]
+        uploadReceipts?: (string | undefined)[],
+        /** A button's line: its id is marked, and the reply the person is writing keeps the message it quotes. */
+        mark?: { idPrefix: string }
     ): void {
         // A line the person sends while a voice bot is still hearing them wins: what they were saying stays a draft
-        if (broadcast && !spoken) this.voiceDrafts.update(afterTypedSend);
+        if (broadcast && !spoken && !mark) this.voiceDrafts.update(afterTypedSend);
         // Determine message type from media
         let messageType = action;
         const hasGallery = galleryUrls && galleryUrls.length > 0;
@@ -695,15 +725,12 @@ export class ProximityChatRoom implements ChatRoom {
         }
 
         // A reply quotes the message picked in this chat, then the composer stops replying to it.
-        const quotedMessage = broadcast
-            ? this.heldReply
-                ? this.heldReply.message
-                : this.takeMessageToReplyTo()
-            : undefined;
+        const quotedMessage =
+            broadcast && !mark ? (this.heldReply ? this.heldReply.message : this.takeMessageToReplyTo()) : undefined;
 
         // Create message. Its id goes to the others too, so reactions and replies can point at it.
         const newMessage = new ProximityChatMessage(
-            uuidv4(),
+            `${mark?.idPrefix ?? ""}${uuidv4()}`,
             chatUser,
             writable(newChatMessageContent),
             new Date(),
@@ -711,7 +738,8 @@ export class ProximityChatRoom implements ChatRoom {
             messageType,
             {
                 quotedMessage,
-                react: broadcast ? this.reactToMessage : undefined,
+                // A button's marked line has an id the others can't share (they give it their own), so it takes no reactions here either
+                react: broadcast && !mark ? this.reactToMessage : undefined,
                 spoken: spoken !== undefined,
                 fromSpaceUserId: this._spaceUserId,
             }

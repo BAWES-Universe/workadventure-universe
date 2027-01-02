@@ -220,13 +220,32 @@ describe('ToolSteps', () => {
         expect(steps.field()).toMatchObject({ state: 'stopped', steps: [{ state: 'failed' }] });
     });
 
+    it.each([
+        ["the person's own Stop: it neither failed nor ran to the end", true, 'running', 'Using Generate music', undefined],
+        ['a reply that failed: it did not work', false, 'failed', 'Used Generate music', 'Tool call cancelled: generate_music'],
+    ])('a call cut short by %s', (_name, byPerson, state, said, note) => {
+        const steps = new ReplySteps();
+        steps.start([
+            describeStep({ id: 'a', name: 'generate_music', arguments: { prompt: 'lofi' } }),
+            describeStep({ id: 'b', name: 'generate_music', arguments: { prompt: 'jazz' } }),
+        ]);
+        const cut = { error: 'Tool call cancelled: generate_music', outcome: 'uncertain', cancelled: true };
+        // The other really did not work, before the Stop: that stays
+        steps.finish([resultOf('a', cut), resultOf('b', { error: 'daily limit reached' })]);
+        steps.stop(Date.now(), byPerson);
+        const field = steps.field();
+        expect(field.steps[0]).toMatchObject({ state, done: said });
+        expect(field.steps[0].note).toBe(note);
+        expect(field.steps[1]).toMatchObject({ state: 'failed', note: 'daily limit reached' });
+    });
+
     it('shows a call that may have run as no answer, not as a failure (#1692)', () => {
         const noAnswer = { error: 'No answer. May have finished', outcome: 'uncertain', hint: 'Do not call this tool again' };
         const notSent = { error: "Couldn't reach it. Nothing ran", outcome: 'not_sent', hint: 'Trying again is safe' };
         const cancelled = { error: 'Tool call cancelled: generate_music', outcome: 'uncertain', cancelled: true };
         expect(resultOf('a', noAnswer)).toEqual({ id: 'a', ok: false, unknown: true, note: 'No answer. May have finished' });
         expect(resultOf('b', notSent)).toEqual({ id: 'b', ok: false, note: "Couldn't reach it. Nothing ran" });
-        expect(resultOf('c', cancelled)).toEqual({ id: 'c', ok: false, note: 'Tool call cancelled: generate_music' });
+        expect(resultOf('c', cancelled)).toEqual({ id: 'c', ok: false, cancelled: true, note: 'Tool call cancelled: generate_music' });
 
         const steps = new ReplySteps();
         steps.start([
@@ -483,5 +502,23 @@ describe('a make or change cut off at the length limit, as the line shows it (8 
     it('leaves other tools and other errors as they were', () => {
         expect(resultOf('c', artifactCutOffResult(), 'read_artifact')).not.toMatchObject({ done: "Couldn't finish the artifact" });
         expect(resultOf('d', { error: 'Something else' }, 'make_artifact')).not.toMatchObject({ done: "Couldn't finish the artifact" });
+    });
+});
+
+describe('a file written in parts, in the finished line (#2346)', () => {
+    const results = [
+        resultOf('a', { draft: true, total: 2, done: 0 }, 'make_artifact'),
+        resultOf('b', { draft: true, total: 2, done: 1, written: 'style' }, 'change_artifact'),
+        resultOf('c', { success: true, finishedDraft: 'draft-1' }, 'change_artifact'),
+    ];
+
+    it('says what was planned, written and saved, not that an artifact was made and changed twice', () => {
+        results.forEach((result) => expect(result.ok).toBe(true));
+        expect(summaryOf(results.map((result) => ({ group: result.group, done: result.done!, state: 'done' as const })))).toBe('Planned 2 parts · Wrote part 1 of 2 · Saved an artifact');
+    });
+
+    it('counts several written parts as one thing', () => {
+        const part = resultOf('b', { draft: true, total: 3, done: 2, written: 'game' }, 'change_artifact');
+        expect(summaryOf([results[1], part].map((result) => ({ group: result.group, done: result.done!, state: 'done' as const })))).toBe('Wrote 2 parts');
     });
 });

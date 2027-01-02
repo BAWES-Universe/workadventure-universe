@@ -401,3 +401,140 @@ describe('the steps line and a review\'s notes (CodeRabbit round 11)', () => {
         expect([...(dm2 as any).playerIds.values()].some((id: number) => memory2.holdsReviewWords(BOT, id))).toBe(true);
     });
 });
+
+describe('a reply the person stopped (#2346)', () => {
+    it.each([
+        ['that ends quietly', async function* (stopper: AbortController): AsyncGenerator<Chunk> { yield { content: 'Half an ans', done: false }; stopper.abort(); }],
+        ['whose provider call throws', async function* (stopper: AbortController): AsyncGenerator<Chunk> { stopper.abort(); throw new Error('aborted'); }],
+    ])('says nothing more, for one %s', async (_name, stream) => {
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const stopper = new AbortController();
+        const dm = await service(async function* () {
+            yield { content: '', done: false, toolSteps: [start] };
+            yield* stream(stopper);
+        });
+        const fields: StepsField[] = [];
+        const reply = await (dm as any).replyNow(BOT, person, 'hello', [], { roomId: '!room', signal: stopper.signal, onSteps: async (field: StepsField) => void fields.push(JSON.parse(JSON.stringify(field))) });
+        expect(reply).toEqual({ text: '', media: [], stopped: true });
+        expect(fields.at(-1)).toMatchObject({ state: 'stopped', byPerson: true });
+    });
+
+    it.each([
+        ['before its result came', [] as Chunk[]],
+        ['and its call came back cancelled', [{ content: '', done: false, toolStepResults: [{ id: 'c1', ok: false, cancelled: true, note: 'Tool call cancelled' }] }] as Chunk[]],
+    ])('does not mark the step it interrupted as failed, %s', async (_name, after) => {
+        const stopper = new AbortController();
+        const dm = await service(async function* () {
+            yield { content: '', done: false, toolSteps: [start] };
+            stopper.abort();
+            yield* after;
+        });
+        const { field } = await lastLine(dm, { signal: stopper.signal });
+        expect(field).toMatchObject({ state: 'stopped', byPerson: true, steps: [{ state: 'running', done: 'Using Fetch emails' }] });
+    });
+});
+
+describe('a direct reply the person stopped (#2346)', () => {
+    async function stopped(during: (held: Record<string, unknown>) => void) {
+        const abort = new AbortController();
+        const fields: StepsField[] = [];
+        let dm: any;
+        dm = await service(async function* (...args: unknown[]) {
+            yield { content: '', done: false, reset: true, toolSteps: [start] };
+            during(dm.conversationMemory.getMemory(BOT, args[1] as number));
+            yield { content: 'Half of an ans', done: false };
+            abort.abort();
+        } as never);
+        const reply = await dm.replyNow(BOT, person, 'hello', [], {
+            roomId: '!room',
+            signal: abort.signal,
+            onSteps: async (field: StepsField) => void fields.push(JSON.parse(JSON.stringify(field))),
+        });
+        return { reply, field: fields.at(-1) as StepsField };
+    }
+
+    it('says nothing at all when nothing was done', async () => {
+        const { reply, field } = await stopped(() => undefined);
+        expect(reply).toMatchObject({ stopped: true, text: '', media: [] });
+        expect(field.state).toBe('stopped');
+    });
+
+    it('still tells of a computer job that is running, and confirms it only once those words are delivered', async () => {
+        const deliver = vi.fn(async () => undefined);
+        const { reply } = await stopped((held) => {
+            held.computerConfirmations = { tell: () => ['Still running: Book the flight.'], deliver, size: 1 };
+        });
+        expect(reply.stopped).toBe(true);
+        expect(reply.text).toBe('Still running: Book the flight.');
+        expect(deliver).not.toHaveBeenCalled();
+        reply.keep('$event');
+        expect(deliver).toHaveBeenCalledWith('$event');
+    });
+
+    it('still sends a saved file and the line for a Brick it made, and drops what was only suggested', async () => {
+        const made = { kind: 'made', id: 'b1', name: 'Scout', line: 'Finds things', look: [], made: true };
+        const { reply } = await stopped((held) => {
+            held.pendingArtifacts = [{ id: 'art-1', title: 'Board', kind: 'app', version: 1 }];
+            held.pendingBricks = [made, { kind: 'offer', topic: 'mail' }];
+            held.pendingNewJob = { title: 'Another job', ask: true };
+        });
+        expect(reply.text).toContain('Scout');
+        expect(reply.bricks).toEqual([made]);
+        expect(reply.artifacts).toHaveLength(1);
+        expect(reply.newJob).toBeUndefined();
+    });
+});
+
+describe('the reply a Stop names (#2346)', () => {
+    const tool = { content: '', done: false, reset: true, toolSteps: [start] };
+
+    it('is named on its line, and a Stop from another bot server is looked for before anything new is done', async () => {
+        const stopper = new AbortController();
+        const looked = vi.fn(async () => void (looked.mock.calls.length === 1 && stopper.abort()));
+        const dm = await service(async function* () {
+            yield tool;
+            yield answer;
+        });
+        const fields: StepsField[] = [];
+        const interim = vi.fn(async () => undefined);
+        const reply = await (dm as any).replyNow(BOT, person, 'hello', [], {
+            roomId: '!room',
+            replyId: 'reply-a',
+            signal: stopper.signal,
+            lookForStop: looked,
+            onInterimMessage: interim,
+            onSteps: async (field: StepsField) => void fields.push(JSON.parse(JSON.stringify(field))),
+        });
+        expect(reply).toEqual({ text: '', media: [], stopped: true });
+        expect(fields.every((field) => field.replyId === 'reply-a')).toBe(true);
+        expect(fields.at(-1)).toMatchObject({ state: 'stopped', byPerson: true });
+        expect(interim).not.toHaveBeenCalled();
+    });
+
+    it('drops the words when the Stop won the race with the last one', async () => {
+        const dm = await service(async function* () {
+            yield answer;
+        });
+        const reply = await (dm as any).replyNow(BOT, person, 'hello', [], { roomId: '!room', stoppedFirst: async () => true });
+        expect(reply).toEqual({ text: '', media: [], stopped: true });
+    });
+
+    it('stops the second try of a repeated reply too, and sends none of its words', async () => {
+        const stopper = new AbortController();
+        const dm = await service(
+            async function* () {
+                yield answer;
+            },
+            { responseProcessor: { processResponse: () => ({ cleaned: 'Here you go.', metrics: { repetitionScore: 0.95 } }) } }
+        );
+        const retry = vi.fn(async (params: { abortSignal?: AbortSignal }) => {
+            expect(params.abortSignal).toBe(stopper.signal);
+            stopper.abort();
+            return { processedMessage: 'A fresh answer.' };
+        });
+        (dm as any).regenerateOnRepetition = retry;
+        const reply = await (dm as any).replyNow(BOT, person, 'hello', [], { roomId: '!room', signal: stopper.signal });
+        expect(retry).toHaveBeenCalledTimes(1);
+        expect(reply).toEqual({ text: '', media: [], stopped: true });
+    });
+});

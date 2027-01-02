@@ -294,6 +294,17 @@ describe("stepSignals (Living Bricks)", () => {
         expect(stepSignals(line("done", "done", "failed"))).toMatchObject({ failed: true, allOk: false });
         expect(stepSignals(line("done", "unknown"))).toMatchObject({ failed: true, allOk: false });
         expect(stepSignals(line("stopped", "done"))).toMatchObject({ failed: true, allOk: false });
+        // Stopped by the person who asked is not a failure, so the Brick shows no concern for it
+        expect(stepSignals({ ...line("stopped", "done"), byPerson: true })).toMatchObject({
+            failed: false,
+            allOk: false,
+        });
+        expect(stepSignals({ ...line("stopped", "failed"), byPerson: true })).toMatchObject({ failed: true });
+        // A step their Stop interrupted is sent as never finished: not a failure, and not a success
+        expect(stepSignals({ ...line("stopped", "done", "running"), byPerson: true })).toMatchObject({
+            failed: false,
+            allOk: false,
+        });
     });
 
     it("sees a card that waits for the OK, and no success until the line is done", () => {

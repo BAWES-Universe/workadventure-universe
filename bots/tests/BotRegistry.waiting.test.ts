@@ -294,6 +294,24 @@ describe('while Redis reconnects (the connection is open but not ready)', () => 
         expect(second.connect).toHaveBeenCalled();
     });
 
+    it('hears a Stop that reached another bot server, by the reply it names, also from a server with the same id (#2346)', async () => {
+        const heard = new Map<string, (message: string) => void>();
+        const listener = { on: vi.fn(), connect: vi.fn(async () => undefined), subscribe: vi.fn(async (channel: string, on: (message: string) => void) => void heard.set(channel, on)) };
+        const publish = vi.fn(async () => 1);
+        const registry = registryWith({ isOpen: true, isReady: true, publish, duplicate: () => listener });
+        Object.assign(registry, { serverId: 'server-1', brickListenerConnectMs: 1000 });
+        const stopped = vi.fn();
+        await registry.onBrickChanged(() => undefined, stopped);
+        await registry.tellReplyStopped('reply-a');
+        const [channel, message] = publish.mock.calls[0] as unknown as [string, string];
+        // Two processes share one server id during a deploy: the signal is not skipped for that
+        heard.get(channel)!(message);
+        expect(stopped).toHaveBeenCalledWith('reply-a');
+        heard.get(channel)!('not json');
+        heard.get(channel)!(JSON.stringify({ roomId: '!room' }));
+        expect(stopped).toHaveBeenCalledTimes(1);
+    });
+
     it('says so when it cannot forget the chat of a bot and a person while a store that was in use is down', async () => {
         const down = Object.create(BotRegistry.prototype) as BotRegistry;
         Object.assign(down, { redis: { isOpen: false }, sharedStoreSeen: true });

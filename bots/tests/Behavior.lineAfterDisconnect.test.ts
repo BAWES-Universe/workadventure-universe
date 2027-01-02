@@ -172,3 +172,39 @@ for (const [name, make] of Object.entries(all)) {
     });
 }
 
+
+for (const [name, make] of Object.entries(behaviors)) {
+    describe(`${name}: a Stop pressed while a sent file is still being read`, () => {
+        it('starts no reply to that line once the read ends', async () => {
+            const behavior = make() as any;
+            const stopTyping = vi.fn();
+            behavior.setBot({
+                getBotId: () => 'bot-1',
+                getState: () => ({ getPosition: () => ({ x: 0, y: 0 }) }),
+                getPlayerInfo: () => ({ name: 'Sam' }),
+                getBubbleUserIds: () => undefined,
+                startTyping: vi.fn(),
+                stopTyping,
+            });
+            behavior.setConversationMemory(new ConversationMemory());
+            behavior.userIdToUuid.set(1, 'wa-uuid-1');
+            const state = { spaceName: 'space', isGenerating: true, messageQueue: [], pendingAnswers: [], lastMessageTime: Date.now(), generation: 1 };
+            behavior.activeConversations.set(1, state);
+            behavior.readBubbleFiles = vi.fn(async () => {
+                // The Stop lands, and the reply being written ends, while the file is read
+                behavior.clearWaiting(state);
+                state.isGenerating = false;
+                return { augmented: 'look [content]', line: 'look [file]', keep: () => undefined, arrived: { heard: undefined } };
+            });
+            const replied = vi.fn(async () => undefined);
+            behavior.generateAIResponseStream = replied;
+            const generate = vi.spyOn(behavior, 'safeGenerateResponse');
+
+            await behavior.onChatMessage('space', 'look', 1, 'https://files.example/a.pdf');
+
+            expect(replied).not.toHaveBeenCalled();
+            await expect(generate.mock.results[0].value).resolves.toBe('cancelled');
+            expect(stopTyping).toHaveBeenCalledWith('space');
+        });
+    });
+}

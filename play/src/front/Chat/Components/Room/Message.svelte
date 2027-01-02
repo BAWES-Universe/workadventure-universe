@@ -434,7 +434,7 @@
                 {/if}
 
                 {#if isSteps}
-                    <BotStepsLine {steps} />
+                    <BotStepsLine {steps} botName={sender?.username ?? ""} />
                 {:else if isAnswers}
                     <BotAnswersCard
                         {answers}

@@ -400,7 +400,8 @@ describe('MatrixDmBridge', () => {
             msgtype: 'm.text',
             body: 'Quests board · Mini app · Version 2',
             'universe.artifact': card,
-        });
+            'universe.notice_txn': expect.any(String),
+        }, expect.any(String));
     });
 
     it("puts each file it sent on the person's list once it reached them, and not one that failed (#1508)", async () => {
@@ -571,7 +572,7 @@ describe('MatrixDmBridge', () => {
         const card = { id: 'art-1', version: 1, title: 'Clock', kind: 'page', maker: 'Guide' };
         deps.reply.mockResolvedValueOnce({ text: '', media: [], artifacts: [card] });
         await bridge.onEvent(message('a clock please'));
-        expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ 'universe.artifact': card }));
+        expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ 'universe.artifact': card }), expect.any(String));
         expect(client.sendText).not.toHaveBeenCalled();
     });
 

@@ -47,13 +47,14 @@ describe('saying how much to say, in chat', () => {
 const note = { kind: 'answers' as const, length: 'full' as const, topic: 'travel', before, after };
 
 /** A reply where the model saves how much to say (or `pending`) and then says `words`, or fails after saving. */
-function replies(words: string, fails = false, pending: { kind: string } = note, also: { kind: string }[] = [], keep?: (left: unknown) => void) {
+function replies(words: string, fails = false, pending: { kind: string } = note, also: { kind: string }[] = [], keep?: (left: unknown) => void, stop?: AbortController) {
     const service = Object.create(DmReplyService.prototype) as DmReplyService;
     const memory = new ConversationMemory();
     const generate = vi.fn(async function* () {
         const held = memory.getMemory('b1', service.playerIdFor('@sara:x'))!;
         (held.pendingBricks ??= []).push({ ...pending } as never, ...(also as never[]));
         keep?.(held);
+        stop?.abort();
         if (fails) throw new Error('provider down');
         yield { content: words, done: false };
         yield { content: '', done: true, metadata: {} };
@@ -70,7 +71,7 @@ function replies(words: string, fails = false, pending: { kind: string } = note,
         conversationMemory: memory,
         conversationStorage: { startConversation: vi.fn(), addMessage: vi.fn(async () => undefined) },
     });
-    return service.reply('b1', { matrixUserId: '@sara:x', uuid: 'u1', name: 'Sara', isGuest: false }, 'details about travel please');
+    return service.reply('b1', { matrixUserId: '@sara:x', uuid: 'u1', name: 'Sara', isGuest: false }, 'details about travel please', [], stop ? { signal: stop.signal } : {});
 }
 
 describe('a reply after how much to say was saved', () => {
@@ -83,6 +84,13 @@ describe('a reply after how much to say was saved', () => {
         vi.spyOn(console, 'error').mockImplementation(() => {});
         const reply = await replies('', true);
         expect(reply).toMatchObject({ text: ANSWERS_SAVED_UNFINISHED_TEXT, bricks: [note] });
+        expect(reply?.failed).toBeUndefined();
+    });
+
+    it('still shows the card when the person stops the reply after the save', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const reply = await replies('', true, note, [], undefined, new AbortController());
+        expect(reply).toMatchObject({ text: ANSWERS_SAVED_TEXT, bricks: [note], stopped: true });
         expect(reply?.failed).toBeUndefined();
     });
 
