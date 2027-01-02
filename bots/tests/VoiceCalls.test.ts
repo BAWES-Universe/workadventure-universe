@@ -559,7 +559,7 @@ describe('VoiceCalls: what a person says to the bot', () => {
         t.say(final);
         t.say(final);
         expect(t.game.drafts).toEqual([['room_7', {
-            turnId: '1-1', state: 'review', text: final.text, reason: reason === 'uncertain' ? 'uncertain' : 'unavailable',
+            turnId: '1-1', state: 'review', text: final.text, reason: reason === 'uncertain' ? 'uncertain' : 'unavailable', byVoice: true,
         }]]);
         expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
     });
@@ -578,7 +578,7 @@ describe('VoiceCalls: what a person says to the bot', () => {
         const t = talking();
         t.calls.checkAddressed = () => ({ outcome: 'review', reason });
         t.say(final);
-        expect(t.game.drafts).toEqual([['room_7', { turnId: '1-1', state: 'review', text: final.text, reason: 'unavailable' }]]);
+        expect(t.game.drafts).toEqual([['room_7', { turnId: '1-1', state: 'review', text: final.text, reason: 'unavailable', byVoice: true }]]);
         expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
     });
 
@@ -650,6 +650,27 @@ describe('VoiceCalls: what a person says to the bot', () => {
         t.say({ type: 'user.speech_started', turnId: '1-2' });
         answer(false);
         await vi.waitFor(() => expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('new'));
+    });
+
+    it('asks again whether the speaker may still post after waiting to hear whether this bot checks', async () => {
+        const t = talking();
+        let answer!: (on: boolean) => void;
+        t.calls.sideTalkCheck = () => new Promise<boolean>((resolve) => { answer = resolve; });
+        let allowed = true;
+        t.calls.canPostSpeech = () => allowed;
+        t.say(final);
+        allowed = false;
+        answer(false);
+        await vi.waitFor(() => expect(t.game.drafts.at(-1)?.[1]).toEqual({ turnId: '1-1', state: 'cleared', text: '' }));
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
+    });
+
+    it('offers a finished line back when the worker is lost while the line is being judged', () => {
+        const t = talking();
+        t.calls.checkAddressed = () => new Promise<typeof yes>(() => undefined);
+        t.say(final);
+        t.calls.linkDown();
+        expect(t.game.drafts.at(-1)?.[1]).toEqual({ turnId: '1-1', state: 'lost', text: final.text, reason: 'path' });
     });
 
     // The only player may have friends or family beside them who are not in the game: their line is checked as a group's is
@@ -763,7 +784,8 @@ describe('VoiceCalls: what a person says to the bot', () => {
         expect(signal.aborted).toBe(true);
         finish(yes);
         await Promise.resolve();
-        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
+        // A lost worker or a connection opened again offers the finished words back for the speaker to send; the other causes take them away
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe(cause === 'worker down' || cause === 'epoch' ? 'new' : 'unknown');
         const sends = t.game.drafts.filter(([, d]) => d.state === 'final').map(([, d]) => d.text);
         expect(sends).toEqual([]);
     });

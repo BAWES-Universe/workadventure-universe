@@ -2773,6 +2773,9 @@ const chat: BaseTranslation = {
         lost: "Some of your words didn't come through. Nothing was sent.",
         checking: "Checking if this is for {bot}…",
         uncertain: "Were you talking to {bot}? Only you can see this.",
+        // Saying the name and yes sends the line that waits, with no tap
+        sayYes: "Say “{bot}, yes”, or tap",
+        waiting: "{count} waiting",
         edit: "Edit",
         send: "Send",
         discard: "Discard",

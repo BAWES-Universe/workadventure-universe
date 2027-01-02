@@ -185,6 +185,11 @@ export class BotVoiceSettings implements VoiceSettings {
         if (this.sideTalk && this.now() - this.sideTalk.at < this.options.activeCacheMs) return this.sideTalk.value;
         try {
             const answer = await this.orbit.getVoiceActive(this.botId, this.options.timeoutMs, { recheck: false });
+            // A reply that is not Orbit's (a proxy's page) says nothing: what Orbit said last still holds
+            if (!isOrbitAnswer(answer)) {
+                this.log('voice: Orbit did not answer whether the bot checks who it is talked to');
+                return undefined;
+            }
             this.sideTalk = { value: answer?.sideTalkCheck === true, at: this.now() };
             return this.sideTalk.value;
         } catch (error) {
@@ -202,8 +207,9 @@ export class BotVoiceSettings implements VoiceSettings {
             this.log(`voice: could not ask Orbit if the bot speaks (${describe(error)})`);
             return { value: { speaks: false, reason: 'orbit' }, keep: false };
         }
-        const sideTalkCheck = answer?.sideTalkCheck === true;
-        this.sideTalk = { value: sideTalkCheck, at: this.now() };
+        const known = isOrbitAnswer(answer);
+        const sideTalkCheck = known ? answer?.sideTalkCheck === true : this.sideTalk?.value;
+        if (known) this.sideTalk = { value: answer?.sideTalkCheck === true, at: this.now() };
         if (!answer) return { value: { speaks: false, reason: 'unknown-bot', sideTalkCheck }, keep: true };
         if (answer.speaks !== true) return { value: { speaks: false, reason: typeof answer.reason === 'string' && answer.reason ? answer.reason : 'off', sideTalkCheck }, keep: true };
         const profile = answer.profile;
@@ -359,6 +365,11 @@ interface Credentials {
 }
 
 /** The key of a provider, only when it has one: a speech server on a person's own computer may have none, and then none is sent. */
+/** Orbit's answer to "does this bot speak" (null: it knows no such bot), and not whatever else came back with a 200. */
+function isOrbitAnswer(answer: VoiceActiveAnswer | null): boolean {
+    return answer === null || typeof (answer as Partial<VoiceActiveAnswer> | undefined)?.speaks === 'boolean';
+}
+
 function withKey(credentials: Credentials): { key?: string } {
     return credentials.key ? { key: credentials.key } : {};
 }

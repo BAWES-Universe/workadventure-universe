@@ -128,6 +128,23 @@ describe('a voice bot shows a person what it hears, to them only', () => {
         });
     });
 
+    it('drops the line that waits for their yes when they turn their microphone off', async () => {
+        const t = await voiceBot();
+        t.voice.canPostSpeech = () => true;
+        t.voice.checkAddressed = () => ({ outcome: 'review', reason: 'uncertain' });
+        t.worker({ type: 'user.partial', turnId: '1-1', text: 'open the door' });
+        t.worker({ type: 'user.turn', turnId: '1-1', outcome: 'final', text: 'open the door', audioMs: 1000 });
+        const update = (updateMask: string[], microphoneState: boolean) =>
+            t.receive({ $case: 'updateSpaceUserMessage', updateSpaceUserMessage: { spaceName: SPACE, user: { spaceUserId: 'room_3', microphoneState }, updateMask } });
+        const states = () => t.send.mock.calls.map(([m]) => (m as any).message.privateEvent?.spaceEvent.event.botVoiceDraft?.state).filter(Boolean);
+
+        // Another change of theirs leaves the line where it is
+        await update(['cameraState'], false);
+        expect(states().at(-1)).toBe('review');
+        await update(['microphoneState'], false);
+        expect(states().at(-1)).toBe('cleared');
+    });
+
     it('says why words were lost, and sends nothing in the space for everyone', async () => {
         const t = await voiceBot();
         t.send.mockClear();
@@ -249,11 +266,22 @@ describe('spoken preflight and a deliberate review Send', () => {
         if (kind !== 'missing_gate') t.bot.setAccessGate({ check } as never);
         t.behavior.isPersonKnown.mockReturnValue(kind !== 'unknown');
         t.voice.checkAddressed = vi.fn(() => yes);
+        // With company here a line without the bot's name stops before access is asked at all
+        t.voice.hears = () => true;
         const chat = vi.spyOn(t.bot, 'sendChatMessage');
         t.worker(final);
-        await vi.waitFor(() => expect(t.send.mock.calls.at(-1)?.[0]?.message?.privateEvent?.spaceEvent?.event?.botVoiceDraft?.state).toBe('cleared'));
+        // A person the game has not named yet is waited for first
+        await vi.waitFor(() => expect(t.send.mock.calls.at(-1)?.[0]?.message?.privateEvent?.spaceEvent?.event?.botVoiceDraft?.state).toBe('cleared'), { timeout: 10_000 });
         expect(t.voice.checkAddressed).not.toHaveBeenCalled();
-        expect(chat).not.toHaveBeenCalled();
+        // The speaker is told why, and nobody else: every chat line that goes out is for them alone
+        const lines = t.send.mock.calls.map((call) => call[0]?.message?.publicEvent?.spaceEvent?.event?.spaceMessage).filter(Boolean);
+        if (kind === 'refused' || kind === 'cannot_check') {
+            expect(chat).toHaveBeenCalledWith(SPACE, 'access denied', 3);
+            expect(lines).toEqual([expect.objectContaining({ message: 'access denied', onlyFor: 'room_3' })]);
+        } else {
+            expect(chat).not.toHaveBeenCalled();
+            expect(lines).toEqual([]);
+        }
         expect(JSON.stringify(check.mock.calls)).not.toContain(final.text);
         expect(JSON.stringify(t.send.mock.calls)).not.toContain(final.text);
         expect(t.voice.acceptSpoken(SPACE, 'room_3', '1-1', final.text)).toBe('unknown');

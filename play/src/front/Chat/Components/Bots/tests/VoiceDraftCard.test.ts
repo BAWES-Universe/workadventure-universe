@@ -11,6 +11,9 @@ vi.mock("../../../../../i18n/i18n-svelte", async () => {
         send: () => "Send",
         discard: () => "Discard",
         said: () => "Said out loud",
+        uncertain: ({ bot }: { bot: string }) => `Were you talking to ${bot}? Only you can see this.`,
+        sayYes: ({ bot }: { bot: string }) => `Say “${bot}, yes”, or tap`,
+        waiting: ({ count }: { count: number }) => `${count} waiting`,
     };
     return { default: readable({ chat: { voiceDraft } }) };
 });
@@ -45,8 +48,8 @@ describe("the card for what a voice bot hears you say", () => {
         target.remove();
     });
 
-    async function show(value: BotVoiceDraft) {
-        shown = new VoiceDraftCard({ target, props: { draft: value, onEdit, onSend, onDiscard } });
+    async function show(value: BotVoiceDraft, waiting = 1) {
+        shown = new VoiceDraftCard({ target, props: { draft: value, waiting, onEdit, onSend, onDiscard } });
         await tick();
     }
     const text = (id: string) =>
@@ -69,6 +72,17 @@ describe("the card for what a voice bot hears you say", () => {
         expect(text("voiceDraftWords")).toBe("Actually, which of them replied");
         expect(target.querySelector(".caret")).toBeNull();
         expect(buttons()).toEqual(["Edit", "Send", "Discard"]);
+    });
+
+    it("says how to send a waiting line without a tap, and how many wait, only when that is so", async () => {
+        await show({ ...draft("review", "open the door"), reason: "uncertain", byVoice: true });
+        expect(text("voiceDraftSay")).toBe("Say “Nora, yes”, or tap");
+        expect(target.querySelector("[data-testid=voiceDraftWaiting]")).toBeNull();
+        shown?.$destroy();
+
+        await show({ ...draft("review", "open the door"), reason: "uncertain" }, 2);
+        expect(target.querySelector("[data-testid=voiceDraftSay]")).toBeNull();
+        expect(text("voiceDraftWaiting")).toBe("2 waiting");
     });
 
     it("gives each choice its own action for that stretch of speech", async () => {

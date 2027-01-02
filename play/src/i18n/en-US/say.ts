@@ -72,6 +72,12 @@ const say: BaseTranslation = {
     },
     /** The Voice button above Raise hand, and its menu: how you talk with voice bots (#1666). */
     voice: {
+        // A line waits and its card can't be seen: the sign on the Voice button
+        forMe: {
+            title: "For me?",
+            say: "Say “{bot}, yes”",
+            waiting: "{count} waiting",
+        },
         label: {
             talk: "Voice with {bot}: talk and listen",
             speakAndRead: "Voice with {bot}: speak and read",

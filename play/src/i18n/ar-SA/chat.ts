@@ -1726,6 +1726,8 @@ const chat: DeepPartial<Translation["chat"]> = {
         lost: "لم نسمع بعض كلماتك. لم يُرسل شيء.",
         checking: "نتحقق إن كان هذا موجهًا إلى {bot}…",
         uncertain: "هل كنت تتحدث إلى {bot}؟ أنت وحدك ترى هذا.",
+        sayYes: "قل «نعم يا {bot}» أو اضغط",
+        waiting: "{count} في الانتظار",
         edit: "تعديل",
         send: "إرسال",
         discard: "تجاهل",

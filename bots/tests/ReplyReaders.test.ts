@@ -362,7 +362,7 @@ describe('BotClient: who a reply is sent to', () => {
     });
 
     /** The bot's voice, as far as these tests go: whether it sends a reply for one person to that person only. */
-    const voice = (keepsToOne: boolean | undefined) => ({ keepsToOne: () => keepsToOne, spaceUsers: () => undefined, spaceUserJoined: () => undefined, spaceUserLeft: () => undefined });
+    const voice = (keepsToOne: boolean | undefined) => ({ keepsToOne: () => keepsToOne, spaceUsers: () => undefined, spaceUserJoined: () => undefined, spaceUserLeft: () => undefined, botReplied: () => undefined });
 
     /** The lines the bot sent about a reply's voice, with who each is for. */
     const voiceNotes = (bot: BotClient) =>

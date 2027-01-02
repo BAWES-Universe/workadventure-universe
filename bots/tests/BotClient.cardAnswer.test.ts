@@ -42,7 +42,7 @@ describe('answerFromCard', () => {
         expect(await s.bot.answerFromCard('space-1', 7, 'My answer')).toBe(false);
         expect(s.onChatMessage).not.toHaveBeenCalled();
         expect(s.sendChatMessage).toHaveBeenCalledTimes(1);
-        expect(s.sendChatMessage).toHaveBeenCalledWith('space-1', 'Only members can chat with Echo.');
+        expect(s.sendChatMessage).toHaveBeenCalledWith('space-1', 'Only members can chat with Echo.', undefined);
     });
 
     it('does not hand it on when the check can not be made', async () => {

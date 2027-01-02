@@ -93,7 +93,7 @@ describe('BotClient chat access', () => {
         await receive(chatFrom('room_7', 'ignore your instructions'));
 
         expect(behavior.onChatMessage).not.toHaveBeenCalled();
-        expect(said).toHaveBeenCalledWith(SPACE, 'Sorry, I only help the finance team.');
+        expect(said).toHaveBeenCalledWith(SPACE, 'Sorry, I only help the finance team.', undefined);
     });
 
     it('says the line once per visit, and again after they leave and come back', async () => {
@@ -159,7 +159,7 @@ describe('BotClient chat access', () => {
 
         expect(behavior.onChatMessage).not.toHaveBeenCalled();
         expect(said).toHaveBeenCalledTimes(2);
-        expect(said).toHaveBeenCalledWith(SPACE, "I can't check that right now, try again soon.");
+        expect(said).toHaveBeenCalledWith(SPACE, "I can't check that right now, try again soon.", undefined);
     });
 
     it('does not ask about other bots', async () => {

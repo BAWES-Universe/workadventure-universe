@@ -573,9 +573,8 @@ export class BotClient {
                 }
             }
         }
-        // A refusal of a private spoken preflight must not itself create a public chat line.
-        if (!message) return (await this.chatVerdict(gate, this.behavior.getPersonForAccess(senderId))).kind === 'allowed';
-        return this.chatAllowed(gate, spaceName, senderId);
+        // No message: a spoken line that is still private. Why it is not taken is said to its speaker alone, never to the chat.
+        return this.chatAllowed(gate, spaceName, senderId, message ? undefined : senderId);
     }
 
     /** The call a space is, when it is exactly one the game makes for this bot (not another bot's, not a name that only starts like one). */
@@ -590,8 +589,8 @@ export class BotClient {
         return caller === undefined || senderSpaceUserId === undefined || senderSpaceUserId === caller;
     }
 
-    /** Orbit's answer for this person, with the owner's line said once per visit when it is a no. */
-    private async chatAllowed(gate: BotAccessGate, spaceName: string, personId: number): Promise<boolean> {
+    /** Orbit's answer for this person, with the owner's line said once per visit when it is a no. `only`: to that person alone. */
+    private async chatAllowed(gate: BotAccessGate, spaceName: string, personId: number, only?: number): Promise<boolean> {
         const verdict = await this.chatVerdict(gate, this.behavior!.getPersonForAccess(personId));
         if (verdict.kind === 'allowed') {
             this.toldNoChat.delete(personId);
@@ -602,7 +601,7 @@ export class BotClient {
             if (toldAt !== undefined && Date.now() - toldAt < BotClient.TOLD_NO_CHAT_FOR_MS) return false;
             this.toldNoChat.set(personId, Date.now());
         }
-        this.sendChatMessage(spaceName, verdict.line);
+        this.sendChatMessage(spaceName, verdict.line, only);
         return false;
     }
 
@@ -2440,6 +2439,7 @@ export class BotClient {
                     const person = playerOf(responseId);
                     if (person !== undefined && (onlyFor === undefined || this.personNumber(onlyFor, false) === person)) {
                         this.attention.replied(spaceName, person, finalContent);
+                        this.voice?.botReplied(spaceName, person, this.attention.replyFacts(spaceName, person).askedQuestion);
                     }
                     if (onlyFor === undefined) this.speech.final(spaceName, responseId, finalContent);
                     else this.speech.final(spaceName, responseId, finalContent, onlyFor);
@@ -3222,6 +3222,7 @@ export class BotClient {
                             state: draft.state,
                             text: draft.text,
                             reason: draft.reason ?? '',
+                            ...(draft.byVoice ? { byVoice: true } : {}),
                         },
                     }),
                 sendStatus: (spaceName, receiverUserId, status, left, listen) =>
@@ -3279,6 +3280,7 @@ export class BotClient {
         this.voice.canAnswerIn = (spaceName) => !this.isMeetingSpace(spaceName);
         this.voice.onListenGranted = (spaceName, personId) => this.attention.listenGranted(spaceName, this.personNumber(personId));
         this.voice.onSpoke = (spaceName, personId) => this.attention.spoke(spaceName, this.personNumber(personId));
+        this.voice.speakingTo = (_spaceName, personId) => this.speech?.isSpeakingTo(this.personNumber(personId)) ?? false;
         // Voice paused for someone (the allowance, or a key that isn't working): the one fixed line, in the chat the reply is in
         this.voice.onPaused = (spaceName) => this.sendChatMessage(spaceName, pausedLine(this.config.name));
         this.speech = new BotSpeech(this.voice, voiceReplyLimits());
@@ -4003,6 +4005,10 @@ export class BotClient {
             case 'updateSpaceUserMessage':
                 // Their browser proved its chat login a moment after they joined
                 this.noteChatId(message.updateSpaceUserMessage.spaceName, message.updateSpaceUserMessage.user, false);
+                // They muted their microphone: what waits for their spoken yes goes with it
+                if (message.updateSpaceUserMessage.updateMask?.includes('microphoneState') && message.updateSpaceUserMessage.user?.microphoneState === false) {
+                    this.voice?.micStopped(message.updateSpaceUserMessage.spaceName, message.updateSpaceUserMessage.user.spaceUserId);
+                }
                 if (message.updateSpaceUserMessage.message) {
                     const chatMessage = message.updateSpaceUserMessage.message.message;
                     // When the line reached the bot, before anything is asked about it: a card shown after is not answered by it (#1661)
