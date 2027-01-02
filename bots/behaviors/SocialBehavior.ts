@@ -773,7 +773,10 @@ export class SocialBehavior extends BaseBehavior {
         let arrived: { heard: Heard | undefined } | undefined;
         const place = url ? this.placeInLine(senderId) : undefined;
         if (url) {
-            const files = await this.readBubbleFiles(spaceName, senderId, message, url, mimeType || 'application/octet-stream', mediaType, galleryUrls, uploads);
+            const files = await this.readBubbleFiles(spaceName, senderId, message, url, mimeType || 'application/octet-stream', mediaType, galleryUrls, uploads).catch((error: unknown) => {
+                this.leaveLine(senderId, place);
+                throw error;
+            });
             message = files.augmented;
             historyMessage = files.line;
             keepFiles = files.keep;
@@ -799,6 +802,7 @@ export class SocialBehavior extends BaseBehavior {
             // If still no conversation (startConversationWithPlayer might have failed), return
             if (!conversation) {
                 console.warn(`[SocialBehavior] Failed to create conversation for player ${senderId}`);
+                this.leaveLine(senderId, place);
                 return;
             }
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -817,6 +821,7 @@ export class SocialBehavior extends BaseBehavior {
         if (!userUuid) {
             console.warn(`[SocialBehavior] UUID not found for user ${senderId}. This should not happen if InitSpaceUsersMessage is working correctly.`);
             // Don't proceed without UUID - conversation cannot be stored correctly
+            this.leaveLine(senderId, place);
             return;
         }
         

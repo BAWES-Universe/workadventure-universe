@@ -1687,7 +1687,10 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
         // when the bot won't respond anyway)
         const place = url ? this.placeInLine(senderId) : undefined;
         if (url) {
-            const files = await this.readBubbleFiles(spaceName, senderId, message, url, mimeType || 'application/octet-stream', mediaType, galleryUrls, uploads);
+            const files = await this.readBubbleFiles(spaceName, senderId, message, url, mimeType || 'application/octet-stream', mediaType, galleryUrls, uploads).catch((error: unknown) => {
+                this.leaveLine(senderId, place);
+                throw error;
+            });
             message = files.augmented;
             historyMessage = files.line;
             keepFiles = files.keep;
@@ -1708,6 +1711,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
         if (!userUuid) {
             console.warn(`[PatrolBehavior] UUID not found for user ${senderId}. This should not happen if InitSpaceUsersMessage is working correctly.`);
             // Don't proceed without UUID - conversation cannot be stored correctly
+            this.leaveLine(senderId, place);
             return;
         }
         
