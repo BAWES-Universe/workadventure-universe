@@ -795,15 +795,24 @@ let fallingBack = false;
 let microphoneAttempts = 0;
 let cameraAttempts = 0;
 
-/** Whether asking for the microphone can no longer bring a prompt up, as the player has already allowed it. */
-async function microphoneAlreadyAllowed(): Promise<boolean> {
+/** What the browser says the player decided about a device, if it says. */
+async function permissionFor(device: "camera" | "microphone"): Promise<string | undefined> {
     try {
-        const permission = await navigator.permissions.query({ name: "microphone" as PermissionName });
-        return permission.state === "granted";
+        return (await navigator.permissions.query({ name: device as PermissionName })).state;
     } catch {
         // This browser does not say
-        return false;
+        return undefined;
     }
+}
+
+/**
+ * After camera and microphone were refused together: whether asking for the microphone alone does not put the same
+ * question again. It does not when the microphone is already allowed, nor when the camera alone is blocked, as the
+ * browser then turns down both without having asked about the microphone.
+ */
+async function mayAskForMicrophoneAlone(): Promise<boolean> {
+    const [camera, microphone] = await Promise.all([permissionFor("camera"), permissionFor("microphone")]);
+    return microphone === "granted" || (camera === "denied" && microphone === "prompt");
 }
 
 /** Runs what makes us ask again after a failure: that is the same attempt, not a newer request. */
@@ -983,9 +992,9 @@ export const rawLocalStreamStore = derived<[typeof mediaStreamConstraintsStore],
                                 error: e instanceof Error ? e : new Error("An unknown error happened"),
                             });
                             // A refusal of both is the player's answer: do not put the prompt up again for the
-                            // microphone. With no stream yet, audio only is tried as it always was.
+                            // microphone, on the way in either
                             const refused = e instanceof Error && e.name === "NotAllowedError";
-                            const mayAsk = !refused || !currentStream || (await microphoneAlreadyAllowed());
+                            const mayAsk = !refused || (await mayAskForMicrophoneAlone());
                             // One that is working stays as it is when the browser does not say
                             const working = currentStream
                                 ?.getAudioTracks()
@@ -993,13 +1002,20 @@ export const rawLocalStreamStore = derived<[typeof mediaStreamConstraintsStore],
                             // Let's try without video constraints
                             //if (constraints.video !== false) {
                             asFallback(() => {
-                                // Not over a camera choice made while the browser was being asked
-                                if (cameraStillWaits()) requestedCameraState.disableWebcam();
-                                if (!microphoneStillWaits()) return;
-                                // With a stream already there, that alone never asks for the microphone. Not asked
-                                // for, it shows as off, until the player turns it on
-                                if (mayAsk) requestedMicrophoneState.askForMicrophoneAgain();
-                                else if (!working) requestedMicrophoneState.setForNewRequest(false);
+                                // Not asked for, and none working: it shows as off, until the player turns it on.
+                                // In one change with the camera, which going off alone would ask for it
+                                batchGetUserMediaStore.startBatch();
+                                try {
+                                    if (!mayAsk && !working && microphoneStillWaits()) {
+                                        requestedMicrophoneState.setForNewRequest(false);
+                                    }
+                                    // Not over a camera choice made while the browser was being asked
+                                    if (cameraStillWaits()) requestedCameraState.disableWebcam();
+                                } finally {
+                                    batchGetUserMediaStore.commitChanges();
+                                }
+                                // With a stream already there, the camera going off never asks for the microphone
+                                if (mayAsk && microphoneStillWaits()) requestedMicrophoneState.askForMicrophoneAgain();
                             });
                             // With the camera switched off while this was waiting, nothing above makes the devices
                             // be worked out again: a microphone that still works must not be left behind the error

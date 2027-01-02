@@ -769,6 +769,90 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
         }
     );
 
+    /** The first request of a visit: camera and microphone together, with no stream yet. */
+    async function comingIn(permissions?: { camera: string; microphone: string }) {
+        Object.defineProperty(navigator, "permissions", {
+            configurable: true,
+            value: {
+                query: ({ name }: { name: "camera" | "microphone" }) =>
+                    permissions
+                        ? Promise.resolve({ state: permissions[name] })
+                        : Promise.reject(new TypeError("not supported")),
+            },
+        });
+        const media = await import("./MediaStore");
+        const { myCameraStore, myMicrophoneStore } = await import("./MyMediaStore");
+        vi.useFakeTimers();
+        const wait = () => vi.advanceTimersByTimeAsync(500);
+        // Both off while the stores come up, so that the two are then asked for together
+        media.requestedMicrophoneState.disableMicrophone();
+        media.requestedCameraState.disableWebcam();
+        myMicrophoneStore.set(true);
+        myCameraStore.set(true);
+        const unsubscribe = media.localStreamStore.subscribe(() => undefined);
+        await wait();
+        devices.hold = true;
+        media.batchGetUserMediaStore.startBatch();
+        media.requestedMicrophoneState.enableMicrophone();
+        media.requestedCameraState.enableWebcam();
+        media.batchGetUserMediaStore.commitChanges();
+        await wait();
+        expect(devices.requests).toEqual(["audiovideo"]);
+        const fail = async (error?: Error) => {
+            devices.hold = false;
+            devices.waiting.shift()?.fail(error);
+            await wait();
+            await wait();
+        };
+        const done = () => {
+            unsubscribe();
+            Reflect.deleteProperty(navigator, "permissions");
+        };
+        return { media, wait, fail, done };
+    }
+
+    it.each([
+        { how: "closed the question", permissions: { camera: "prompt", microphone: "prompt" } },
+        { how: "refused both", permissions: { camera: "denied", microphone: "denied" } },
+        { how: "refused, in a browser that does not say", permissions: undefined },
+    ])("does not ask a second time on the way in when the player $how", async ({ permissions }) => {
+        const { media, wait, fail, done } = await comingIn(permissions);
+        await fail(refusal());
+
+        expect(devices.requests).toEqual(["audiovideo"]);
+        expect(get(media.requestedMicrophoneState)).toBe(false);
+        expect(get(media.requestedCameraState)).toBe(false);
+
+        // Turned on by the player: asked once, and heard
+        media.requestedMicrophoneState.enableMicrophone();
+        await wait();
+        expect(devices.requests).toEqual(["audiovideo", "audio"]);
+        const value = get(media.localStreamStore);
+        expect(value.type === "success" && value.stream?.getAudioTracks().length).toBe(1);
+        done();
+    });
+
+    it.each([
+        {
+            how: "only the camera is blocked",
+            permissions: { camera: "denied", microphone: "prompt" },
+            error: refusal(),
+        },
+        {
+            how: "the microphone is already allowed",
+            permissions: { camera: "prompt", microphone: "granted" },
+            error: refusal(),
+        },
+        { how: "a device failed rather than being refused", permissions: undefined, error: undefined },
+    ])("asks for the microphone alone on the way in when $how", async ({ permissions, error }) => {
+        const { media, fail, done } = await comingIn(permissions);
+        await fail(error);
+
+        expect(devices.requests).toEqual(["audiovideo", "audio"]);
+        expect(get(media.requestedMicrophoneState)).toBe(true);
+        done();
+    });
+
     it("keeps the camera asked for with a microphone that is no longer there", async () => {
         const { media, fail, unsubscribe } = await cameraAndMicrophoneTogether(undefined, "unplugged-microphone");
         await fail(cameraGone());
