@@ -333,7 +333,14 @@ export interface BrickItemView {
     /** A watch: when it speaks. A goal: the outcome that counts as reached. */
     condition?: string | null;
     outcome?: string | null;
-    cadence: { type: 'once'; at: string } | { type: 'daily'; time: string; days: number[] } | { type: 'every'; minutes: number; from?: string; to?: string } | { type: 'none' };
+    cadence:
+        | { type: 'once'; at: string }
+        | { type: 'daily'; time: string; days: number[] }
+        | { type: 'every'; minutes: number; from?: string; to?: string }
+        | { type: 'calendar'; days: { weekdays: number[] } | { monthDays: (number | 'last')[] } | { date: string }; times: { at: string[] } | { every: number; from: string; to: string } }
+        | { type: 'none' };
+    /** The next times it comes, as Orbit works them out. */
+    upcoming?: string[];
     timeZone: string;
     nextDueAt: string | null;
     /** Where the schedule itself comes next: a snooze moves one run and never this. */
@@ -1789,7 +1796,7 @@ export class AdminApiService {
     }
 
     /** What a Brick needs to know about its owner before setting a reminder: their time zone, their workdays and the limits. Refused (404) for anyone but the owner. */
-    brickItemSettings(brickId: string, userId: string): Promise<ItemAnswer<{ timeZone: string | null; workdays: number[] | null; limits: Record<string, number> }>> {
+    brickItemSettings(brickId: string, userId: string): Promise<ItemAnswer<{ timeZone: string | null; workdays: number[] | null; limits: Record<string, number>; calendar?: boolean }>> {
         return this.itemCall('get', `api/bots/${encodeURIComponent(brickId)}/brick-items/settings`, undefined, { userId });
     }
 
