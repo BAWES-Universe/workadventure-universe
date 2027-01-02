@@ -68,12 +68,13 @@ function isEncoded(text: string): boolean {
 interface Chat {
     /** Whether link addresses are written beside their words (left out only when they do not fit). */
     links: boolean;
-    /** The mail parts already looked at, and the part bodies to be read as text. */
+    /** The mail parts already looked at, the part bodies to be read as text, and those whose words are there to read anyway. */
     parts: WeakSet<object>;
-    bodies: WeakMap<object, string>;
+    bodies: WeakMap<object, { text: string; omitted: number }>;
+    copies: WeakSet<object>;
 }
 
-const newChat = (links: boolean): Chat => ({ links, parts: new WeakSet(), bodies: new WeakMap() });
+const newChat = (links: boolean): Chat => ({ links, parts: new WeakSet(), bodies: new WeakMap(), copies: new WeakSet() });
 
 /** An opening or closing link tag. A quoted value never runs past the next "<", so a broken page cannot make this slow. */
 const LINK_TAG = /(<\/?a(?:\s(?:[^<>"']|"[^"<]*"|'[^'<]*')*)?\/?>)/i;
@@ -165,7 +166,7 @@ function withoutHidden(html: string): string {
 }
 
 /** The text of a mail or page written in HTML: no tags, styles or scripts, one blank line between blocks. Chat is also told it is that. */
-function htmlAsText(html: string, chat?: Pick<Chat, 'links'>): string {
+function htmlAsText(html: string, chat?: Pick<Chat, 'links'>, taken?: Taken): string {
     const addresses: string[] = [];
     let source = withoutComments(withoutHidden(html));
     if (chat) source = markLinks(source.replace(/\0/g, ''), addresses);
@@ -189,6 +190,7 @@ function htmlAsText(html: string, chat?: Pick<Chat, 'links'>): string {
         : text.replace(/ ?\(\0\d+\0\)| ?\0\d+\0/g, '');
     const left = Math.max(0, html.length - text.length).toLocaleString('en-US');
     const links = !chat.links && addresses.length > 0 ? ' Its links were left out to make room.' : '';
+    if (links && taken) taken.omitted++;
     return `${text}\n[Read from HTML: ${left} characters of markup left out.${links}]`;
 }
 
@@ -228,6 +230,8 @@ function isMailPart(value: Record<string, unknown>): boolean {
 /** What was taken out, so an answer that lost nothing can be given exactly as it came. */
 interface Taken {
     count: number;
+    /** Of those, what may be missed: encoded content with no readable copy known, and link addresses. */
+    omitted: number;
 }
 
 const leftOut = (text: string) => `[encoded content left out, ${text.length.toLocaleString('en-US')} characters]`;
@@ -290,17 +294,20 @@ function findOnlyCopy(message: Record<string, unknown>, chat: Chat): void {
         if (Array.isArray(part.parts)) part.parts.filter(isObject).forEach(walk);
     };
     walk(root);
-    for (const type of ['text/plain', 'text/html']) {
-        // A part with a file name is an attachment, not the message's words
-        const part = parts.find((one) => String(one.mimeType).toLowerCase() === type && !one.filename && isObject(one.body) && typeof one.body.data === 'string' && isEncoded(one.body.data));
-        if (!part) continue;
-        const body = part.body as { data: string };
-        const decoded = Buffer.from(body.data, 'base64').toString('utf8');
-        const read = (links: boolean) => (type === 'text/html' ? htmlAsText(decoded, { links }) : decoded);
-        const bare = read(false);
-        if (!saysElsewhere(message, bare.length / 2)) chat.bodies.set(body, chat.links ? read(true) : bare);
-        return;
-    }
+    // The encoded copies of the words, the plain one first. A part with a file name is an attachment, not the message's words
+    const texts = ['text/plain', 'text/html'].flatMap((type) =>
+        parts.filter((one) => String(one.mimeType).toLowerCase() === type && !one.filename && isObject(one.body) && typeof one.body.data === 'string' && isEncoded(one.body.data))
+    );
+    const first = texts[0];
+    if (!first) return;
+    const body = first.body as { data: string };
+    const decoded = Buffer.from(body.data, 'base64').toString('utf8');
+    const html = String(first.mimeType).toLowerCase() === 'text/html';
+    const read = (links: boolean, taken?: Taken) => (html ? htmlAsText(decoded, { links }, taken) : decoded);
+    const dropped: Taken = { count: 0, omitted: 0 };
+    const bare = read(false, dropped);
+    if (!saysElsewhere(message, bare.length / 2)) chat.bodies.set(body, chat.links ? { text: read(true), omitted: 0 } : { text: bare, omitted: dropped.omitted });
+    for (const one of texts) chat.copies.add(one.body as object);
 }
 
 /**
@@ -312,13 +319,14 @@ function tidy(value: unknown, taken: Taken, html: boolean, mail: boolean, chat?:
     if (typeof value === 'string') {
         if (isEncoded(value)) {
             taken.count++;
+            taken.omitted++;
             return leftOut(value);
         }
         const json = readJson(value);
         if (json.ok) return tidy(json.value, taken, html, mail, chat);
         if (html && looksLikeHtml(value)) {
             taken.count++;
-            return htmlAsText(value, chat);
+            return htmlAsText(value, chat, taken);
         }
         return value;
     }
@@ -336,7 +344,12 @@ function tidy(value: unknown, taken: Taken, html: boolean, mail: boolean, chat?:
                 out[key] = file;
             } else if (body !== undefined && key === 'data') {
                 taken.count++;
-                out[key] = body;
+                taken.omitted += body.omitted;
+                out[key] = body.text;
+            } else if (key === 'data' && chat?.copies.has(value) && typeof inner === 'string' && isEncoded(inner)) {
+                // The message's words are there to read: nothing is missed
+                taken.count++;
+                out[key] = leftOut(inner);
             } else if (file !== null && key === 'encoding') {
                 out[key] = 'utf-8';
             } else if (mail && key.toLowerCase() === 'headers' && Array.isArray(inner) && isMailPart(value) && isMailHeaders(inner)) {
@@ -406,22 +419,23 @@ const asText = (answer: unknown) => (typeof answer === 'string' ? answer : JSON.
 
 /** How long chat's reading of an answer is once everything nobody reads is out, with or without link addresses: what it asks of a room. */
 export function cleanedLength(value: unknown, mail = false, options: { links: boolean } = { links: true }): number {
-    return asText(tidy(value, { count: 0 }, true, mail, newChat(options.links))).length;
+    return asText(tidy(value, { count: 0, omitted: 0 }, true, mail, newChat(options.links))).length;
 }
 
 /**
- * `fitAppAnswer`, also saying how many characters whole items left out, or a cut, took (`lost`), and whether something was only taken
- * out to make room (`cleaned`, never with `lost`). `chat`: read with chat's care (see the top of this file).
+ * `fitAppAnswer`, also saying how many characters whole items left out, or a cut, took (`lost`), and else whether something that may be
+ * missed was left out to make room (`omitted`: encoded content with no readable copy known, link addresses) or only what is there twice
+ * or says nothing (`cleaned`). At most one of the three. `chat`: read with chat's care (see the top of this file).
  */
-export function fitAppAnswerCounted(value: unknown, max: number = RUN_ANSWER_MAX, mail = false, options: { chat?: boolean } = {}): { text: string; lost: number; cleaned: boolean } {
+export function fitAppAnswerCounted(value: unknown, max: number = RUN_ANSWER_MAX, mail = false, options: { chat?: boolean } = {}): { text: string; lost: number; omitted: boolean; cleaned: boolean } {
     const asIs = asText(value);
     const read = (html: boolean, links = true) => {
-        const taken: Taken = { count: 0 };
+        const taken: Taken = { count: 0, omitted: 0 };
         return { answer: tidy(value, taken, html, mail, options.chat ? newChat(links) : undefined), taken };
     };
     let { answer, taken } = read(false);
     // Nothing to take out and it fits: exactly as it came
-    if (taken.count === 0 && asIs.length <= max) return { text: asIs, lost: 0, cleaned: false };
+    if (taken.count === 0 && asIs.length <= max) return { text: asIs, lost: 0, omitted: false, cleaned: false };
     // Still too long: raw HTML is read as its text too
     if (asText(answer).length > max) ({ answer, taken } = read(true));
     // Chat gives up link addresses before any whole item
@@ -449,5 +463,6 @@ export function fitAppAnswerCounted(value: unknown, max: number = RUN_ANSWER_MAX
     if (whole !== null && asText(answer).length > max) answer = whole;
     const text = asText(answer);
     const lost = cleaned > max ? Math.max(1, cleaned - clipped(text, max).length) : 0;
-    return { text: cutWithNote(text, max), lost, cleaned: !lost && taken.count > 0 };
+    const omitted = !lost && taken.omitted > 0;
+    return { text: cutWithNote(text, max), lost, omitted, cleaned: !lost && !omitted && taken.count > 0 };
 }

@@ -204,8 +204,9 @@ function alreadyCut(text: string): { whole: string; length: number } | null {
     return { whole: text.slice(0, found.index), length: Number(found[1].replace(/,/g, '')) };
 }
 
+// The result may be an action's receipt, so calling again is only ever for reading: never to do the thing twice
 const asideLine = (name: string, whole: number) =>
-    `[${name}: ${whole.toLocaleString('en-US')} characters, set aside to make room. Call it again if you need it.]`;
+    `[${name}: ${whole.toLocaleString('en-US')} characters, set aside to make room. Call it again only to read it again: an action it took is already done.]`;
 export const cutNote = (kept: number, whole: number) =>
     `\n[Only the first ${kept.toLocaleString('en-US')} of ${whole.toLocaleString('en-US')} characters fit in this reply's room for tool results ("Room for tool results in one reply").]`;
 

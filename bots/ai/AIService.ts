@@ -3048,7 +3048,7 @@ export class AIService {
                         // provider knows, within "Room for tool results in one reply", so step five still sees step one
                         const stepRoom = new StepRoom((config.limits ?? BOT_LIMIT_DEFAULTS).roomChars);
                         const roomChars = (config.limits ?? BOT_LIMIT_DEFAULTS).roomChars;
-                        const appLoss: AppLoss = { shortened: 0, cleaned: 0, chars: 0 };
+                        const appLoss: AppLoss = { shortened: 0, leftOut: 0, cleaned: 0, chars: 0 };
                         sendRoomLoss = () => reportRoomLoss(channel === 'dm' ? 'direct' : 'room', roomChars, stepRoom.lost, appLoss);
                         // The steps each App took in this reply: at every 20 the Brick looks again at whether its computer is the better way for the rest
                         const appStepCounts = new Map<string, number>();

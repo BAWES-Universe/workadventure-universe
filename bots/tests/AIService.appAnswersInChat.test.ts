@@ -63,6 +63,8 @@ vi.mock('../server/BrickAppAnswer', async (importOriginal) => {
 
 const ROOM = 80_000;
 const ENTRY = { serverId: 's1', serverUrl: 'https://apps.example.com', authType: 'none', serverName: 'Gmail' };
+/** A mail App's tools are named as one; every other made-up tool is some other App's. */
+const entryOf = (name: string) => (name.startsWith('GMAIL') ? ENTRY : { ...ENTRY, serverId: 's2', serverName: 'Tables' });
 
 const prose = (length: number) => 'An ordinary line about the visa appointment. '.repeat(Math.ceil(length / 45)).slice(0, length);
 
@@ -76,6 +78,7 @@ function mail(n: number, htmlChars: number) {
         threadId: `thr-${n}`,
         sender: `sender${n}@example.com`,
         subject: `Subject ${n}.`,
+        date: `2026-11-${String(n + 1).padStart(2, '0')}T09:00:00Z`,
         html,
         payload: {
             mimeType: 'multipart/alternative',
@@ -125,7 +128,7 @@ function apps(answers: Array<[name: string, answer: unknown]>) {
     const names = [...new Set(answers.map(([name]) => name))];
     vi.mocked(MCPConnector.discoverToolsWithMapping).mockResolvedValue({
         tools: names.map((name) => ({ type: 'function', function: { name, description: 'made up', parameters: { type: 'object', properties: {} } } })),
-        toolServerMap: new Map(names.map((name) => [name, ENTRY])),
+        toolServerMap: new Map(names.map((name) => [name, entryOf(name)])),
         issues: undefined,
     } as never);
     for (const [, answer] of answers) vi.mocked(MCPConnector.executeToolCall).mockResolvedValueOnce(answer as never);
@@ -167,7 +170,10 @@ describe('an App answer in chat', () => {
     it.each([2_000, 10_000, 30_000])('gives the model all 20 mails of about %i characters of HTML', async (htmlChars) => {
         apps([['GMAIL_FETCH_EMAILS', blocks({ messages: Array.from({ length: 20 }, (_, n) => mail(n, htmlChars)) })]]);
         const [content] = await reply(buildService(), ['GMAIL_FETCH_EMAILS']);
-        for (let n = 0; n < 20; n++) expect(content).toContain(`Subject ${n}.`);
+        const { messages } = read(content!) as { messages: Array<{ messageId: string; subject: string; date: string }> };
+        expect(messages.map(({ messageId, subject, date }) => [messageId, subject, date])).toEqual(
+            Array.from({ length: 20 }, (_, n) => [`msg-${n}`, `Subject ${n}.`, `2026-11-${String(n + 1).padStart(2, '0')}T09:00:00Z`])
+        );
         expect(content).not.toContain('Only the first');
         expect(content).not.toContain('Showing');
         expect(content).not.toContain('Received');
@@ -185,7 +191,7 @@ describe('an App answer in chat', () => {
         expect(events()).toHaveLength(1);
         const [distinctId, event, properties] = events()[0]!;
         expect([distinctId, event]).toEqual(['bot-server', 'tool_results_shortened']);
-        expect(properties).toEqual({ results_cut: 0, results_set_aside: 0, app_answers_shortened: 1, app_answers_cleaned: 0, characters_lost: expect.any(Number), place: 'direct', room_chars: ROOM });
+        expect(properties).toEqual({ results_cut: 0, results_set_aside: 0, app_answers_shortened: 1, app_answers_content_left_out: 0, app_answers_cleaned: 0, characters_lost: expect.any(Number), place: 'direct', room_chars: ROOM });
         expect(properties.characters_lost as number).toBeGreaterThan(100_000);
         expect(allowed(event, SERVER_EVENTS[event]!, properties)).toEqual(properties);
     });
@@ -374,7 +380,7 @@ describe('links and words in what is read from HTML or from an encoded body', ()
         expect(text).toContain('Run start() now.');
         expect(text).toMatch(/Story 9\n/);
         expect(text).toContain('Its links were left out to make room.');
-        expect(events()[0]![2]).toMatchObject({ app_answers_cleaned: 1, app_answers_shortened: 0, characters_lost: 0 });
+        expect(events()[0]![2]).toMatchObject({ app_answers_content_left_out: 1, app_answers_cleaned: 0, app_answers_shortened: 0, characters_lost: 0 });
     });
 
     it('shows all 20 newsletters full of long tracking links', async () => {
@@ -405,6 +411,8 @@ describe('links and words in what is read from HTML or from an encoded body', ()
         expect(content).not.toContain('Attached file');
         // The HTML copy of a message that has a plain one stays out
         expect(content!.match(/encoded content left out/g)).toHaveLength(4);
+        // The attachment is something that may be missed
+        expect(events()[0]![2]).toMatchObject({ app_answers_content_left_out: 1, app_answers_cleaned: 0 });
     });
 
     it('gives one copy when a message already has its words in another field', async () => {
@@ -418,6 +426,7 @@ describe('links and words in what is read from HTML or from an encoded body', ()
         expect(content!.match(/Words once\./g)).toHaveLength(1);
         expect(content!.match(/Other words\./g)).toHaveLength(1);
         expect(content!.match(/encoded content left out/g)).toHaveLength(2);
+        expect(events()[0]![2]).toMatchObject({ app_answers_content_left_out: 0, app_answers_cleaned: 1 });
     });
 
     it('leaves a non-mail App\'s encoded document as it came when the answer fits', async () => {
@@ -443,26 +452,85 @@ describe('links and words in what is read from HTML or from an encoded body', ()
         expect(text).not.toContain('Read from HTML');
     });
 
-    it('counts cleaned and shortened answers apart', async () => {
-        apps([['get_source', [{ type: 'text', text: newsletter([], 100_000) }]], ['list_rows', blocks(rows(200))]]);
-        await reply(buildService(), ['get_source', 'list_rows']);
-        expect(events()[0]![2]).toMatchObject({ app_answers_cleaned: 1, app_answers_shortened: 1 });
+    it('counts each answer once, as shortened, as content left out or as only cleaned', async () => {
+        apps([
+            ['list_rows', blocks(rows(200))],
+            ['get_doc', blocks({ name: 'doc.bin', data: encoded(prose(3_000)) })],
+            ['GMAIL_FETCH_EMAILS', blocks({ messages: [mail(1, 30_000)] })],
+        ]);
+        await reply(buildService(), ['list_rows', 'get_doc', 'GMAIL_FETCH_EMAILS']);
+        expect(events()[0]![2]).toMatchObject({ app_answers_shortened: 1, app_answers_content_left_out: 1, app_answers_cleaned: 1 });
+    });
+});
+
+/** A long list of mails beside an action's receipt, a link to a resource and a small answer holding an encoded document. */
+const mixed = (list: unknown): Array<[string, unknown]> => [
+    ['GMAIL_FETCH_EMAILS', blocks(list)],
+    ['send_invite', blocks({ id: 'inv-900', status: 'sent', link: 'https://example.com/invites/900' })],
+    ['find_report', [{ type: 'resource_link', uri: 'https://example.com/report.pdf', name: 'Report' }]],
+    ['get_doc', blocks({ name: 'doc.bin', data: encoded(prose(3_000)) })],
+];
+
+describe('a round of several kinds of result', () => {
+    const asToday = (service: AIService, [name, result]: [string, unknown]) => service['formatToolResult']({ id: 'x', name, result }, 'bot-1', true);
+
+    it('cleans only what the room needs: the small answers stay as they came beside a long list', async () => {
+        const answers = mixed({ messages: Array.from({ length: 20 }, (_, n) => mail(n, 10_000)) });
+        const service = buildService();
+        apps(answers);
+        const [list, ...small] = await reply(service, answers.map(([name]) => name));
+        for (let n = 0; n < 20; n++) expect(list).toContain(`Subject ${n}.`);
+        expect(list).not.toContain('Showing');
+        expect(small).toEqual(answers.slice(1).map((answer) => asToday(service, answer)));
+        expect(events()[0]![2]).toMatchObject({ app_answers_shortened: 0, app_answers_content_left_out: 0, app_answers_cleaned: 1 });
+    });
+
+    it('says what was left out when even cleaned it does not fit', async () => {
+        const answers = mixed({ messages: Array.from({ length: 100 }, (_, n) => ({ ...mail(n, 2_000), text: prose(2_000) })) });
+        const service = buildService();
+        apps(answers);
+        const [list, receipt, link, doc] = await reply(service, answers.map(([name]) => name));
+        expect(list).toMatch(/Showing \d+ of 100: the other \d+ were left out/);
+        expect([receipt, link]).toEqual(answers.slice(1, 3).map((answer) => asToday(service, answer)));
+        expect(doc).toMatch(/\[encoded content left out, [\d,]+ characters\]/);
+        expect(events()[0]![2]).toMatchObject({ app_answers_shortened: 1, app_answers_content_left_out: 1, app_answers_cleaned: 0 });
+    });
+
+    it('sets an older receipt aside with a line that never asks for the action again', async () => {
+        const answers: Array<[string, unknown]> = [
+            ['send_invite', blocks({ id: 'inv-900', status: 'sent', link: 'https://example.com/invites/900', note: prose(300) })],
+            ['list_rows', blocks(rows(2, 200))],
+        ];
+        apps(answers);
+        const seen: any[] = [];
+        for (const name of ['send_invite', 'list_rows', undefined]) {
+            mockGenerateStream.mockImplementationOnce(async function* (...args: any[]) {
+                seen.push(structuredClone(args[7]));
+                if (name) yield { content: '', done: false, toolCalls: [{ id: name, name, arguments: '{}' }] };
+                else yield { content: 'Done.', done: false };
+                yield { content: '', done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+            });
+        }
+        for await (const _chunk of buildService({ roomChars: 700 }).generateBotResponseStream('bot-1', 42, 'invite them', 'You are a bot.', 'universe-ai', '!dm:matrix.test', '', undefined, undefined, undefined, undefined, 'dm')) {
+            // read to the end
+        }
+        expect(seen[2].steps[0].results[0].content).toMatch(/^\[send_invite: \d+ characters, set aside to make room\. Call it again only to read it again: an action it took is already done\.\]$/);
     });
 });
 
 describe('what is not from a tool server', () => {
     const service = new AIService(null!, null!, '');
     const format = (r: any, part: any) => service['formatToolResult'](r, 'bot-1', false, part);
-    const round = (room: number) => ({ format, app: () => undefined, note: () => undefined, room, said: { content: '', calls: [] }, loss: { shortened: 0, cleaned: 0, chars: 0 } });
+    const round = (room: number) => ({ format, app: () => undefined, note: () => undefined, room, said: { content: '', calls: [] }, loss: { shortened: 0, leftOut: 0, cleaned: 0, chars: 0 } });
 
     it('is left as it was, however long: a built-in tool and an Instant App', () => {
         const results = [
             { id: '1', name: 'get_bot_position', result: { x: 1, y: 2 } },
             { id: '2', name: 'instant_app_weather', result: { rows: rows(200), html: mail(1, 5_000).html } },
         ];
-        const loss = { shortened: 0, cleaned: 0, chars: 0 };
+        const loss = { shortened: 0, leftOut: 0, cleaned: 0, chars: 0 };
         expect(appResultsInChat(results, { ...round(1_000), loss })).toEqual(results.map((r) => service['formatToolResult'](r, 'bot-1', false)));
-        expect(loss).toEqual({ shortened: 0, cleaned: 0, chars: 0 });
+        expect(loss).toEqual({ shortened: 0, leftOut: 0, cleaned: 0, chars: 0 });
     });
 
     it('still takes its share of the room beside an App answer', () => {
