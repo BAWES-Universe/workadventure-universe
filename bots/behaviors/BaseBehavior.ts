@@ -70,6 +70,8 @@ export interface ConversationState {
     changing?: boolean;
     /** For a line that took its place before its file was read: the request being answered when it was sent */
     sentDuring?: Map<number, number | undefined>;
+    /** Arrival numbers of lines still being checked: what was sent after one waits behind it */
+    weighing?: Set<number>;
     /** LLM-generated answers for 'answer' classifications, drained after stream finishes */
     pendingAnswers: Array<{ words: string; arrived: number }>;
     /** LLM-generated acknowledgment for 'update', sent before new generation starts */
@@ -2236,12 +2238,13 @@ export abstract class BaseBehavior {
         const stopped = this.activeConversations.get(senderId);
         if (stopped && place !== undefined && place < (stopped.stoppedBefore ?? 0)) {
             if (!stopped.isGenerating) this.bot?.stopTyping(spaceName);
+            this.leaveLine(senderId, place);
             return 'cancelled';
         }
         // Taken before anything is awaited: the line was kept just now, and a later one may be kept while this one waits
         const heard = answers ?? [copyHeard(this.conversationMemory?.lastPersonLine?.(botId, senderId)?.heard)];
 
-        const action = await this.handleInterruption(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, heardAt, heard, place);
+        const action = await this.handleInterruption(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, heardAt, heard, place, answers !== undefined);
         if (action === 'queued' || action === 'cancelled') {
             // Not when what came after the stop has already started its own reply
             if (action === 'cancelled' && !this.activeConversations.get(senderId)?.isGenerating) {
@@ -2360,13 +2363,15 @@ export abstract class BaseBehavior {
 
         // A line whose number was let go while it waited is answered to nobody: the number may be somebody else's now
         state.messageQueue = state.messageQueue.filter((waiting) => !waiting.inTurn?.(() => ConversationMemory.turnIsOver()));
-        const first = state.messageQueue.shift();
-        if (!first) return;
+        // One sent before it is still being read or checked: that one takes its turn first, and moves the line on when it is done
+        const next = state.messageQueue[0];
+        if (!next || this.stillChecking(state, next.arrived ?? 0)) return;
+        const first = state.messageQueue.shift()!;
         // One answer for the words that waited together (#1159). A message with a file is answered on its own, as before.
         let queued = first;
         if (!first.url) {
             const words = [first];
-            while (state.messageQueue.length > 0 && !state.messageQueue[0].url) words.push(state.messageQueue.shift()!);
+            while (state.messageQueue.length > 0 && !state.messageQueue[0].url && !this.stillChecking(state, state.messageQueue[0].arrived ?? 0)) words.push(state.messageQueue.shift()!);
             if (words.length > 1) {
                 queued = {
                     ...first,
@@ -2408,10 +2413,23 @@ export abstract class BaseBehavior {
      */
     protected placeInLine(senderId: number): number | undefined {
         const state = this.activeConversations?.get(senderId);
-        if (!state?.isGenerating) return undefined;
+        if (!state || (!state.isGenerating && !this.stillChecking(state))) return undefined;
         const place = (state.arrivals = (state.arrivals ?? 0) + 1);
         (state.sentDuring ??= new Map()).set(place, state.request);
         return place;
+    }
+
+    /** A line that took its place and will not be weighed after all (its file failed, or nothing came of it) gives it up. */
+    protected leaveLine(senderId: number, place: number | undefined): void {
+        const state = this.activeConversations?.get(senderId);
+        if (place === undefined || !state?.sentDuring?.delete(place)) return;
+        if (!state.isGenerating) this.flushMessageQueue(senderId);
+    }
+
+    /** Whether a line sent before `place` is still being read or checked (one a Stop took no longer counts). */
+    private stillChecking(state: ConversationState, place = Number.POSITIVE_INFINITY): boolean {
+        const from = state.stoppedBefore ?? 0;
+        return [...(state.weighing ?? []), ...(state.sentDuring?.keys() ?? [])].some((other) => other >= from && other < place);
     }
 
     /**
@@ -2428,10 +2446,23 @@ export abstract class BaseBehavior {
         galleryUrls?: string[],
         heardAt = Date.now(),
         heard?: ReadonlyArray<Heard | undefined>,
-        place?: number
+        place?: number,
+        /** It already waited its turn in line: it is not put behind anything again */
+        waited = false
     ): Promise<'queued' | 'cancelled' | 'proceed'> {
         const state = this.activeConversations.get(senderId);
-        if (!state || !state.isGenerating) return 'proceed';
+        if (!state) return 'proceed';
+        if (!state.isGenerating) {
+            // Nothing is being written, but a line sent earlier is still being checked: this one is answered after it
+            if (!waited && this.stillChecking(state, place)) {
+                const behind = place ?? (state.arrivals = (state.arrivals ?? 0) + 1);
+                if (place !== undefined) state.sentDuring?.delete(place);
+                await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard, behind);
+                return 'queued';
+            }
+            if (place !== undefined) state.sentDuring?.delete(place);
+            return 'proceed';
+        }
 
         // Taken before anything is awaited: checks finish in any order, and a Stop takes only what was sent before it
         const arrived = place ?? (state.arrivals = (state.arrivals ?? 0) + 1);
@@ -2446,6 +2477,33 @@ export abstract class BaseBehavior {
             return 'queued';
         }
 
+        (state.weighing ??= new Set()).add(arrived);
+        let outcome: 'queued' | 'cancelled' | 'proceed' | undefined;
+        try {
+            outcome = await this.weighLine(state, arrived, senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, heardAt, heard, place);
+            return outcome;
+        } finally {
+            state.weighing.delete(arrived);
+            // What was held behind this check moves on now, unless this line is about to start its own reply
+            if (outcome !== 'proceed' && this.activeConversations.get(senderId) === state && !state.isGenerating) this.flushMessageQueue(senderId);
+        }
+    }
+
+    /** Asks the classifier about a line sent while a reply is being written, and does what it says. */
+    private async weighLine(
+        state: ConversationState,
+        arrived: number,
+        senderId: number,
+        originalMessage: string,
+        augmentedMessage: string,
+        url?: string,
+        mediaType?: string,
+        mimeType?: string,
+        galleryUrls?: string[],
+        heardAt = Date.now(),
+        heard?: ReadonlyArray<Heard | undefined>,
+        place?: number
+    ): Promise<'queued' | 'cancelled' | 'proceed'> {
         const interruptedGen = state.generation;
         // The request they were reading when they sent it: a file's read may have let another begin since
         const interruptedRequest = place !== undefined && state.sentDuring?.has(place) ? state.sentDuring.get(place) : state.request;
@@ -2459,8 +2517,8 @@ export abstract class BaseBehavior {
             result = await this.classifyInterruption(currentTask, originalMessage, senderId);
         } catch {
             if (ConversationMemory.turnIsOver() || dropped()) return 'cancelled';
-            // Nothing is being written any more, so nothing would ever take it out of line: it is answered now
-            if (!this.activeConversations.get(senderId)?.isGenerating) return 'proceed';
+            // Nothing is being written any more, so nothing would ever take it out of line: it is answered now, unless an earlier line is still being checked
+            if (!this.activeConversations.get(senderId)?.isGenerating && !this.stillChecking(state, arrived)) return 'proceed';
             await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard, arrived);
             return 'queued';
         }
@@ -2478,6 +2536,11 @@ export abstract class BaseBehavior {
             }
             if (result.action === 'answer' && result.message && currentState) {
                 this.sendStatusAck(currentState.spaceName, senderId, result.message);
+                return 'queued';
+            }
+            // A line sent before this one is still being checked: this one is answered after it
+            if (currentState && this.stillChecking(currentState, arrived)) {
+                await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard, arrived);
                 return 'queued';
             }
             return 'proceed';
@@ -2529,6 +2592,7 @@ export abstract class BaseBehavior {
                 currentState.pendingAnswers = currentState.pendingAnswers || [];
                 if (result.message) {
                     currentState.pendingAnswers.push({ words: result.message, arrived });
+                    currentState.pendingAnswers.sort((a, b) => a.arrived - b.arrived);
                 } else {
                     // No quick answer produced — fall back to queueing so it isn't lost.
                     await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'answer', false, heardAt, heard, arrived);
@@ -2587,7 +2651,10 @@ export abstract class BaseBehavior {
         // The line is fixed text, never an AI call (#1159)
         if (state.messageQueue.length === BUSY_AFTER_WAITING && !quiet) this.sendStatusAck(state.spaceName, senderId, BUSY_LINE);
 
-        state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard, inTurn: this.turnOf(senderId), arrived });
+        const waiting = { originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard, inTurn: this.turnOf(senderId), arrived };
+        // Kept in the order they were sent, whatever order their checks finished in
+        const later = state.messageQueue.findIndex((other) => (other.arrived ?? 0) > (arrived ?? Number.POSITIVE_INFINITY));
+        state.messageQueue.splice(later < 0 ? state.messageQueue.length : later, 0, waiting);
     }
 
     /**

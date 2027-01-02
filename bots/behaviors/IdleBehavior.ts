@@ -388,7 +388,10 @@ export class IdleBehavior extends BaseBehavior {
         let arrived: { heard: Heard | undefined } | undefined;
         const place = url ? this.placeInLine(senderId) : undefined;
         if (url) {
-            const files = await this.readBubbleFiles(spaceName, senderId, message, url, mimeType || 'application/octet-stream', mediaType, galleryUrls, uploads);
+            const files = await this.readBubbleFiles(spaceName, senderId, message, url, mimeType || 'application/octet-stream', mediaType, galleryUrls, uploads).catch((error: unknown) => {
+                this.leaveLine(senderId, place);
+                throw error;
+            });
             message = files.augmented;
             historyMessage = files.line;
             keepFiles = files.keep;
