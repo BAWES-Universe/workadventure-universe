@@ -36,6 +36,20 @@ describe('arguments with single-quoted text, which the repair reads too', () => 
         expect(neededClosing(raw)).toBe(true);
     });
 
+    it('takes a quote left unescaped inside a text as part of it, not as its end', () => {
+        expect(neededClosing('{"content":"Use a 6" ruler."}')).toBe(false);
+        expect(neededClosing('{"content":"Use a 6" ruler.')).toBe(true);
+        // A comma missed between two of them is still read to the right end
+        expect(neededClosing('{"a":"x" "b":"y"}')).toBe(false);
+    });
+
+    it('reads a great many comments never closed without searching the rest again for each', () => {
+        const raw = `{"a":1, ${'/*x'.repeat(200_000)}`;
+        const started = Date.now();
+        expect(neededClosing(raw)).toBe(true);
+        expect(Date.now() - started).toBeLessThan(2000);
+    });
+
     it('reads nothing into a whole comment, whatever it holds', () => {
         expect(neededClosing('{"a": 1 /* { [ " */ }')).toBe(false);
         expect(neededClosing('{"a": 1, // {\n "b": "/* not a comment"}')).toBe(false);

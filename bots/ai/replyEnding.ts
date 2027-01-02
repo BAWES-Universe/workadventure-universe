@@ -25,6 +25,16 @@ export function readsAsItCame(raw: unknown): boolean {
 }
 
 /**
+ * Whether a quote at the end of a string really ends it: what follows is what may follow a string. A quote left unescaped inside the
+ * text (a 6" ruler) is not the end, and the repair reads it as part of the string too.
+ */
+function endsString(raw: string, from: number): boolean {
+    let i = from;
+    while (i < raw.length && !raw[i].trim()) i++;
+    return i === raw.length || ',:}]+/'.includes(raw[i]);
+}
+
+/**
  * True when a call's arguments stop inside a string or before their last closing bracket, so that only a repair would make them readable.
  * Other small faults a repair mends (a raw new line in a string, a trailing comma, code fences) are not this: nothing is missing from them.
  */
@@ -41,20 +51,23 @@ export function neededClosing(raw: unknown): boolean {
     let quote = '';
     /** The last mark outside a string: a single quote starts one only where a name or value can, never as an apostrophe in a bare word. */
     let last = '';
+    /** No comment that opens from here on is ever closed: the rest is not searched again for each one. */
+    let noCommentEnd = false;
     for (let i = 0; i < raw.length; i++) {
         const ch = raw[i];
         if (quote) {
             if (ch === '\\') i++;
-            else if (ch === quote) quote = '';
+            else if (ch === quote && endsString(raw, i + 1)) quote = '';
             continue;
         }
         // A whole comment (the repair drops them) opens and closes nothing, whatever it holds. One never closed is read as it stands
         if (ch === '/' && raw[i + 1] === '*') {
-            const end = raw.indexOf('*/', i + 2);
+            const end = noCommentEnd ? -1 : raw.indexOf('*/', i + 2);
             if (end !== -1) {
                 i = end + 1;
                 continue;
             }
+            noCommentEnd = true;
         } else if (ch === '/' && raw[i + 1] === '/' && raw[i - 1] !== ':') {
             const end = raw.indexOf('\n', i + 2);
             i = end === -1 ? raw.length : end;

@@ -396,6 +396,13 @@ describe("AIService – a make cut off at the length limit is never reported as 
             expect(mockGenerateStream).toHaveBeenCalledTimes(4);
         });
 
+        it("says the file is unfinished on a regeneration too, whatever it claimed", async () => {
+            const { admin, memory } = buildMocks(LONG);
+            mockGenerateStream.mockImplementationOnce(start).mockImplementationOnce(says("Made your artifact."));
+            const chunks = await drain(new AIService(memory, admin, "http://admin.local").generateBotResponseStream("bot-1", 42, "make Tap", "You are a bot.", "universe-ai", "!dm:matrix.test", "", undefined, undefined, undefined, undefined, "dm", undefined, undefined, undefined, true));
+            expect(said(chunks)).toBe("I couldn't finish Tap.");
+        });
+
         it("says so in Arabic to an Arabic message when the model stops before the end", async () => {
             const { admin, memory } = buildMocks(LONG);
             mockGenerateStream.mockImplementationOnce(start).mockImplementationOnce(says("تم."));

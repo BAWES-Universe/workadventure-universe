@@ -738,7 +738,8 @@ export class ProximityChatRoom implements ChatRoom {
             messageType,
             {
                 quotedMessage,
-                react: broadcast ? this.reactToMessage : undefined,
+                // A button's marked line has an id the others can't share (they give it their own), so it takes no reactions here either
+                react: broadcast && !mark ? this.reactToMessage : undefined,
                 spoken: spoken !== undefined,
                 fromSpaceUserId: this._spaceUserId,
             }

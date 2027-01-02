@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { createClient } from 'redis';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createMemoryReplyRecords, createSharedReplyRecords, REPLY_RECORD_SECONDS, RunningReplies, type ReplyRecords } from '../server/ReplyRecords';
 
 /** The same promises for the map's records and for the shared store's (a real Redis; CI gives one). */
@@ -134,6 +134,19 @@ describe('a Stop and the reply that finishes meanwhile', () => {
         await expect(replies.stop(running.replyId, OWNER.askerId)).resolves.toBe('nothing');
         expect(running.signal.aborted).toBe(false);
         running.close();
+    });
+
+    it("gives up on a Stop for another server's reply when the store doesn't answer, and claims no stop", async () => {
+        vi.useFakeTimers();
+        try {
+            const records = createMemoryReplyRecords();
+            const replies = new RunningReplies({ ...records, stop: () => new Promise<never>(() => undefined) });
+            const stopped = replies.stop('another-servers-reply', OWNER.askerId);
+            await vi.advanceTimersByTimeAsync(2_000);
+            await expect(stopped).resolves.toBe('nothing');
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('ends once: a Stop that reached the record first stops it', async () => {

@@ -238,7 +238,8 @@ export class RunningReplies {
             await soon(this.records.stop(replyId, askerId), undefined);
             return 'here';
         }
-        return (await this.records.stop(replyId, askerId)) === 'stopped' ? 'elsewhere' : 'nothing';
+        // A store that doesn't answer stops nothing that can be said: what waits behind the Stop must not wait on it
+        return (await soon(this.records.stop(replyId, askerId), 'already-finished')) === 'stopped' ? 'elsewhere' : 'nothing';
     }
 
     /** Another server marked this reply stopped and says so. */
