@@ -2,6 +2,7 @@
  * BaseBehavior - Abstract base class for all bot behaviors
  */
 
+import { ALREADY_FINISHED_LINE, isBareStop } from '../server/SharedTurn';
 import { BotClient } from '../client/BotClient';
 import { typedLanguages } from '../voice/NoteWords';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
@@ -31,7 +32,7 @@ import { chatFileKeeper, sentMediaJob, type FileJob } from '../services/ChatFile
 /** What a bot says when someone keeps writing while it is still answering (#1159): fixed, so it never calls the AI. */
 export const BUSY_LINE = "I'll answer your messages once I've finished this one.";
 /** What a typed "cancel" gets when the reply ended while the message was being weighed: there is nothing left to stop. */
-export const ALREADY_FINISHED_LINE = 'That one had already finished.';
+export { ALREADY_FINISHED_LINE };
 /** After this many messages wait, the busy line is said once (#315). They all still wait: no message is turned away. */
 export const BUSY_AFTER_WAITING = 3;
 

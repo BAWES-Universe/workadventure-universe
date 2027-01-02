@@ -22,6 +22,9 @@ import { KEPT_WORK_MAX, type ConversationMessage, type PendingMedia } from '../m
 import type { ArtifactCard } from '../ai/ArtifactTools';
 import type { StepsField } from '../ai/ToolSteps';
 import { ReplyProgress } from '../ai/ReplyProgress';
+import { claimsArtifactSaved } from '../ai/ArtifactTools';
+import type { LiveAnswer } from './LiveWords';
+import type { MidReplyAction } from './SharedTurn';
 import type { ReplyLimitReached } from '../ai/types';
 import type { KeyFailure } from '../ai/keyRefusal';
 import type { ToolSignInCard, ToolSignInDelivery } from '../mcp/ToolSignInCard';
@@ -140,6 +143,8 @@ export interface DmAttachment {
 }
 
 export interface DmReplyHooks {
+    /** Present only while the sender has this direct chat open in Game. */
+    live?: LiveAnswer;
     /** A change to how much it says was just saved: its card is written down as owed, and the id it is sent under is given back. */
     answersSaved?: (note: AnswersNote) => Promise<string | undefined>;
     /** Text the bot says before it runs a tool ("Let me look that up"), sent as its own message like a bubble. */
@@ -510,6 +515,37 @@ export class DmReplyService extends BaseBehavior {
         const withUuid = memory as unknown as { setUserUuid?: (b: string, p: number, u: string, l: boolean) => void };
         withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
         return typedLanguages(memory.getMemory(botId, playerId)?.conversationHistory ?? []);
+    }
+
+    /**
+     * What a message sent while the bot was writing means for that reply: the map's own classifier (game #315), one small call with
+     * only the task and the new message. Without a provider, or when the call fails, the message waits.
+     */
+    async weighMidReply(botId: string, person: DmPerson, task: string, words: string): Promise<{ action: MidReplyAction; message: string }> {
+        const config = await this.getBotConfig(botId);
+        if (!config?.aiProviderRef || !this.aiService) return { action: 'queue', message: '' };
+        this.aiService.noteBrick?.(botId, config.brick, config.name);
+        return this.aiService.quickClassify(config.aiProviderRef, task, words, botId, person.uuid, {
+            playerId: this.playerIdFor(person.matrixUserId),
+            channel: 'dm',
+        });
+    }
+
+    /** Words said beside a reply (the classifier's quick answer or confirmation) stay in the chat's memory with what was asked. */
+    async noteExchange(botId: string, person: DmPerson, asked: string, said: string): Promise<void> {
+        const memory = this.conversationMemory;
+        if (!memory) return;
+        await this.ensureMemoriesLoaded(botId);
+        const playerId = this.playerIdFor(person.matrixUserId);
+        const withUuid = memory as unknown as { setUserUuid?: (b: string, p: number, u: string, l: boolean) => void };
+        // This server may not have answered them yet (the reply is another server's): the lines are kept under the person, not a passing number
+        withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
+        memory.addMessage(botId, playerId, asked, 'person', DM_SPACE_NAME, true);
+        // A first line creates the memory after the uuid was set, so it is named again
+        if (memory.getMemory(botId, playerId)?.userUuid !== person.uuid) {
+            withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
+        }
+        memory.addMessage(botId, playerId, said, 'bot', DM_SPACE_NAME, true);
     }
 
     /** A stable negative player id per Matrix user. Map players have positive ids and tests use 999999. */
@@ -892,6 +928,9 @@ export class DmReplyService extends BaseBehavior {
             await showStepsNow();
         }
         // The system-note marker goes to every model call of this turn, a retry for repetition included
+        const live = hooks.live;
+        // A Stop freezes the words on their screen at once, before the reply has wound down
+        hooks.signal?.addEventListener('abort', () => live?.freeze(), { once: true });
         const turnInstructions = hooks.note ? `${chatInstructions}${SYSTEM_NOTE_TURN}` : chatInstructions;
         const stopSteps = async (byPerson = false) => {
             progress.close();
@@ -930,6 +969,8 @@ export class DmReplyService extends BaseBehavior {
                 // Before anything new is done: a Stop that reached another bot server ends the reply here (#2346)
                 if (chunk.toolSteps?.length) await hooks.lookForStop?.();
                 if (chunk.reset || chunk.toolSteps?.length) {
+                    // After a Stop the words shown stay as they were: they are the ones kept
+                    if (!hooks.signal?.aborted) live?.reset();
                     // The model said something before calling tools: in a bubble that stays as its own bubble. Calls that
                     // only began (their arguments are still coming in) say it now too, so the chat shows the work from the
                     // first second instead of after a minute; the reset that follows adds nothing to say.
@@ -971,6 +1012,12 @@ export class DmReplyService extends BaseBehavior {
                 if (chunk.content) {
                     fullMessage = appendStreamedChunk(fullMessage, chunk.content);
                     if (progress.moved()) await showStepsNow();
+                    // Only the outer generator's released words. Cards, review material, claims still subject
+                    // to correction and anything the end-of-turn checks would remove wait for the saved event.
+                    if (live && !hooks.signal?.aborted && !chunk.metadata?.error) {
+                        live.append(chunk.content, (words) => usedReviewNotes || !!turnMemory?.pendingCards ||
+                            claimsArtifactSaved(words) || !this.responseProcessor || this.responseProcessor.leaksPrompt(words));
+                    }
                 }
                 if (chunk.metadata?.tokensUsed) tokensUsed = chunk.metadata.tokensUsed;
                 if (chunk.metadata?.latency) latency = chunk.metadata.latency;
@@ -995,8 +1042,13 @@ export class DmReplyService extends BaseBehavior {
         // told and sent as for any reply, with the fixed lines: a computer job, a Brick made, a note sent, a file or a card saved
         await hooks.lookForStop?.();
         let stopped = false;
+        // The words the person was shown as they were written stay, as the stopped reply
+        let cutWords = '';
         const endAsStopped = async () => {
             stopped = true;
+            // Already aborted when it was handed over: no listener heard it
+            live?.freeze();
+            cutWords = live?.words ?? '';
             await stopSteps(true);
             toolSignInDelivery?.(false);
             toolSignIn = undefined;
@@ -1122,6 +1174,7 @@ export class DmReplyService extends BaseBehavior {
             replyText = '';
             askedForRoom = false;
         }
+        if (stopped && cutWords) replyText = cutWords;
         // Kept only once it was sent: if sending fails the person's message stays the last thing said, so a retry
         // answers it afresh instead of seeing a reply they never got.
         let kept = false;

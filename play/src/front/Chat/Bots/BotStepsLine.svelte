@@ -1,5 +1,6 @@
 <script lang="ts">
     import { getContext, hasContext, onDestroy } from "svelte";
+    import { readable } from "svelte/store";
     import type { Readable } from "svelte/store";
     import { LL } from "../../../i18n/i18n-svelte";
     import { artifactBadge } from "../../Artifacts/artifactBadge";
@@ -35,6 +36,7 @@
     const actions: BotReplyActions | undefined = hasContext(BOT_REPLY_CONTEXT)
         ? getContext<BotReplyActions>(BOT_REPLY_CONTEXT)
         : undefined;
+    const composerStops = actions?.composerStops ?? readable(undefined);
 
     let open = false;
     let now = Date.now();
@@ -236,7 +238,7 @@
                         {#if elapsed}<br />{elapsed}{/if}
                     </span>
                 {/if}
-                {#if long && mine && shown.replyId}
+                {#if long && mine && shown.replyId && $composerStops !== shown.replyId}
                     <button
                         type="button"
                         class="bot-steps-pill"

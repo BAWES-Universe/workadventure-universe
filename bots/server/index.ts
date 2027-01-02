@@ -20,6 +20,7 @@ import { deliverReports, saidNotices } from './ReportDelivery';
 import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
+import { liveWords } from './LiveWords';
 import { BrickRunner } from './BrickRunner';
 import { createBrickWorkService } from './BrickWorkService';
 import { ComputerReports } from './ComputerReports';
@@ -357,6 +358,8 @@ async function setupMatrix(): Promise<void> {
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
         reply: (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks),
+        classify: (botId, person, task, words) => dmReplyService.weighMidReply(botId, person, task, words),
+        noteExchange: (botId, person, asked, said) => dmReplyService.noteExchange(botId, person, asked, said),
         keepPosted: (botId, person, words, at, eventId, posted) => dmReplyService.keepPosted(botId, person, words, at, eventId, posted),
         forgetMark: (botId) => dmReplyService.forgetMark(botId),
         rooms: botRegistry,
@@ -583,10 +586,13 @@ async function start() {
         // A Brick deleted through another bot server stops here at once too (#1996). Without it, within the minute.
         const replies = dmReplies;
         if (replies) {
+            // A chat's tab may be open on another bot server than its reply is written on (#2503)
+            liveWords.relayThrough((message) => void botRegistry.tellLiveWords(message).catch(() => undefined));
             // The stop is kept before the first try ends, so a shutdown meanwhile ends the retries too
             const listening = listenForBrickChanges(botRegistry, (botId, ownerId) => void replies.forgetBrickOf(botId, ownerId), {
                 // A reply another bot server marked stopped ends here at once (#2346)
-                stopped: (replyId) => matrixBridge?.stoppedElsewhere(replyId),
+                stopped: (replyId, keepWaiting) => matrixBridge?.stoppedElsewhere(replyId, keepWaiting),
+                words: (message) => liveWords.heard(message),
             });
             stopBrickListening = listening.stop;
             await listening.firstTry;

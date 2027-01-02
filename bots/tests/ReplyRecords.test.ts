@@ -51,6 +51,15 @@ function contract(name: string, make: () => { one: ReplyRecords; other: ReplyRec
             expect(await one.openReply(owner)).toBe(newer);
         });
 
+        it('says what an open reply is answering, and nothing once it ends', async () => {
+            const { one, other } = make();
+            const owner = who();
+            const id = await one.open(owner, undefined, 'make me a game');
+            expect(await other.taskOf(id)).toBe('make me a game');
+            await one.finish(id);
+            expect(await other.taskOf(id)).toBeNull();
+        });
+
         it('only the person who asked can stop it', async () => {
             const { one } = make();
             const owner = who();
@@ -143,7 +152,7 @@ describe('a Stop and the reply that finishes meanwhile', () => {
             const replies = new RunningReplies({ ...records, stop: () => new Promise<never>(() => undefined) });
             const stopped = replies.stop('another-servers-reply', OWNER.askerId);
             await vi.advanceTimersByTimeAsync(2_000);
-            await expect(stopped).resolves.toBe('nothing');
+            await expect(stopped).resolves.toBe('unknown');
         } finally {
             vi.useRealTimers();
         }

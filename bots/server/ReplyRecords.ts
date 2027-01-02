@@ -24,8 +24,13 @@ export type ReplyEnd = 'finished' | 'stopped';
 export type StopOutcome = 'stopped' | 'already-finished' | 'not-theirs';
 
 export interface ReplyRecords {
-    /** A new reply begins. It is the open one for this person in this chat until it ends or another begins. The writer may name it. */
-    open(owner: ReplyOwner, replyId?: string): Promise<string>;
+    /**
+     * A new reply begins. It is the open one for this person in this chat until it ends or another begins. The writer may name it.
+     * `task` is what it is answering, for a message that reaches another server while it is written.
+     */
+    open(owner: ReplyOwner, replyId?: string, task?: string): Promise<string>;
+    /** What an open reply is answering, while the server writing it is still alive; else null. */
+    taskOf(replyId: string): Promise<string | null>;
     /** The reply being written to this person here, for a Stop or a message that names none. */
     openReply(owner: ReplyOwner): Promise<string | null>;
     /** Stops that reply, if it is theirs and still open. Asking again for a stopped one says `stopped` again. */
@@ -39,10 +44,14 @@ export interface ReplyRecords {
 export const REPLY_RECORD_SECONDS = 24 * 60 * 60;
 const RECORD_PREFIX = 'brick:reply:';
 const OPEN_PREFIX = 'brick:reply-open:';
+const ALIVE_PREFIX = 'brick:reply-alive:';
+/** The writer looks at its record every second (which says it is alive); this long without a look and it is taken for gone. */
+const REPLY_ALIVE_SECONDS = 5;
 
 interface Held extends ReplyOwner {
     state: 'open' | ReplyEnd;
     at: number;
+    task?: string;
 }
 
 const openKey = (owner: ReplyOwner): string => JSON.stringify([owner.botId, owner.chat, owner.askerId]);
@@ -60,14 +69,19 @@ export function createMemoryReplyRecords(now: () => number = Date.now): ReplyRec
     };
     const end = (id: string, held: Held, state: ReplyEnd): void => {
         held.state = state;
+        delete held.task;
         if (openOnes.get(openKey(held)) === id) openOnes.delete(openKey(held));
     };
     return {
-        open(owner, id = randomUUID()) {
+        open(owner, id = randomUUID(), task = '') {
             drop();
-            records.set(id, { ...owner, state: 'open', at: now() });
+            records.set(id, { ...owner, state: 'open', at: now(), task });
             openOnes.set(openKey(owner), id);
             return Promise.resolve(id);
+        },
+        taskOf(replyId) {
+            const held = records.get(replyId);
+            return Promise.resolve(held?.state === 'open' ? (held.task ?? '') : null);
         },
         openReply(owner) {
             return Promise.resolve(openOnes.get(openKey(owner)) ?? null);
@@ -92,11 +106,12 @@ export function createMemoryReplyRecords(now: () => number = Date.now): ReplyRec
     };
 }
 
-// KEYS: the record, the open pointer. ARGV: id, askerId, seconds.
+// KEYS: the record, the open pointer, the writer's sign of life. ARGV: id, askerId, seconds, task, alive seconds.
 const OPEN = `
-redis.call('HSET', KEYS[1], 'askerId', ARGV[2], 'state', 'open', 'pointer', KEYS[2])
+redis.call('HSET', KEYS[1], 'askerId', ARGV[2], 'state', 'open', 'pointer', KEYS[2], 'task', ARGV[4])
 redis.call('EXPIRE', KEYS[1], ARGV[3])
 redis.call('SET', KEYS[2], ARGV[1], 'EX', ARGV[3])
+redis.call('SET', KEYS[3], '1', 'EX', ARGV[5])
 return 'open'`;
 
 // KEYS: the record. ARGV: the end wanted, who asks (empty for the writer), id.
@@ -112,13 +127,26 @@ if state ~= 'open' then
   return state
 end
 redis.call('HSET', KEYS[1], 'state', ARGV[1])
+redis.call('HDEL', KEYS[1], 'task')
 local pointer = redis.call('HGET', KEYS[1], 'pointer')
 if redis.call('GET', pointer) == ARGV[3] then
   redis.call('DEL', pointer)
 end
 return ARGV[1]`;
 
-const READ = `return redis.call('HGET', KEYS[1], 'state')`;
+// KEYS: the record, the writer's sign of life. ARGV: alive seconds. Only the writer reads this way.
+const READ = `
+local state = redis.call('HGET', KEYS[1], 'state')
+if state == 'open' then
+  redis.call('SET', KEYS[2], '1', 'EX', ARGV[1])
+end
+return state`;
+// KEYS: the record, the writer's sign of life.
+const TASK = `
+if redis.call('EXISTS', KEYS[2]) == 0 or redis.call('HGET', KEYS[1], 'state') ~= 'open' then
+  return false
+end
+return redis.call('HGET', KEYS[1], 'task')`;
 const POINTER = `return redis.call('GET', KEYS[1])`;
 
 /**
@@ -130,9 +158,13 @@ export function createSharedReplyRecords(redis: Pick<EvidenceRedis, 'eval'>): Re
     const pointerOf = (owner: ReplyOwner): string => `${OPEN_PREFIX}${openKey(owner)}`;
     const end = (replyId: string, state: ReplyEnd, askerId: string) => run(END, [`${RECORD_PREFIX}${replyId}`], [state, askerId, replyId]);
     return {
-        async open(owner, id = randomUUID()) {
-            await run(OPEN, [`${RECORD_PREFIX}${id}`, pointerOf(owner)], [id, owner.askerId, String(REPLY_RECORD_SECONDS)]);
+        async open(owner, id = randomUUID(), task = '') {
+            await run(OPEN, [`${RECORD_PREFIX}${id}`, pointerOf(owner), `${ALIVE_PREFIX}${id}`], [id, owner.askerId, String(REPLY_RECORD_SECONDS), task, String(REPLY_ALIVE_SECONDS)]);
             return id;
+        },
+        async taskOf(replyId) {
+            const task = await run(TASK, [`${RECORD_PREFIX}${replyId}`, `${ALIVE_PREFIX}${replyId}`]);
+            return typeof task === 'string' ? task : null;
         },
         async openReply(owner) {
             const id = await run(POINTER, [pointerOf(owner)]);
@@ -147,7 +179,7 @@ export function createSharedReplyRecords(redis: Pick<EvidenceRedis, 'eval'>): Re
             return (await end(replyId, 'finished', '')) === 'stopped' ? 'stopped' : 'finished';
         },
         async isStopped(replyId) {
-            return (await run(READ, [`${RECORD_PREFIX}${replyId}`])) === 'stopped';
+            return (await run(READ, [`${RECORD_PREFIX}${replyId}`, `${ALIVE_PREFIX}${replyId}`], [String(REPLY_ALIVE_SECONDS)])) === 'stopped';
         },
     };
 }
@@ -170,7 +202,7 @@ export interface RunningReply {
     close(): void;
 }
 
-function soon<T, O = T>(answer: Promise<T>, otherwise: O): Promise<T | O> {
+export function soon<T, O = T>(answer: Promise<T>, otherwise: O): Promise<T | O> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<O>((resolve) => {
         timer = setTimeout(() => resolve(otherwise), REPLY_STORE_WAIT_MS);
@@ -188,12 +220,12 @@ export class RunningReplies {
 
     constructor(private readonly records: ReplyRecords, private readonly lookEveryMs = REPLY_LOOK_MS) {}
 
-    begin(owner: ReplyOwner): RunningReply {
+    begin(owner: ReplyOwner, task = ''): RunningReply {
         const replyId = randomUUID();
         const stopper = new AbortController();
         const entry: { askerId: string; stopper: AbortController; finishing?: boolean; finished?: boolean } = { askerId: owner.askerId, stopper };
         this.running.set(replyId, entry);
-        void this.records.open(owner, replyId).catch((error: unknown) => {
+        void this.records.open(owner, replyId, task).catch((error: unknown) => {
             console.warn('[ReplyRecords] Could not keep a record of a reply:', error instanceof Error ? error.message : error);
         });
         const lookForStop = async () => {
@@ -221,8 +253,8 @@ export class RunningReplies {
         };
     }
 
-    /** A Stop from the person. `elsewhere`: the reply is written by another server, which should be told. */
-    async stop(replyId: string, askerId: string): Promise<'here' | 'elsewhere' | 'nothing'> {
+    /** A Stop from the person. `elsewhere`: the reply is written by another server, which should be told. `unknown`: the store didn't say. */
+    async stop(replyId: string, askerId: string): Promise<'here' | 'elsewhere' | 'nothing' | 'unknown'> {
         const here = this.running.get(replyId);
         if (here) {
             // Its words are already final: there is nothing left to stop
@@ -239,7 +271,9 @@ export class RunningReplies {
             return 'here';
         }
         // A store that doesn't answer stops nothing that can be said: what waits behind the Stop must not wait on it
-        return (await soon(this.records.stop(replyId, askerId), 'already-finished')) === 'stopped' ? 'elsewhere' : 'nothing';
+        const ended = await soon(this.records.stop(replyId, askerId), 'unknown' as const);
+        if (ended === 'unknown') return 'unknown';
+        return ended === 'stopped' ? 'elsewhere' : 'nothing';
     }
 
     /** Another server marked this reply stopped and says so. */

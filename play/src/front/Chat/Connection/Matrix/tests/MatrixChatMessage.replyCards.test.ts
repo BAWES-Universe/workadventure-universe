@@ -273,6 +273,37 @@ describe("MatrixChatMessage replyCards", () => {
         expect(isMarkedEdited(live)).toBe(true);
     });
 
+    it("tells the room when a late decryption shows a reply was written live, so its preview goes", () => {
+        setEnv();
+        let content: Record<string, unknown> = { msgtype: "m.bad.encrypted", body: "" };
+        let decrypted = () => {};
+        const event = Object.assign(fakeEvent(BRICK), {
+            getOriginalContent: () => content,
+            on: (_name: string, handler: () => void) => (decrypted = handler),
+        }) as unknown as MatrixEvent;
+        const message = new MatrixChatMessage(event, room, false, true);
+        let told = 0;
+        message.onCardsChanged = () => told++;
+        content = { msgtype: "m.text", body: "Done.", "universe.live_reply": "r1" };
+        decrypted();
+        expect(message.liveReplyId).toBe("r1");
+        expect(told).toBe(1);
+    });
+
+    it("reads a live reply in a chat of two that is not typed as direct, and in no group", () => {
+        setEnv();
+        const event = Object.assign(fakeEvent(BRICK), {
+            getOriginalContent: () => ({ msgtype: "m.text", body: "Done.", "universe.live_reply": "r1" }),
+        }) as unknown as MatrixEvent;
+        const of = (members: number) =>
+            Object.assign(Object.create(room) as typeof room, {
+                getJoinedMemberCount: () => members,
+                getInvitedMemberCount: () => 0,
+            });
+        expect(new MatrixChatMessage(event, of(2), false, false).liveReplyId).toBe("r1");
+        expect(new MatrixChatMessage(event, of(3), false, false).liveReplyId).toBeUndefined();
+    });
+
     it("gives pictures to no message that is not a Brick's own direct reply", () => {
         setEnv();
         timelinePictures = [pictureEvent({ sender: ALICE })];

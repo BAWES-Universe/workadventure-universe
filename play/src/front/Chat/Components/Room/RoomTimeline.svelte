@@ -86,7 +86,7 @@
     import { REPLY_CARDS_CONTEXT, type ReplyCardsActions } from "../../Bots/ReplyCards/replyCardsContext";
     import { BOT_REPLY_CONTEXT, type BotReplyActions } from "../../Bots/botReply";
     import PrivateReplyNote from "../../Bots/PrivateReplyNote.svelte";
-    import { STARTER_IDEAS, brickChatId } from "../../Bricks/Brick";
+    import { STARTER_IDEAS, brickChatId, ownBrickInChat } from "../../Bricks/Brick";
     import {
         APP_CONNECT,
         APP_OTHER,
@@ -134,6 +134,8 @@
     import { bringGuestChatInto, guestBrickShownAt } from "../../Bricks/GuestBrickStore";
     import { brickChatLinks } from "../../Bricks/BrickChatLink";
     import KeySheetHost from "../../Bricks/Apps/KeySheetHost.svelte";
+    import { liveLabels, observeLiveWords, type LiveState } from "../../LiveWords/liveWords";
+    import LiveBubble from "../../LiveWords/LiveBubble.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
     import { brickHelloMessage } from "../../Bricks/BrickHelloMessage";
     import {
@@ -176,6 +178,7 @@
     import { nearbyChatName } from "./Thread/nearbyTitle";
     import RoomMenu from "./RoomMenu/RoomMenu.svelte";
     import DirectChatTitle from "./DirectChat/DirectChatTitle.svelte";
+    import { holdsTheChat } from "./DirectChat/partnerStillInChat";
     import PartnerProfilePanel from "./DirectChat/PartnerProfilePanel.svelte";
     import RoomDetailsPanel from "./Details/RoomDetailsPanel.svelte";
     import NearbyDetailsPanel from "./Details/NearbyDetailsPanel.svelte";
@@ -229,13 +232,23 @@
 
     // Stop and "Finish it" on a bot's steps line (#2346): a bubble sends both as the person's own words (the bot reads
     // "Stop" there, and stops by the mark on it), a direct chat stops with an event of its own.
+    const composerStops = writable<string | undefined>(undefined);
+    // A direct chat, or a chat with one of their own Bricks alone that the chat server has not typed as direct
+    const theirsAlone = (here: MatrixChatRoom): boolean =>
+        here.type === "direct" ||
+        ownBrickInChat(
+            get(here.members).map((member) => member.id),
+            localUserStore.getChatId(),
+            get(myBricksByChatId)
+        ) !== undefined;
     setContext<BotReplyActions>(BOT_REPLY_CONTEXT, {
+        composerStops,
         isMine: (askedBy) => {
             if (room instanceof ProximityChatRoom)
                 return askedBy !== undefined && askedBy === gameManager.getCurrentGameScene().connection?.getUserId();
             return (
                 room instanceof MatrixChatRoom &&
-                room.type === "direct" &&
+                theirsAlone(room) &&
                 (askedBy === undefined || askedBy === room.accountId())
             );
         },
@@ -578,6 +591,23 @@
     $: members = "members" in room ? (room as ChatRoom & ChatRoomMembershipManagement).members : readable([]);
     $: partner = room.type === "direct" ? $members.find((member) => member.id !== myChatID) : undefined;
     $: partnerBotId = botIdFromChatId(partner?.id);
+    function observeReply(here: MatrixChatRoom, brick: string): Readable<LiveState> {
+        return observeLiveWords(
+            here.messages,
+            (signal) => botApiService.liveWords(brick, here.id, signal),
+            (replyId) => here.stopBotReply(replyId)
+        );
+    }
+    // Someone who left stays in the list (only their membership changes), so only those who still have the chat are counted
+    $: inChat = derived(
+        $members.map((member) => member.membership),
+        (memberships) => memberships.filter(holdsTheChat).length
+    );
+    $: live =
+        matrixRoom && partnerBotId && $inChat === 2 ? observeReply(matrixRoom, partnerBotId) : readable<LiveState>({});
+    // The steps line keeps its own Stop whenever the composer has none to press
+    let composerShowsStop = false;
+    $: composerStops.set(composerShowsStop && $live.stop ? $live.draft?.replyId : undefined);
     $: partnerMembership = partner?.membership ?? readable(undefined);
     $: botLeft = partnerBotId !== undefined && $partnerMembership === "leave";
     $: botAvailability = partnerBotId ? botStatusCache.store(partnerBotId) : readable(undefined);
@@ -1117,7 +1147,8 @@
         if (autoScroll || isNewNotSent || (isNewMessage && newest?.isMyMessage === true)) {
             // Only a new message slides in. Anything else (older messages coming in above, the list drawn again)
             // keeps the newest message in place before the screen is drawn, so nothing is seen moving.
-            scrollToMessageListBottom(isNewMessage || isNewNotSent);
+            const replacesPreview = newest && "liveReplyId" in newest && typeof newest.liveReplyId === "string";
+            scrollToMessageListBottom((isNewMessage && !replacesPreview) || isNewNotSent);
         } else {
             holdPlaceAfterUpdate();
         }
@@ -1945,6 +1976,18 @@
                         {/if}
                     </li>
                 {/each}
+                {#if $live.draft?.body}
+                    {#key $live.draft.replyId}
+                        <li class="run-start last:pb-3">
+                            <LiveBubble draft={$live.draft} name={$roomName} picture={roomPicture} locale={$locale} />
+                        </li>
+                    {/key}
+                {/if}
+                {#if $live.interrupted || $live.stopFailed}
+                    <li role="status" class="px-4 pb-2 text-xs text-white/80">
+                        {$live.stopFailed ? liveLabels($locale).stopFailed : liveLabels($locale).interrupted}
+                    </li>
+                {/if}
                 {#if botLeftLine}
                     <li class="last:pb-3" data-testid="botLeftLine"><MessageSystem message={botLeftLine} /></li>
                 {/if}
@@ -2063,6 +2106,9 @@
                         {room}
                         partner={$directPartner}
                         inputHint={botPlaceholder}
+                        stopWriting={$live.stop}
+                        onStopShown={(shown) => (composerShowsStop = shown)}
+                        hasLiveWords={!!$live.draft?.body && $live.draft.state !== "stopped"}
                         allowVoiceNotes={pendingRoom
                             ? false
                             : guestRoom

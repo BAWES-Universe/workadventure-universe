@@ -330,6 +330,7 @@ describe('BaseBehavior interruption routing', () => {
         ai.quickClassify.mockResolvedValue({ action: 'queue', message: '' });
         for (let i = 0; i < 120; i++) await behavior.testHandleInterruption(SENDER, `msg-${i}`, `msg-${i}`);
 
+        expect(ai.quickClassify).toHaveBeenCalledTimes(120);
         expect(behavior.getState(SENDER).messageQueue).toHaveLength(120);
     });
 
