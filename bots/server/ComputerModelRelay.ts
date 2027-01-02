@@ -20,6 +20,9 @@ import { StringDecoder } from 'node:string_decoder';
 import express, { type Request, type Response, type Router } from 'express';
 import type { AIProviderConfig } from '../ai/types';
 import { decryptApiKey } from '../ai/encryption';
+import { claudeEndpoint } from '../ai/providers/AnthropicProvider';
+import { readBoundedWithFlag } from './boundedBody';
+import { claudeChat } from './computerClaude';
 import { fetchFor, providerErrorText } from '../ai/providers/ownKeyHttp';
 import { isOpenAIHost, readUsageDetail, refusesStreamOptions } from '../ai/providers/OpenAIProvider';
 import { priceCall } from '../ai/pricing/costing';
@@ -129,38 +132,7 @@ const toolCallChars = (calls: unknown): number => {
     return total;
 };
 
-/**
- * A provider's answer read up to `max` bytes. Past that the body is cancelled and the first `max` bytes are returned, cut (the same bytes whatever way the chunks fell): an answer is never held whole
- * in memory because a provider (or something in front of it) sent more than any answer needs. `tooLong` says so.
- */
-export async function readBoundedWithFlag(response: globalThis.Response, max: number): Promise<{ text: string; tooLong: boolean }> {
-    const body = response.body;
-    if (!body) return { text: '', tooLong: false };
-    const reader = body.getReader();
-    const decoder = new StringDecoder('utf8');
-    let text = '';
-    let bytes = 0;
-    try {
-        for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            const before = bytes;
-            bytes += value.byteLength;
-            if (bytes > max) {
-                // What of this chunk fits under the bound is kept, so the text read is the first `max` bytes whatever way the provider split its chunks
-                if (max > before) text += decoder.write(Buffer.from(value.subarray(0, max - before)));
-                // Not waited for: the body of a clone is one of two branches of a tee, and cancelling one branch finishes only when the other is
-                // cancelled or read to its end too, which a caller that reads the original after this returns would never reach
-                void reader.cancel().catch(() => undefined);
-                return { text: text + decoder.end(), tooLong: true };
-            }
-            text += decoder.write(Buffer.from(value));
-        }
-    } finally {
-        reader.releaseLock?.();
-    }
-    return { text: text + decoder.end(), tooLong: false };
-}
+export { readBoundedWithFlag };
 
 const readBounded = async (response: globalThis.Response, max: number): Promise<string> => (await readBoundedWithFlag(response, max)).text;
 
@@ -468,7 +440,9 @@ export function inputTokensOf(body: Record<string, unknown>): number {
 /** Room for one call: its input read high, its longest allowed reply, at the price list's rates. A price nobody knows holds a fixed generous room. */
 export function estimateCallMicros(body: Record<string, unknown>, config: AIProviderConfig, outputCap: number, at: Date): number {
     const inputTokens = inputTokensOf(body);
-    const cost = priceCall({ config, usage: { inputTokens, cachedTokens: 0, cacheWriteTokens: 0, outputTokens: outputCap, reasoningTokens: 0 }, at });
+    // Claude writes a job's conversation to its cache, at a little over the input price: the room held is read at that price
+    const cached = config.type === 'anthropic';
+    const cost = priceCall({ config, usage: { inputTokens: cached ? 0 : inputTokens, cachedTokens: 0, cacheWriteTokens: cached ? inputTokens : 0, outputTokens: outputCap, reasoningTokens: 0 }, at });
     return Math.max(1, cost.micros ?? RELAY_GUARDS.unpricedHoldMicros);
 }
 
@@ -736,8 +710,10 @@ export function createComputerModelRelay(deps: RelayDeps): Router {
         const { config, source } = route;
         rowSource = source === 'own-key' ? 'own-key' : 'universe-ai';
         routeName = source === 'own-key' ? 'own-key' : `${source}:${config.providerId}`;
-        // Only OpenAI-format providers are reached directly here; others come with their own translation
-        if (config.type !== 'openai') return fault('route_unknown', 501, 'This Brick’s AI cannot be used from a computer yet.', 'provider_not_supported');
+        // The kinds of AI a chat AI can be: the OpenAI format as it is, a person's own server (LM Studio, Ollama...), and Claude, translated here
+        // (computerClaude). A server of one's own with no address has nowhere to go: never anyone else's address with that key
+        const reachable = config.type === 'openai' || config.type === 'anthropic' || (config.type === 'lmstudio' && Boolean(config.endpoint));
+        if (!reachable) return fault('route_unknown', 501, 'This Brick’s AI cannot be used from a computer yet.', 'provider_not_supported');
 
         // Check and take the place in one step, before anything is awaited: calls arriving together cannot all read the same count
         const running = inFlight.get(jobId) ?? 0;
@@ -910,7 +886,11 @@ export function createComputerModelRelay(deps: RelayDeps): Router {
             problem(res, 502, 'The AI could not be reached.', 'upstream_unreachable', 'server_error');
             return { usage: undefined, outputChars: 0, cutShort: false, notSent: true, relaySide: true };
         }
-        const url = `${(config.endpoint || 'https://api.openai.com/v1').replace(/\/$/, '')}/chat/completions`;
+        const claude = config.type === 'anthropic';
+        // A person's own server is asked where its chat replies ask it (LMStudioProvider)
+        const url = claude
+            ? claudeEndpoint(config)
+            : `${(config.endpoint || 'https://api.openai.com/v1').replace(/\/+$/, '')}${config.type === 'lmstudio' ? '/v1' : ''}/chat/completions`;
 
         const sent: Record<string, unknown> = { ...body, model: config.model, n: 1, stream: streaming };
         // A job never chooses where or by what its call is served: routing fields a gateway (OpenRouter) reads would let it have the call served by
@@ -941,12 +921,14 @@ export function createComputerModelRelay(deps: RelayDeps): Router {
         res.on('close', onClose);
 
         const send = (payload: Record<string, unknown>) =>
-            fetchOf(config)(url, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
-                body: JSON.stringify(payload),
-                signal: controller.signal,
-            });
+            claude
+                ? claudeChat({ fetch: fetchOf(config), url, key: key ?? '', payload, config, signal: controller.signal, maxErrorBytes: RELAY_GUARDS.maxErrorBytes, maxReplyBytes: RELAY_GUARDS.maxReplyBytes })
+                : fetchOf(config)(url, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+                      body: JSON.stringify(payload),
+                      signal: controller.signal,
+                  });
 
         try {
             let upstream: Awaited<ReturnType<typeof fetch>>;

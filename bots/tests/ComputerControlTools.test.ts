@@ -136,6 +136,20 @@ describe('pause and carry on (they act at once, and name the job)', () => {
         expect(await c.deliver()).toEqual([lineOf(CONTROL_WORDS.paused, 'Visa form')]);
     });
 
+    it.each([RESUME_JOB_TOOL, JOB_FIRST_TOOL])('%s on a paused job, for a message sent before the Brick’s line arrived, carries on only when their own words are found to ask', async (name) => {
+        const orbit = door(viewOf(working(), [paused('job-hotel', 'Hotel booking')]));
+        const run = (answer: 'yes' | 'no') => {
+            const asked = vi.fn(async () => answer);
+            return { asked, result: runComputerControlTool(name, { job: 'hotel' }, { admin: orbit.admin, botId: BRICK, userId: 'u', state: newControlState(), asked, sentAhead: true }) };
+        };
+        const no = run('no');
+        expect(await no.result).toMatchObject({ done: false });
+        expect(no.asked).toHaveBeenCalledWith({ job: 'Carry on with the paused job "Hotel booking"', files: [] });
+        expect(orbit.acted()).toEqual([]);
+        expect(await run('yes').result).toMatchObject({ done: true });
+        expect(orbit.acted()).toHaveLength(1);
+    });
+
     it('says the person signs in again when Orbit could not keep the job\'s sign-ins', async () => {
         const orbit = door(viewOf(working()), { pause: { ...viewOf(null, [paused('visa', 'Visa form')]), signInsKept: false } });
         const c = chat(orbit.admin);

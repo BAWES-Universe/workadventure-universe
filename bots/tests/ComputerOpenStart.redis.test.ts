@@ -40,6 +40,8 @@ interface FakeJob {
     scope: string;
     attempt: string;
     acked: boolean;
+    /** When the job was over (milliseconds): Orbit holds a later ask back by it only while the ask is not newer than this (#1114). */
+    endedAt?: number;
 }
 
 /**
@@ -107,7 +109,9 @@ class FakeOrbit {
                 if (this.dead.has(key)) return { data: { ok: false, reason: 'retired_by_game' } };
                 if (!this.jobs.has(key)) {
                     // the guard sits at the moment of creation: the oldest job of this person on this Brick that was never confirmed stands in the way of a start with another key
-                    const unconfirmed = confirms ? [...this.jobs.values()].find((one) => one.scope === scope && !one.acked) : undefined;
+                    // (a job that was over before the message this key carries the time of holds nothing back)
+                    const askedAt = parseInt(/^t([0-9a-z]+)-/.exec(key)?.[1] ?? '0', 36);
+                    const unconfirmed = confirms ? [...this.jobs.values()].find((one) => one.scope === scope && !one.acked && !(one.endedAt !== undefined && one.endedAt < askedAt)) : undefined;
                     if (unconfirmed) {
                         this.guarded += 1;
                         return { data: { ok: false, reason: 'earlier', job: { id: unconfirmed.id, status: unconfirmed.status, state: this.stateOf(unconfirmed.status), attempt: unconfirmed.attempt } } };
@@ -492,7 +496,8 @@ describe.skipIf(!REAL_REDIS)('one open start per Brick and person, on a real Red
             const server = process_(orbit, who);
             await askWith(server, SAID);
             expect(await held(who)).toMatchObject({ key: orbit.posts[0].key, payload: { title: 'Fill in my visa form', brief: 'Use the passport number from my notes', writes: false, plan: { app: 'Gmail', steps: 12 } } });
-            expect(Object.keys((await held(who))!.payload!).sort()).toEqual(['brief', 'plan', 'title', 'writes']);
+            // cleared words with no file are kept as a server from before reads them
+            expect(Object.keys((await held(who))!.payload!).sort()).toEqual(['brief', 'checked', 'plan', 'title', 'writes']);
             // the record's life is the safety life, and it goes when the outcome is final
             expect(await client.pTTL(startKeyNameOf(`${who.botId}|${who.userId}`))).toBeLessThanOrEqual(OPEN_START_KEEP_MS);
         });
@@ -1488,6 +1493,54 @@ describe.skipIf(!REAL_REDIS)('one open start per Brick and person, on a real Red
             expect(orbit.posts[1].key).not.toBe(orbit.posts[0].key);
             expect(orbit.jobs.size).toBe(2);
             expect(orbit.reservations).toBe(2);
+        });
+
+        /** A start whose reply was lost and that nobody could look up: the record of its key stays open. Then the job it made ends. */
+        const lostThenEnded = async (orbit: FakeOrbit, who: { botId: string; userId: string }, status: 'failed' | 'stopped' | 'done') => {
+            const server = process_(orbit, who);
+            orbit.onPost = 'lose-after-commit';
+            orbit.onGet = 'silent';
+            await server.ask('Try running the repos', { inbound: EVENT });
+            const old = [...orbit.jobs.values()][0];
+            Object.assign(old, { status, endedAt: EVENT.ts + 60_000 });
+            orbit.onPost = 'whole';
+            orbit.onGet = 'truth';
+            orbit.posts = [];
+            forgetSettledStarts(server.memory);
+            return { server, old };
+        };
+        const LATER = { ...EVENT, eventId: '$reel', ts: EVENT.ts + 86_400_000 };
+
+        it('#1114: a day later they ask for something else and the job of the open start has ended: the old key is dropped and the new ask starts its own job', async () => {
+            for (const status of ['failed', 'stopped', 'done'] as const) {
+                const who = ids();
+                const orbit = new FakeOrbit();
+                const { server, old } = await lostThenEnded(orbit, who, status);
+                const answer = await server.ask('Make a reel from the song', { inbound: LATER });
+                expect(answer, status).toMatchObject({ started: true });
+                expect(orbit.posts.map((one) => one.title), status).toEqual(['Make a reel from the song']);
+                expect(orbit.posts[0].key, status).not.toBe(old.attempt);
+                expect(orbit.jobs.size, status).toBe(2);
+            }
+        });
+
+        it('#1114: the SAME message handled again never starts beside the ended job, and a job still on is told as before', async () => {
+            const who = ids();
+            const orbit = new FakeOrbit();
+            const { server } = await lostThenEnded(orbit, who, 'failed');
+            const same = await server.ask('Try running the repos', { inbound: EVENT });
+            expect(same).toMatchObject({ started: false, ended: true });
+            expect(orbit.posts).toEqual([]);
+            expect(orbit.jobs.size).toBe(1);
+
+            const other = ids();
+            const running = new FakeOrbit();
+            const lost = await lostThenEnded(running, other, 'failed');
+            Object.assign(lost.old, { status: 'running', endedAt: undefined });
+            const answer = await lost.server.ask('Make a reel from the song', { inbound: LATER });
+            expect(answer).toMatchObject({ started: false, found: true });
+            expect(running.posts).toEqual([]);
+            expect(running.jobs.size).toBe(1);
         });
 
         /** The answers Orbit gave the game for S2 (its own attempt record): `expired` (this start's attempt stopped beating), and `earlier` with an older start that has made no job yet. */

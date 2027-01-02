@@ -619,10 +619,35 @@ describe('the key of an ask survives a restart of the server (Opus ruling on GPT
         memory.set(OPEN_START_SLOT, { key: 'my-own-old-key-1', at: Date.now() - 60_000, open: true, payload: { title: 'Visa form' } });
         await runDelivered({ job: 'Visa form' }, { admin: admin as never, botId: BRICK, userId: 'uuid-alice', startKeys: memory, startKeyStore: store });
         expect(keysOf(admin)).toEqual(['first-server-key']);
-        expect([...memory.values()]).toEqual([{ key: 'first-server-key', at: first.at, open: true, sent: true, payload: { title: 'Visa form' } }]);
+        expect([...memory.values()]).toEqual([{ key: 'first-server-key', at: first.at, open: true, sent: true, payload: { title: 'Visa form', checked: true } }]);
         // settled: the key the store gave is the one taken back
         await runDelivered({ job: 'Visa form' }, { admin: asking({ ok: true, job: job(), restoredFrom: null }) as never, botId: BRICK, userId: 'uuid-alice', startKeys: memory, startKeyStore: store });
         expect(held.size).toBe(0);
+    });
+
+    it('words taken up from the store that were never cleared are held against theirs before they are sent: the server that kept them may have stopped while it was checking', async () => {
+        const { store, held } = sharedStore();
+        const scope = `${BRICK}|uuid-alice`;
+        held.set(scope, { key: 'first-server-key', at: Date.now() - 1000, payload: { title: 'Visa form' }, keepMs: OPEN_START_KEEP_MS });
+        const admin = asking({ ok: false, reason: 'unknown' });
+        const asked = vi.fn(async () => 'no' as const);
+        const result = await runDelivered({ job: 'Visa form' }, { admin: admin as never, botId: BRICK, userId: 'uuid-alice', startKeys: new Map(), startKeyStore: store, asked });
+        expect(asked).toHaveBeenCalledTimes(1);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+        expect(result).toMatchObject({ started: false, unknown: true });
+        // the key may have gone out from there: it is kept, to be looked up
+        expect(held.size).toBe(1);
+    });
+
+    it('words cleared before are sent again under their key without being held against what is being said now', async () => {
+        const { store, held } = sharedStore();
+        const scope = `${BRICK}|uuid-alice`;
+        held.set(scope, { key: 'first-server-key', at: Date.now() - 1000, payload: { title: 'Visa form', checked: true }, keepMs: OPEN_START_KEEP_MS });
+        const admin = asking({ ok: false, reason: 'unknown' });
+        const asked = vi.fn(async () => 'no' as const);
+        await runDelivered({ job: 'Visa form' }, { admin: admin as never, botId: BRICK, userId: 'uuid-alice', startKeys: new Map(), startKeyStore: store, asked });
+        expect(asked).not.toHaveBeenCalled();
+        expect(keysOf(admin)).toEqual(['first-server-key']);
     });
 
     it('two servers handling the same ask at the same moment, each with an empty memory, send the SAME key: one job, never two', async () => {

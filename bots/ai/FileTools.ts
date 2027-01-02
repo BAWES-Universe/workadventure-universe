@@ -91,6 +91,7 @@ export function fileToolDefinitions(options: { artifacts: boolean; /** The perso
                           'artifact id. An artifact\'s card shows its latest version and no version is added. '
                         : 'Put a file from an earlier chat in this chat again, as it was, so nothing is made twice ("send me that song ' +
                           'again"). Give its id (f12). ') +
+                    (options.artifacts ? 'It does not put a file inside a page: for that, pass the file id in make_artifact or change_artifact "media", and do not send it here too. ' : '') +
                     'Call it silently, then say in one short line what you sent.',
                 parameters: {
                     type: 'object',

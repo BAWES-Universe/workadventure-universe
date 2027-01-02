@@ -387,9 +387,10 @@ export class LMStudioProvider implements AIProvider {
 
                 const data = await response.json() as { choices?: Array<{ message?: { content?: string }; finish_reason?: string }>; usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number }; model?: string };
                 const content = data.choices?.[0]?.message?.content || '';
-                const tokensUsed = data.usage?.total_tokens || 0;
                 const promptTokens = data.usage?.prompt_tokens || 0;
                 const completionTokens = data.usage?.completion_tokens || 0;
+                // A server that names no total has the sum of the split, so the two never disagree
+                const tokensUsed = data.usage?.total_tokens || promptTokens + completionTokens;
                 const latency = Date.now() - startTime;
 
                 span.setAttribute("gen_ai.response.model", data.model || config.model);
@@ -399,6 +400,8 @@ export class LMStudioProvider implements AIProvider {
                 return {
                     content,
                     tokensUsed,
+                    // The split, only when the server said it: a call with no reply of its own (the order check) records what it used
+                    ...(typeof data.usage?.prompt_tokens === 'number' && typeof data.usage?.completion_tokens === 'number' ? { usage: { promptTokens, completionTokens } } : {}),
                     latency,
                     error: false,
                     truncated: data.choices?.[0]?.finish_reason === 'length',

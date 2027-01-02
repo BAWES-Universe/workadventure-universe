@@ -55,6 +55,21 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
+describe("what a reply in one piece used", () => {
+    it("is told as input and output when the server says both, and not guessed when it does not", async () => {
+        const answer = (usage: object) => ({ ...plainResponse(), json: vi.fn().mockResolvedValue({ choices: [{ message: { content: "ok" } }], usage, model: "m" }) });
+        const fetchMock = vi.fn().mockResolvedValueOnce(answer({ prompt_tokens: 40, completion_tokens: 3, total_tokens: 43 })).mockResolvedValueOnce(answer({ total_tokens: 43 }));
+        vi.stubGlobal("fetch", fetchMock);
+        const provider = new LMStudioProvider();
+        const server = config("http://split.test:8000");
+        expect((await provider.generate("s", "p", server)).usage).toEqual({ promptTokens: 40, completionTokens: 3 });
+        expect((await provider.generate("s", "p", server)).usage).toBeUndefined();
+        // no total from the server: it is the sum of the two, never 0 beside them
+        fetchMock.mockResolvedValueOnce(answer({ prompt_tokens: 40, completion_tokens: 3 }));
+        expect(await provider.generate("s", "p", server)).toMatchObject({ tokensUsed: 43, usage: { promptTokens: 40, completionTokens: 3 } });
+    });
+});
+
 describe("vLLM's newer context wording", () => {
     it("is read as the context and what the messages took of it", () => {
         expect(statedContext(400, VLLM_CONTEXT(500))).toEqual({ context: 8192, messages: 500 });

@@ -131,30 +131,6 @@ const CONTINUE_EN = 'carry on|continue|keep going|go on|proceed|complete it|fini
 const arabicContinue = '[وف]?[بيتنا]{0,2}(?:كمل|اكمل|استمر|تابع|خلصها|خلصه)\\p{Script=Arabic}*';
 const arabicResume = new RegExp(` ${arabicContinue} `, 'u');
 const resumeWords = new RegExp(` (?:${CONTINUE_EN}|resume) `);
-// Words that END on a resume word (“Should it continue?”, “تمام كمل”, “Keep it running”, “You can resume”, “Fill in the password and resume”, “اكتب الرمز وكمل”) only talk about carrying a job on, whatever
-// stands in front of them: such a command that is not a retry (`retryCommand`) is never consent to a fresh paid job. “Can you continue the story?” goes on to name new work and does not end there.
-// “resume” counts only after a word that makes it a verb: “Upload resume” is a document.
-const endsOnResume = new RegExp(
-    `(?: (?:${CONTINUE_EN})| (?:to|please|just|you|can|will|should|could|must|us|then|and) resume| ${arabicContinue})(?: (?:${BARE_FILLER.map(escape).join('|')}))* $`,
-    'u'
-);
-// A carry-on word ANYWHERE in the person's words, with something after it (“Fill in the password and finish the booking”, “كمل الحجز”, “وكمل شكرا”): the person may be carrying the job that
-// is stuck on, and a fresh start would pay for the same work twice. It starts nothing (see `carriesOn` in ComputerRequest), but it is no talk about the job either, so the turn is not read-only
-// and “Continue the story” still gets an ordinary reply. “go on”, “pick it up” and a carry-on bag are left out: they are everyday words.
-/** “خلص الحجز”, “تمم الحجز”, “انهي الحجز”, “خلصي الحجز”: a finish word with an object. The attached form “وخلص” (“اكتب الرمز وخلص”) is the same word; a bare, detached “خلص” stays work. */
-const arabicFinishObject = / [وف]?(?:خلص|خلصي|تمم|انهي|انه) ال\p{Script=Arabic}+ | [وف]خلص(?:ها|ه)? | [وف]?(?:سو|سوي|اعمل) الباقي /u;
-// The things a stuck job is: finishing one of them is carrying the job on (“finish booking”, “wrap up the payment”, “get the booking done”).
-const JOB_NOUN = '(?:booking|payment|order|purchase|checkout|task|job|process|form|registration|reservation|transaction|sign.?up|application|survey|login|search|subscription search)';
-const THE = '(?:(?:the|this|that|my|your|our) )?';
-const anywhereEn = new RegExp(
-    ` (?:carry on(?! (?:luggage|bags?|baggage|suitcases?|allowance|only|sizes?|items?|fees?|rules?|cabin) )|continue|keep going|proceed|complete it|finish it|finish the job|finish what (?:you|i|we) started|(?:do|finish|complete) the rest|(?:finish|complete|finalize|finalise|wrap up) ${THE}${JOB_NOUN}|get (?:the|this|that|my|your|our) ${JOB_NOUN} done|keep (?:the|this|that|my|your|our) ${JOB_NOUN} going|carry (?:the|this|that|my|your|our) ${JOB_NOUN} on|(?:go on|go ahead|get on) with ${THE}${JOB_NOUN}|keep it (?:running|going)|keep running|(?:to|please|just|you|can|will|should|could|must|us|then) resume) `
-);
-/** Whether any carry-on word stands anywhere in the person's words (`words` plain; a “resume” that is a document is not one). A message may BEGIN on “resume” (“Resume the booking”). */
-export function talksOfCarryingOn(words: string): boolean {
-    const text = words.replace(/ (?:a|an|my|your|the|his|her|our|their|new|updated|this|that|cv) resume /g, ' ');
-    return anywhereEn.test(text) || arabicResume.test(text) || arabicFinishObject.test(text) || /^ resume /.test(text) || endsOnResume.test(text);
-}
-
 const laterWords = / (?:later|tomorrow|tonight|next (?:week|time|month)|this (?:evening|weekend)|after i|when i|بعدين|بكرة|باجر|لاحقا|الليلة|بعد شوي) /;
 const questionStart = /^ (?:should (?:i|we|it)|shall (?:i|we)|do (?:you|we|i)|does it|will it|would (?:you like|it)|could it|is it going to|are you going to|want me|can i|may i|هل|ليش|لماذا|وين|ايش|شنو|راح) /;
 const startWords = / (?:start|begin|launch|run|open|kick off) (?:an? |another |the )?(?:new |fresh |another )?(?:computer )?(?:job|task) /;

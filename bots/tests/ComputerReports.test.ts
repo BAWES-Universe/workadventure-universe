@@ -240,6 +240,10 @@ describe('what Brick says when a computer job ends or waits', () => {
             expect(reportText(render({ files: ['still.png'] }))).toBe('Blender live view is done. It saved still.png on its computer.');
         });
 
+        it('says nothing was kept of a job that never ran', () => {
+            for (const kind of ['failed', 'rule'] as const) expect(reportText(render({ kind, seconds: 0 })), kind).not.toMatch(/kept what I had ready/);
+        });
+
         it('fails, stops waiting, runs out of time or meets a rule without it, and nothing else changes', () => {
             expect(reportText(render({ kind: 'failed', why: 'the Blender download kept stopping halfway' }))).toBe(
                 "I couldn't finish Blender live view. The Blender download kept stopping halfway. My computer kept what I had ready. Want me to try again, or would you rather do that step yourself?"

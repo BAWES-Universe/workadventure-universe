@@ -176,6 +176,63 @@ describe('a file in a direct message (#1508)', () => {
         expect(admin.addBotFile).toHaveBeenCalledTimes(1);
     });
 
+    it('an edited file sent anew under the same name and size is kept as well: it is another upload in the chat', async () => {
+        const { service, admin } = await dmService();
+        (service as any).aiService.generateBotResponseStream = vi.fn(async function* () {
+            throw new Error('provider down');
+        });
+        await (service as any).replyNow(BOT, person, 'see this', [{ ...attachment, sourceId: 'mxc://m/one' }], { roomId: '!room' });
+        await flush();
+        await (service as any).replyNow(BOT, person, 'see this', [{ ...attachment, sourceId: 'mxc://m/one' }], { roomId: '!room' });
+        await flush();
+        expect(admin.addBotFile).toHaveBeenCalledTimes(1);
+        await (service as any).replyNow(BOT, person, 'see this', [{ ...attachment, sourceId: 'mxc://m/two' }], { roomId: '!room' });
+        await flush();
+        expect(admin.addBotFile).toHaveBeenCalledTimes(2);
+    });
+
+    it('a file Orbit could not list is listed again when the message is tried again, and one that has its id is not', async () => {
+        let next = 0;
+        const { service, admin, history } = await dmService({
+            add: async () => {
+                if (++next === 2) throw new Error('down');
+                return { file: { ref: `f${next}` }, hidden: false };
+            },
+        });
+        const turns: Array<Promise<string[]>> = [];
+        (service as any).aiService.generateBotResponseStream = vi.fn(async function* (_bot: string, playerId: number) {
+            turns.push((service as any).conversationMemory.getMemory(BOT, playerId).dmFiles.ids);
+            throw new Error('provider down');
+        });
+        const second = { ...attachment, url: 'https://uploader.test/upload-file/b.pdf', name: 'b.pdf' };
+        await (service as any).replyNow(BOT, person, 'see these', [attachment, second], { roomId: '!room' });
+        await flush();
+        await (service as any).replyNow(BOT, person, 'see these', [attachment, second], { roomId: '!room' });
+        await flush();
+        expect(await Promise.all(turns)).toEqual([['f1'], ['f1', 'f3']]);
+        expect(admin.addBotFile).toHaveBeenCalledTimes(3);
+        expect(history()).toHaveLength(1);
+        expect(history()[0]).toContain('[file f1 ');
+        expect(history()[0]).toContain('[file f3 ');
+    });
+
+    it('a try again while the file is still being put on the list gets its id once it is there', async () => {
+        let release!: () => void;
+        const { service } = await dmService({
+            add: () => new Promise((resolve) => (release = () => resolve({ file: { ref: 'f9' }, hidden: false }))),
+        });
+        const turns: Array<Promise<string[]>> = [];
+        (service as any).aiService.generateBotResponseStream = vi.fn(async function* (_bot: string, playerId: number) {
+            turns.push((service as any).conversationMemory.getMemory(BOT, playerId).dmFiles.ids);
+            throw new Error('provider down');
+        });
+        await (service as any).replyNow(BOT, person, 'see this', [attachment], { roomId: '!room' });
+        await (service as any).replyNow(BOT, person, 'see this', [attachment], { roomId: '!room' });
+        await flush();
+        release();
+        expect(await Promise.all(turns)).toEqual([['f9'], ['f9']]);
+    });
+
     it('never waits for Orbit: the reply is sent while the file is still being kept, and a failure there changes nothing', async () => {
         let release!: () => void;
         const { service, history } = await dmService({
@@ -227,7 +284,7 @@ describe('a file in a direct message (#1508)', () => {
             info: { mimetype: 'audio/ogg', size: 4096, duration: 7300 },
         });
         expect(read.attachments).toEqual([
-            { url: 'https://uploader.test/upload-file/x.ogg', mimeType: 'audio/ogg', mediaType: 'audio', name: 'Voice message.ogg', sizeBytes: 4096, lengthSeconds: 7.3 },
+            { url: 'https://uploader.test/upload-file/x.ogg', sourceId: 'mxc://matrix.test/v', mimeType: 'audio/ogg', mediaType: 'audio', name: 'Voice message.ogg', sizeBytes: 4096, lengthSeconds: 7.3 },
         ]);
     });
 });

@@ -22,6 +22,7 @@ import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
 import { parseAnswerSetting, type AnswerLength, type AnswerSetting } from '../../libs/shared-utils/src/AnswerSetting';
 import { SAVED_IDS_HEADERS } from '../utils/playerId';
+import { serverNow } from '../utils/chatServerClock';
 
 // Optional Sentry integration (uncomment if @sentry/node is installed)
 // import * as Sentry from '@sentry/node';
@@ -623,6 +624,10 @@ export const COMPUTER_START_ATTEMPT_HEADER = 'X-Computer-Start-Attempt';
  * answers `earlier` with that job. A start without it is confirmed at creation (an older game is unchanged).
  */
 export const COMPUTER_START_ACKS_HEADER = 'X-Computer-Start-Acks';
+/** The most, in milliseconds, that the chat server's clock (a start key is timed on it) can be ahead of Orbit's: how Orbit tells, on its own clock, whether a job was over before they asked. */
+export const COMPUTER_CLOCK_AHEAD_HEADER = 'X-Computer-Clock-Ahead';
+/** How many of Orbit's last answers the clock bound is taken from. */
+const ORBIT_DATES_KEPT = 20;
 /**
  * "Try again" of an ended job (piece 8): the job to carry on in the conversation of, named by Orbit's own look (`computerState`'s `retry`). A header, so the start's body stays as Orbit
  * takes it: an Orbit without it reads an ordinary fresh start. Orbit decides again from its own record, and says `continued: true` only when the new job does carry on.
@@ -757,6 +762,8 @@ export interface ComputerControlAsk {
     jobId?: string;
     /** A message for the job (`note`). */
     text?: string;
+    /** With `note`: the one chat file that goes to the job with the message, by its short id; Orbit checks it against its own record. */
+    files?: Array<{ ref: string }>;
     /** With `first`: pause the job that has the computer and start this one now (the paused one carries on by itself after). */
     pauseRunning?: boolean;
     /** With `stop`: the jobs the person confirmed. Orbit ends only those still live, never a job that began after the question was asked. */
@@ -793,6 +800,8 @@ export interface ComputerControlJob {
     /** Orbit confirms a finished takeover separately from a pending control transition. */
     screenHeldByPerson?: boolean;
     control: 'brick' | 'person';
+    /** Set from the jobs read, not by this list: it has its turn and the computer is still being woken. */
+    starting?: boolean;
     /** The job has been paused before (Orbit's `pausedBefore`, or a pause count above 0): a job put back in line after it ran is `queued` with `queuedFor` `turn` and has this set. */
     pausedBefore: boolean;
     /** When the person asked for the job (milliseconds), from Orbit's `askedAt` (an ISO time): a question that tells two jobs of one title apart says how long ago. Absent when Orbit did not say. */
@@ -1559,7 +1568,7 @@ export class AdminApiService {
     private async brickCall<T>(method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, body?: unknown, params?: Record<string, string>, timeoutMs: number = BRICK_CALL_TIMEOUT_MS, extraHeaders?: Record<string, string>): Promise<AxiosResponse<T>> {
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
         if (!this.isConfigured() || !botServiceToken) throw new Error('Orbit is not set up for Bricks');
-        return axios.request<T>({
+        const response = await axios.request<T>({
             method,
             url: resolveAdminApiEndpoint(this.adminApiUrl, path),
             ...(body === undefined ? {} : { data: body }),
@@ -1567,6 +1576,24 @@ export class AdminApiService {
             headers: { Authorization: `Bearer ${botServiceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(extraHeaders ?? {}) },
             timeout: timeoutMs,
         });
+        this.noteOrbitDate(response?.headers?.date);
+        return response;
+    }
+
+    /** This server's clock less the `Date` of each of Orbit's last answers. The answer was stamped before it arrived here, so each is at least how far ahead of Orbit this server is. */
+    private readonly aheadOfOrbit: number[] = [];
+
+    private noteOrbitDate(date: unknown): void {
+        const at = typeof date === 'string' ? Date.parse(date) : Number.NaN;
+        if (!Number.isFinite(at)) return;
+        this.aheadOfOrbit.push(Date.now() - at);
+        if (this.aheadOfOrbit.length > ORBIT_DATES_KEPT) this.aheadOfOrbit.shift();
+    }
+
+    /** The header that bounds the chat clock against Orbit's; none before Orbit has answered once (it then takes no finished job to be older than the ask). */
+    private clockAhead(): Record<string, string> {
+        if (!this.aheadOfOrbit.length) return {};
+        return { [COMPUTER_CLOCK_AHEAD_HEADER]: String(Math.ceil(Math.min(...this.aheadOfOrbit) + serverNow() - Date.now())) };
     }
 
     /**
@@ -2427,8 +2454,8 @@ export class AdminApiService {
     async startComputerJob(
         viaBotId: string,
         userId: string,
-        ask: { title: string; isGuest?: boolean; brief?: string; writes?: boolean; origin?: { kind: 'dm'; ref: string }; plan?: { app: string; steps?: number; appCannot?: string }; /** The one chat file the person said yes to copy onto the computer for this job (its short id, `f12`): Orbit checks it against its own record. */ files?: Array<{ ref: string }>; startKey?: string; /** "Try again" (piece 8): the ended job to carry on. */ continuesJobId?: string }
-    ): Promise<{ ok: true; job: { id: string; status: string; queuedFor: string | null }; restoredFrom: string | null; continued?: true } | ({ ok: false; reason: string; queued?: true; app?: string; earlier?: EarlierStart; cannotContinue?: CannotContinue })> {
+        ask: { title: string; isGuest?: boolean; brief?: string; writes?: boolean; origin?: { kind: 'dm'; ref: string }; plan?: { app: string; steps?: number; appCannot?: string }; /** The one chat file that goes onto the computer with this job (its short id, `f12`): Orbit checks it against its own record. */ files?: Array<{ ref: string }>; startKey?: string; /** "Try again" (piece 8): the ended job to carry on. */ continuesJobId?: string }
+    ): Promise<{ ok: true; job: { id: string; status: string; queuedFor: string | null }; restoredFrom: string | null; continued?: true; fileNotTaken?: true } | ({ ok: false; reason: string; queued?: true; app?: string; earlier?: EarlierStart; cannotContinue?: CannotContinue })> {
         // The key of this start. A caller that asks for the same thing again (a reply written again, a tool call retried) sends the key of the first ask, so Orbit answers with
         // the job that ask made and never makes a second; a deliberate second job is a new ask and has a key of its own
         const startKey = typeof ask.startKey === 'string' && START_KEY_SHAPE.test(ask.startKey) ? ask.startKey : `t${Date.now().toString(36)}-${randomUUID().replace(/-/g, '')}`;
@@ -2470,8 +2497,8 @@ export class AdminApiService {
         userId: string,
         ask: { title: string; isGuest?: boolean; brief?: string; writes?: boolean; origin?: { kind: 'dm'; ref: string }; plan?: { app: string; steps?: number; appCannot?: string }; files?: Array<{ ref: string }>; continuesJobId?: string },
         startKey: string
-    ): Promise<{ ok: true; job: { id: string; status: string; queuedFor: string | null }; restoredFrom: string | null; continued?: true } | { ok: false; reason: string; app?: string; earlier?: EarlierStart; cannotContinue?: CannotContinue } | 'unclear'> {
-        const response = await this.brickCall<{ ok?: unknown; reason?: unknown; app?: unknown; job?: { id?: unknown; status?: unknown; queuedFor?: unknown; attempt?: unknown }; restoredFrom?: unknown; continued?: unknown }>(
+    ): Promise<{ ok: true; job: { id: string; status: string; queuedFor: string | null }; restoredFrom: string | null; continued?: true; fileNotTaken?: true } | { ok: false; reason: string; app?: string; earlier?: EarlierStart; cannotContinue?: CannotContinue } | 'unclear'> {
+        const response = await this.brickCall<{ ok?: unknown; reason?: unknown; app?: unknown; job?: { id?: unknown; status?: unknown; queuedFor?: unknown; attempt?: unknown }; restoredFrom?: unknown; continued?: unknown; fileNotTaken?: unknown }>(
             'post',
             `api/bots/${encodeURIComponent(viaBotId)}/computer-jobs`,
             {
@@ -2487,7 +2514,7 @@ export class AdminApiService {
             undefined,
             COMPUTER_START_TIMEOUT_MS,
             // This start's own key, in a header (the body stays as it was): Orbit keeps it with the job, and a start that repeats it is answered with that job and never makes a second
-            { [COMPUTER_START_ATTEMPT_HEADER]: startKey, [COMPUTER_START_ACKS_HEADER]: '1', ...(ask.continuesJobId && START_KEY_SHAPE.test(ask.continuesJobId) ? { [COMPUTER_CONTINUES_HEADER]: ask.continuesJobId } : {}) }
+            { [COMPUTER_START_ATTEMPT_HEADER]: startKey, [COMPUTER_START_ACKS_HEADER]: '1', ...this.clockAhead(), ...(ask.continuesJobId && START_KEY_SHAPE.test(ask.continuesJobId) ? { [COMPUTER_CONTINUES_HEADER]: ask.continuesJobId } : {}) }
         );
         const data = response.data;
         const job = data?.job;
@@ -2499,6 +2526,8 @@ export class AdminApiService {
                 restoredFrom: typeof data.restoredFrom === 'string' ? data.restoredFrom : null,
                 // Orbit carried it on in the old job's conversation ("try again"): said only when Orbit says so
                 ...(data.continued === true ? { continued: true as const } : {}),
+                // The start was answered with a job that was already made, and that job does not have the file sent with this ask
+                ...(data.fileNotTaken === true ? { fileNotTaken: true as const } : {}),
             };
         }
         // `earlier`: the person has a job of an earlier start on this Brick that this game never confirmed it saw, and nothing was made for THIS start. It names that job and its key; one
@@ -2555,6 +2584,7 @@ export class AdminApiService {
                     ...(ask.jobId ? { jobId: ask.jobId } : {}),
                     ...(ask.action === 'stop' && Array.isArray(ask.confirmedJobIds) && ask.confirmedJobIds.length > 0 ? { confirmedJobIds: ask.confirmedJobIds } : {}),
                     ...(typeof ask.text === 'string' ? { text: ask.text } : {}),
+                    ...(ask.action === 'note' && ask.files && ask.files.length > 0 ? { files: ask.files } : {}),
                     ...(ask.pauseRunning ? { pauseRunning: true } : {}),
                     ...(ask.action === 'cancel' && ask.expected === 'not_started' ? { expected: 'not_started' } : {}),
                 },

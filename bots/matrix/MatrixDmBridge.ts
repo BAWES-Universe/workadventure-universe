@@ -1108,11 +1108,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 { matrixUserId: person.matrixUserId, uuid: person.uuid, name: person.name ?? null, isGuest: person.isGuest ?? false },
                 note,
                 [],
-                { roomId, note: true, ...(outcome.namesFile ? { namesFile: true } : {}) }
+                { roomId, note: true }
             );
             if (reply?.text && !reply.failed) {
-                // The reply was written from a card title that names the person's file: asked again right before it goes (the check before it was written is not enough, someone may have joined while it was)
-                if (outcome.namesFile && !this.stillTheirs(roomId, botUserId, person.matrixUserId)) return;
                 // A reply made from a file review's notes (the person's own file material) is checked right before it goes, as in an ordinary reply: someone who joined while the Brick
                 // wrote must not read it. One fixed line goes instead, and what was kept for the held-back words is not kept
                 let words = reply.text;
@@ -1125,10 +1123,23 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (!sent) return;
                 // The id Matrix gave the event: the job this reply names is confirmed (and a control question counted as asked) by that event, as in an ordinary reply
                 keep?.(typeof sent === 'string' ? sent : undefined);
+                if (typeof sent === 'string' && words === reply.text) this.timeWords(reply, botUserId, roomId, sent);
             }
         } catch (error: any) {
             console.warn(`[MatrixDmBridge] Could not say how an approved action ended in ${roomId}:`, error?.message ?? error);
         }
+    }
+
+    /**
+     * Reads back when a reply's words reached the chat, on the chat server's own clock. Nothing waits for it: until it is known (or when it cannot be read) the time the line was
+     * kept stands in, which is never earlier.
+     */
+    private timeWords(reply: { keptAt?: (at: number) => void }, botUserId: string, roomId: string, eventId: string): void {
+        if (!reply.keptAt) return;
+        void (async () => {
+            const sent = await this.client.getEvent(botUserId, roomId, eventId);
+            if (typeof sent?.origin_server_ts === 'number') reply.keptAt?.(sent.origin_server_ts);
+        })().catch(() => undefined);
     }
 
     /**
@@ -3325,7 +3336,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Kept (and the computer jobs it names confirmed to Orbit) only once Matrix took the words of the reply AND gave the event's id: a card or a file that comes after, and fails, changes nothing
             // of that. A send that was suppressed (the chat was cleared meanwhile), or that gave no id, keeps and confirms nothing: the person was told nothing, so no line of that reply (a job's
             // status, say) is in the history as something they were told. The words of every job the reply names are in this one event
-            if (reply.text && wordsEvent) reply.keep?.(wordsEvent);
+            if (reply.text && wordsEvent) {
+                reply.keep?.(wordsEvent);
+                this.timeWords(reply, botUserId, event.room_id, wordsEvent);
+            }
             // The pictures of a reply's cards, after the words are in the chat and never before: looked for in the background and sent as one event of their own that
             // carries no word. A reply made from someone's files (its words are for who they were meant for) gets none, as before: the tiles are enough. None either when
             // no item wants one
@@ -3391,18 +3405,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // carries only its title: the game draws the button from that
             const newJob = reply.text && alone() ? reply.newJob : undefined;
             if (newJob) {
-                const content = { msgtype: 'm.text', body: newJob.title, [COMPUTER_NEW_JOB_OFFER_KEY]: { title: newJob.title, ...(newJob.ask ? { ask: true } : {}), ...(newJob.running ? { running: newJob.running } : {}) } };
+                const content = { msgtype: 'm.text', body: newJob.title, [COMPUTER_NEW_JOB_OFFER_KEY]: { title: newJob.title } };
                 const txnId = randomUUID();
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
                     .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
-                    .then(
-                        (eventId) => {
-                            // A send that was suppressed resolves with no event id: no card reached the chat, so no typed yes may accept it
-                            if (eventId) reply.newJobDelivered?.();
-                        },
-                        (error) => console.warn(`[MatrixDmBridge] Could not send a "start a new job" card from bot ${botId}:`, error?.message ?? error)
-                    );
+                    .catch((error) => console.warn(`[MatrixDmBridge] Could not send a "start a new job" card from bot ${botId}:`, error?.message ?? error));
             }
             // The offer to connect an App (game #2001), after the answer like the one above. Asked once, right before it is sent.
             const appOffer = reply.text ? reply.bricks?.find((note) => note.kind === 'app') : undefined;
@@ -4695,6 +4703,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 attachments: [
                     {
                         url,
+                        sourceId: content.url,
                         mimeType,
                         mediaType,
                         name: filename,

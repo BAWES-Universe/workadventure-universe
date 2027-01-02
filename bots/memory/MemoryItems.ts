@@ -326,6 +326,14 @@ export function dropItems(memory: BotPlayerMemory, keys: ReadonlySet<string>, fo
             return !echoes.some((echo) => (firstSaid.get(echo.owner) ?? Infinity) <= index - 1 && echo.words.test(text));
         });
     }
-    if (removed > 0) info.lastInfoUpdate = Date.now();
+    if (removed > 0) {
+        info.lastInfoUpdate = Date.now();
+        // What they typed lately is kept apart for the order check and may hold what just went, in any words. None of the earlier lines
+        // is kept; the latest is what they are saying now, so it serves this reply and is not carried into the next
+        if (memory.dmSaid?.length) {
+            memory.dmSaid = memory.dmSaid.slice(-1);
+            memory.dmSaidSpent = true;
+        }
+    }
     return removed;
 }

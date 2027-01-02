@@ -155,7 +155,7 @@ describe('make_artifact with media', () => {
     it('refuses a name that is not from this turn, and saves nothing', async () => {
         const ctx = context();
         const run = await runArtifactTool('make_artifact', { title: 'T', kind: 'page', content: 'x', media: [{ file: 'https://evil.example/a.mp3', name: 'a.mp3' }] }, ctx);
-        expect(run.result.error).toContain('is not a song, image or video from this turn; you can use m1');
+        expect(run.result.error).toContain('is not a song, image or video you can use here; from this turn you can use m1');
         expect(ctx.admin.makeArtifact).not.toHaveBeenCalled();
     });
 
@@ -172,6 +172,35 @@ describe('make_artifact with media', () => {
         const ctx = context([]);
         await runArtifactTool('make_artifact', { title: 'T', kind: 'page', content: 'x' }, ctx);
         expect(vi.mocked(ctx.admin.makeArtifact).mock.calls[0][3]).toEqual([]);
+    });
+});
+
+describe('a song they sent earlier (his “build it”, 23 Dec)', () => {
+    const page = { title: 'Rave', kind: 'page', content: '<audio src="song.mp3">' };
+
+    it('goes into the page by its file id, with nothing sent again', async () => {
+        const ctx = context();
+        const chatFile = vi.fn(async () => ({ url: SONG }));
+        ctx.media = { ...ctx.media!, turn: [], chatFile };
+        const run = await runArtifactTool('make_artifact', { ...page, media: [{ file: 'f74', name: 'song.mp3' }] }, ctx);
+        expect(chatFile).toHaveBeenCalledWith('f74');
+        expect(vi.mocked(ctx.admin.makeArtifact).mock.calls[0][3]).toEqual([{ name: 'song.mp3', contentType: 'audio/mpeg', body: new Uint8Array([1, 2, 3]) }]);
+        expect(run.result).toMatchObject({ success: true, media: ['song.mp3'] });
+    });
+
+    it('goes into a page that is being changed too', async () => {
+        const ctx = context();
+        ctx.media = { ...ctx.media!, turn: [], chatFile: async () => ({ url: SONG }) };
+        const run = await runArtifactTool('change_artifact', { id: 'art-1', media: [{ file: 'f74', name: 'song.mp3' }] }, ctx);
+        expect(run.result).toMatchObject({ success: true });
+    });
+
+    it('saves nothing when the file may not be used here, and says why', async () => {
+        const ctx = context();
+        ctx.media = { ...ctx.media!, turn: [], chatFile: async () => ({ error: "f74 can't be opened any more." }) };
+        const run = await runArtifactTool('make_artifact', { ...page, media: [{ file: 'f74', name: 'song.mp3' }] }, ctx);
+        expect(ctx.admin.makeArtifact).not.toHaveBeenCalled();
+        expect(JSON.stringify(run.result)).toContain("can't be opened any more");
     });
 });
 

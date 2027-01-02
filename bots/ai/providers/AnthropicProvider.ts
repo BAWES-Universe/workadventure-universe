@@ -28,8 +28,18 @@ import { providerFailureLine } from '../../utils/sanitizedError';
 
 const ANTHROPIC_VERSION = '2023-06-01';
 
+/** Where Claude is asked: the address saved with the key, or Anthropic's own. */
+export function claudeEndpoint(config: Pick<AIProviderConfig, 'endpoint'>): string {
+    const clean = (config.endpoint || 'https://api.anthropic.com/v1').replace(/\/+$/, '');
+    return clean.endsWith('/messages') ? clean : `${clean}/messages`;
+}
+
+export function claudeHeaders(apiKey: string): Record<string, string> {
+    return { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': ANTHROPIC_VERSION };
+}
+
 /** The 5-minute cache only (never the 1-hour one: 91% of follow-up replies arrive within 5 minutes), and at most 4 markers. */
-const CACHE_CONTROL = { type: 'ephemeral' } as const;
+export const CACHE_CONTROL = { type: 'ephemeral' } as const;
 const MAX_CACHE_MARKS = 4;
 
 /**
@@ -66,20 +76,20 @@ function usableEnds(ends: number[] | undefined, length: number): number[] {
 }
 
 /** Models released after Claude Opus 4.6 answer 400 to any temperature but 1, so it is left out for them. */
-const FIXED_TEMPERATURE_MODEL = /^claude-(?:opus-4-[7-9]|(?:opus|sonnet|haiku|fable|mythos)-[5-9])/i;
+export const FIXED_TEMPERATURE_MODEL = /^claude-(?:opus-4-[7-9]|(?:opus|sonnet|haiku|fable|mythos)-[5-9])/i;
 /** Models that take `output_config.effort`. Chat replies ask for the lowest: a bot answers in a sentence or two. */
-const EFFORT_MODEL = /^claude-(?:opus-(?:4-[5-9]|[5-9])|sonnet-(?:4-6|[5-9])|haiku-[5-9]|fable|mythos)/i;
+export const EFFORT_MODEL = /^claude-(?:opus-(?:4-[5-9]|[5-9])|sonnet-(?:4-6|[5-9])|haiku-[5-9]|fable|mythos)/i;
 /** Thinking counts toward `max_tokens`, so a model that thinks needs room beyond a short reply cap. */
 const THINKING_ROOM = 1024;
 
 /** How many refused tools one request may lose before the refusal is reported. */
-const MAX_DROPPED_TOOLS = 3;
+export const MAX_DROPPED_TOOLS = 3;
 
 /**
  * The request without the one tool Claude named as the reason for a 400 ("tools.3.custom.input_schema: ..."), so a single
  * bad definition costs the reply that tool and not the whole answer. Undefined when the error names no tool we sent.
  */
-function withoutRefusedTool(body: Record<string, any>, errorText: string): { body: Record<string, any>; name: string } | undefined {
+export function withoutRefusedTool(body: Record<string, any>, errorText: string): { body: Record<string, any>; name: string } | undefined {
     const position = /\btools\.(\d+)\./.exec(errorText)?.[1];
     if (position === undefined || !Array.isArray(body.tools) || !body.tools[Number(position)]) return undefined;
     const tools = [...body.tools];
@@ -100,7 +110,7 @@ function effectiveStatus(status: number, errorText: string): number {
     return status;
 }
 
-const STREAM_ERROR_STATUS: Record<string, number> = {
+export const STREAM_ERROR_STATUS: Record<string, number> = {
     authentication_error: 401,
     permission_error: 403,
     not_found_error: 404,
@@ -108,6 +118,55 @@ const STREAM_ERROR_STATUS: Record<string, number> = {
     overloaded_error: 529,
     api_error: 500,
 };
+
+/**
+ * Claude takes tool names of 1-64 letters, digits, underscores and hyphens. A tool server may use dots or longer
+ * names (the tool spec allows both), which Claude would refuse with a 400 that silences every reply. Each name
+ * is sent in a safe form and turned back when Claude calls it. Names that are already fine stay as they are.
+ */
+export function claudeToolNames(tools: any[] | undefined): Map<string, string> {
+    const safeByOriginal = new Map<string, string>();
+    const taken = new Set<string>();
+    const names = (tools ?? []).map((tool) => (tool?.function ?? tool)?.name).filter((name): name is string => !!name);
+    // Names that need no change keep their spelling first, so another tool's cleaned-up name can never take it
+    for (const name of names) {
+        if (/^[A-Za-z0-9_-]{1,64}$/.test(name)) {
+            safeByOriginal.set(name, name);
+            taken.add(name);
+        }
+    }
+    for (const name of names) {
+        if (safeByOriginal.has(name)) continue;
+        const base = name.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 60) || 'tool';
+        let safe = base.slice(0, 64);
+        for (let n = 2; taken.has(safe); n++) safe = `${base}_${n}`;
+        safeByOriginal.set(name, safe);
+        taken.add(safe);
+    }
+    return safeByOriginal;
+}
+
+/** OpenAI-shaped tool definitions (what the whole bot server builds) in Claude's shape. */
+export function claudeTools(tools: any[]): Array<Record<string, unknown>> {
+    const converted: Array<Record<string, unknown>> = [];
+    const safeNames = claudeToolNames(tools);
+    for (const tool of tools) {
+        const definition = tool?.function ?? tool;
+        if (!definition?.name) continue;
+        // Claude insists on an object schema. A tool server that leaves its schema out (the connector then passes
+        // {}) or leaves out the type would otherwise be refused with a 400 that silences every reply. So would
+        // oneOf, anyOf or allOf at its top (see toolSchema.ts).
+        const schema = definition.parameters ?? definition.input_schema;
+        const hasObjectSchema = schema && typeof schema === 'object' && !Array.isArray(schema);
+        const flat = hasObjectSchema ? flattenToolSchema({ type: 'object', ...schema }) : undefined;
+        converted.push({
+            name: safeNames.get(definition.name) ?? definition.name,
+            description: withSchemaNotes(definition.description || '', flat?.notes ?? []),
+            input_schema: flat ? flat.schema : { type: 'object', properties: {} },
+        });
+    }
+    return converted;
+}
 
 interface ClaudeContentBlock {
     type: string;
@@ -117,7 +176,7 @@ interface ClaudeContentBlock {
     input?: unknown;
 }
 
-interface ClaudeUsage {
+export interface ClaudeUsage {
     input_tokens?: number;
     output_tokens?: number;
     cache_creation_input_tokens?: number;
@@ -125,7 +184,7 @@ interface ClaudeUsage {
 }
 
 /** Input tokens as Anthropic bills them: the fresh ones plus what was written to or read from the cache. */
-function promptTokensOf(usage: ClaudeUsage | undefined): number | undefined {
+export function promptTokensOf(usage: ClaudeUsage | undefined): number | undefined {
     if (!usage || typeof usage.input_tokens !== 'number') return undefined;
     return usage.input_tokens + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0);
 }
@@ -149,7 +208,6 @@ export class AnthropicProvider implements AIProvider {
     /** The output cap each model stated once it refused more (endpoint and model), so it is asked within it from then on: one failed request, not one per reply. */
     private static readonly outputCeilings = new Map<string, number>();
 
-    private readonly DEFAULT_ENDPOINT = 'https://api.anthropic.com/v1';
     private readonly DEFAULT_TIMEOUT = 30000; // 30 seconds
 
     getName(): string {
@@ -185,65 +243,11 @@ export class AnthropicProvider implements AIProvider {
     }
 
     private getEndpoint(config: AIProviderConfig): string {
-        const clean = (config.endpoint || this.DEFAULT_ENDPOINT).replace(/\/+$/, '');
-        return clean.endsWith('/messages') ? clean : `${clean}/messages`;
+        return claudeEndpoint(config);
     }
 
     private headers(apiKey: string): Record<string, string> {
-        return {
-            'Content-Type': 'application/json',
-            'x-api-key': apiKey,
-            'anthropic-version': ANTHROPIC_VERSION,
-        };
-    }
-
-    /**
-     * Claude takes tool names of 1-64 letters, digits, underscores and hyphens. A tool server may use dots or longer
-     * names (the tool spec allows both), which Claude would refuse with a 400 that silences every reply. Each name
-     * is sent in a safe form and turned back when Claude calls it. Names that are already fine stay as they are.
-     */
-    private toolNames(tools: any[] | undefined): Map<string, string> {
-        const safeByOriginal = new Map<string, string>();
-        const taken = new Set<string>();
-        const names = (tools ?? []).map((tool) => (tool?.function ?? tool)?.name).filter((name): name is string => !!name);
-        // Names that need no change keep their spelling first, so another tool's cleaned-up name can never take it
-        for (const name of names) {
-            if (/^[A-Za-z0-9_-]{1,64}$/.test(name)) {
-                safeByOriginal.set(name, name);
-                taken.add(name);
-            }
-        }
-        for (const name of names) {
-            if (safeByOriginal.has(name)) continue;
-            const base = name.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 60) || 'tool';
-            let safe = base.slice(0, 64);
-            for (let n = 2; taken.has(safe); n++) safe = `${base}_${n}`;
-            safeByOriginal.set(name, safe);
-            taken.add(safe);
-        }
-        return safeByOriginal;
-    }
-
-    /** OpenAI-shaped tool definitions (what the whole bot server builds) in Claude's shape. */
-    private convertTools(tools: any[]): Array<Record<string, unknown>> {
-        const converted: Array<Record<string, unknown>> = [];
-        const safeNames = this.toolNames(tools);
-        for (const tool of tools) {
-            const definition = tool?.function ?? tool;
-            if (!definition?.name) continue;
-            // Claude insists on an object schema. A tool server that leaves its schema out (the connector then passes
-            // {}) or leaves out the type would otherwise be refused with a 400 that silences every reply. So would
-            // oneOf, anyOf or allOf at its top (see toolSchema.ts).
-            const schema = definition.parameters ?? definition.input_schema;
-            const hasObjectSchema = schema && typeof schema === 'object' && !Array.isArray(schema);
-            const flat = hasObjectSchema ? flattenToolSchema({ type: 'object', ...schema }) : undefined;
-            converted.push({
-                name: safeNames.get(definition.name) ?? definition.name,
-                description: withSchemaNotes(definition.description || '', flat?.notes ?? []),
-                input_schema: flat ? flat.schema : { type: 'object', properties: {} },
-            });
-        }
-        return converted;
+        return claudeHeaders(apiKey);
     }
 
     /**
@@ -319,7 +323,7 @@ export class AnthropicProvider implements AIProvider {
         }
 
         if (tools && tools.length > 0) {
-            const converted = this.convertTools(tools);
+            const converted = claudeTools(tools);
             if (converted.length > 0) {
                 body.tools = converted;
                 body.tool_choice = { type: 'auto' };
@@ -446,7 +450,7 @@ export class AnthropicProvider implements AIProvider {
         const toolBlocks = new Map<number, { id: string; name: string; json: string }>();
         // The names Claude was given, back to the names the tool servers know
         const originalNames = new Map<string, string>();
-        for (const [original, safe] of this.toolNames(tools)) originalNames.set(safe, original);
+        for (const [original, safe] of claudeToolNames(tools)) originalNames.set(safe, original);
 
         try {
             const endpoint = this.getEndpoint(config);
@@ -648,6 +652,10 @@ export class AnthropicProvider implements AIProvider {
                     return {
                         content,
                         tokensUsed: promptTokens + completionTokens,
+                        // The split, as the streamed reply reports it: without it a call cannot be priced
+                        ...(promptTokensOf(data.usage) !== undefined && typeof data.usage?.output_tokens === 'number'
+                            ? { usage: { promptTokens, completionTokens, ...(cache.read ? { cachedPromptTokens: cache.read } : {}), ...(cache.write ? { cacheWriteTokens: cache.write } : {}) } }
+                            : {}),
                         latency: Date.now() - startTime,
                         error: false,
                         truncated: data.stop_reason === 'max_tokens',
