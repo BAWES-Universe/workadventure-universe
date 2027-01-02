@@ -32,6 +32,7 @@ import {
     type VoiceChoice,
 } from "./VoiceMode";
 import { playVoiceCue } from "./VoiceCues";
+import type { HeldClip } from "./HoldToTalk";
 
 /** The tag a voice bot's token carries next to "bot" (bots/voice/VoiceBotTag.ts). */
 const VOICE_BOT_TAG = "voice-bot";
@@ -100,7 +101,7 @@ export interface VoiceSpaceView {
     /** Asks a bot here to stop saying the reply it is saying, for everyone, as speaking over it would (round 8). */
     stopSpeaking: (botSpaceUserId: string) => void;
     /** Sends a bot here what was said while holding its button (see HoldToTalk): to it and to nobody else. */
-    sendHeld?: (botSpaceUserId: string, audio: Uint8Array) => void;
+    sendHeld?: (botSpaceUserId: string, audio: Uint8Array, clip: HeldClip) => void;
 }
 
 type ViewUser = Pick<SpaceUserExtended, "spaceUserId" | "uuid" | "tags" | "name" | "pictureStore">;
@@ -335,10 +336,13 @@ class VoiceSpaceWatcher {
      * What we said while holding a bot's button, to that bot alone: a private message, never a public one and never the
      * call. A bot that left, or a space we left, gets nothing.
      */
-    private sendHeld(botSpaceUserId: string, audio: Uint8Array): void {
+    private sendHeld(botSpaceUserId: string, audio: Uint8Array, clip: HeldClip): void {
         if (this.destroyed || this.space.destroyed || isCallSpaceName(this.space.getName())) return;
         if (!this.statuses.has(botSpaceUserId)) return;
-        this.space.emitPrivateMessage({ $case: "voiceHeld", voiceHeld: { audio, turnId: "" } }, botSpaceUserId);
+        this.space.emitPrivateMessage(
+            { $case: "voiceHeld", voiceHeld: { audio, turnId: "", ...clip } },
+            botSpaceUserId
+        );
     }
 
     private publish(): void {
@@ -353,7 +357,7 @@ class VoiceSpaceWatcher {
             (botSpaceUserId, listen) => this.askToListen(botSpaceUserId, listen),
             this.speaking,
             (botSpaceUserId) => this.stopSpeaking(botSpaceUserId),
-            (botSpaceUserId, audio) => this.sendHeld(botSpaceUserId, audio)
+            (botSpaceUserId, audio, clip) => this.sendHeld(botSpaceUserId, audio, clip)
         );
         if (isCallSpaceName(this.space.getName())) view.call = true;
         views.update((all) => new Map(all).set(this.space, view));

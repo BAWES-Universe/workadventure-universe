@@ -1,18 +1,22 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { get, writable } from "svelte/store";
 import { SearchableArrayStore } from "@workadventure/store-utils";
 import {
+    askGlance,
     BOT_ASK_ANSWER_EVENT,
     askBarFits,
+    askPin,
     botAskAnswerContent,
     chatAsks,
     closesSoon,
     endedAsk,
     isWaiting,
+    knowsOneAccount,
     nextAskChange,
     readBotAsk,
     readNearbyBotAsk,
     botAskTapJson,
+    offeredByVoice,
     shownAskPosition,
     type BotAsk,
 } from "../BotAsk";
@@ -52,7 +56,22 @@ describe("a card of a ready-made App's action (Ask, Do, Ignore)", () => {
     });
 });
 
+describe("which of the Brick's Apps a card is about", () => {
+    it("reads the grant, and nothing that is not an id", () => {
+        const read = (grant: unknown) => readBotAsk(BOT_CHAT_ID, notice({ ...FIELD, grant }), 0)?.grant;
+        expect(read("g1")).toBe("g1");
+        for (const bad of [undefined, 7, "", "../x", "a".repeat(65)]) expect(read(bad)).toBeUndefined();
+    });
+});
+
 describe("readBotAsk", () => {
+    it("reads that a payment asks for money", () => {
+        const pay = { who: "Ali", amount: "5 KWD" };
+        const read = (more: object) => readBotAsk(BOT_CHAT_ID, notice({ ...FIELD, pay: { ...pay, ...more } }), 0)?.pay;
+        expect(read({ request: true })).toEqual({ ...pay, request: true });
+        expect(read({ request: "yes" })).toEqual(pay);
+    });
+
     it("reads the card a bot's notice carries and counts its time from when this device got it", () => {
         const ask = readBotAsk(BOT_CHAT_ID, notice(FIELD), 50_000);
         expect(ask).toMatchObject({
@@ -135,6 +154,12 @@ describe("when a card waits and when it closes", () => {
         expect(isWaiting({ ...ask, answer: { closed: true } }, 1000)).toBe(false);
     });
 
+    it("keeps that a card closed because the App was signed in again", () => {
+        const read = (answer: unknown) => readBotAsk(BOT_CHAT_ID, notice({ ...FIELD, answer }), 0);
+        expect(read({ closed: true, signedInAgain: true })?.answer).toEqual({ closed: true, signedInAgain: true });
+        expect(read({ closed: true, signedInAgain: "yes" })?.answer).toEqual({ closed: true });
+    });
+
     it("warns a minute before it closes, once it still waits", () => {
         expect(closesSoon(ask, ask.expiresAt - 61_000)).toBe(false);
         expect(closesSoon(ask, ask.expiresAt - 60_000)).toBe(true);
@@ -166,6 +191,86 @@ describe("which waiting card is on show", () => {
         expect(shownAskPosition(["a", "c", "d"], "b")).toBe(0);
         expect(shownAskPosition([], "b")).toBe(0);
     });
+
+    it("shows the newest card a yes answers, unless they paged to another", () => {
+        expect(shownAskPosition(["a", "b", "c"], undefined, [true, true, false])).toBe(1);
+        expect(shownAskPosition(["a", "b"], undefined, [false, true])).toBe(1);
+        expect(shownAskPosition(["a", "b"], "a", [false, true])).toBe(0);
+        expect(shownAskPosition(["a", "b"], "gone", [false, false])).toBe(0);
+    });
+});
+
+describe("a card shown because it was asked aloud", () => {
+    it('stays when its "say yes" is taken off, rather than giving way to an older one', () => {
+        const at = askPin();
+        expect(at(["a", "b"], undefined, [false, true])).toBe(1);
+        expect(at(["a", "b"], undefined, [false, false])).toBe(1);
+        // Nor to a newer one that only waits for a tap, or when an older card before it ends
+        expect(at(["a", "b", "c"], undefined, [false, false, false])).toBe(1);
+        expect(at(["b", "c"], undefined, [false, false])).toBe(0);
+    });
+
+    it("stays when another still says yes from before", () => {
+        const at = askPin();
+        expect(at(["a", "b"], undefined, [true, true])).toBe(1);
+        expect(at(["a", "b"], undefined, [true, false])).toBe(1);
+    });
+
+    it("gives way to a card asked aloud after it, older or newer", () => {
+        const at = askPin();
+        expect(at(["a", "b"], undefined, [false, true])).toBe(1);
+        expect(at(["a", "b"], undefined, [true, true])).toBe(0);
+        expect(at(["a", "b"], undefined, [true, false])).toBe(0);
+        expect(at(["a", "b", "c"], undefined, [false, false, true])).toBe(2);
+    });
+
+    it("takes over again when it is asked aloud again, also from a card the person paged to", () => {
+        const unpage = vi.fn();
+        const at = askPin(unpage);
+        expect(at(["a", "b"], undefined, [true, false], [100, 100])).toBe(0);
+        expect(at(["a", "b"], "b", [true, false], [100, 100])).toBe(1);
+        expect(unpage).not.toHaveBeenCalled();
+        expect(at(["a", "b"], "b", [true, false], [200, 100])).toBe(0);
+        expect(unpage).toHaveBeenCalledTimes(1);
+        // With the paging forgotten it stays; paged away once more, that holds until it is asked again
+        expect(at(["a", "b"], undefined, [true, false], [200, 100])).toBe(0);
+        expect(at(["a", "b"], "b", [true, false], [200, 100])).toBe(1);
+    });
+
+    it("gives way when it ends, and when the person pages away", () => {
+        const ended = askPin();
+        ended(["a", "b"], undefined, [false, true]);
+        expect(ended(["a"], undefined, [false])).toBe(0);
+
+        const paged = askPin();
+        paged(["a", "b", "c"], undefined, [false, true, false]);
+        expect(paged(["a", "b", "c"], "c", [false, true, false])).toBe(2);
+        // The card paged to ended: the one still asked aloud, not the one they paged away from before
+        expect(paged(["a", "b"], "c", [false, false])).toBe(0);
+    });
+});
+
+describe("when a card in a direct chat offers a spoken yes", () => {
+    const card = { sayYes: true, pay: { amount: "5 KWD" }, receivedAt: 100_000 } as Parameters<
+        typeof offeredByVoice
+    >[0];
+
+    it("only during the call it was written in", () => {
+        expect(offeredByVoice(card, 90_000)).toBe(card);
+        // No call, or one that began after the card (the bot may have restarted in between)
+        for (const since of [undefined, 200_000]) {
+            const shown = offeredByVoice(card, since);
+            expect(shown.sayYes).toBeUndefined();
+            expect(shown.pay).toBeUndefined();
+            // The same copy each time, so the card drawn from it keeps its state
+            expect(offeredByVoice(card, since)).toBe(shown);
+        }
+    });
+
+    it("leaves a card in nearby chat as it is", () => {
+        const near = { ...card, private: true };
+        expect(offeredByVoice(near, undefined)).toBe(near);
+    });
 });
 
 describe("the slim bar on a phone", () => {
@@ -176,6 +281,88 @@ describe("the slim bar on a phone", () => {
         expect(askBarFits(true, "full")).toBe(false);
         expect(askBarFits(true, 0.95)).toBe(false);
         expect(askBarFits(false, "half")).toBe(false);
+    });
+});
+
+describe("what a phone's small card shows of a card", () => {
+    const card = (over: Record<string, unknown>) =>
+        ({ lines: [], options: [], ...over } as unknown as Parameters<typeof askGlance>[0]);
+
+    it("says who and how much once, and keeps the rest for See all", () => {
+        const pay = { who: "Noor Flowers", amount: "45 KWD" };
+        const lines = [
+            { label: "Payee", text: "Noor Flowers." },
+            { label: "Amount", text: "45 KWD" },
+        ];
+        expect(askGlance(card({ sayYes: true, pay, lines }))).toEqual({
+            pay,
+            lines: [],
+            more: false,
+            essential: true,
+        });
+        expect(askGlance(card({ sayYes: true, pay, lines: [...lines, { label: "Note", text: "June" }] })).more).toBe(
+            true
+        );
+    });
+
+    it.each(["45 KWD", "45"])("keeps another line that only reads like the amount (Amount %s)", (amount) => {
+        const pay = { who: "Noor Flowers", amount: "45 KWD" };
+        const said = [
+            { label: "To", text: "Noor Flowers" },
+            { label: "Amount", text: amount },
+            { label: "Currency", text: "KWD" },
+        ];
+        expect(askGlance(card({ sayYes: true, pay, lines: said })).more).toBe(false);
+        for (const other of [
+            { label: "Fee", text: "45 KWD" },
+            { label: "Tip", text: "45" },
+            { label: "Cc", text: "Noor Flowers" },
+            { label: "Amount", text: "5 KWD" },
+        ]) {
+            expect(askGlance(card({ sayYes: true, pay, lines: [...said, other] })).more).toBe(true);
+            // With no payee on the pay line, it shows on the small card itself
+            const glance = askGlance(card({ sayYes: true, pay: { amount: "45 KWD" }, lines: [...said, other] }));
+            expect(glance.lines.map((line) => line.label)).toContain(other.label);
+        }
+    });
+
+    it("shows the amount and who is named in the lines where the pay line has no payee", () => {
+        const glance = askGlance(
+            card({
+                sayYes: true,
+                pay: { amount: "45 KWD" },
+                lines: [
+                    { label: "Order", text: "A-1" },
+                    { label: "Amount", text: "45 KWD" },
+                    { label: "Customer email", text: "ali@example.com" },
+                ],
+            })
+        );
+        expect(glance.lines).toEqual([
+            { label: "Order", text: "A-1", whole: false },
+            { label: "Customer email", text: "ali@example.com", whole: true },
+        ]);
+    });
+
+    it("never leaves out a line that says who or how much, however far down it is", () => {
+        const labels = ["Subject", "Body", "Thread", "Format", "To", "Cc", "Bcc", "Unit amount", "Recipient emails"];
+        const glance = askGlance(card({ lines: labels.map((label) => ({ label, text: "x" })) }));
+        expect(glance.lines.map((line) => line.label)).toEqual(["To", "Cc", "Bcc", "Unit amount", "Recipient emails"]);
+        expect(glance.lines.every((line) => line.whole)).toBe(true);
+        expect(glance).toMatchObject({ more: true, essential: true });
+    });
+
+    it("counts an account line among what can't go unseen", () => {
+        const lines = [{ label: "Note", text: "June" }];
+        expect(askGlance(card({ lines })).essential).toBe(false);
+        expect(askGlance(card({ lines, actsAs: "Linear" })).essential).toBe(true);
+    });
+
+    it("starts other cards with their first three lines", () => {
+        const lines = ["Team", "Title", "Description", "Priority"].map((label) => ({ label, text: "x" }));
+        const glance = askGlance(card({ lines }));
+        expect(glance.lines.map((line) => line.label)).toEqual(["Team", "Title", "Description"]);
+        expect(glance).toMatchObject({ more: true, essential: false });
     });
 });
 
@@ -354,5 +541,110 @@ describe("a question card (#1661)", () => {
         const ask = readBotAsk(BOT_CHAT_ID, notice(QUESTION), 0)!;
         expect(isWaiting(ask, 1000)).toBe(true);
         expect(endedAsk(ask, 700_000).answer).toEqual({ expired: true });
+    });
+});
+
+describe("whether the card's account is the person's only one of its App", () => {
+    type Apps = NonNullable<Parameters<typeof knowsOneAccount>[2]>;
+    const own = (id: string, name: string, over: Partial<Apps[number]> = {}): Apps[number] => ({
+        id,
+        name,
+        authType: "oauth",
+        source: "listed",
+        connected: true,
+        reconnectRequired: false,
+        signInLostAt: null,
+        connectedAt: "",
+        lendable: false,
+        kind: "mcp",
+        keyLast4: null,
+        keyMode: null,
+        bricks: [],
+        ...over,
+    });
+    const held = (serverId = "s1", botId = "bot1") => ({
+        bricks: [
+            {
+                botId,
+                botName: "Scout",
+                serverId,
+                enabled: true,
+                settings: {
+                    lookUp: "asksFirst",
+                    make: "asksFirst",
+                    change: "asksFirst",
+                    deleteSend: "asksFirst",
+                } as const,
+            },
+        ],
+    });
+    const card = (over: Record<string, unknown> = {}) =>
+        ({ actsAs: "Linear", lines: [], options: [], ...over } as unknown as Parameters<typeof knowsOneAccount>[0]);
+    const linear = own("a1", "Linear", held());
+
+    it("is so for one App of that name on this Brick, among other Apps", () => {
+        expect(knowsOneAccount(card(), "bot1", [linear, own("a2", "Gmail")])).toBe(true);
+    });
+
+    it.each<[string, Apps | undefined]>([
+        ["the list is not read", undefined],
+        ["the person has no Apps (a team or lent App)", []],
+        ["no Brick of theirs holds it", [own("a1", "Linear")]],
+        ["another Brick holds it, not this one", [own("a1", "Linear", held("s1", "bot2"))]],
+        ["this Brick holds it under another name", [own("a1", "Work", held())]],
+        ["they have it twice", [linear, own("a2", "Linear", { source: "ready_made" })]],
+        ["a second one has a longer name", [linear, own("a2", "Work Linear")]],
+        ["a second one differs only in case and spaces", [linear, own("a2", " LINEAR ")]],
+        ["the card's own is a link they named", [own("a1", "Linear", { ...held(), source: "link" })]],
+        ["a link they named could be any App", [linear, own("a2", "Tracker", { source: "link" })]],
+        ["a name has no letters to compare", [linear, own("a2", "—")]],
+        ["a second one has the same logo", [{ ...linear, logo: "/l" }, own("a2", "Issues", { logo: "/l" })]],
+        [
+            "their second one needs a new sign-in",
+            [linear, own("a2", "Linear", { connected: false, reconnectRequired: true })],
+        ],
+    ])("is not so where %s", (_why, apps) => {
+        expect(knowsOneAccount(card(), "bot1", apps)).toBe(false);
+    });
+
+    it("does not count a sign-in that was never finished", () => {
+        const half = own("a2", "Linear", { source: "ready_made", connected: false });
+        expect(knowsOneAccount(card(), "bot1", [linear, half])).toBe(true);
+    });
+
+    it("is not so where the Brick or the account is not known", () => {
+        expect(knowsOneAccount(card(), undefined, [linear])).toBe(false);
+        expect(knowsOneAccount(card({ actsAs: undefined }), "bot1", [linear])).toBe(false);
+    });
+
+    it("finds a ready-made App's card by the Brick's own grant", () => {
+        const app = { botId: "bot1", serverId: "s1", name: "Linear" };
+        expect(knowsOneAccount(card({ app }), undefined, [linear])).toBe(true);
+        expect(knowsOneAccount(card({ app: { ...app, serverId: "s9" } }), "bot1", [linear])).toBe(false);
+    });
+
+    it("lets the small card stop opening the full one for the account alone", () => {
+        expect(askGlance(card()).essential).toBe(true);
+        expect(askGlance(card(), true).essential).toBe(false);
+        expect(askGlance(card({ lines: [{ label: "To", text: "Noor" }] }), true).essential).toBe(true);
+    });
+});
+
+describe("a card asked about out loud that only a tap does (paying, deleting)", () => {
+    const pay = { who: "Ali", amount: "500 KWD" };
+    const read = () => readBotAsk(BOT_CHAT_ID, notice({ ...FIELD, needsTap: true, pay }), 50_000)!;
+
+    it("reads that it needs a tap, with who and how much, and never that a yes answers it", () => {
+        expect(read().needsTap).toBe(true);
+        expect(read().sayYes).toBeUndefined();
+        expect(read().pay).toEqual(pay);
+        // Nothing to take off a card that never said a yes answers it, in a call or out of one
+        expect(offeredByVoice(read(), undefined).needsTap).toBe(true);
+        expect(offeredByVoice(read(), undefined).pay).toEqual(pay);
+    });
+
+    it("says who and how much on the phone's small card", () => {
+        expect(askGlance(read()).pay).toEqual(pay);
+        expect(askGlance(read()).essential).toBe(true);
     });
 });

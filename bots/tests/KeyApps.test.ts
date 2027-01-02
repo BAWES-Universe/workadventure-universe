@@ -540,3 +540,13 @@ describe('the two tools of a Brick for keys', () => {
         expect(keyAppsNote(parseKeyApps({ apps: [{ ...APP, working: false }] }), [])).toContain('Replace key');
     });
 });
+
+describe('a call an "allow more" let through', () => {
+    it('names the approval to Orbit in a header, never in the body an older Orbit would refuse', async () => {
+        http.post.mockResolvedValue({ status: 200, data: { ok: true, httpStatus: 200, data: {}, truncated: false } });
+        await callKeyApp({ adminApiUrl: ORBIT, serviceToken: 'svc' }, entryFor('example_lookuppayment'), { chargeId: 'chg_1' }, { botId: 'b1', callId: 'c1', grantIds: ['grant_1'] }, undefined, WAIT);
+        const [, body, config] = http.post.mock.calls[0] as [string, Record<string, unknown>, { headers: Record<string, string> }];
+        expect(config.headers['X-Allowed-By-Grant']).toBe('grant_1');
+        expect(body).not.toHaveProperty('grantIds');
+    });
+});

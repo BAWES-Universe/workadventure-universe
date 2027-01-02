@@ -55,6 +55,26 @@ function rig(script: (string | FakeUtterance)[], options: { maxUtteranceMs?: num
     };
 }
 
+describe('when a stretch of speech began', () => {
+    const started = (r: Rig) => r.sent.filter((m) => m.type === 'user.speech_started') as Extract<OutgoingMessage, { type: 'user.speech_started' }>[];
+
+    it('is counted from the first sound of the voice, however much later the stretch is announced', async () => {
+        const r = rig(['yes']);
+        // Too short to be called speech yet: nothing is announced
+        r.speak(20);
+        await sleep(150);
+        r.speak(400);
+        expect(started(r)).toHaveLength(1);
+        expect(started(r)[0].startedMsAgo).toBeGreaterThanOrEqual(140);
+        await sleep(100);
+        r.pause(440);
+        await sleep(50);
+        expect(r.turns()).toHaveLength(1);
+        expect(r.turns()[0].startedMsAgo).toBeGreaterThanOrEqual(240);
+        expect(r.turns()[0].startedMsAgo).toBeLessThan(5000);
+    });
+});
+
 describe('how long after they stop talking the words come through (#1865)', () => {
     it('says it once for a stretch that became the person\'s line, with the time since they stopped talking and no words', async () => {
         const timings: { participantId: string; hearMs: number }[] = [];

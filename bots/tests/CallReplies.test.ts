@@ -3,7 +3,11 @@
  * answered in the call only when the call's own voice heard them say it.
  */
 import { describe, expect, it, vi } from 'vitest';
+import { newJobCard, rememberNewJobCard } from '../ai/ComputerRequest';
+import { PaidFenceError } from '../matrix/MatrixEventInbox';
 import { BotClient } from '../client/BotClient';
+import { BotManager } from '../server/BotManager';
+import { AvailabilityStatus } from '@workadventure/messages';
 import { CALL_ASK_KEY, rememberingAsks, SAID_WAIT_MS, sayingCallReplies } from '../server/CallReplies';
 import { DmReplyService, type DmPerson, type DmReply } from '../server/DmReplyService';
 import { callSpaceName, callSpokenOf } from '../../libs/shared-utils/src/Space/callSpaceName';
@@ -338,5 +342,168 @@ describe('an answer that waits for the person\'s OK', () => {
         await new Promise((resolve) => setTimeout(resolve, 2));
         expect((await run('b1', person, 'thanks', [], { spoken, roomId: '!a' }))?.callAsk).toBeUndefined();
         expect(CALL_ASK_KEY).toBe('net.bawes.universe.call_ask');
+    });
+});
+
+describe('a question asked out loud before an action', () => {
+    const question = 'I\'ll do this: Send Email. To: ali@example.com. Shall I go ahead?';
+
+    function asking(verdict: unknown, whole = true) {
+        const t = setup();
+        const heardWhole = vi.fn().mockResolvedValue(whole);
+        t.client.startCallReply.mockReturnValue({ say: t.say, moreWords: t.moreWords, done: t.done, heardWhole } as never);
+        Object.assign(t.client, { spokenStartInCall: vi.fn().mockReturnValue(1234) });
+        const asks = { spokenAnswer: vi.fn().mockResolvedValue(verdict), spokenQuestion: vi.fn().mockReturnValue(question), questionHeard: vi.fn() };
+        t.reply.mockResolvedValue({ text: question, media: [] });
+        const run = sayingCallReplies(t.calls as never, t.reply, undefined, asks);
+        const speak = (hooks: object = { spoken, roomId: '!a' }) => run('b1', person, spoken.words, [], hooks);
+        return { ...t, asks, heardWhole, speak };
+    }
+
+    it('counts as asked only once the voice played it whole', async () => {
+        const whole = asking('none');
+        await whole.speak();
+        await Promise.resolve();
+        expect(whole.heardWhole).toHaveBeenCalledWith(question);
+        expect(whole.asks.questionHeard).toHaveBeenCalledWith('b1', '!a', person, question);
+        const cut = asking('none', false);
+        await cut.speak();
+        await Promise.resolve();
+        expect(cut.asks.questionHeard).not.toHaveBeenCalled();
+    });
+
+    it('takes the line for the question with when it began, and keeps a yes from the model', async () => {
+        const t = asking('yes');
+        expect(await t.speak()).toEqual({ text: '', media: [], answeredTogether: true });
+        expect(t.asks.spokenAnswer).toHaveBeenCalledWith('b1', '!a', person, spoken.words, { startedAt: 1234 });
+        expect(t.reply).not.toHaveBeenCalled();
+        expect(t.say).not.toHaveBeenCalled();
+    });
+
+    it('passes on what the worker heard of the line', async () => {
+        const t = asking('yes');
+        const spokenSpeechInCall = vi.fn().mockReturnValue({ speech: 'none', speechReported: true });
+        Object.assign(t.client, { spokenSpeechInCall });
+        await t.speak();
+        expect(spokenSpeechInCall).toHaveBeenCalledWith('space-1', 't1');
+        expect(t.asks.spokenAnswer).toHaveBeenCalledWith('b1', '!a', person, spoken.words, { startedAt: 1234, speech: 'none', speechReported: true });
+    });
+
+    it('sends the new job card after a question asked again', async () => {
+        const newJob = { title: 'Find flights', ask: true, sayYes: true };
+        const t = asking({ again: question, newJob });
+        expect(await t.speak()).toMatchObject({ text: question, newJob });
+        expect(t.reply).not.toHaveBeenCalled();
+    });
+
+    it('sends the new job card left to a tap after the answer to their line, under the key of the first card', async () => {
+        const offer = { title: 'Find flights', ask: true };
+        rememberNewJobCard('!a', offer.title);
+        newJobCard('!a', offer.title)!.key = 'first-key';
+        const t = asking({ newJobAgain: offer });
+        const answer = await t.speak();
+        expect(t.reply.mock.calls[0][4]).toMatchObject({ cardAfter: true });
+        expect(answer).toMatchObject({ text: question, newJob: offer });
+        expect(answer?.newJobSending).toBeUndefined();
+        expect(newJobCard('!a', offer.title)).toEqual({ key: 'first-key' });
+    });
+
+    it('still sends that card when no answer to their line came', async () => {
+        const offer = { title: 'Find flights', ask: true };
+        const t = asking({ newJobAgain: offer });
+        t.reply.mockResolvedValue(null);
+        expect(await t.speak()).toEqual({ text: '', media: [], failed: true, newJob: offer, newJobAlone: true });
+        t.reply.mockRejectedValue(new Error('no memory'));
+        expect(await t.speak()).toEqual({ text: '', media: [], failed: true, newJob: offer, newJobAlone: true });
+        t.reply.mockResolvedValue({ text: '', media: [], artifacts: [] });
+        expect(await t.speak()).toMatchObject({ newJob: offer, newJobAlone: true });
+    });
+
+    it('passes on a paid-work fence that was not confirmed, card or no card', async () => {
+        const t = asking({ newJobAgain: { title: 'Find flights', ask: true } });
+        t.reply.mockRejectedValue(new PaidFenceError('not confirmed'));
+        await expect(t.speak()).rejects.toThrow('not confirmed');
+    });
+
+    it.each([
+        ['the same job keeps its key', 'Find flights', 0],
+        ['another job is a card of its own', 'Find hotels', 1],
+    ])('takes the card the answer itself brings: %s', async (_what, title, sent) => {
+        const t = asking({ newJobAgain: { title: 'Find flights', ask: true } });
+        const newJobSending = vi.fn();
+        t.reply.mockResolvedValue({ text: 'Here.', media: [], newJob: { title, ask: true, sayYes: true }, newJobSending });
+        const answer = await t.speak();
+        expect(answer?.newJob).toEqual({ title, ask: true, sayYes: true });
+        answer?.newJobSending?.();
+        expect(newJobSending).toHaveBeenCalledTimes(sent);
+    });
+
+    it('does not answer the line that card follows together with others', async () => {
+        const { calls } = setup();
+        const dm = Object.assign(Object.create(DmReplyService.prototype), {
+            queues: new Map(),
+            waiting: new Map(),
+            replyNow: vi.fn(async (_bot: string, _person: unknown, text: string) => ({ text: `Answer to ${text}`, media: [] })),
+        }) as DmReplyService;
+        const asks = { spokenAnswer: vi.fn().mockResolvedValue({ newJobAgain: { title: 'Find flights' } }), spokenQuestion: vi.fn(), questionHeard: vi.fn() };
+        const inCall = sayingCallReplies(calls as never, (...args) => dm.reply(...args), undefined, asks);
+        const first = dm.reply('b1', person, 'hello');
+        const typed = dm.reply('b1', person, 'and the hotel');
+        const after = inCall('b1', person, 'what time is it', [], { spoken, roomId: '!a' });
+        const [, , answer] = await Promise.all([first, typed, after]);
+        expect(answer).toMatchObject({ text: 'Answer to what time is it', newJob: { title: 'Find flights' } });
+    });
+
+    it('never takes a typed line or a note from the server as an answer', async () => {
+        const t = asking('yes');
+        await t.speak({ roomId: '!a' });
+        await t.speak({ roomId: '!a', note: true });
+        expect(t.asks.spokenAnswer).not.toHaveBeenCalled();
+        expect(t.reply).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('a caller someone walked up to', () => {
+    const bot = (userIds: number[], availabilityStatus: AvailabilityStatus = AvailabilityStatus.ONLINE, connected = true) => {
+        const client = Object.create(BotClient.prototype) as BotClient;
+        Object.assign(client, { connected, config: { roomUrl: 'room-company' }, players: new Map([[7, { userId: 7, uuid: 'uuid-1', availabilityStatus }]]), bubbles: new Map([[1, userIds]]) });
+        return client;
+    };
+    const manager = (...clients: BotClient[]) => {
+        const bots = Object.create(BotManager.prototype) as BotManager;
+        Object.assign(bots, { bots: new Map(clients.map((client, at) => [`b${at}`, { client }])) });
+        return bots;
+    };
+
+    it('counts as in company where no bot can see them', () => {
+        expect(manager().callerInCompany('uuid-1')).toBe(true);
+        expect(manager(bot([8, 9])).callerInCompany('uuid-2')).toBe(true);
+        // A bot that lost its connection holds what it saw before, which says nothing of now
+        expect(manager(bot([], AvailabilityStatus.ONLINE, false)).callerInCompany('uuid-1')).toBe(true);
+    });
+
+    it('is alone only where a bot sees them with nobody', () => {
+        expect(manager(bot([])).callerInCompany('uuid-1')).toBe(false);
+        expect(manager(bot([8, 9])).callerInCompany('uuid-1')).toBe(false);
+        expect(manager(bot([]), bot([7, 8])).callerInCompany('uuid-1')).toBe(true);
+    });
+
+    it.each([AvailabilityStatus.JITSI, AvailabilityStatus.BBB, AvailabilityStatus.LIVEKIT, AvailabilityStatus.SPEAKER, AvailabilityStatus.LISTENER])('counts a meeting or a stage as company (%s)', (status) => {
+        expect(manager(bot([], status)).callerInCompany('uuid-1')).toBe(true);
+    });
+
+    it('is seen in company only when another person is in their bubble', () => {
+        expect(bot([7, 8]).seesInCompany('uuid-1')).toBe(true);
+        expect(bot([7]).seesInCompany('uuid-1')).toBe(false);
+        expect(bot([8, 9]).seesInCompany('uuid-1')).toBe(false);
+        expect(bot([7, 8]).seesInCompany('uuid-2')).toBe(false);
+    });
+
+    it.each([true, false])('tells the question asked aloud so (%s)', async (company) => {
+        const t = setup();
+        const asks = { spokenAnswer: vi.fn().mockResolvedValue('none'), spokenQuestion: vi.fn(), questionHeard: vi.fn() };
+        const run = sayingCallReplies({ ...t.calls, callerInCompany: () => company } as never, t.reply, undefined, asks as never);
+        await run('b1', person, 'yes', [], { spoken: { turnId: 't1', words: 'yes' }, roomId: '!a' });
+        expect(asks.spokenAnswer.mock.calls[0][4].company).toBe(company ? true : undefined);
     });
 });

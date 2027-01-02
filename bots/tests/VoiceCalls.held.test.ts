@@ -44,12 +44,13 @@ function settingsOf(turnSeconds?: number): VoiceSettings {
     };
 }
 
-const held = (bytes: number, sender: { spaceUserId?: string; tags?: string[] } = {}, receiver = BOT) =>
+/** A clip as the game sends it: by default it says the recording began a little before the clip's own length. `timing`: {} is an older game. */
+const held = (bytes: number, sender: { spaceUserId?: string; tags?: string[] } = {}, receiver = BOT, timing: { startAgeMs?: number; clipId?: string } = { startAgeMs: bytes / 16 + 100 }) =>
     ({
         spaceName: SPACE,
         receiverUserId: receiver,
         sender: { spaceUserId: 'room_7', uuid: 'uuid-7', tags: [], name: 'p', ...sender },
-        spaceEvent: { event: { $case: 'voiceHeld', voiceHeld: { audio: new Uint8Array(bytes).fill(1) } } },
+        spaceEvent: { event: { $case: 'voiceHeld', voiceHeld: { audio: new Uint8Array(bytes).fill(1), ...timing } } },
     } as unknown as PrivateEventPusherToFront);
 
 const sendHeldTurn = (turnId: string, from = 'room_7') =>
@@ -92,6 +93,52 @@ function setup(options: { answer?: HeldAnswer; turnSeconds?: number; group?: boo
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 10));
 
+describe("when a held clip began", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    const at = (now: number) => vi.spyOn(Date, 'now').mockReturnValue(now);
+    const heardOf = async (s: ReturnType<typeof setup>) => {
+        await settled();
+        return s.taken.mock.calls[0][3];
+    };
+
+    it('is the earlier of what its arrival says and what the game says, never later', async () => {
+        for (const [startAgeMs, startedAt] of [[9_000, 91_000], [500, 98_000]]) {
+            at(100_000);
+            const s = setup();
+            s.calls.handlePrivateEvent(held(2 * SECOND, {}, BOT, { startAgeMs }));
+            expect(await heardOf(s)).toMatchObject({ startedAt, latestAt: 98_000 });
+        }
+    });
+
+    it('does not move later with a slow upload, told by the message that goes ahead of the audio', async () => {
+        const s = setup();
+        // Let go after two seconds: the small message arrives at once, the audio ten seconds later
+        at(100_000);
+        s.calls.handlePrivateEvent(held(0, {}, BOT, { startAgeMs: 2_000, clipId: 'c1' }));
+        expect(s.hearClip).not.toHaveBeenCalled();
+        at(110_000);
+        s.calls.handlePrivateEvent(held(2 * SECOND, {}, BOT, { startAgeMs: 2_050, clipId: 'c1' }));
+        expect(await heardOf(s)).toMatchObject({ startedAt: 98_000, latestAt: 108_000 });
+    });
+
+    it("takes nobody else's message ahead for theirs", async () => {
+        const s = setup({ group: true });
+        at(100_000);
+        s.calls.handlePrivateEvent(held(0, { spaceUserId: 'room_8' }, BOT, { startAgeMs: 60_000, clipId: 'c1' }));
+        s.calls.handlePrivateEvent(held(2 * SECOND, {}, BOT, { startAgeMs: 2_000, clipId: 'c1' }));
+        expect(await heardOf(s)).toMatchObject({ startedAt: 98_000 });
+    });
+
+    it('is not known from an older game, which says nothing of it', async () => {
+        const s = setup();
+        s.calls.handlePrivateEvent(held(2 * SECOND, {}, BOT, {}));
+        const heard = await heardOf(s);
+        expect(heard).toMatchObject({ untimed: true });
+        expect(heard.startedAt).toBeUndefined();
+    });
+});
+
 describe('a held clip', () => {
     it('reaches only the hearing and the person who said it: nothing is sent to the worker link, a call or anyone else', async () => {
         const s = setup({ group: true });
@@ -106,7 +153,7 @@ describe('a held clip', () => {
         expect(s.statuses.length).toBe(before.statuses);
         expect(s.drafts).toEqual([['room_7', { turnId: expect.stringMatching(/^held-/), state: 'final', text: 'open the door', onlyYou: true }]]);
         // The bot takes the turn itself: the words never go round as a chat line
-        expect(s.taken.mock.calls).toEqual([[SPACE, 'room_7', 'open the door']]);
+        expect(s.taken.mock.calls).toEqual([[SPACE, 'room_7', 'open the door', expect.objectContaining({ startedAt: expect.any(Number), speechReported: false })]]);
         // The hold is the ask: neither the group's keep-listening gate nor the name is needed
         expect(s.calls.hears).not.toHaveBeenCalled();
         expect(s.meter.add).toHaveBeenCalledWith(expect.objectContaining({ part: 'hearing', ms: 2000, owner: true }));
@@ -133,7 +180,7 @@ describe('a held clip', () => {
         s.calls.handlePrivateEvent(sendHeldTurn(turnId));
         s.calls.handlePrivateEvent(sendHeldTurn(turnId));
         await settled();
-        expect(s.taken.mock.calls).toEqual([[SPACE, 'room_7', 'open the door']]);
+        expect(s.taken.mock.calls).toEqual([[SPACE, 'room_7', 'open the door', expect.objectContaining({ startedAt: expect.any(Number), speechReported: false })]]);
         expect(s.drafts.filter(([to]) => to === 'room_7').map(([, d]) => [d.state, d.text, d.onlyYou])).toEqual([
             ['lost', 'open the door', true],
             ['final', 'open the door', true],
@@ -249,6 +296,20 @@ describe('a held clip', () => {
         await settled();
         expect(s.hearClip).toHaveBeenCalledTimes(2);
         expect(s.drafts.map(([, d]) => d.state)).toEqual(['final', 'final']);
+    });
+
+    it('tells the bot what came through of words that are only offered back, and nothing of a clip taken whole', async () => {
+        const lost = setup({ answer: { ok: false, provider: true, status: 500, text: 'no wait' } });
+        const half = vi.fn();
+        lost.calls.onHalfHeard = half;
+        lost.calls.handlePrivateEvent(held(SECOND));
+        await settled();
+        expect(half.mock.calls).toEqual([[SPACE, 'room_7', 'no wait']]);
+        const whole = setup();
+        whole.calls.onHalfHeard = half;
+        whole.calls.handlePrivateEvent(held(SECOND));
+        await settled();
+        expect(half).toHaveBeenCalledTimes(1);
     });
 
     it('past the longest one stretch of speech may be, offers the words back instead of sending them', async () => {

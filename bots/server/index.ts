@@ -25,6 +25,7 @@ import { createBrickWorkService } from './BrickWorkService';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
 import { rememberingAsks, sayingCallReplies } from './CallReplies';
+import { privateWordsStore } from '../mcp/PrivateWords';
 import { DmReplyService, instructionsFor, type DmRoomLink } from './DmReplyService';
 import { ModelTaskRunner } from './BrickTaskModel';
 import { TaskApps } from './BrickTaskApps';
@@ -52,6 +53,7 @@ import { pretendRunnerOn } from '../ai/ComputerPretendRunner';
 import { ChatPurgeSweeper } from '../services/ChatPurges';
 import { linkOfStore } from '../services/ChatFiles';
 import { COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, fileJobEntry, fileJobVerdict, isBuiltInFileAction } from '../mcp/ComputerFileCard';
+import { isOwnAction, ownEntry, ownVerdict } from '../mcp/OwnActionCard';
 import { askAgainWhenOn, startFileJob } from '../ai/ComputerFileJob';
 import { createMatrixAppServiceRouter, type MatrixAppServiceRouter } from '../matrix/MatrixAppServiceRouter';
 import { createEventInbox, RECOVER_EVERY_MS } from '../matrix/MatrixEventInbox';
@@ -210,10 +212,12 @@ const approvals = new ToolApprovals({
     nearby: nearbyAsks,
     questions,
     // The two cards of a chat file going to the Brick's computer are asked and run here, never through a tool server: the gate always says "ask" for them
-    gate: { decide: async (call) => (isBuiltInFileAction(call.toolName, call.serverId) ? fileJobVerdict(call.toolName) : aiService.gate.decide(call)) },
+    // So are the Brick's own actions that can't be undone, asked for out loud (ai/OwnActions.ts)
+    gate: { decide: async (call) => (isOwnAction(call.toolName, call.serverId) ? ownVerdict() : isBuiltInFileAction(call.toolName, call.serverId) ? fileJobVerdict(call.toolName) : aiService.gate.decide(call)) },
     tools: {
-        find: async (botId, toolName, serverId) => (isBuiltInFileAction(toolName, serverId) ? fileJobEntry(botId, toolName) : aiService.findToolEntry(botId, toolName, serverId)),
+        find: async (botId, toolName, serverId) => (isOwnAction(toolName, serverId) ? ownEntry(botId, toolName) : isBuiltInFileAction(toolName, serverId) ? fileJobEntry(botId, toolName) : aiService.findToolEntry(botId, toolName, serverId)),
         run: async (botId, entry, toolName, args, playerUuid, use) => {
+            if (isOwnAction(toolName, entry.serverId)) return aiService.runOwnAction(botId, args, playerUuid, use.callId);
             // The tap on "Start on the computer": the job starts from the arguments the card was saved with
             if (isBuiltInFileAction(toolName, entry.serverId) && toolName === COMPUTER_FILE_JOB_TOOL) return startFileJob(adminApiService, botId, playerUuid, args, use.callId, Date.now(), use.afterCard, use.approvedAt);
             // The tap on "It's on, ask me again": the first card is asked again, only if the computer is on
@@ -241,6 +245,15 @@ const approvals = new ToolApprovals({
         keep: (actionId, audience) => botRegistry.keepCardAudience(actionId, audience),
         read: (actionId) => botRegistry.cardAudience(actionId),
     },
+    // A memory's words on a card and in the spoken question are redacted once it ends (PrivateWords). What is still to take out
+    // is kept in the shared store, so a restart does not leave them; with a store expected and away, the words are not sent
+    privateWords: {
+        chat: {
+            find: (botId, roomId, mark, since) => (matrixBridge ? matrixBridge.privateWordsIn(botId, roomId, mark, since) : Promise.reject(new Error('Direct messages are off'))),
+            redact: (botId, roomId, eventId) => (matrixBridge ? matrixBridge.redactPrivateWords(botId, roomId, eventId) : Promise.reject(new Error('Direct messages are off'))),
+        },
+        store: privateWordsStore(() => botRegistry.evidenceClient(), () => botRegistry.sharedStoreExpected()),
+    },
     followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(),
     // GitHub said no to a call the owner approved: their card, where the card that asked was
     gitHubCard: async ({ botId, roomId, person, nearby }, card) => {
@@ -251,6 +264,7 @@ const approvals = new ToolApprovals({
 // A call waiting on a card is not a quiet one (#2004): the server's own quiet end asks before it hangs up
 botManager.setCallCards((botId, roomId, account, since) => approvals.shownSince(botId, roomId, { uuid: account } as Parameters<typeof approvals.shownSince>[2], since));
 aiService.useApprovals(approvals);
+approvals.clearPrivateWords();
 aiService.useNearbyAsks(nearbyAsks);
 let dmRoom: ((botId: string) => Promise<DmRoomLink | undefined>) | undefined;
 let directChat: ((botId: string, chatId: string) => Promise<DirectChatAnswer>) | undefined;
@@ -360,7 +374,7 @@ async function setupMatrix(): Promise<void> {
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
         // A line said in a live call is answered out loud there too (#2004)
-        reply: sayingCallReplies(botManager, (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks), approvalAsks.since),
+        reply: sayingCallReplies(botManager, (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks), approvalAsks.since, approvals),
         keepPosted: (botId, person, words, at, eventId, posted) => dmReplyService.keepPosted(botId, person, words, at, eventId, posted),
         forgetMark: (botId) => dmReplyService.forgetMark(botId),
         rooms: botRegistry,

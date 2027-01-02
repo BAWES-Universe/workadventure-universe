@@ -21,6 +21,7 @@ import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
+import { noteJobWords } from './ComputerJobWords';
 import { parseAnswerSetting, type AnswerLength, type AnswerSetting } from '../../libs/shared-utils/src/AnswerSetting';
 import { SAVED_IDS_HEADERS } from '../utils/playerId';
 
@@ -346,6 +347,12 @@ export interface BrickItemView {
     lastRunAt: string | null;
     /** The one question a goal has open for its person (close it, keep going, change it), when Orbit says so. */
     asking?: 'unsure' | 'date_passed' | null;
+    /** What a goal with no timed check waits for, the goal a check belongs to, who paused it, and a goal's progress. */
+    waitingFor?: string | null;
+    parentId?: string | null;
+    pausedBy?: 'owner' | 'brick_deleted' | 'goal' | 'template' | null;
+    statusLine?: string | null;
+    steps?: unknown[];
 }
 
 /** Orbit's answer to "can this person do this with this bot?" (POST /api/bots/:id/access). */
@@ -2494,6 +2501,8 @@ export class AdminApiService {
         const job = data?.job;
         // A job with no id is no job: a reply that says it worked without saying which job is asked for by its key like one that did not say
         if (data?.ok === true && job && typeof job.id === 'string' && job.id !== '' && typeof job.status === 'string') {
+            // What it was told is kept, so a later "try again" said out loud is judged by it (ComputerJobWords.ts)
+            noteJobWords(job.id, ask.title, ask.brief, ask.continuesJobId);
             return {
                 ok: true,
                 job: { id: job.id, status: job.status, queuedFor: typeof job.queuedFor === 'string' ? job.queuedFor : null },
@@ -2716,6 +2725,7 @@ export class AdminApiService {
                 const job = entry as Record<string, unknown>;
                 if (typeof job?.jobId === 'string' && typeof job.botId === 'string' && typeof job.title === 'string' && !seen.has(job.jobId)) {
                     seen.add(job.jobId);
+                    noteJobWords(job.jobId, job.title, typeof job.brief === 'string' ? job.brief : null, typeof job.continuesJobId === 'string' ? job.continuesJobId : undefined);
                     found.push({ jobId: job.jobId, botId: job.botId, title: job.title, brief: typeof job.brief === 'string' ? job.brief : null, writes: job.writes !== false, hasTurn: job.hasTurn === true, ...(typeof job.continuesJobId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(job.continuesJobId) ? { continuesJobId: job.continuesJobId } : {}), ...(Array.isArray(job.files) && job.files.some((name: unknown) => typeof name === 'string') ? { files: (job.files as unknown[]).filter((name): name is string => typeof name === 'string').slice(0, 4) } : {}) });
                 }
             }

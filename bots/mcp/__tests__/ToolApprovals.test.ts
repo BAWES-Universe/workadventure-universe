@@ -119,6 +119,13 @@ class FakeOrbit {
         this.revoked.push(input.reason);
         this.grants = [];
     }
+    /** What Orbit does when the App is signed in again: every card not started closes, and every "allow more" ends. */
+    signInAgain() {
+        for (const action of this.actions.values()) {
+            if (action.status === 'waiting' || action.status === 'approved') this.put(action, { status: 'closed', closedReason: 'signed_in_again' });
+        }
+        this.grants = [];
+    }
 }
 
 interface Setup {
@@ -290,6 +297,33 @@ describe('a card that also asks about changing a GitHub workflow (consensus 9 De
         expect(field(held.sent.at(-1)!.content).answer).toMatchObject({ option: 'approve', result: 'Created WEB-12' });
     });
 
+    it('keeps how the run ended when the slow edit returns while Orbit is still being told', async () => {
+        let release: () => void = () => undefined;
+        const held = setup({ hold: { call: 1, until: new Promise<void>((resolve) => (release = resolve)) } });
+        const finish = held.orbit.finish.bind(held.orbit);
+        let told: () => void = () => undefined;
+        const telling = new Promise<void>((resolve) => (told = resolve));
+        vi.spyOn(held.orbit, 'finish').mockImplementation(async (...args: Parameters<typeof finish>) => {
+            await telling;
+            return finish(...args);
+        });
+        await held.approvals.propose(input());
+        const edited = held.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
+        await settle();
+        await held.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        const before = held.sent.length;
+        release();
+        await edited;
+        await settle();
+        // Only the slow edit itself: a redraw of the bare pick now could land after the ending and hide it
+        expect(held.sent).toHaveLength(before + 1);
+        told();
+        await settle();
+        await settle();
+        expect(field(held.sent.at(-1)!.content).answer).toMatchObject({ option: 'approve', result: 'Created WEB-12' });
+    });
+
     it('stops a tap on a card that did not ask about a workflow when the check now finds the change touches one, and runs nothing', async () => {
         await s.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
         s.decide.mockResolvedValue({ ...ASK, coversWorkflows: true });
@@ -402,7 +436,7 @@ describe('Create (approve)', () => {
         await settle();
         expect(s.run).toHaveBeenCalledTimes(1);
         // The call's id is the attempt's and the heading the saved action's: what an App on a connection is checked with (#2001)
-        expect(s.run).toHaveBeenCalledWith('b1', ENTRY, 'create_issue', ARGS, 'uuid-sara', { callId: 'att_act_1', heading: 'changesThings', afterCard: expect.any(Function), askedAt: expect.any(Number) });
+        expect(s.run).toHaveBeenCalledWith('b1', ENTRY, 'create_issue', ARGS, 'uuid-sara', { callId: 'att_act_1', heading: 'changesThings', approved: true, afterCard: expect.any(Function), askedAt: expect.any(Number) });
         expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'succeeded' }]);
         const edit = s.sent.at(-1)!.content;
         expect(edit['m.relates_to']).toEqual({ rel_type: 'm.replace', event_id: '$card0' });
@@ -460,6 +494,68 @@ describe('Create (approve)', () => {
         await Promise.all([first, second]);
         await settle();
         expect(s.run).toHaveBeenCalledTimes(1);
+    });
+
+    describe('the App is signed in again while a card waits', () => {
+        const drawn = (id: string) => s.sent.map((c) => field(c.content)).filter((ask) => ask.id === id).at(-1)!;
+
+        it.each([
+            ['a tap on the action', { action: 'decide', option: 'approve' }],
+            ['allow more', { action: 'decide', option: 'approveAndRemember' }],
+            ['more time', { action: 'moreTime' }],
+        ])('runs nothing on %s, shows the old card closed and asks again', async (_name, tapped) => {
+            await s.approvals.propose(input());
+            s.orbit.signInAgain();
+            await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, tapped));
+            await settle();
+            expect(s.run).not.toHaveBeenCalled();
+            expect(drawn('act_1').answer).toEqual({ closed: true, signedInAgain: true });
+            expect(drawn('act_2')).toMatchObject({ revision: 1 });
+            expect(drawn('act_2').answer).toBeUndefined();
+            // The new card is the new sign-in's and runs on its own tap
+            await s.approvals.handleTap('b1', ROOM, SARA, tap('act_2', 1, { action: 'decide', option: 'approve' }));
+            await settle();
+            expect(s.run).toHaveBeenCalledTimes(1);
+        });
+
+        it('asks again when the sign-in lands between the tap and the run', async () => {
+            await s.approvals.propose(input());
+            const claim = s.orbit.claim.bind(s.orbit);
+            s.orbit.claim = async (bot, id) => {
+                s.orbit.claim = claim;
+                s.orbit.signInAgain();
+                return claim(bot, id);
+            };
+            await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+            await settle();
+            expect(s.run).not.toHaveBeenCalled();
+            expect(drawn('act_1').answer).toEqual({ closed: true, signedInAgain: true });
+            expect(drawn('act_2').answer).toBeUndefined();
+        });
+
+        it('asks nothing again after a no', async () => {
+            await s.approvals.propose(input());
+            s.orbit.signInAgain();
+            await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'decline' }));
+            await settle();
+            expect(drawn('act_1').answer).toEqual({ closed: true, signedInAgain: true });
+            expect(s.orbit.log.filter((entry) => entry === 'create')).toHaveLength(1);
+        });
+
+        it('says aloud why nothing was done after a spoken yes', async () => {
+            await s.approvals.propose(input());
+            s.orbit.signInAgain();
+            await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }), true);
+            expect(s.said).toContain('The App was signed in again, so nothing was done.');
+        });
+
+        it('puts up a new card when the same call comes again, never waiting on the closed one', async () => {
+            await s.approvals.propose(input());
+            s.orbit.signInAgain();
+            await s.approvals.propose(input());
+            expect(drawn('act_1').answer).toEqual({ closed: true, signedInAgain: true });
+            expect(drawn('act_2').answer).toBeUndefined();
+        });
     });
 
     it('checks the tool, the person and the settings again right before the call', async () => {
@@ -1042,6 +1138,23 @@ describe("a ready-made App's actions on a Brick (Ask, Do, Ignore)", () => {
         expect(card.app).toEqual({ botId: 'b1', serverId: 'g1', name: 'Gmail' });
     });
 
+    it("says which of the Brick's Apps would act, for a connected one, and never an account's address", async () => {
+        const entry = { ...LABEL_ENTRY, connectionId: 'c1' };
+        const t = setup({ entry, verdict: ASK_LABEL });
+        await t.approvals.propose(labelInput({ entry }));
+        expect(field(t.sent[0].content).grant).toBe('g1');
+        await t.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        // The card rebuilt after the tap names it too
+        expect(field(t.sent.at(-1)!.content).grant).toBe('g1');
+        expect(Object.keys(field(t.sent[0].content))).not.toContain('account');
+
+        // A Brick's own server is nobody's App: nothing to name
+        const own = setup({ entry: LABEL_ENTRY, verdict: ASK_LABEL });
+        await own.approvals.propose(labelInput());
+        expect(field(own.sent[0].content).grant).toBeUndefined();
+    });
+
     it('checks that action again in its own App before it runs', async () => {
         const t = setup({ entry: LABEL_ENTRY, verdict: ASK_LABEL });
         await t.approvals.propose(labelInput());
@@ -1049,7 +1162,7 @@ describe("a ready-made App's actions on a Brick (Ask, Do, Ignore)", () => {
         await settle();
         expect(t.find).toHaveBeenCalledWith('b1', 'GMAIL_ADD_LABEL_TO_EMAIL', 'g1');
         expect(t.decide).toHaveBeenCalledWith(expect.objectContaining({ toolName: 'GMAIL_ADD_LABEL_TO_EMAIL', serverId: 'g1', appName: 'Gmail', args: LABEL_ARGS }));
-        expect(t.run).toHaveBeenCalledWith('b1', LABEL_ENTRY, 'GMAIL_ADD_LABEL_TO_EMAIL', LABEL_ARGS, 'uuid-sara', { callId: 'att_act_1', heading: 'changesThings', afterCard: expect.any(Function), askedAt: expect.any(Number) });
+        expect(t.run).toHaveBeenCalledWith('b1', LABEL_ENTRY, 'GMAIL_ADD_LABEL_TO_EMAIL', LABEL_ARGS, 'uuid-sara', { callId: 'att_act_1', heading: 'changesThings', approved: true, afterCard: expect.any(Function), askedAt: expect.any(Number) });
     });
 
     it('runs nothing when the action was turned off since the card was shown', async () => {
@@ -1068,7 +1181,9 @@ describe("a ready-made App's actions on a Brick (Ask, Do, Ignore)", () => {
         await t.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approveAndRemember' }));
         await settle();
         expect(t.orbit.grants.map((grant) => grant.toolName)).toEqual(['GMAIL_ADD_LABEL_TO_EMAIL']);
-        expect(await t.approvals.remembered(labelInput({ args: { ...LABEL_ARGS, note: 'another' } }))).toBe(true);
+        // The approval itself is named, so that Orbit's send step can refuse once it has ended
+        expect(await t.approvals.remembered(labelInput({ args: { ...LABEL_ARGS, note: 'another' } }))).toBe('grant_1');
+        expect(await t.approvals.propose(labelInput({ args: { ...LABEL_ARGS, note: 'another' } }))).toEqual({ kind: 'run', grantId: 'grant_1' });
         expect(await t.approvals.remembered(labelInput({ toolName: 'GMAIL_MOVE_TO_FOLDER' }))).toBe(false);
         // Sending or deleting is never remembered
         expect(await t.approvals.remembered(labelInput({ decision: { ...ASK_LABEL, heading: 'deletesOrSends' } }))).toBe(false);

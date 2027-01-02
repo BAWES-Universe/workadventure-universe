@@ -4,6 +4,10 @@
  * What is said while holding is recorded apart from the call: its own microphone stream, which is never given to the bubble,
  * the meeting or a broadcast, and is closed as soon as the finger lifts. Nothing leaves this device while the button is held.
  * Letting go sends one clip to that bot alone; sliding away (or anything that interrupts the hold) throws it away unsent.
+ *
+ * With the clip goes how long ago its recording began, so a slow upload does not make it look newer than it is (a "yes" said
+ * during the bot's question is no answer to it). That is told twice: the moment the button is let go, in a message small
+ * enough not to wait on the audio, and again with the audio.
  */
 import { HOLD_CANCEL_PX, HOLD_START_MS } from "../VoiceNote/HoldGesture";
 import {
@@ -19,6 +23,15 @@ const HELD_RATE = 16000;
 
 /** `listening`: the microphone is recording. `away`: it still is, and letting go now throws it all away. */
 export type HoldPhase = "idle" | "starting" | "listening" | "away";
+
+/** Which clip this is, and how long before the sending its recording began. */
+export interface HeldClip {
+    clipId: string;
+    startAgeMs: number;
+}
+
+/** To one bot: the small message that goes ahead has no audio. */
+export type SendHeld = (audio: Uint8Array, clip: HeldClip) => void;
 
 export interface HeldRecording {
     stop: () => Promise<{ file: File; details: VoiceNoteDetails }>;
@@ -77,8 +90,10 @@ export class HoldToTalk {
     private phase: HoldPhase = "idle";
     /** Each press has its own number: whatever an earlier one is still waiting for is thrown away. */
     private press = 0;
-    private send: ((audio: Uint8Array) => void) | undefined;
+    private send: SendHeld | undefined;
     private recording: HeldRecording | undefined;
+    /** When the recording of this press began (performance.now, which a changed clock does not move). */
+    private recordingSince = 0;
     private startTimer: ReturnType<typeof setTimeout> | undefined;
     private maxTimer: ReturnType<typeof setTimeout> | undefined;
     private from = { x: 0, y: 0 };
@@ -89,7 +104,7 @@ export class HoldToTalk {
     constructor(private readonly deps: HoldToTalkDeps) {}
 
     /** A finger or the mouse button went down. `send` is kept from now: the clip goes to the bot that was pressed, or nowhere. */
-    down(x: number, y: number, send: (audio: Uint8Array) => void): void {
+    down(x: number, y: number, send: SendHeld): void {
         this.cancel();
         const press = ++this.press;
         this.send = send;
@@ -173,14 +188,20 @@ export class HoldToTalk {
             return;
         }
         this.recording = recording;
+        this.recordingSince = performance.now();
         this.setPhase(this.away ? "away" : "listening");
         // A clip is as long as a voice note at most: it goes then, as if they had let go
         this.maxTimer = setTimeout(() => this.up(), VOICE_NOTE_MAX_SECONDS * 1000);
     }
 
-    private async finish(recording: HeldRecording, send: (audio: Uint8Array) => void): Promise<void> {
+    private async finish(recording: HeldRecording, send: SendHeld): Promise<void> {
+        const since = this.recordingSince;
+        const clipId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+        // At least 1: 0 reads as not told
+        const clip = () => ({ clipId, startAgeMs: Math.max(1, Math.ceil(performance.now() - since)) });
+        send(new Uint8Array(), clip());
         const { file } = await recording.stop();
         const audio = await this.deps.encode(file);
-        if (audio.length > 0) send(audio);
+        if (audio.length > 0) send(audio, clip());
     }
 }

@@ -67,13 +67,12 @@ describe('a yes said in a call starts no computer job', () => {
         expect(blockedComputerCall(request, 'use_computer', start, chat.memory)).toBeUndefined();
     });
 
-    it('neither retries, picks, carries a paused job on nor answers a job with it', () => {
+    it('neither retries, picks nor answers a job with it, and carries on or reorders as a typed yes does', () => {
         const retry = computerRequest(offered('Try again', true).memory);
         expect(blockedComputerCall(retry, 'use_computer', { ...start, try_again: true }, undefined)).toBe(SPOKEN_CONSENT_NOTE);
         const yes = computerRequest(offered('yes', true).memory);
-        for (const control of ['resume_computer_job', 'tell_computer_job', 'computer_job_first']) {
-            expect(blockedComputerCall(yes, control, {}, undefined)).toBe(SPOKEN_CONSENT_NOTE);
-        }
+        expect(blockedComputerCall(yes, 'tell_computer_job', {}, undefined)).toBe(SPOKEN_CONSENT_NOTE);
+        for (const control of ['resume_computer_job', 'computer_job_first']) expect(blockedComputerCall(yes, control, {}, undefined)).toBeUndefined();
         expect(askBeforeNewJob(retry, 'use_computer', { ...start, try_again: true })).toBeUndefined();
         const typed = computerRequest(offered('Try again', false).memory);
         expect(blockedComputerCall(typed, 'use_computer', { ...start, try_again: true }, undefined)).toBeUndefined();
@@ -189,10 +188,11 @@ describe('a tool the model calls on words said out loud', () => {
 
     const WAITING: Job[] = [{ id: 'j1', title: 'Book the hotel', status: 'waiting' }];
 
-    it.each(["Let's do it", 'Yes, book it', 'Sounds good', 'تمام احجزه', 'Yes, pay it', 'Yes, resume it'])('"%s" starts, carries on and is passed on to no job', async (words) => {
+    it.each(["Let's do it", 'Yes, book it', 'Sounds good', 'تمام احجزه', 'Yes, pay it', 'Yes, resume it'])('"%s" starts no job, and nothing that names no job is passed on to one', async (words) => {
         for (const live of [[], WAITING, null]) {
             const t = turn(words, live);
-            for (const name of ['use_computer', 'tell_computer_job', 'resume_computer_job', 'computer_job_first']) {
+            // Words for a job are passed on only when its jobs could be read and they need no yes (OwnActions); here they cannot be read
+            for (const name of ['use_computer', 'tell_computer_job']) {
                 const result = await t.call(name, { job: 'Book the hotel', message: words });
                 expect(result.success).toBe(false);
             }
@@ -219,16 +219,11 @@ describe('a tool the model calls on words said out loud', () => {
         expect(waiting.control).toHaveBeenCalledTimes(1);
     });
 
-    it('runs no Instant App, takes no payment setup and starts nothing that repeats, but still quiets what is kept', async () => {
+    it('runs no Instant App, takes no payment setup and deletes nothing without a card, but does what can be taken back', async () => {
         const t = turn('Yes, do it', []);
         for (const [name, args] of [
             ['instant_app_exa_search', { query: 'hotels' }],
             ['take_payments_on_page', { artifact: 'a', app: 'x', amount: '1', currency: 'KWD' }],
-            ['set_watch', { text: 'x' }],
-            ['set_briefing', { text: 'x' }],
-            ['set_goal', { text: 'x' }],
-            ['change_task', { id: '1', action: 'run_now' }],
-            ['change_task', { id: '1', action: 'resume' }],
             // Deleting what is remembered has no card and cannot be undone
             ['forget_memory', { about: 'my birthday' }],
             // How much the Brick says is saved at once, its Undo only afterwards
@@ -239,11 +234,22 @@ describe('a tool the model calls on words said out loud', () => {
         expect(t.instant).not.toHaveBeenCalled();
         expect(t.key).not.toHaveBeenCalled();
         expect(t.task).not.toHaveBeenCalled();
-        await t.call('set_reminder', { text: 'Call Ali', in_minutes: 20 });
-        await t.call('change_task', { id: '1', action: 'pause' });
-        expect(t.task).toHaveBeenCalledTimes(2);
+        // Each of these can be stopped or taken back
+        for (const [name, args] of [
+            ['set_reminder', { text: 'Call Ali', in_minutes: 20 }],
+            ['set_watch', { text: 'x' }],
+            ['set_briefing', { text: 'x' }],
+            ['set_goal', { text: 'x' }],
+            ['change_task', { id: '1', action: 'run_now' }],
+            ['change_task', { id: '1', action: 'resume' }],
+            ['change_task', { id: '1', action: 'pause' }],
+        ] as const) {
+            await t.call(name, args);
+        }
+        expect(t.task).toHaveBeenCalledTimes(7);
+        // No card could be shown here, so cancelling is not run
         expect(await t.call('change_task', { id: '1', action: 'cancel' })).toEqual({ success: false, outcome: 'not_sent', note: SPOKEN_NOT_RUN_NOTE });
-        expect(t.task).toHaveBeenCalledTimes(2);
+        expect(t.task).toHaveBeenCalledTimes(7);
         const typed = turn('search hotels', [], false);
         await typed.call('instant_app_exa_search', { query: 'hotels' });
         expect(typed.instant).toHaveBeenCalledTimes(1);

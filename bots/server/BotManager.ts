@@ -1296,6 +1296,17 @@ export class BotManager {
         }
     }
 
+    /**
+     * Whether this account may have someone else there, for words said in `call`. Yes when any bot sees them with others, or
+     * their game says someone is beside them (at any moment since `since`, when the words began). No when their game says
+     * nobody is, or a bot sees them alone. With neither (an older game page, seen by no bot), yes.
+     */
+    callerInCompany(account: string, call?: { client: BotClient; spaceName: string }, since?: number): boolean {
+        const bots = [...this.bots.values()];
+        if (bots.some((bot) => bot.client.seesInCompany(account))) return true;
+        return call?.client.callerBeside(call.spaceName, since) ?? !bots.some((bot) => bot.client.seesAlone(account));
+    }
+
     /** The live call this account has with this bot, if any. */
     callOf(botId: string, account: string): { client: BotClient; spaceName: string } | undefined {
         for (const [key, call] of this.calls) {
@@ -1369,6 +1380,10 @@ export class BotManager {
             const allowed = await this.callerMayCall(call);
             if (!allowed && this.calls.get(key) === call) await this.endLiveCall(key);
             return allowed;
+        };
+        // A no in words that came through only in part cancels what the call's direct chat is being asked
+        client.onCallHalfHeard = (words) => {
+            if (call.roomId) this.aiService.halfHeard?.(botId, call.roomId, call.account, words);
         };
         // The caller is in the space (or was before the bot): the join deadline no longer applies
         let callerIn = false;

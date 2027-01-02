@@ -189,6 +189,31 @@ describe('a search on a Brick with Gmail and Calendar', () => {
         // ownA (OK given) and Calendar answer now; ownB waits on its card
         expect(execute.mock.calls.map((args: unknown[]) => args[0]).sort()).toEqual(['cal1', 'ownA']);
     });
+
+    it('names the remembered approval to the App it covers, and only there', async () => {
+        // A person's own link on a connection, whose search was confirmed as Asks first (a ready-made App's lookups never ask)
+        const own: ToolServerEntry = { botId: 'b1', serverId: 'own1', serverUrl: 'https://own.example/mcp', authType: 'none', serverName: 'My link', connectionId: 'c9', fingerprint: 'fp-own' };
+        const ownPolicy: ServerPolicy = {
+            serverId: 'own1',
+            kind: 'tools',
+            state: 'confirmed',
+            policyRevision: 2,
+            settings: DEFAULTS,
+            tools: new Map<string, PolicyTool>([[SEARCH, { name: SEARCH, heading: 'looksUp', fingerprint: 'fp-own', suggestedHeading: 'looksUp', confirmed: true, setting: 'asksFirst' }]]),
+        };
+        const { service, propose } = twoApps(gmailPolicy(), calendarPolicy());
+        const appUse = vi.fn(async (_bot: string, _server: string, _request: { grantIds?: string[] }) => ({ allowed: true }));
+        service.useAppUse(appUse as never);
+        propose.mockImplementationOnce((async () => ({ kind: 'run', grantId: 'grant_look' })) as never);
+        const read = vi.fn(async (_bot: string, serverId: string) => (serverId === 'own1' ? ownPolicy : serverId === 'cal1' ? calendarPolicy() : gmailPolicy()));
+        service['toolGate'] = new ToolGate({ read } as never, { check: vi.fn(async () => ({ kind: 'allowed', allowed: true })) } as never, { canManageBotTools: async () => false });
+        const servers = new Map<string, ToolServerEntry>([[SEARCH, { ...own, otherApps: [CALENDAR] }]]);
+        await service['executeToolCalls']([{ id: 'c1', name: SEARCH, arguments: '{"queries":[{"use_case":"events"}]}' }], undefined, undefined, servers as never, 'uuid-khalid', undefined, 'b1', 7);
+        expect(appUse.mock.calls.map((args) => [args[1], args[2].grantIds])).toEqual([
+            ['own1', ['grant_look']],
+            ['cal1', undefined],
+        ]);
+    });
 });
 
 describe('the schemas of actions on a Brick with Gmail and Calendar', () => {

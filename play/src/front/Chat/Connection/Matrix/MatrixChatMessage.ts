@@ -278,7 +278,7 @@ export class MatrixChatMessage implements ChatMessage {
     /** A Brick's offer to connect an App (#2001): "Connect your calendar?". */
     appOffer: AppOffer | undefined;
     /** The job Orbit would not carry on (finding 6): the card under the answer offers starting it afresh. */
-    newJobOffer: { title: string; ask?: true; running?: string } | undefined;
+    newJobOffer: { title: string; ask?: true; running?: string; sayYes?: true; receivedAt?: number } | undefined;
     /** The chat someone had with the Brick for guests, brought along when they signed in (#1997). */
     guestChat: GuestChatLine[];
     /** A card a bot's notice asks one answer with (#1657): the bot server edits the same notice as the card ends. */
@@ -695,9 +695,27 @@ export class MatrixChatMessage implements ChatMessage {
             brickWork: readBrickWorkNote(sender, content),
             brickOffer: readBrickOffer(sender, content),
             appOffer: readAppOffer(sender, content),
-            newJobOffer: readNewJobOffer(sender, content),
+            newJobOffer: this.readNewJob(sender, content),
             guestChat: readGuestChat(sender, content),
         };
+    }
+
+    /** The "Start a new job" card as last edited: the bot server takes "say yes" off it with an edit. */
+    private readNewJob(sender: string | undefined, content: Record<string, unknown>): MatrixChatMessage["newJobOffer"] {
+        const sent = readNewJobOffer(sender, content);
+        if (!sent) return undefined;
+        const edit = this.newestEdit().content;
+        const job = (edit && readNewJobOffer(sender, edit)) || sent;
+        return job.sayYes ? { ...job, receivedAt: this.event.localTimestamp } : job;
+    }
+
+    /** An edit of a "Start a new job" card: only its own sender can change it. */
+    public modifyNewJob(sender: string | undefined, newContent: Record<string, unknown> | undefined) {
+        if (!this.newJobOffer || !sender || sender !== this.event.getSender() || !newContent) return;
+        const job = readNewJobOffer(sender, newContent);
+        if (!job) return;
+        this.newJobOffer = job.sayYes ? { ...job, receivedAt: this.event.localTimestamp } : job;
+        this.onCardsChanged?.();
     }
 
     /**
@@ -1043,7 +1061,8 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     private getIsModified() {
-        return this.event.replacingEventId() !== undefined;
+        // The bot server's own edit of a "Start a new job" card changes no word: the message is not marked as edited
+        return !this.newJobOffer && this.event.replacingEventId() !== undefined;
     }
 
     public getFormattedBody(): string {

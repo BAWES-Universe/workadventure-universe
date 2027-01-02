@@ -251,6 +251,8 @@ export const END_FOLLOW_UP_RULE = `\n\n**WHEN THIS PERSON IS DONE TALKING WITH Y
  * to hear it all is the Brick's own judgement, in any language.
  */
 export const READ_IT_ALL_RULE = `\n\n**IF THEY ASK TO HEAR IT ALL:** If this person asks you to read it all or to hear the whole of what you just wrote (in any language), reply with one short sentence in their language saying you will, and add "readItAll": true to the JSON of your [EMOTION_UPDATE] block. In every other case leave "readItAll" out.`;
+/** The voice rule of 24 Dec 2026, for what the words of a call need: what can be undone is just done, and a "no" afterwards. */
+export const SAID_AND_DONE_RULE = `\n\n**AFTER YOU DO SOMETHING IN A CALL:** When it can be undone, say it is done in a few words ("Added.") and do not remind them that it can be undone or changed, also when a tool's note says to mention that. If they then say no ("No!", "please no", "let's change it"), take it as about what you just did: undo or change it with your tools where one can. Where none can, say plainly that it can't be taken back and offer the best fix. Never say something was stopped or undone unless a tool answered that it was.`;
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -369,7 +371,7 @@ export function buildSystemPromptWithEnds(parts: SystemPromptParts): BuiltSystem
     // After the Now line: it changes as files come, so the cached part above stays the same
     if (recentFiles) systemPrompt += recentFiles;
     if (endFollowUp) systemPrompt += END_FOLLOW_UP_RULE;
-    if (speaking) systemPrompt += READ_IT_ALL_RULE;
+    if (speaking) systemPrompt += READ_IT_ALL_RULE + SAID_AND_DONE_RULE;
     systemPrompt += brick ? BRICK_CLOSING_REMINDER : CLOSING_REMINDER;
     return { prompt: systemPrompt, cacheEnds };
 }

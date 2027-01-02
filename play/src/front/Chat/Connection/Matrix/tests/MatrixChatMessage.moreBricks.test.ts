@@ -106,6 +106,28 @@ describe("more Bricks in a Brick's chat (#1996)", () => {
         expect(message(BRICK, { msgtype: "m.text", body: "All done." }).newJobOffer).toBeUndefined();
     });
 
+    it('takes "say yes" off a new job card when the bot edits it, without marking the message edited', () => {
+        const job = { title: "Visa form", ask: true, sayYes: true };
+        const content = { msgtype: "m.text", body: "Visa form", "universe.computer_new_job_offer": job };
+        const card = message(BRICK, content);
+        expect(card.newJobOffer).toEqual({ ...job, receivedAt: 101_000 });
+        const unsaid = { ...content, "universe.computer_new_job_offer": { title: "Visa form", ask: true } };
+        card.modifyNewJob(ME, unsaid);
+        expect(card.newJobOffer?.sayYes).toBe(true);
+        card.modifyNewJob(BRICK, unsaid);
+        expect(card.newJobOffer).toEqual({ title: "Visa form", ask: true });
+        expect(get(card.isModified)).toBe(false);
+
+        // Read again from history, with the edit bundled
+        const later = textEvent(BRICK, content);
+        later.getUnsigned = () => ({ "m.relations": { "m.replace": { content: { "m.new_content": unsaid } } } });
+        later.replacingEventId = () => "$edit";
+        later.replacingEvent = () => null;
+        const read = new MatrixChatMessage(later, fakeRoom(), false, true);
+        expect(read.newJobOffer).toEqual({ title: "Visa form", ask: true });
+        expect(get(read.isModified)).toBe(false);
+    });
+
     it("takes neither from a person's own message", () => {
         const mine = message(ME, {
             msgtype: "m.text",

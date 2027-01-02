@@ -5,6 +5,7 @@ import { carryCall, type CallChatSpace } from "../CallChat";
 import { createCallStore, type CallRoom } from "../CallStore";
 import { onACallCaption } from "../OnACallCaption";
 import type { BotFeeling } from "../../../Bots/BotMood";
+import { closeBrickCard, newJobCardKey } from "../../ClosedBrickCards";
 
 const BOT = { spaceUserId: "call_abc", uuid: "bot-b1", name: "Brick" };
 const ME = { spaceUserId: "room_7", uuid: "me", name: "Sam" };
@@ -143,6 +144,84 @@ describe("what a call carries besides its sound", () => {
         expect(get(t.store)?.state.doing).toBe("waiting");
         ask.set({ expiresAt: 2_000_000, answer: "allow" });
         expect(get(t.store)?.state.doing).toBe("listening");
+        t.stop();
+    });
+
+    it("says a yes is listened for only while a waiting card says so", async () => {
+        const t = setup();
+        const ask = writable<Record<string, unknown>>({ expiresAt: 2_000_000, sayYes: true, receivedAt: 1_000_000 });
+        t.messages.set([bot({ ask })]);
+        t.connect();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(get(t.store)?.state).toMatchObject({ doing: "waiting", yesByVoice: true });
+        // The bot server stops counting a yes: the card is for a tap
+        ask.set({ expiresAt: 2_000_000, sayYes: false, receivedAt: 1_000_000 });
+        expect(get(t.store)?.state.doing).toBe("waiting");
+        expect(get(t.store)?.state.yesByVoice).toBeUndefined();
+        ask.set({ expiresAt: 2_000_000, answer: "allow" });
+        expect(get(t.store)?.state.doing).toBe("listening");
+        t.stop();
+    });
+
+    it("counts a card from before the call once the bot asks it again in the call, and not before", async () => {
+        const t = setup();
+        const old = { expiresAt: 2_000_000, sayYes: true, receivedAt: 900_000 };
+        const ask = writable<Record<string, unknown>>(old);
+        t.messages.set([bot({ date: new Date(900_000), ask })]);
+        t.connect();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(get(t.store)?.state.doing).toBe("listening");
+        ask.set({ ...old, receivedAt: 1_000_100 });
+        expect(get(t.store)?.state).toMatchObject({ doing: "waiting", yesByVoice: true });
+        t.stop();
+    });
+
+    it("says no yes is listened for on a new job while the chat still shows an older card", async () => {
+        const t = setup();
+        const old = { expiresAt: 2_000_000, sayYes: true, receivedAt: 900_000 };
+        const ask = writable<Record<string, unknown>>(old);
+        const job = { title: "Find flights", ask: true, sayYes: true, receivedAt: 1_000_000 };
+        t.messages.set([bot({ date: new Date(900_000), ask }), bot({ id: "$job", newJobOffer: job })]);
+        t.connect();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(get(t.store)?.state.yesByVoice).toBeUndefined();
+        ask.set({ ...old, answer: "allow" });
+        expect(get(t.store)?.state.yesByVoice).toBe(true);
+        t.stop();
+    });
+
+    it("says no yes is listened for on cards written before this call, which a restarted bot may have forgotten", async () => {
+        const t = setup();
+        const ask = writable<Record<string, unknown>>({ expiresAt: 2_000_000, sayYes: true, receivedAt: 900_000 });
+        t.messages.set([bot({ ask })]);
+        t.connect();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(get(t.store)?.state.doing).toBe("waiting");
+        expect(get(t.store)?.state.yesByVoice).toBeUndefined();
+        const job = { title: "Find flights", ask: true, sayYes: true, receivedAt: 900_000 };
+        t.messages.set([bot({ id: "$old", newJobOffer: job })]);
+        expect(get(t.store)?.state.yesByVoice).toBeUndefined();
+        t.stop();
+    });
+
+    it("says so for a new job asked out loud while it is the newest message, without keeping a quiet call open", async () => {
+        const t = setup();
+        const job = { title: "Find flights", ask: true, sayYes: true, receivedAt: 1_000_000 };
+        const offer = bot({ id: "$job", newJobOffer: job });
+        t.messages.set([offer]);
+        t.connect();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(get(t.store)?.state).toMatchObject({ doing: "listening", yesByVoice: true });
+        t.messages.set([offer, { isMyMessage: true, date: new Date(1_000_000) }]);
+        expect(get(t.store)?.state.yesByVoice).toBeUndefined();
+        t.messages.set([offer]);
+        expect(get(t.store)?.state.yesByVoice).toBe(true);
+        closeBrickCard(newJobCardKey("$job"));
+        expect(get(t.store)?.state.yesByVoice).toBeUndefined();
+        t.messages.set([bot({ id: "$job2", newJobOffer: job })]);
+        t.later(11 * 60_000);
+        t.store.send({ type: "tick", now: 1_000_000 + 11 * 60_000, quietMs: 5 * 60_000 });
+        expect(get(t.store)?.state.phase).toBe("ended");
         t.stop();
     });
 
@@ -310,5 +389,75 @@ describe("a call that can no longer be heard or answered", () => {
         expect(t.sendSpoken).toHaveBeenCalledTimes(1);
         expect(get(t.store)?.state).toMatchObject({ phase: "ended", endedBy: "unavailable" });
         t.stop();
+    });
+});
+
+describe("telling the bot who is beside the caller", () => {
+    function besideSetup(start: boolean) {
+        const emitPrivateMessage = vi.fn();
+        const users = writable(new Map<string, typeof BOT>([[ME.spaceUserId, ME]]));
+        const beside = writable(start);
+        const space = {
+            observePrivateEvent: () => new Subject<unknown>(),
+            observePublicEvent: () => new Subject<unknown>(),
+            emitPrivateMessage,
+            usersStore: users,
+        } as unknown as CallChatSpace;
+        const stop = carryCall({
+            botId: "b1",
+            space,
+            room: { id: "!dm", messages: writable([]), sendSpoken: vi.fn() } as unknown as CallRoom,
+            store: createCallStore(() => 0),
+            stopSpeaking: writable<(() => void) | undefined>(undefined),
+            feeling: writable<BotFeeling | undefined>(undefined),
+            beside,
+            now: () => 0,
+        });
+        const join = (bot = BOT) =>
+            users.set(
+                new Map([
+                    [ME.spaceUserId, ME],
+                    [bot.spaceUserId, bot],
+                ])
+            );
+        const leave = () => users.set(new Map([[ME.spaceUserId, ME]]));
+        const told = () =>
+            emitPrivateMessage.mock.calls.map(([message, to]) => [
+                message.$case,
+                message.callerBeside.alone,
+                to as string,
+            ]);
+        return { beside, join, leave, told, stop };
+    }
+
+    it("tells its bot as it connects, and again on every change", () => {
+        const t = besideSetup(false);
+        expect(t.told()).toEqual([]);
+        t.join();
+        expect(t.told()).toEqual([["callerBeside", true, "call_abc"]]);
+        t.beside.set(true);
+        t.beside.set(true);
+        t.join();
+        t.beside.set(false);
+        expect(t.told()).toEqual([
+            ["callerBeside", true, "call_abc"],
+            ["callerBeside", false, "call_abc"],
+            ["callerBeside", true, "call_abc"],
+        ]);
+        t.stop();
+    });
+
+    it("says it again to a bot that left and came back, and nothing once the call is over", () => {
+        const t = besideSetup(true);
+        t.join();
+        t.leave();
+        t.join();
+        t.stop();
+        t.beside.set(false);
+        t.join({ ...BOT, spaceUserId: "call_new" });
+        expect(t.told()).toEqual([
+            ["callerBeside", false, "call_abc"],
+            ["callerBeside", false, "call_abc"],
+        ]);
     });
 });

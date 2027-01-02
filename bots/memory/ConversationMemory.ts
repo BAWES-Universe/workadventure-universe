@@ -224,8 +224,21 @@ export interface BotPlayerMemory {
     dmEventTs?: number;
     /** That message was said in a call, not typed (game #2004): it never agrees to computer work. Runtime only. */
     dmSpoken?: boolean;
-    /** This direct-message turn belongs to a live call, so its answer is said there and can be read in full. Runtime only. */
+    /**
+     * This direct-message turn belongs to a live call, so its answer is said there: it can be read in full, and a card of the
+     * turn is asked about out loud (SpokenAsk). Runtime only.
+     */
     dmInCall?: boolean;
+    /** The device this turn was said on (its link), when it was: a yes to what it asks counts only there (mcp/SpokenAsk). */
+    dmVia?: string;
+    /** This turn is their spoken yes to a question about the computer (SpokenAsk). Runtime only. */
+    dmSaidYes?: import('../mcp/SpokenAsk').ComputerYes;
+    /** The question this turn asks the person out loud: it is the whole reply. Runtime only. */
+    askedAloud?: string;
+    /** The written line that the question asked out loud stands in for, so both are not said. */
+    askedAloudInstead?: string;
+    /** Words of this turn's reply that are not kept in the chat's history: the question about a memory to be forgotten. */
+    askedPrivate?: string;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
     /** Writes the card of a saved change to how much it says down as owed, and gives the id it is sent under. Runtime only. */
@@ -234,7 +247,7 @@ export interface BotPlayerMemory {
      * Orbit refused to carry a job on in this turn and a new job is a sensible next step (GPT's sixth answer, finding 6): the reply carries a separate "Start a new job" button for
      * the job of this title. Nothing is started by it. Runtime only.
      */
-    pendingNewJob?: { title: string; running?: string; ask?: boolean };
+    pendingNewJob?: { title: string; running?: string; ask?: boolean; sayYes?: boolean };
     /** The line that asked “Start a new job?” in this turn (the start was not made): asked once however often the model calls. Runtime only. */
     newJobAskedLine?: string;
     /** The reply cards (`show_cards`) this turn made: they go out with the reply as its `universe.blocks` field. Runtime only. */

@@ -42,7 +42,7 @@ import { fileNameOfLink } from "../../../FileViewer/fileKinds";
 import { parseBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
 import { parseNearbyToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
 import { parseNearbyGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubAccess";
-import { botAskTapJson, readNearbyBotAsk, type BotAsk, type BotAskTap } from "../../Bots/BotAsk";
+import { botAskTapJson, readNearbyBotAsk, withoutSayYes, type BotAsk, type BotAskTap } from "../../Bots/BotAsk";
 import { continuePrivatelyTapJson } from "../../Bots/PrivateAnswer";
 import {
     afterTypedSend,
@@ -401,6 +401,10 @@ export class ProximityChatRoom implements ChatRoom {
     public readonly participants: Readable<ProximityChatParticipant[]> = { subscribe: this._participants.subscribe };
     private readonly _spaceKind: Writable<ProximitySpaceKind> = writable("none");
     public readonly spaceKind: Readable<ProximitySpaceKind> = { subscribe: this._spaceKind.subscribe };
+    private readonly _joiningSpace: Writable<boolean> = writable(false);
+    /** True from the moment a space is being joined until the chat knows what kind of place it is. */
+    public readonly joiningSpace: Readable<boolean> = { subscribe: this._joiningSpace.subscribe };
+    private joinAttempt = 0;
     private readonly _spaceJoinedAt: Writable<number | undefined> = writable(undefined);
     /**
      * When the current space was joined (ms since epoch), so that a message sent to an earlier group
@@ -1258,7 +1262,7 @@ export class ProximityChatRoom implements ChatRoom {
         const bot = this.voiceDraftBots.get(change.send.botId);
         if (bot) {
             this._space?.emitPrivateMessage(
-                { $case: "voiceHeld", voiceHeld: { audio: new Uint8Array(), turnId } },
+                { $case: "voiceHeld", voiceHeld: { audio: new Uint8Array(), turnId, startAgeMs: 0, clipId: "" } },
                 bot
             );
         }
@@ -1348,6 +1352,20 @@ export class ProximityChatRoom implements ChatRoom {
         }
         const message = this.addBotCardMessage(senderSpaceUserId, { ask }, "", `${event.botId}-ask-${ask.id}`);
         if (message) this.askCards.set(ask.id, { messageId: message.id, botSpaceUserId: senderSpaceUserId });
+    }
+
+    /**
+     * A bot that left (it restarted, or walked away) is not listening for a yes any more: its cards stop saying one answers
+     * them. It says so again if it shows one again.
+     */
+    private stopOfferingVoice(botSpaceUserId: string): void {
+        for (const shown of this.askCards.values()) {
+            if (shown.botSpaceUserId !== botSpaceUserId) continue;
+            const message = this.messages.get(shown.messageId);
+            if (!(message instanceof ProximityChatMessage) || !message.ask) continue;
+            const ask = get(message.ask);
+            if (ask?.sayYes) message.ask.set(withoutSayYes(ask));
+        }
     }
 
     /**
@@ -1928,6 +1946,8 @@ export class ProximityChatRoom implements ChatRoom {
         if (this.joinSpaceAbortController) {
             throw new Error("A space is already being joined");
         }
+        const attempt = ++this.joinAttempt;
+        this._joiningSpace.set(true);
         if (this._space && !this._space.destroyed) {
             // Let's wait for the previous space to be left before joining a new one
             // This can happen for instance when we leave a bubble to jump right away into a meeting room.
@@ -1939,7 +1959,9 @@ export class ProximityChatRoom implements ChatRoom {
                 });
             });
         }
-        this.joinSpaceAbortController = new AbortController();
+        // Kept for this join: leaveSpace() drops the field, and a join it aborted must still read as aborted
+        const joinAbort = new AbortController();
+        this.joinSpaceAbortController = joinAbort;
         this._spaceGeneration++;
         // A stay that ended without leaveSpace() (left through the space registry) leaves no GitHub card behind for the new one
         this.dropGitHubAccessCards();
@@ -1964,6 +1986,9 @@ export class ProximityChatRoom implements ChatRoom {
             this._spaceKind.set(filterType === FilterType.LIVE_STREAMING_USERS ? "stream" : "meeting");
         } else {
             this._spaceKind.set("bubble");
+        }
+        if (attempt === this.joinAttempt) {
+            this._joiningSpace.set(false);
         }
         this._spaceJoinedAt.set(Date.now());
         this._currentSessionId = uuidv4();
@@ -2365,6 +2390,10 @@ export class ProximityChatRoom implements ChatRoom {
                 this._spaceGeneration++;
                 this.usersUnsubscriber?.();
                 this._participants.set([]);
+                // Gave up on a bubble that is still there: who is in it is not known until it is left
+                if (attempt === this.joinAttempt && !joinAbort.signal.aborted) {
+                    this._joiningSpace.set(true);
+                }
                 this._spaceKind.set("none");
                 this._spaceJoinedAt.set(undefined);
                 this._currentSessionId = undefined;
@@ -2442,6 +2471,7 @@ export class ProximityChatRoom implements ChatRoom {
 
         this.spaceWatcherUserLeftObserver = this._space.observeUserLeft.subscribe((spaceUser) => {
             this.addOutcomingUser(spaceUser);
+            this.stopOfferingVoice(spaceUser.spaceUserId);
         });
 
         // Now that we have the complete user list we can listen to incoming and outgoing users
@@ -2521,6 +2551,7 @@ export class ProximityChatRoom implements ChatRoom {
         if (this.joinSpaceAbortController) {
             this.joinSpaceAbortController.abort(new AbortError("Leave space called while joining a space"));
             this.joinSpaceAbortController = undefined;
+            this._joiningSpace.set(false);
 
             if (!this._space) {
                 // We aborted the join before it completed, so we are done.

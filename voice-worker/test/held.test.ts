@@ -52,7 +52,7 @@ describe('a held clip', () => {
         const { worker, url } = await start(ears('open the door', seen));
         const answer = await hear(url, { recognition, audio: clip(1.25, 0x80) });
         expect(answer.status).toBe(200);
-        expect(await answer.json()).toEqual({ text: 'open the door', ms: 1250 });
+        expect(await answer.json()).toEqual({ text: 'open the door', ms: 1250, speech: 'unknown' });
         expect(seen).toMatchObject({ samples: 20_000, key: KEY, closed: 1, first: 32124 });
         expect(worker.sessionCount()).toBe(0);
         expect(worker.laneCount()).toBe(0);

@@ -137,6 +137,34 @@ describe("ProximityChatRoom participants", () => {
         expect(get(room.spaceJoinedAt)).toBeUndefined();
     });
 
+    it("says a space is being joined until it knows what kind of place it is", async () => {
+        const joining = room.joinSpace("bubble", [], true);
+        expect(get(room.spaceKind)).toBe("none");
+        expect(get(room.joiningSpace)).toBe(true);
+
+        await joining;
+
+        expect(get(room.spaceKind)).toBe("meeting");
+        expect(get(room.joiningSpace)).toBe(false);
+    });
+
+    it("stops saying so when the space is left before it was joined", () => {
+        const joining = room.joinSpace("bubble", [], true);
+        joining.catch(() => undefined);
+        room.leaveSpace("bubble").catch(() => undefined);
+        expect(get(room.joiningSpace)).toBe(false);
+    });
+
+    it("stops saying so when a bubble is left while its people are still loading", async () => {
+        // No users arrive: the join waits for them, and leaving aborts that wait
+        Object.assign(fake.space, { getUsers: () => Promise.resolve(new Map<string, SpaceUserExtended>()) });
+        const joining = room.joinSpace("bubble", []).catch(() => undefined);
+        await vi.waitFor(() => expect(get(room.spaceKind)).toBe("bubble"));
+        await room.leaveSpace("bubble").catch(() => undefined);
+        await joining;
+        expect(get(room.joiningSpace)).toBe(false);
+    });
+
     it("lists everyone but this tab's own avatar, including other tabs of the same account", async () => {
         await room.joinSpace("bubble", [], true);
         fake.space.usersStore.set(

@@ -274,6 +274,34 @@ export function resultOf(id: string, result: unknown, name?: string): ToolStepRe
 }
 
 /**
+ * What a turn did besides looking things up, in each step's own words: a reply that becomes a question asked out loud says it
+ * first, or nobody would hear it (the voice rule of 24 Dec 2026). Fed every step the turn announces and every result.
+ */
+export class DoneInTurn {
+    private readonly steps = new Map<string, ToolStep>();
+    private readonly done: string[] = [];
+
+    add(announced: readonly ToolStep[] = [], results: readonly ToolStepResult[] = []): void {
+        for (const step of announced) this.steps.set(step.id, step);
+        for (const result of results) {
+            const step = this.steps.get(result.id);
+            if (!step || step.kind === 'read' || step.kind === 'search' || result.waiting || result.noChange) continue;
+            if (result.ok) this.done.push(hideSecrets(result.done ?? step.done));
+            // It went out and no answer came: it is named, and not claimed either way
+            else if (result.unknown) this.done.push(hideSecrets(`${step.doing} (no answer)`));
+        }
+    }
+
+    /** The question, after what was done. The question itself is never changed: a yes answers those words. */
+    before(question: string, arabic: boolean): string {
+        if (!this.done.length) return question;
+        const more = this.done.length - 3;
+        const list = `${this.done.slice(0, 3).join(', ')}${more > 0 ? (arabic ? ` و${more} غيرها` : ` and ${more} more`) : ''}`;
+        return `${arabic ? 'تم قبل ذلك' : 'Done already'}: ${list}. ${question}`;
+    }
+}
+
+/**
  * The steps of one reply, kept by whoever shows them. Steps are only ever added, so the line keeps its order, and a
  * result only changes the step it belongs to.
  */

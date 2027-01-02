@@ -4,7 +4,8 @@
  * it stricter, because nobody is watching it:
  *
  *  - A step that makes something new, or sends or deletes, asks for this occurrence on a card, whatever the setting says ("Right away" in
- *    chat is not "right away" with nobody there). Off blocks it, asking first asks, and nothing is remembered from such a card.
+ *    chat is not "right away" with nobody there). So does any step that pays, deletes or is flagged destructive, under whatever heading
+ *    (TapOnly.ts). Off blocks it, asking first asks, and nothing is remembered from such a card.
  *  - An App nobody reviewed is not used at all: in chat a manager may try one, on a card; a run has no manager to try it.
  *
  * The card is in the person's own chat with the Brick, in the goal's own conversation (`task:{itemId}`), so what they write in chat never
@@ -21,6 +22,7 @@ import type { ToolServerEntry } from '../mcp/MCPConnector';
 import type { GateCall, GateDecision, ToolGate } from '../mcp/ToolGate';
 import { TASK_ALWAYS_ASK, type ProposeInput, type Proposed } from '../mcp/ToolApprovals';
 import type { ToolHeading } from '../mcp/ToolCatalog';
+import { flaggedDestructive, unwatchedTap } from '../mcp/TapOnly';
 import type { DueRun } from './BrickRunner';
 import { FINISH_CHECK_TOOL, READ_PAGE_TOOL, type ToolDefinition } from './BrickTaskRun';
 import { fitAppAnswer, isMailTool, RUN_ANSWER_MAX } from './BrickAppAnswer';
@@ -172,6 +174,7 @@ export class TaskApps {
             // What the call asks for, where it changes the verdict: a batch's actions, reconnecting an App
             ...(args !== undefined ? { args } : {}),
             ...(entry.title ? { toolTitle: entry.title } : {}),
+            ...(entry.serverName ? { serverName: entry.serverName } : {}),
             serverId: entry.serverId,
             ...(entry.fingerprint ? { fingerprint: entry.fingerprint } : {}),
             // The owner, whose Brick it is: a run is theirs, never a visitor's
@@ -214,7 +217,12 @@ export class TaskApps {
             }
             if (verdict.kind === 'refuse') return refused(verdict.line);
             const heading = verdict.heading!;
-            const asks = verdict.kind === 'ask' || TASK_ALWAYS_ASK.includes(heading);
+            // Nothing kept with a goal or task says whether it was typed or said out loud, so every run holds to the same line: a step
+            // that pays, deletes or is flagged destructive asks, also where its heading is set to run right away (TapOnly.ts)
+            const asks =
+                verdict.kind === 'ask' ||
+                TASK_ALWAYS_ASK.includes(heading) ||
+                unwatchedTap({ name, args, title: entry.title, heading, app: entry.serverName, destructive: flaggedDestructive(entry, name) });
             if (!asks) {
                 const answer = await this.callWithSessionFallback(run.brickId, entry, name, args, run.userId, { heading, callId: stepId(run.runId, name, args) });
                 // A lookup that never got through is a passing fault, to be tried again. A step that changes things is never retried for this
@@ -367,7 +375,8 @@ export class TaskApps {
             args,
             decision,
             task: { itemId: run.itemId },
-            // Goals are never set by words said out loud (ai/SpokenTurn.ts)
+            // A goal or task can be set by words said out loud (ai/SpokenTurn.ts), but nothing kept with it says which. No spoken
+            // yes answers its card: the card is never asked about aloud
             spoken: false,
             // The owner's own goal, in their own chat
             ownersCard: true,

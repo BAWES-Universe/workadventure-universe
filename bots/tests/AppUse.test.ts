@@ -32,6 +32,16 @@ describe('what Orbit is sent', () => {
 });
 
 describe('asking Orbit', () => {
+    it('names the "allow more" approvals a call was let through by in a header, never in the body an older Orbit would refuse', async () => {
+        const post = vi.spyOn(axios, 'post').mockResolvedValue({ status: 200, data: { allowed: true, viaConnection: true } });
+        await askOrbitAboutAppUse(() => SIDE)('b', 's', { callId: 'c9', grantIds: ['grant_1'] });
+        await askOrbitAboutAppUse(() => SIDE)('b', 's', { callId: 'c10' });
+        const [named, none] = post.mock.calls.slice(-2).map((args) => ({ body: args[1], headers: (args[2] as { headers: Record<string, string> }).headers }));
+        expect(named.headers['X-Allowed-By-Grant']).toBe('grant_1');
+        expect(named.body).toEqual({ callId: 'c9' });
+        expect(none.headers).not.toHaveProperty('X-Allowed-By-Grant');
+    });
+
     it('posts to the App\'s use route with the service token', async () => {
         const post = vi.spyOn(axios, 'post').mockResolvedValue({ status: 200, data: { allowed: true, viaConnection: true } });
         const answer = await askOrbitAboutAppUse(() => SIDE)('bot 1', 'srv/1', { callId: 'c9', heading: 'looksUp' });
@@ -164,6 +174,61 @@ describe('every use of an App on a connection', () => {
         const refused = (await ai.runApprovedTool('b1', entry, 'search', {}, 'u-sara', 60)) as { error: string };
         expect(refused.error).toContain("can't check that App");
         expect(execute).not.toHaveBeenCalled();
+    });
+});
+
+/**
+ * A Brick's own tool server is called straight from here, with the key read from the server list. That list may be read after a
+ * new key was saved, so a call that had an OK (a card, or "allow more") asks Orbit first; Orbit refuses once the OK has ended.
+ */
+describe("a Brick's own tool server, for a call that had an OK", () => {
+    const own = { serverId: 's2', serverUrl: 'https://mcp.example', authType: 'bearer', authConfig: 'key-at-check', fingerprint: 'fp' };
+
+    it('asks Orbit after a tap, before anything is sent, then sends with the key read before the check', async () => {
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
+        const check = vi.fn<AppUseCheck>(async () => {
+            expect(execute).not.toHaveBeenCalled();
+            return { allowed: true };
+        });
+        const ran = await service(check).runApprovedTool('b1', { ...own } as never, 'search', {}, 'u-sara', 60, { heading: 'deletesOrSends', callId: 'attempt-3', approved: true });
+        expect(ran).toBe('done');
+        expect(check).toHaveBeenCalledTimes(1);
+        expect(check.mock.calls[0].slice(0, 2)).toEqual(['b1', 's2']);
+        expect(useBody(check.mock.calls[0][2])).toEqual({ callId: 'attempt-3', heading: 'deleteSend', requesterKey: 'u-sara' });
+        expect(execute.mock.calls[0][5]).toBe('key-at-check');
+    });
+
+    it('sends nothing when the OK ended, or Orbit cannot be asked', async () => {
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
+        for (const check of [async () => ({ allowed: false, reason: 'gone' as const }), undefined]) {
+            const ran = await service(check).runApprovedTool('b1', { ...own } as never, 'search', {}, 'u-sara', 60, { heading: 'deletesOrSends', callId: 'attempt-3', approved: true });
+            expect(ran).toMatchObject({ outcome: 'not_sent', error: expect.stringContaining('App') });
+        }
+        expect(execute).not.toHaveBeenCalled();
+    });
+
+    it('asks Orbit, naming the approval, when "allow more" lets a call run with no card', async () => {
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
+        const answers = [{ allowed: true }, { allowed: false, reason: 'gone' as const }];
+        const check = vi.fn<AppUseCheck>(async () => answers.shift()!);
+        const ai = service(check);
+        ai['toolGate'] = { decide: async () => ({ kind: 'ask', heading: 'changesThings' }), offers: async () => true } as never;
+        ai['askForOk'] = (async () => ({ kind: 'run', grantId: 'grant_1' })) as never;
+        const [first] = await call(ai, OWN, 'call-1');
+        expect(first.result).toBe('done');
+        expect(check.mock.calls[0][2]).toMatchObject({ callId: 'call-1', grantIds: ['grant_1'] });
+        const [second] = await call(ai, OWN, 'call-2');
+        expect(second.result).toMatchObject({ outcome: 'not_sent' });
+        expect(execute).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not ask for a call that needed no OK', async () => {
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
+        const check = vi.fn<AppUseCheck>(async () => ({ allowed: false, reason: 'gone' }));
+        // A goal's look-up: it runs as before, with no card behind it
+        expect(await service(check).runApprovedTool('b1', { ...own } as never, 'search', {}, 'u-sara', 60, { heading: 'looksUp', callId: 'run-1' })).toBe('done');
+        expect(check).not.toHaveBeenCalled();
+        expect(execute).toHaveBeenCalledTimes(1);
     });
 });
 

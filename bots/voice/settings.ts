@@ -36,6 +36,12 @@ export function voiceReplyLimits(env: NodeJS.ProcessEnv = process.env): ReplyLim
     };
 }
 
+/** How long after a Brick asks out loud whether to go ahead a spoken yes may begin, in seconds. An ordinary setting. */
+export function voiceYesWaitSeconds(env: NodeJS.ProcessEnv = process.env): number {
+    const parsed = Number.parseInt(env.VOICE_YES_WAIT_SECONDS ?? '', 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 30;
+}
+
 /** How the bot server talks to Orbit about a bot's voice. Ordinary settings: they do not switch voice on or off. */
 export interface VoiceOrbitSettings {
     /** How long one Orbit call may take before the bot answers in text instead, in milliseconds. */

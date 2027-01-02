@@ -114,6 +114,39 @@ describe('MatrixDmBridge', () => {
         expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Typed back.');
     });
 
+    it('marks a question that names what would be forgotten, apart from what else the reply says', async () => {
+        await bridge.onEvent(invite());
+        const question = 'I will forget this for good: that you like tea. Shall I go ahead?';
+        const mark = { 'universe.private_words': 'act_1' };
+        const sentLines = vi.fn();
+        deps.approvals = {
+            handleTap: vi.fn(), onPersonMessage: vi.fn(async () => undefined), privateLineSent: sentLines,
+            privateQuestionIn: (_bot: string, _room: string, text: string) => (text.includes(question) ? { id: 'act_1', question, mark } : undefined),
+        };
+        const bodies = () => [...client.sendMessage.mock.calls.map((call: any[]) => call[2]), ...client.sendText.mock.calls.map((call: any[]) => ({ body: call[2] }))];
+
+        deps.reply.mockResolvedValue({ text: question, media: [] });
+        await bridge.onEvent(message('forget that I like tea'));
+        expect(bodies()).toEqual([{ msgtype: 'm.text', body: question, ...mark }]);
+        expect(sentLines).toHaveBeenCalledWith('act_1');
+
+        client.sendMessage.mockClear();
+        deps.reply.mockResolvedValue({ text: `Saved your note.\n${question}`, media: [] });
+        await bridge.onEvent(message('save it, and forget that I like tea'));
+        expect(bodies()).toEqual([{ msgtype: 'm.text', body: question, ...mark }, { body: 'Saved your note.' }]);
+    });
+
+    it('finds the Brick\'s own marked messages that are not redacted, changes to a notice among them', async () => {
+        const event = (event_id: string, content: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ type: 'm.room.message', room_id: ROOM, sender: BOT_USER, event_id, origin_server_ts: 1_000_000, content, ...extra });
+        const mark = { 'universe.private_words': 'act_1' };
+        client.getMessagesPage
+            .mockResolvedValueOnce({ events: [event('$q', { ...mark }), event('$other', { 'universe.private_words': 'act_2' }), event('$theirs', { ...mark }, { sender: ALICE })], end: 'p2' })
+            .mockResolvedValueOnce({ events: [event('$edit', { 'm.new_content': mark }), event('$gone', { ...mark }, { unsigned: { redacted_because: {} } })] });
+        expect(await bridge.privateWordsIn(BOT, ROOM, 'act_1', 1_000_000)).toEqual(['$q', '$edit']);
+        await bridge.redactPrivateWords(BOT, ROOM, '$q');
+        expect(client.redactEvent).toHaveBeenCalledWith(BOT_USER, ROOM, '$q', 'private-words-$q');
+    });
+
     it('names what waits for an OK on the answer also when it carries no mic mark (#2004)', async () => {
         await bridge.onEvent(invite());
         deps.reply.mockResolvedValue({ text: 'It needs your OK.', media: [], callAsk: 'Gmail: Send Email' });
@@ -3294,6 +3327,8 @@ describe('MatrixDmBridge', () => {
             expect(listening['universe.transcript']).toEqual({ v: 1, for: '$note1', state: 'listening' });
             expect(heard['m.new_content']['universe.transcript']).toEqual({ v: 1, for: '$note1', state: 'heard', text: 'Remind me about the meeting' });
             expect(deps.reply.mock.calls.at(-1)[2]).toBe('[Voice note] Remind me about the meeting');
+            // Said out loud: what it asks for is held as speech is (the voice rule of 24 Dec)
+            expect(deps.reply.mock.calls.at(-1)[4]).toMatchObject({ outLoud: true });
         });
 
         it('holds back a key read out in a note: no words shown, nothing given to the bot, and it says where keys go (game #2044)', async () => {
@@ -5200,6 +5235,15 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         expect(approvals.onPersonMessage).toHaveBeenCalledWith(BOT, ROOM, { uuid: 'uuid-alice', name: 'Alice', matrixUserId: ALICE, isGuest: false });
     });
 
+    it('hands on the words of a typed line apart, so a no in it can hold back what a spoken yes has not started', async () => {
+        const typedWords = vi.fn();
+        Object.assign(approvals, { typedWords });
+        deps.reply.mockResolvedValue({ text: 'ok', media: [] });
+        await bridge.onEvent(message('no, wait'));
+        await bridge.onEvent({ ...message('yes'), event_id: '$said', content: { msgtype: 'm.text', body: 'yes', 'universe.spoken': { v: 1, turnId: 't1' } } });
+        expect(typedWords.mock.calls).toEqual([[BOT, ROOM, { uuid: 'uuid-alice', name: 'Alice', matrixUserId: ALICE, isGuest: false }, 'no, wait']]);
+    });
+
     it('hands on the words of a line said in a call (#2004)', async () => {
         const said = (body: string) => ({ ...message(body), content: { msgtype: 'm.text', body, 'universe.spoken': { v: 1, turnId: 't1' } } });
         deps.reply.mockResolvedValue({ text: 'ok', media: [] });
@@ -5635,6 +5679,46 @@ describe('MatrixDmBridge a reply made from a file review\'s notes, and a third p
         deps.reply.mockResolvedValueOnce({ text: 'Done.', media: [], newJob: { title: 'Start again' } });
         await bridge.onEvent(message('go'));
         expect(sentWith('universe.computer_new_job_offer')).toHaveLength(1);
+    });
+
+    it('still sends a new job card whose answer failed, after saying it could not answer', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValueOnce({ text: '', media: [], failed: true, newJob: { title: 'Find flights', ask: true }, newJobAlone: true });
+        await bridge.onEvent(message('go'));
+        expect(sentWith('universe.computer_new_job_offer')).toHaveLength(1);
+    });
+
+    it.each([
+        ['with no words', { text: '', newJobAlone: true }],
+        ['with words', { text: 'Here it is.' }],
+    ])('sends the new job card last, after the artifact of an answer %s', async (_what, words) => {
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValueOnce({ media: [], ...words, newJob: { title: 'Find flights', ask: true }, artifacts: [{ id: 'a1', kind: 'page', title: 'Trip', version: 1, roomLine: 'Made Trip' }] });
+        await bridge.onEvent(message('go'));
+        const order = client.sendMessage.mock.calls.map((call: any[]) => Object.keys(call[2] ?? {}).find((key) => key === 'universe.computer_new_job_offer' || /artifact/.test(key))).filter(Boolean);
+        expect(order).toEqual([expect.stringMatching(/artifact/), 'universe.computer_new_job_offer']);
+    });
+
+    it('sends no new job card with an answer that says nothing of its own accord', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValueOnce({ text: '', media: [], newJob: { title: 'Find flights', ask: true } });
+        await bridge.onEvent(message('go'));
+        expect(sentWith('universe.computer_new_job_offer')).toHaveLength(0);
+    });
+
+    it('tells the approvals of a new job card that says a yes starts it, with the edit that takes that off', async () => {
+        const jobCardSaysYes = vi.fn(async () => undefined);
+        deps.approvals = { handleTap: vi.fn(async () => undefined), onPersonMessage: vi.fn(async () => undefined), jobCardSaysYes };
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValueOnce({ text: 'Start it?', media: [], newJob: { title: 'Find flights', ask: true, sayYes: true } });
+        await bridge.onEvent(message('go'));
+        expect(jobCardSaysYes).toHaveBeenCalledTimes(1);
+        const [bot, room, person, title, unsaid, offer] = jobCardSaysYes.mock.calls[0] as any[];
+        // The card as sent, so it can go out again when its question is asked again
+        expect(offer).toEqual({ title: 'Find flights', ask: true, sayYes: true });
+        expect([bot, room, person.matrixUserId, title]).toEqual([BOT, ROOM, ALICE, 'Find flights']);
+        expect(unsaid['m.relates_to'].rel_type).toBe('m.replace');
+        expect(unsaid['m.new_content']).toEqual({ msgtype: 'm.text', body: 'Find flights', 'universe.computer_new_job_offer': { title: 'Find flights', ask: true } });
     });
 
     it('does not say a line before a tool that came from a review\'s notes once someone joined, and says it while alone', async () => {

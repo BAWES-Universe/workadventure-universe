@@ -199,6 +199,7 @@ npm test
 | `VOICE_MAX_PREVIEW_SECONDS` | `20` | The longest a one-shot line plays, whatever the bot server asks. |
 | `VOICE_MAX_HELD` | `8` | Held clips (hold to talk) heard at once. Over it, `POST /hear` answers 429. |
 | `VOICE_HELD_PACE` | `3` | How much faster than it was said a held clip is handed to the hearing provider. `1` is real time; lower it if a provider refuses faster audio. Not used for an own speech server, which takes the clip in one upload. |
+| `VOICE_SPEECH_EVIDENCE_TIMEOUT_MS` | `300` | The longest a `user.turn`, or a held clip's answer, waits for the speech detector to say whether a voice was in it. Past it the answer is `unknown`. |
 | `VOICE_SPEECH_TIMEOUT_SECONDS` | `15` | The longest a speech provider may go without sending the next piece of a reply's audio before the call counts as failed. |
 | `VOICE_RECOGNITION_FINAL_TIMEOUT_SECONDS` | `10` | The longest a hearing provider may take for a person's last words after they paused before the call counts as failed. |
 | `VOICE_BARGE_IN_MS` | `100` | Speech this long, from a person the bot hears, stops the bot's voice. A click or a cough is shorter. |

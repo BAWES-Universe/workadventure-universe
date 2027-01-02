@@ -265,7 +265,7 @@
         const botSpaceUserId = bot.spaceUserId;
         // The finger may slide off the button: its moves and its lifting still come here
         button?.setPointerCapture?.(event.pointerId);
-        holdToTalk?.down(event.clientX, event.clientY, (audio) => sendHeld(botSpaceUserId, audio));
+        holdToTalk?.down(event.clientX, event.clientY, (audio, clip) => sendHeld(botSpaceUserId, audio, clip));
     }
 
     function onPointerUp() {

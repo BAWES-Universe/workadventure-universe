@@ -169,6 +169,63 @@ describe('work card App approval', () => {
         showsOnlyThePick(s.send);
     });
 
+    it('leaves no buttons on the card when a slow edit lands during a run whose end is not Orbit’s to show', async () => {
+        const s = setup();
+        // A card that still waits is joined, not asked a second time
+        const make = s.orbit.createOrJoin.getMockImplementation()!;
+        s.orbit.createOrJoin.mockImplementationOnce(async (botId, input) => {
+            const made = await make(botId, input);
+            made.action.reviewExpiresAt = new Date(Date.now() + 60_000).toISOString();
+            return made;
+        });
+        await s.propose();
+        // The same call asked again, by the job's next run: it joins the waiting card
+        const again = await s.open();
+        let release: () => void = () => undefined;
+        const slow = new Promise<void>((resolve) => (release = resolve));
+        const landed: unknown[] = [];
+        s.send.mockImplementation((async (...args: unknown[]) => {
+            const content = args[2] as Record<string, any>;
+            if (!(content['m.new_content'] ?? content)[ASK_KEY].answer) await slow;
+            landed.push((content['m.new_content'] ?? content)[ASK_KEY].answer);
+            return '$approval';
+        }) as never);
+        s.state.permission = { ...permission, workflowUnchecked: true } as GateDecision;
+        s.send.mockClear();
+        const edited = again!.call('create_draft', { title: 'The draft' });
+        await settle();
+        expect(s.send).toHaveBeenCalledTimes(1);
+        expect(s.orbit.createOrJoin).toHaveBeenCalledTimes(1);
+        let done: (value: unknown) => void = () => undefined;
+        s.execute.mockImplementationOnce(() => new Promise((resolve) => (done = resolve)));
+        s.orbit.finish.mockResolvedValueOnce({ ...(await s.orbit.read())!, status: 'running' });
+        s.state.permission = permission;
+        await s.original.handleTap('start', run.roomId, person, tap);
+        await settle();
+        release();
+        await edited;
+        done([{ type: 'text', text: 'Draft created' }]);
+        await settle();
+        await settle();
+        expect(landed.at(-1)).toEqual({ option: 'approve' });
+    });
+
+    it('does not ask a work card again as this Brick after the App is signed in again', async () => {
+        const s = setup();
+        await s.propose();
+        const saved = (await s.orbit.read())!;
+        s.orbit.decide.mockImplementationOnce(async () => {
+            const closed = { ...saved, status: 'closed' as const, closedReason: 'signed_in_again' as const, revision: 2 };
+            vi.spyOn(s.orbit, 'read').mockResolvedValue(closed);
+            return { outcome: 'already_decided', action: closed };
+        });
+        s.find.mockClear();
+        await s.original.handleTap('start', run.roomId, person, tap);
+        await settle();
+        expect(s.find).not.toHaveBeenCalledWith('start', 'create_draft', expect.anything());
+        expect(s.orbit.createOrJoin).toHaveBeenCalledTimes(1);
+    });
+
     it.each(['revoked', 'stopped', 'policy', 'stopped during room lookup'])('blocks execution when %s after the owner tap', async (cause) => {
         const s = setup();
         await s.propose();

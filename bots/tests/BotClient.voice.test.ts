@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import jwt from 'jsonwebtoken';
 import { BotClient } from '../client/BotClient';
+import { turnHeard } from '../client/AloudTurn';
 import { adminApiService, type BotConfiguration } from '../server/AdminApiService';
 
 const links: { start: ReturnType<typeof vi.fn>; options: any }[] = [];
@@ -87,15 +88,36 @@ describe('BotClient voice', () => {
         const { internals, bot } = setup(true);
         internals.startVoice();
         const { voice, speech } = bot as unknown as {
-            voice: { onPersonLeft(space: string, player: number): void; onPlayed(space: string, segment: string, stopped: boolean): void };
-            speech: { left(space: string, player: number): void; played(segment: string, stopped: boolean): void };
+            voice: { onPersonLeft(space: string, player: number): void; onPlayed(space: string, segment: string, stopped: boolean, whole: boolean): void };
+            speech: { left(space: string, player: number): void; played(segment: string, stopped: boolean, whole: boolean): void };
         };
         const left = vi.spyOn(speech, 'left');
         const played = vi.spyOn(speech, 'played');
         voice.onPersonLeft('space-1', 3);
-        voice.onPlayed('space-1', 's1', true);
+        voice.onPlayed('space-1', 's1', true, false);
         expect(left).toHaveBeenCalledWith('space-1', 3);
-        expect(played).toHaveBeenCalledWith('s1', true);
+        expect(played).toHaveBeenCalledWith('s1', true, false);
+    });
+
+    it('keeps what the worker heard with a held turn and with a line said in a call', async () => {
+        const { internals, bot } = setup(true);
+        internals.startVoice();
+        const seen: unknown[] = [];
+        const inner = bot as unknown as {
+            behavior: unknown;
+            callerIds: Map<string, string>;
+            voice: {
+                onHeldTurn(space: string, person: string, text: string, heard: object): void;
+                speech: { note(person: string, turn: string, speech: unknown): void };
+            };
+        };
+        inner.behavior = { onChatMessage: vi.fn(async () => void seen.push(turnHeard())) };
+        inner.voice.onHeldTurn('space-1', 'room_3', 'yes', { startedAt: 5, speech: 'none', speechReported: true });
+        expect(seen).toEqual([{ startedAt: 5, speech: 'none', speechReported: true }]);
+        inner.voice.speech.note('room_3', '1-1', 'heard');
+        expect(bot.spokenSpeechInCall('space-1', '1-1')).toBeUndefined();
+        inner.callerIds.set('space-1', 'room_3');
+        expect(bot.spokenSpeechInCall('space-1', '1-1')).toEqual({ speech: 'heard', speechReported: true });
     });
 
     it('does not open a socket to the worker, or answer audio events, for a text-only bot', async () => {

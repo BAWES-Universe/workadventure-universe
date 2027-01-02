@@ -486,7 +486,18 @@ describe('words said out loud (#2004)', () => {
     const open: Record<ToolHeading, ToolSetting> = { looksUp: 'rightAway', makesNew: 'rightAway', changesThings: 'rightAway', deletesOrSends: 'rightAway' };
     const args = { to: 'ali' };
 
-    it.each(['makesNew', 'changesThings', 'deletesOrSends'] as const)('asks on a card for what %s, set to run right away', async (heading) => {
+    it('runs what changes things when the owner put that heading on Right away (it starts on Asks first)', async () => {
+        const { gate } = gateFor(policy({ settings: open, tools: [['tool', { heading: 'changesThings' }]] }));
+        const update = { toolTitle: 'Update a record' };
+        expect(await gate.decide(call({ spoken: true, ...update, args: { name: 'x' } }))).toMatchObject({ kind: 'run', heading: 'changesThings', fromSpeech: true });
+        // Not what names someone it goes to (SaidBack.ts)
+        expect(await gate.decide(call({ spoken: true, ...update, args }))).toMatchObject({ kind: 'ask', heading: 'changesThings' });
+        // Nor what is not known to be a plain change: nothing in its name says what it does
+        expect(await gate.decide(call({ spoken: true, args: { name: 'x' } }))).toMatchObject({ kind: 'ask', heading: 'changesThings' });
+    });
+
+    // “Makes new things” starts on Right away, so on its own it says nothing about the owner
+    it.each(['makesNew', 'deletesOrSends'] as const)('asks on a card for what %s, set to run right away', async (heading) => {
         const { gate } = gateFor(policy({ settings: open, tools: [['tool', { heading }]] }));
         expect(await gate.decide(call({ spoken: true, args }))).toEqual({ kind: 'ask', heading, notReviewed: false, policyRevision: 7, fingerprint: 'fp' });
         expect(await gate.decide(call({ args }))).toMatchObject({ kind: 'run', heading });
@@ -496,7 +507,7 @@ describe('words said out loud (#2004)', () => {
 
     it('looks things up as before, and never uses a server that was not checked', async () => {
         const { gate } = gateFor(policy({ settings: open, tools: [['tool', { heading: 'looksUp' }]] }));
-        expect(await gate.decide(call({ spoken: true, args }))).toMatchObject({ kind: 'run', heading: 'looksUp' });
+        expect(await gate.decide(call({ spoken: true, toolTitle: 'Get a record', args }))).toMatchObject({ kind: 'run', heading: 'looksUp' });
         const unchecked = gateFor(policy({ state: 'notCheckedYet' }));
         expect(await unchecked.gate.decide(call({ spoken: true, args }))).toMatchObject({ kind: 'refuse', why: 'voice_unchecked' });
     });

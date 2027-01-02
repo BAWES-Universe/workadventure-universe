@@ -20,7 +20,6 @@ import { randomUUID } from 'node:crypto';
 import { v5 as uuidv5 } from 'uuid';
 import type { ComputerControlAnswer, ComputerControlAsk, ComputerControlJob, ComputerControlView, AdminApiService } from '../server/AdminApiService';
 import type { ConfirmationQueue } from './ComputerTools';
-import { SPOKEN_NOT_RUN_NOTE } from './SpokenTurn';
 import { CONTROL_REFUSALS, CONTROL_WORDS, lineOf, othersOf, quotedTitles, whichDated } from './ComputerControlWords';
 import { computerJobsNote, endedJobWords, endedNotLive, type ComputerJobsNow, type EndedJobNow } from './ComputerJobsNow';
 
@@ -98,6 +97,14 @@ interface ControlAsk {
     told: boolean;
     /** A message of the person's came after it was told: this turn may answer it. */
     answerable: boolean;
+    /** The question in the words put under the reply, to ask it out loud in a call. */
+    line?: string;
+    /** A cancel of a job that never started (asked only when it was said out loud). */
+    unstarted?: true;
+    /** Asked out loud as stopping (a Stop, or their own "stop"): a spoken yes does it. Kept when it is asked again. */
+    stopping?: boolean;
+    /** Asked out loud, and only a tap or a typed line answers it: a spoken yes to a later question never does. */
+    tapOnly?: boolean;
     /** Only for a question a narrowed Stop put again (GPT's eighth note, D): the jobs of the original question this one leaves alone, by title (null: none), said after what was done. */
     leftOut?: Array<string | null>;
 }
@@ -331,6 +338,15 @@ export function narrowingOf(message: string, ask: Pick<ControlAsk, 'titles' | 'j
     return { jobIds: ask.jobIds.filter((_, index) => keep[index]), titles: ask.titles.filter((_, index) => keep[index]), leftOut: leftOutOf(keep) };
 }
 
+const STOPPING = new Set(['stop', 'stops', 'stopping', 'halt', 'وقف', 'وقفه', 'وقفها', 'وقفهم', 'وقفي', 'اوقف', 'اوقفه', 'اوقفها', 'اوقفهم', 'توقف', 'يوقف', 'توقيف']);
+const CANCELLING = new Set(['cancel', 'cancels', 'cancelled', 'canceled', 'cancelling', 'canceling', 'delete', 'remove', 'kill', 'abort', 'drop', 'terminate', 'scrap', 'الغ', 'الغي', 'الغه', 'الغيه', 'الغها', 'الغيها', 'الغاء', 'احذف', 'حذف', 'امسح', 'شيل', 'شيله', 'شيلها']);
+
+/** Whether their words ask to stop, not to cancel or delete: stopping by voice never needs a tap. */
+export function asksToStop(message: string): boolean {
+    const tokens = tokensOf(message);
+    return tokens.some((word) => STOPPING.has(word)) && !tokens.some((word) => CANCELLING.has(word));
+}
+
 /** How far a message names the question: the whole-word overlap with the titles of the jobs a cancel is about, and for Stop the words that mean everything. 0 names it not at all. */
 export function askNamedBy(message: string, ask: Pick<ControlAsk, 'kind' | 'titles'>): number {
     const tokens = new Set(tokensOf(message));
@@ -350,8 +366,10 @@ export function askNamedBy(message: string, ask: Pick<ControlAsk, 'kind' | 'titl
  * yes; any other message ends it. A question that was never delivered was never asked and goes; this turn's controls start clean, and a control that began on an older message is abandoned.
  * A yes said out loud in a call (`spoken`, game #2004) answers nothing and ends nothing: the question stays for a typed one.
  */
-export function startControlTurn(state: ControlState | undefined, message?: string, spoken = false): void {
+export function startControlTurn(state: ControlState | undefined, message?: string, spoken = false, saidYes = false): void {
     if (!state) return;
+    // The turn their spoken yes started answers what a spoken yes may, nothing else
+    if (saidYes) for (const [key, ask] of state.asks) if (ask.tapOnly) state.asks.delete(key);
     state.turn += 1;
     state.said = typeof message === 'string' ? message : '';
     state.narrowed = undefined;
@@ -393,6 +411,10 @@ export interface ComputerControlContext {
     confirmations?: ConfirmationQueue;
     /** The message was said out loud in a call (game #2004): it deletes nothing, so a job is never cancelled without the question. */
     spoken?: boolean;
+    /** Set where a spoken yes allowed this control: whether they have said no or wait since. Asked right before anything is changed. */
+    calledOff?: () => boolean;
+    /** A cancel or a stop went to Orbit and was not refused: a job is gone, or may be. */
+    cancelSent?: () => void;
     /**
      * The message of the person this control was asked in: every control of it goes to Orbit under an id made from that message, so the same control sent again (the reply written
      * again, an answer that was lost, the whole event delivered again) is done once. Without it a control has a random id, as before: it is done once per request only.
@@ -587,8 +609,23 @@ function recordedControl(name: string, args: Record<string, unknown>, state: Con
 
 async function control(name: string, args: Record<string, unknown>, context: ComputerControlContext, turn: number, shown: ControlState['shown']): Promise<Record<string, unknown>> {
     if (!isComputerControlTool(name)) return { error: 'Unknown tool.' };
-    const door = (ask: Omit<ComputerControlAsk, 'isGuest'>): Promise<ComputerControlAnswer> =>
-        context.admin.controlComputerJobs(context.botId, context.userId, { ...ask, ...(typeof context.isGuest === 'boolean' ? { isGuest: context.isGuest } : {}) });
+    const door = (ask: Omit<ComputerControlAsk, 'isGuest'>): Promise<ComputerControlAnswer> => {
+        // Reading changes nothing; anything else is held back when their yes was taken back
+        if (ask.action !== 'list' && ask.action !== 'activity' && context.calledOff?.()) return Promise.resolve({ ok: false, reason: 'called_off' });
+        const sent = context.admin.controlComputerJobs(context.botId, context.userId, { ...ask, ...(typeof context.isGuest === 'boolean' ? { isGuest: context.isGuest } : {}) });
+        if (ask.action !== 'cancel' && ask.action !== 'stop') return sent;
+        // Cancelled, or maybe: no answer, or one that did not come back whole, counts too
+        return sent.then(
+            (answer) => {
+                if (answer.ok || reasonOf(answer) === 'unknown') context.cancelSent?.();
+                return answer;
+            },
+            (error) => {
+                context.cancelSent?.();
+                throw error;
+            }
+        );
+    };
     /** A control that changes something carries its own id: the same control sent again is done once (finding 4). Reading the list changes nothing and carries none. */
     const acting = (ask: Omit<ComputerControlAsk, 'isGuest' | 'commandId'>, extra = ''): Promise<ComputerControlAnswer> =>
         door({ ...ask, commandId: commandIdOf(context.state, context.inbound?.eventId, ask.action, ask.jobId ?? '', extra) });
@@ -696,9 +733,10 @@ async function control(name: string, args: Record<string, unknown>, context: Com
             // A question a narrowed Stop put again carries the jobs it left alone: they are said last, after what was done
             const leftOut = ask?.answerable && ask.told ? ask.leftOut : undefined;
             // A job that has started (or is paused) is always named back first; one that never started used nothing and goes at once (the approved mock, pictures 13 and 14)
-            if (hasStarted(job) && (!ask || !ask.told || !ask.answerable)) return askFirst(context, key, { kind: 'cancel', jobIds: [job.id], titles: [job.title] }, [lineOf(CONTROL_WORDS.askCancel, job.title)]);
-            // A job that never started goes with no question, so words said out loud do not end it: that takes a tap or a typed line, as other deletions do
-            if (context.spoken && !hasStarted(job)) return { done: false, success: false, note: SPOKEN_NOT_RUN_NOTE };
+            // Nor does a yes to "it hasn't started" end one that has started since
+            if (hasStarted(job) && (!ask || !ask.told || !ask.answerable || ask.unstarted)) return askFirst(context, key, { kind: 'cancel', jobIds: [job.id], titles: [job.title] }, [lineOf(CONTROL_WORDS.askCancel, job.title)]);
+            // A job that never started goes with no question when typed. Words said out loud do not delete it: it is asked about, and their yes does it
+            if (context.spoken && !hasStarted(job) && !(ask?.told && ask.answerable)) return askFirst(context, key, { kind: 'cancel', jobIds: [job.id], titles: [job.title], unstarted: true }, [lineOf(CONTROL_WORDS.askCancelQueued, job.title)]);
             context.state.asks.delete(key);
             // A job shown as never started goes without a question, but only if it still has not started when Orbit looks: it says `started` and cancels nothing otherwise
             let startedSince = false;
@@ -774,6 +812,8 @@ function toldLine(job: ComputerControlJob, delivery: string | undefined): string
 function refused(reason: string, job: ComputerControlJob, view: ComputerControlView): { result: Record<string, unknown>; lines: string[] } {
     const no = (line: string, extra: Record<string, unknown> = {}) => ({ result: { done: false, success: false, reason, ...extra }, lines: [line] });
     switch (reason) {
+        case 'called_off':
+            return no(CONTROL_REFUSALS.calledOff);
         case 'taken_over':
             return no(CONTROL_REFUSALS.takenOver);
         case 'ending':
@@ -822,10 +862,12 @@ async function once(context: ComputerControlContext, key: string, act: () => Pro
 }
 
 /** Cancel and Stop ask first: the question goes under the reply, and counts as asked only once that reply was delivered. */
-function askFirst(context: ComputerControlContext, key: string, ask: Pick<ControlAsk, 'kind' | 'jobIds' | 'titles' | 'leftOut'>, lines: string[]): Record<string, unknown> {
+function askFirst(context: ComputerControlContext, key: string, ask: Pick<ControlAsk, 'kind' | 'jobIds' | 'titles' | 'leftOut' | 'unstarted'>, lines: string[]): Record<string, unknown> {
     const kept = context.state.asks.get(key);
     // The same question again in this turn (or a reply asked again) is the same question: it is not answered by it
-    const entry: ControlAsk = kept && !kept.answerable && sameJobs(kept.jobIds, ask.jobIds) ? kept : { ...ask, told: false, answerable: false };
+    const entry: ControlAsk = kept && !kept.answerable && sameJobs(kept.jobIds, ask.jobIds) ? kept : { ...ask, ...(kept?.stopping && sameJobs(kept.jobIds, ask.jobIds) ? { stopping: true } : {}), line: lines[lines.length - 1], told: false, answerable: false };
+    // Asked again of someone speaking (their yes did not count, and the question said aloud is gone): it is asked aloud again, not taken as already told
+    if (context.spoken) entry.told = false;
     context.state.asks.set(key, entry);
     return say(
         context,

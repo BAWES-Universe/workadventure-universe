@@ -166,6 +166,11 @@ export const CONTROL_WORDS = {
         titled: (title) => `Cancel ${title}? Its files are kept, and the time it used is on its receipt. To come back to it later, I can pause it instead.`,
         plain: 'Cancel your job? Its files are kept, and the time it used is on its receipt. To come back to it later, I can pause it instead.',
     } as ControlLine,
+    /** Asked only when the cancel was said out loud: a job that never started. */
+    askCancelQueued: {
+        titled: (title) => `Cancel ${title}? It hasn't started, so it has used nothing.`,
+        plain: "Cancel your job? It hasn't started, so it has used nothing.",
+    } as ControlLine,
     /**
      * FINAL (24 Nov, `/mnt/project-files/brick-same-title-and-narrow-stop/strings.txt`): the person's yes to a Stop named only SOME of the jobs. Nothing is stopped yet: the statement comes FIRST
      * ("Just “Visa form”, then. I won't stop “Taxi booking”."), then the question about exactly those jobs; their next plain yes acts on them only. `named` are already quoted; `others` is
@@ -185,6 +190,8 @@ export const CONTROL_WORDS = {
 
 /** What Brick says when a control could not be done (FINAL unless marked). Nothing changed in any of these. */
 export const CONTROL_REFUSALS = {
+    /** They said no or wait after their spoken yes, before the control was sent. */
+    calledOff: 'You said no after your yes, so I changed nothing.',
     /** `taken_over`: the person holds the screen. */
     takenOver: 'You have the screen right now. Hand it back first, or say stop.',
     /** `ending`: a finish is already kept, or Orbit decided to end it. */
@@ -313,3 +320,26 @@ export function lineOf(line: ControlLine, title?: string | null): string {
 
 /** The titles of jobs, each in its quotes (a job with no title reads "your job"). */
 export const quotedTitles = (titles: Array<string | null | undefined>): string[] => titles.map((title) => (title ? quotedTitle(title) : 'your job'));
+
+/** What ends the question about cancelling a job that could carry on, and answers a yes to it (mcp/TapOnly.ts). */
+export const CANCEL_TAP = { en: 'Tap Cancel on the job to cancel it.', ar: 'اضغط زر الإلغاء على المهمة لإلغائها.' };
+
+/**
+ * The same questions as they are asked out loud in a call (the voice rule of 24 Dec 2026): short, what will happen, ending "OK?".
+ * The typed lines above are what is written; these stand in their place only where the question is spoken. `subset`: a Stop that
+ * was narrowed to some of the jobs, which ends those alone.
+ */
+export function spokenControlAsk(ask: { kind: 'cancel' | 'stop'; titles: string[]; unstarted?: boolean; subset?: boolean }, arabic: boolean): string {
+    const titles = ask.titles.map((title) => (title.trim() ? title.replace(/["“”«»]/g, "'") : null));
+    const many = titles.length > 1;
+    if (arabic) {
+        const names = titles.map((title) => (title ? `«${title}»` : 'مهمتك')).join(' و');
+        const kept = ask.unstarted ? 'ما بدأت بعد.' : 'ملفاتها محفوظة.';
+        const what = ask.kind === 'stop' && many && !ask.subset ? `سأوقف كل المهام على الكمبيوتر، وعددها ${titles.length}: ${names}` : `${ask.kind === 'stop' && !ask.subset ? 'سأوقف' : 'سألغي'} ${names}`;
+        return `${what}. ${kept} تمام؟`;
+    }
+    const names = listed(titles.map((title) => (title ? quotedTitle(title) : 'your job')), 'and');
+    const kept = ask.unstarted ? "It hasn't started." : many ? 'Their files are kept.' : 'Its files are kept.';
+    const what = ask.kind === 'stop' && many && !ask.subset ? `I'll stop all ${titles.length} jobs on my computer, ${names}` : `I'll ${ask.kind === 'stop' && !ask.subset ? 'stop' : 'cancel'} ${names}`;
+    return `${what}. ${kept} OK?`;
+}

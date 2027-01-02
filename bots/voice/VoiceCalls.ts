@@ -24,6 +24,8 @@
  */
 import { randomUUID } from 'node:crypto';
 import { HELD_BYTES_PER_MS, type HeldAnswer, type HeldRequest } from './HeldTalk';
+import { SpokenSpeech } from './SpokenSpeech';
+import type { HeardLine } from '../client/AloudTurn';
 import type { PrivateEventPusherToFront, SpaceUser } from '@workadventure/messages';
 import { SAY_ONLY_FOR, SESSION_ENDED } from './protocol';
 import type { FromWorker, LeaveReason, ListenInfo, ListenReason, ProviderPart, ToWorker, VoiceDraft, VoiceMode, VoiceSignal, VoiceStatus } from './protocol';
@@ -179,6 +181,14 @@ export class VoiceCalls {
     private readonly live = new Map<string, { spaceName: string; personId: string; turnId: string; text: string }>();
     /** What the bot heard each person say that they may send as their line, by space, person and turn. */
     private readonly spoken = new Map<string, { text: string; used: boolean; held?: boolean }>();
+    /** For a held turn: the latest its clip can have begun, or that the game did not say when it did (no spoken yes from it). */
+    private readonly heldStarts = new Map<string, { latestAt: number } | { untimed: true }>();
+    /** By space, person and clip: the earliest start told by the small message that goes ahead of a held clip. */
+    private readonly heldAhead = new Map<string, number>();
+    /** When each stretch of speech began, kept as `spoken` is. */
+    private readonly speechStarts = new Map<string, number>();
+    /** Whether a voice was heard in each spoken line, by person and turn: read it for a line `acceptSpoken` takes. */
+    readonly speech = new SpokenSpeech();
     /** Each person's held clips, heard one after another, by space and person. */
     private readonly holding = new Map<string, Promise<void>>();
     /** How far each person's held audio has got on the clock: nobody can have said more than the time that has passed. */
@@ -192,7 +202,9 @@ export class VoiceCalls {
     /** A meeting room's space: there the bot only takes part in the audio, so nothing held is heard. */
     isMeeting?: (spaceName: string) => boolean;
     /** The words of a held turn, for the bot to answer to that person alone. */
-    onHeldTurn?: (spaceName: string, personId: string, text: string) => void;
+    onHeldTurn?: (spaceName: string, personId: string, text: string, heard: HeardLine) => void;
+    /** Words of theirs that came through only in part (a live partial, a turn that was lost): never a line, but a no in them counts. */
+    onHalfHeard?: (spaceName: string, personId: string, text: string) => void;
     /** Calls whose audio is connected both ways, and the rooms the bot is in: whether anyone can hear it now. */
     private readonly joined = new Map<string, number>();
     /** Who is speaking to the bot right now in each bubble, and when someone last started. */
@@ -256,9 +268,10 @@ export class VoiceCalls {
     onSessionEnded?: (spaceName: string) => void;
     /**
      * Called when a reply's audio is over, however it ended. `stopped`: it was stopped before its end by something other
-     * than the longest a reply may take (someone spoke, the voice was stopped, a failure).
+     * than the longest a reply may take (someone spoke, the voice was stopped, a failure). `whole`: all of it was played,
+     * with nothing cutting it off.
      */
-    onPlayed?: (spaceName: string, segmentId: string, stopped: boolean) => void;
+    onPlayed?: (spaceName: string, segmentId: string, stopped: boolean, whole: boolean) => void;
     /** A person left this space, by their player id: a reading they asked for ends. */
     onPersonLeft?: (spaceName: string, player: number) => void;
     /** Someone in the space was heard speaking, or some of a reply was played: something is going on there. */
@@ -383,7 +396,8 @@ export class VoiceCalls {
             case 'voiceHeld':
                 if (!this.fromAPerson(event, sender)) break;
                 if (inner.voiceHeld.turnId) void this.personSentHeld(event.spaceName, sender!.spaceUserId, inner.voiceHeld.turnId);
-                else this.personHeld(event.spaceName, sender!, inner.voiceHeld.audio);
+                else if (!inner.voiceHeld.audio.length && inner.voiceHeld.clipId) this.holdEnded(event.spaceName, sender!.spaceUserId, inner.voiceHeld.clipId, inner.voiceHeld.startAgeMs);
+                else this.personHeld(event.spaceName, sender!, inner.voiceHeld.audio, inner.voiceHeld.startAgeMs, inner.voiceHeld.clipId);
                 break;
             case 'livekitInvitationMessage':
                 if (this.fromMyself(event)) this.joinRoom(event.spaceName, inner.livekitInvitationMessage.serverUrl, inner.livekitInvitationMessage.token);
@@ -429,7 +443,7 @@ export class VoiceCalls {
      * their asking it to listen, so the group's keep-listening ask and the name are not needed. Everything else that keeps the
      * bot from taking their microphone still does, and then they are told nothing was sent.
      */
-    private personHeld(spaceName: string, person: SpaceUser, audio: Uint8Array): void {
+    private personHeld(spaceName: string, person: SpaceUser, audio: Uint8Array, startAgeMs = 0, clipId = ''): void {
         const personId = person.spaceUserId;
         if (!audio.length || !this.roster.get(spaceName)?.has(personId)) {
             this.stats.rejectedFromGame++;
@@ -450,6 +464,17 @@ export class VoiceCalls {
             this.notHeard(spaceName, personId, turnId);
             return;
         }
+        // The clip began at least as long ago as its audio lasts, counted from now. A slow upload makes that too late, and a
+        // yes said during a question would pass for one said after it: what the game says of its age can only move it earlier
+        const latestAt = now - ms;
+        const ahead = heldAheadKey(spaceName, personId, clipId);
+        if (startAgeMs > 0) this.noteStart(spaceName, personId, turnId, Math.min(latestAt, now - startAgeMs, this.heldAhead.get(ahead) ?? latestAt));
+        this.heldAhead.delete(ahead);
+        this.heldStarts.set(spokenKey(spaceName, personId, turnId), startAgeMs > 0 ? { latestAt } : { untimed: true });
+        for (const oldest of this.heldStarts.keys()) {
+            if (this.heldStarts.size <= MAX_SPOKEN) break;
+            this.heldStarts.delete(oldest);
+        }
         this.heldClock.delete(person.uuid);
         this.heldClock.set(person.uuid, clock);
         for (const oldest of this.heldClock.keys()) {
@@ -466,6 +491,16 @@ export class VoiceCalls {
         this.holding.set(key, next);
     }
 
+    /** The message that goes ahead of a held clip: when the hold began, told before the audio has crossed the network. */
+    private holdEnded(spaceName: string, personId: string, clipId: string, startAgeMs: number): void {
+        if (clipId.length > MAX_ID_CHARS || startAgeMs <= 0 || !this.roster.get(spaceName)?.has(personId)) return;
+        this.heldAhead.set(heldAheadKey(spaceName, personId, clipId), Date.now() - startAgeMs);
+        for (const oldest of this.heldAhead.keys()) {
+            if (this.heldAhead.size <= MAX_SPOKEN) break;
+            this.heldAhead.delete(oldest);
+        }
+    }
+
     private notHeard(spaceName: string, personId: string, turnId: string): void {
         this.draft(spaceName, personId, { turnId, state: 'lost', text: '', reason: 'provider', onlyYou: true });
     }
@@ -479,7 +514,7 @@ export class VoiceCalls {
         if (!heard?.held || heard.used) return;
         heard.used = true;
         this.draft(spaceName, personId, { turnId, state: 'final', text: heard.text, onlyYou: true });
-        this.onHeldTurn?.(spaceName, personId, heard.text);
+        this.onHeldTurn?.(spaceName, personId, heard.text, { startedAt: this.startedAt(spaceName, personId, turnId), ...this.heldStarts.get(spokenKey(spaceName, personId, turnId)), ...this.speech.heard(personId, turnId) });
     }
 
     /** "Send" on words a held turn offered back: they are taken as they were heard, if this person may still ask. */
@@ -549,9 +584,13 @@ export class VoiceCalls {
             return;
         }
         this.onActivity?.(spaceName);
+        this.speech.note(personId, turnId, answer.speech, answer.ok);
         this.remember(spaceName, personId, turnId, text, true);
         if (answer.ok && !capped) this.takeHeld(spaceName, personId, turnId);
-        else this.draft(spaceName, personId, { turnId, state: 'lost', text, reason: capped ? 'cap' : 'provider', onlyYou: true });
+        else {
+            this.onHalfHeard?.(spaceName, personId, text);
+            this.draft(spaceName, personId, { turnId, state: 'lost', text, reason: capped ? 'cap' : 'provider', onlyYou: true });
+        }
     }
 
     private start(spaceName: string, person: SpaceUser): void {
@@ -1479,7 +1518,9 @@ export class VoiceCalls {
         }
         if (!message.finished) return;
         this.bookSpoken(message);
-        this.onPlayed?.(bubble.spaceName, message.segmentId, message.interrupted && message.reason !== 'limit');
+        const stopped = message.interrupted && message.reason !== 'limit';
+        const whole = !message.interrupted && message.playedMs > 0 && (message.reason === undefined || message.reason === 'completed');
+        this.onPlayed?.(bubble.spaceName, message.segmentId, stopped, whole);
         // It was for one person alone and the worker could not keep it to them: that person is told why they did not hear it
         if (message.reason === 'private') {
             this.stats.keptQuiet++;
@@ -1503,6 +1544,7 @@ export class VoiceCalls {
      */
     private handleSpeech(message: Extract<FromWorker, { type: 'user.speech_started' | 'user.partial' | 'user.turn' }>): void {
         const bubble = [...this.bubbles.values()].find((b) => b.sessionId === message.sessionId);
+        if (message.type === 'user.turn') this.speech.note(message.participantId, message.turnId, message.speech);
         // The hearing provider took this audio whatever came of the words, and whether or not the person or the bubble is still here: it is booked first
         if (message.type === 'user.turn') this.bookHeard(message);
         else this.noteTalker(message.participantId);
@@ -1516,6 +1558,11 @@ export class VoiceCalls {
         const room = this.rooms.get(spaceName);
         const current = call ? call.epoch === message.epoch : room?.sessionId === message.sessionId && room.epoch === message.epoch;
         const to = message.participantId;
+        // When they began, as the worker counted it: the news of it comes later than the voice did, so its arrival is never
+        // taken for the start. A worker from before this says nothing, and then no spoken yes counts from its lines
+        if (message.type !== 'user.partial' && typeof message.startedMsAgo === 'number' && message.startedMsAgo >= 0) {
+            this.noteStart(spaceName, to, message.turnId, Date.now() - message.startedMsAgo);
+        }
         // Someone is speaking to the bot: what it was about to say can wait, and what it is saying has been stopped by the worker
         if (current && message.type === 'user.speech_started') {
             this.onActivity?.(spaceName);
@@ -1536,6 +1583,7 @@ export class VoiceCalls {
                 // Others are here and these words so far are not for the bot: they are not put on the person's screen as if they were
             } else {
                 this.live.set(callKey(spaceName, to), { spaceName, personId: to, turnId: message.turnId, text: message.text });
+                if (message.text) this.onHalfHeard?.(spaceName, to, message.text);
                 this.draft(spaceName, to, { turnId: message.turnId, state: 'live', text: message.text });
             }
         } else if (message.outcome === 'cleared' || !message.text) {
@@ -1555,6 +1603,7 @@ export class VoiceCalls {
         } else {
             // Lost, or finished on a path that has since been replaced: offered back, never sent
             this.stats.staleFromWorker += message.outcome === 'final' ? 1 : 0;
+            this.onHalfHeard?.(spaceName, to, message.text);
             this.remember(spaceName, to, message.turnId, message.text);
             this.draft(spaceName, to, { turnId: message.turnId, state: 'lost', text: message.text, reason: message.outcome === 'final' ? 'path' : message.reason });
         }
@@ -1620,6 +1669,18 @@ export class VoiceCalls {
     private draft(spaceName: string, personId: string, draft: VoiceDraft): void {
         this.stats.drafts++;
         this.game.sendDraft(spaceName, personId, draft);
+    }
+
+    private noteStart(spaceName: string, personId: string, turnId: string, at: number): void {
+        this.speechStarts.set(spokenKey(spaceName, personId, turnId), at);
+        for (const oldest of this.speechStarts.keys()) {
+            if (this.speechStarts.size <= MAX_SPOKEN) break;
+            this.speechStarts.delete(oldest);
+        }
+    }
+
+    startedAt(spaceName: string, personId: string, turnId: string): number | undefined {
+        return this.speechStarts.get(spokenKey(spaceName, personId, turnId));
     }
 
     private remember(spaceName: string, personId: string, turnId: string, text: string, held = false): void {
@@ -2099,6 +2160,9 @@ export class VoiceCalls {
 const PAUSING_REASONS: ReadonlySet<string> = new Set(['key-down', 'provider']);
 
 const callKey = (spaceName: string, personId: string): string => `${spaceName}\n${personId}`;
+/** A held clip before it has a turn: by the sender's own number for it. */
+const heldAheadKey = (spaceName: string, personId: string, clipId: string): string => JSON.stringify([spaceName, personId, clipId]);
+
 const spokenKey = (spaceName: string, personId: string, turnId: string): string => `${spaceName}\n${personId}\n${turnId}`;
 
 /** Bots are known by the tag or by the uuid prefix their token gives them (the same test the game server uses). */

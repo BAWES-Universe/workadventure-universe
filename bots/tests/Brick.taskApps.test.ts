@@ -102,6 +102,36 @@ describe('which Apps a run may use', () => {
     });
 });
 
+describe('a step nobody is watching that would pay or delete', () => {
+    /** As production does it: the App's name is the entry's `serverName`, the tool's title its `title`. */
+    const stepOf = async (app: string, name: string, args: Record<string, unknown>, heading: 'looksUp' | 'changesThings' = 'changesThings', more: Partial<ToolServerEntry> = {}) => {
+        const found: ToolServerEntry = { ...entry(name), serverName: app, ...more };
+        const set = setUp({ [name]: RUN(heading) }, { discover: async () => ({ tools: [tool(name)], servers: new Map([[name, found]]) }) });
+        await (await set.apps.open(run()))!.call(name, args);
+        return set;
+    };
+
+    it.each<[string, string, Record<string, unknown>, Partial<ToolServerEntry>?]>([
+        ['Gmail', 'GMAIL_ADD_LABEL_TO_EMAIL', { message_id: 'm', add_label_ids: ['TRASH'] }],
+        ['Instacart', 'create_item', { quantity: 2, submit: true }],
+        ['Airtable', 'update_record', { delete_record: true }],
+        ['Notes', 'tidy_notes', { folder: 'x' }, { destructive: true }],
+    ])('asks on a card for %s %s, though its setting says right away', async (app, name, args, more) => {
+        const { call, propose } = await stepOf(app, name, args, 'changesThings', more);
+        expect(call).not.toHaveBeenCalled();
+        expect(propose).toHaveBeenCalledWith(expect.objectContaining({ toolName: name, decision: expect.objectContaining({ kind: 'ask', heading: 'changesThings' }) }));
+    });
+
+    it.each<[string, string, Record<string, unknown>, 'looksUp' | 'changesThings']>([
+        ['Linear', 'LINEAR_UPDATE_ISSUE', { issue_id: 'i', title: 'New title' }, 'changesThings'],
+        ['Google Drive', 'GOOGLEDRIVE_LIST_FILES', { trashed: true }, 'looksUp'],
+    ])('runs %s %s as before', async (app, name, args, heading) => {
+        const { call, propose } = await stepOf(app, name, args, heading);
+        expect(call).toHaveBeenCalledTimes(1);
+        expect(propose).not.toHaveBeenCalled();
+    });
+});
+
 describe('what a run does with an App', () => {
     it('reports a lookup that never got through as a passing fault, and never one that changes things', async () => {
         const lost = async () => ({ error: 'MCP tool error: timed out' });

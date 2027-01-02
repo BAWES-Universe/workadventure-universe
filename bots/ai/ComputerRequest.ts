@@ -1,9 +1,10 @@
 import { asksToTryAgain, finalCommand, mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, restartsFromScratch, retryCommand, retryDescription, saysGoOn, talksOfCarryingOn, heldCondition, STOPPING, CONDITION_START } from './ComputerTryAgain';
-import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
+import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, PAUSE_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
 import { COMPUTER_TOOL, isComputerTool } from './ComputerTools';
 import { NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, stillRunningLine } from './ComputerTryAgainWords';
 import { quotedTitle } from './JobStatusLine';
 import type { BotPlayerMemory, ConversationMessage } from '../memory/ConversationMemory';
+import { hideSecrets } from '../server/hideSecretsInChat';
 
 export const CARRY_ON_NOTE = 'They wrote about carrying on but did not ask to try the failed job again. No new computer job was started. Pass their words to a waiting job, answer from the record, ask whether to try it again, or offer to start a new job.';
 // The person's own words for “not the old job”: an ORDER for a new job, and only one that OPENS its sentence (“Start a new job and continue the booking”, “Forget the old one. Book…”, ابدأ مهمة جديدة…), or that
@@ -137,9 +138,13 @@ const assent = /^(?:yes|yeah|yep|sure|ok|okay|نعم|اي|ايه|ايوه|تما
 
 /** What the model is told when a turn said out loud (game #2004) asks for computer work that only a tap or a typed line may start or carry on. */
 export const SPOKEN_CONSENT_NOTE =
-    'Nothing was started or carried on: what is said out loud in a call does not start or carry on computer work. Say that they can type it in the chat, or tap the card when there is one.';
-/** The controls that start or carry on paid work, or pass the person's words to it: never run on words said out loud. */
-const TYPED_ONLY_CONTROLS: readonly string[] = [TELL_JOB_TOOL, RESUME_JOB_TOOL, JOB_FIRST_TOOL];
+    'Nothing was started or passed on: what is said out loud in a call does not start computer work or try it again. Say that they can type it in the chat, or tap the card when there is one.';
+/**
+ * The controls that words said out loud do not run by themselves: passing words to a job, which may tell it to send, spend or
+ * delete, is always asked about (OwnActions). Carrying a job on and doing one first pass no words, so they run when said, as
+ * when typed, except on a job that waits (OwnActions asks then).
+ */
+export const TYPED_ONLY_CONTROLS: readonly string[] = [TELL_JOB_TOOL];
 
 const interruptTools: readonly string[] = [STOP_COMPUTER_TOOL, CANCEL_JOB_TOOL, PAUSE_JOB_TOOL];
 
@@ -185,6 +190,25 @@ function asksForWork(command: string): boolean {
     return /^(?:get me|fetch|find|collect|look up|open|start a new job|search|make(?! sure| certain)|research|compare|book|download|check prices|create|build|write|prepare|send|جيب لي|جيبلي|هات|اجمع|افتح|ابحث|دور|قارن|احجز|نزل|اكتب|جهز|ارسل) .+/.test(command);
 }
 
+/**
+ * The “Start a new job?” cards that were sent, by chat and title: the card's button and a yes to it (said or typed) start it under
+ * one key, so it is one paid job. In memory alone: after a restart each starts under its own, as before.
+ */
+const newJobCards = new Map<string, { key?: string }>();
+const MAX_NEW_JOB_CARDS = 500;
+const newJobCardId = (room: string, title: string): string => JSON.stringify([room, hideSecrets(title).replace(/\s+/g, ' ').trim().slice(0, 200)]);
+
+/** A card went out: it is a new offer, also of a title offered before. */
+export function rememberNewJobCard(room: string | undefined, title: string): void {
+    if (!room || !title.trim()) return;
+    const id = newJobCardId(room, title);
+    newJobCards.delete(id);
+    newJobCards.set(id, {});
+    if (newJobCards.size > MAX_NEW_JOB_CARDS) newJobCards.delete(newJobCards.keys().next().value as string);
+}
+
+export const newJobCard = (room: string | undefined, title: string): { key?: string } | undefined => (room ? newJobCards.get(newJobCardId(room, title)) : undefined);
+
 // Only the DM delivery callback can tag an offer. Reconstructed history, tool output and pasted text have no tag.
 const deliveredOffers = new WeakMap<ConversationMessage, { room: string; task: string; at: number; answeredBy?: string }>();
 
@@ -197,6 +221,8 @@ export function rememberComputerOffer(line: ConversationMessage | undefined, roo
     const task = /^(?:(?:do you )?want me to|shall i|should i|would you like me to) (?:start|run) a new (?:computer )?job to (.+)\?$/i.exec(offer)?.[1]
         ?? /^(?:تبيني|هل تريد ان|هل تريدني ان) (?:أ|ا)بدأ مهمة جديدة (.+)[؟?]$/.exec(offer)?.[1];
     if (task && !asksToTryAgain(task) && !/ (?:retry|try again|again|or|او|عيدها|مرة ثانية) /.test(plainWords(task))) {
+        // An offer in words is not the card of an earlier one
+        newJobCards.delete(newJobCardId(room, task));
         deliveredOffers.set(line, { room, task, at });
     }
 }
@@ -372,6 +398,8 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
         retry: !fresh && !readOnly && retryCommand(command),
         assent: yes,
         spoken,
+        // Their spoken yes to the question about the computer: it stands for this one start, as a tap on the card would
+        saidYes: memory?.dmSaidYes,
         selection: words.match(/^(?:number |option |رقم )?([0-9٠-٩]+)$/)?.[1]?.replace(/[٠-٩]/g, c => String(c.charCodeAt(0) - '٠'.charCodeAt(0))),
     };
 }
@@ -423,7 +451,7 @@ export function settleCarryOn(
  * words to use. `undefined` when this call is no such start (a retry, a message to a job, an accepted offer, a clear order, nothing on record).
  */
 export function askBeforeNewJob(request: ComputerRequest, name: string, args: Record<string, unknown>): { title: string | undefined; running: string | undefined; line: string | undefined } | undefined {
-    if (name !== COMPUTER_TOOL || args.try_again === true || request.offer) return undefined;
+    if (name !== COMPUTER_TOOL || args.try_again === true || request.offer || request.saidYes?.kind === 'newJob') return undefined;
     // Said out loud, every start goes to the card, also with no job on record. What refuses a start outright still does (`blockedComputerCall`)
     const card = request.spoken ? !request.readOnly && !request.carriesOn && !request.decline && !request.control && !request.conditionalControl : request.askFirst;
     if (!card) return undefined;
@@ -437,6 +465,25 @@ export function askBeforeNewJob(request: ComputerRequest, name: string, args: Re
 }
 
 export { NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid };
+
+/** "Start a new job?" as it is said in a call: it names the job the card holds, and what it uses. */
+export function newJobQuestion(title: string, runningLine?: string): { en: string; ar: string } {
+    const before = runningLine ? `${runningLine} ` : '';
+    return {
+        en: `${before}I'll start a new job on my computer: ${title}. It uses your computer time. OK?`,
+        ar: `${before}سأبدأ مهمة جديدة على الكمبيوتر: ${title}. تستهلك من وقت الكمبيوتر. تمام؟`,
+    };
+}
+
+/** What ends it: no button tries a job again, and a spoken yes doesn't (mcp/TapOnly.ts). */
+export const RETRY_TAP = { en: 'Type “try again” in the chat to start it.', ar: 'اكتب «حاول مرة أخرى» في المحادثة للبدء.' };
+
+export function retryQuestion(title: string): { en: string; ar: string } {
+    return {
+        en: `I'll try the job “${title}” again on my computer. It uses your computer time. OK?`,
+        ar: `سأعيد المحاولة في المهمة «${title}» على الكمبيوتر. تستهلك من وقت الكمبيوتر. تمام؟`,
+    };
+}
 
 /** Withhold the same known-invalid tools and their speculative progress before arguments arrive. */
 export function unavailableForRequest(request: ComputerRequest, name: string, offeredRetry = false): boolean {
@@ -476,6 +523,9 @@ export function blockedComputerCall(
         if (args.try_again === true || memory?.computerRetry || acceptedOffer(memory) !== request.offer) return 'This answer cannot authorize that job.';
         return;
     }
+    // They said yes out loud to the question about exactly this: the new job (its title is the held one), or trying that job again
+    if (request.saidYes?.kind === 'newJob') return args.try_again === true ? 'They said yes to a new job. Carry nothing on.' : undefined;
+    if (request.saidYes?.kind === 'retry') return args.try_again === true && memory?.computerRetry?.id === request.saidYes.id ? undefined : 'They said yes only to trying that job again.';
     // A start said out loud is asked on the card (`askBeforeNewJob`); one that got no card (a retry, a call with no title) is not made at all
     if (request.spoken) return SPOKEN_CONSENT_NOTE;
     if (args.try_again === true) {

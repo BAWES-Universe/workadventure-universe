@@ -3,7 +3,6 @@
  * Orbit's door is stubbed here with the contract of pieces 1 and 2 (`computers-build/orbit-1-controls/interfaces.md`, piece 2's note of 23 Nov). The words are read from
  * `ComputerControlWords` (the approved steering mock), never written out.
  */
-import { SPOKEN_NOT_RUN_NOTE } from '../ai/SpokenTurn';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn(), request: vi.fn(), isAxiosError: () => false }, isAxiosError: () => false }));
@@ -313,13 +312,14 @@ describe('cancel one job: Brick always asks first, and only the person\'s next m
         expect(await c.deliver()).toEqual([lineOf(CONTROL_WORDS.cancelledQueued, 'Taxi booking')]);
     });
 
-    it('said out loud (game #2004), a job that never started is not cancelled: a typed line does it, and stop and pause still work by voice', async () => {
+    it('said out loud, a job that never started is asked about first, and stop and pause still work by voice', async () => {
         const orbit = door(viewOf(working(), [inLine('job-taxi', 'Taxi booking')]), { cancel: viewOf(working()) });
         const state = newControlState();
         const run = (name: string, args: Record<string, unknown>, spoken: boolean) =>
             runComputerControlTool(name, args, { admin: orbit.admin, botId: BRICK, userId: 'uuid-alice', state, confirmations: new ConfirmationQueue(), ...(spoken ? { spoken: true } : {}) });
         startControlTurn(state, 'Cancel the taxi', true);
-        expect(await run(CANCEL_JOB_TOOL, { job: 'taxi' }, true)).toEqual({ done: false, success: false, note: SPOKEN_NOT_RUN_NOTE });
+        expect(await run(CANCEL_JOB_TOOL, { job: 'taxi' }, true)).toMatchObject({ done: false, asked: true });
+        expect([...state.asks.values()].map((ask) => ask.line)).toEqual([lineOf(CONTROL_WORDS.askCancelQueued, 'Taxi booking')]);
         expect(orbit.acted()).toEqual([]);
         await run(PAUSE_JOB_TOOL, {}, true);
         expect(orbit.acted()).toEqual([{ action: 'pause', jobId: 'job-visa' }]);
@@ -327,6 +327,26 @@ describe('cancel one job: Brick always asks first, and only the person\'s next m
         startControlTurn(state, 'cancel the taxi');
         await run(CANCEL_JOB_TOOL, { job: 'taxi' }, false);
         expect(orbit.acted().at(-1)).toEqual({ action: 'cancel', jobId: 'job-taxi', expected: 'not_started' });
+    });
+
+    it('asked again of someone speaking, the question counts as not told yet, so it can be asked aloud again; typed stays as it was', async () => {
+        const orbit = door(viewOf(working()), {});
+        for (const spoken of [true, false]) {
+            const state = newControlState();
+            const run = () => runComputerControlTool(CANCEL_JOB_TOOL, {}, { admin: orbit.admin, botId: BRICK, userId: 'uuid-alice', state, ...(spoken ? { spoken: true } : {}) , confirmations: queue });
+            let queue = new ConfirmationQueue();
+            startControlTurn(state, 'cancel the visa form', spoken);
+            await run();
+            queue.tell();
+            await queue.deliver('$event:test');
+            expect([...state.asks.values()].map((ask) => ask.told)).toEqual([true]);
+            // Their "yes" did not count (late, say), so it is kept by the next turn, and the model asks again
+            startControlTurn(state, 'yes', true);
+            queue = new ConfirmationQueue();
+            await run();
+            expect([...state.asks.values()].map((ask) => ask.told)).toEqual([!spoken]);
+        }
+        expect(orbit.acted()).toEqual([]);
     });
 
     it('a job that began after the list was read: Orbit says started, nothing was cancelled, and the person is asked first like any job that has started', async () => {

@@ -4,10 +4,11 @@
 // it, and nothing is kept.
 import { ConnectorRegistry, Secret, type RecognitionSettings, isRejection, statusOf } from './connectors.ts';
 import { OPENAI_COMPATIBLE_ADAPTER } from './openaiCompatible.ts';
-import type { RecognitionConfig } from './protocol.ts';
+import type { RecognitionConfig, SpeechEvidence } from './protocol.ts';
 import type { Recognizer } from './recognizer.ts';
 import { cleanTerms } from './terms.ts';
 import { DEFAULT_UPLOAD_TIMEOUT_MS } from './kit/uploadHearing.ts';
+import type { ClipVerdict } from './speechObserver.ts';
 
 /** The clip is 16 kHz mono, one byte a sample (G.711 mu-law). */
 export const HELD_BYTES_PER_SECOND = 16_000;
@@ -42,6 +43,8 @@ export interface HearHost {
     /** The longest wait for the words once the whole clip is in, in milliseconds. */
     finalTimeoutMs: number;
     inc(counter: string, by?: number): void;
+    /** Asks the speech detector whether a voice is in the clip (16 kHz). Absent (the observer is off): `unknown`. */
+    judge?(pcm: Int16Array): ClipVerdict;
 }
 
 const isText = (value: unknown, max: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= max;
@@ -81,7 +84,7 @@ export class HeldHearing {
     constructor(private readonly host: HearHost) {}
 
     /** The clip's words. `signal`: the asker went away, so the provider call is closed. Rejects with a HearFailure. */
-    async hear(request: HearRequest, signal: AbortSignal): Promise<{ text: string; ms: number }> {
+    async hear(request: HearRequest, signal: AbortSignal): Promise<{ text: string; ms: number; speech: SpeechEvidence }> {
         const connector = this.host.connectors.recognition(request.recognition.adapter);
         if (!connector) throw { kind: 'no_adapter' } satisfies HearFailure;
         const pcm = muLawToPcm(Buffer.from(request.audio, 'base64'));
@@ -110,6 +113,8 @@ export class HeldHearing {
             rejectWords({ kind: 'provider', ...(status !== undefined ? { status } : {}), rejected: isRejection(status), text });
         };
         const onAbort = (): void => fail(latest);
+        // Beside the hearing, which is given the same audio as ever
+        let judged: ClipVerdict | undefined;
         signal.addEventListener('abort', onAbort, { once: true });
         // An own speech server takes the whole clip in one upload and answers when it has worked through it: it is given as long
         // as the clip lasts, and never less than any upload gets. The bot server waits longer still (the clip and 30 s more)
@@ -117,6 +122,7 @@ export class HeldHearing {
         const uploadMs = Math.max(DEFAULT_UPLOAD_TIMEOUT_MS, ms);
         const finalTimeoutMs = own ? Math.max(this.host.finalTimeoutMs, uploadMs + NET_MARGIN_MS) : this.host.finalTimeoutMs;
         try {
+            judged = this.host.judge?.(pcm);
             const settings: RecognitionSettings = { ...request.recognition, key: new Secret(request.recognition.key ?? ''), ...(own ? { answerWithinMs: uploadMs } : {}) };
             try {
                 recognizer = connector.listen(settings, {
@@ -144,9 +150,10 @@ export class HeldHearing {
                 fail(latest, statusOf(error));
             }
             const text = await words;
+            const speech = judged ? await judged.speech() : 'unknown';
             this.host.inc('held_heard');
             this.host.inc('held_ms', ms);
-            return { text: text.trim(), ms };
+            return { text: text.trim(), ms, speech };
         } catch (error) {
             this.host.inc('held_failed');
             throw error;
@@ -154,6 +161,7 @@ export class HeldHearing {
             clearTimeout(timer);
             signal.removeEventListener('abort', onAbort);
             recognizer?.close();
+            judged?.cancel();
             this.active--;
         }
     }

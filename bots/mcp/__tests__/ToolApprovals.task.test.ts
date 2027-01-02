@@ -246,6 +246,13 @@ describe('"Review again" on a goal’s card', () => {
         expect([...orbit.actions.values()].map((a) => a.conversationKey)).toEqual([`task:${ITEM}`, `task:${ITEM}`]);
     });
 
+    it('is a new card for a change that would delete, though its setting says right away', async () => {
+        await make(orbit, sent).propose(input({ args: { record: 'r1', delete_record: true } }));
+        close();
+        await make(orbit, sent).handleTap('b1', ROOM, SARA, review);
+        expect(sent).toHaveLength(2);
+    });
+
     it('is not a card for a step that only changes things and now runs by itself', async () => {
         await make(orbit, sent).propose(input());
         close();

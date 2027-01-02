@@ -6,7 +6,7 @@
  * The date line (issue #268) must survive the reorder.
  */
 import { describe, it, expect } from 'vitest';
-import { buildSystemPrompt, buildNowLine, END_FOLLOW_UP_RULE, READ_IT_ALL_RULE } from '../ai/systemPrompt';
+import { buildSystemPrompt, buildNowLine, END_FOLLOW_UP_RULE, READ_IT_ALL_RULE, SAID_AND_DONE_RULE } from '../ai/systemPrompt';
 
 const INSTRUCTIONS = 'You are Zed, a grumpy guard.';
 const MAP = `\n\nCurrent Location Context (you are always here):\n- Universe: BAWES\n- World: Hub\n- Room: Lobby`;
@@ -167,7 +167,9 @@ describe('asking a Brick that is speaking to read it all', () => {
         const speaking = buildSystemPrompt({ ...base, speaking: true });
         expect(plain).not.toContain('readItAll');
         expect(speaking).toContain(READ_IT_ALL_RULE);
-        expect(speaking.replace(READ_IT_ALL_RULE, '')).toBe(plain);
+        // A speaking bot also gets how to say what it did (the voice rule of 24 Dec 2026), and nothing else
+        expect(speaking).toContain(SAID_AND_DONE_RULE);
+        expect(speaking.replace(READ_IT_ALL_RULE + SAID_AND_DONE_RULE, '')).toBe(plain);
         const fixed = plain.indexOf('**NOW:**');
         expect(speaking.slice(0, fixed)).toBe(plain.slice(0, fixed));
     });
