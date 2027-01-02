@@ -104,6 +104,10 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     }
     const checkpoint = run.checkpoint ?? null;
     const partial = !waiting && (reads.incomplete || args.complete === false || ((args.complete === true || !!checkpoint) && !reads.readAnything));
+    // A waiting card keeps a briefing from being judged as unfinished. A read left out for want of a step is still said under it, and
+    // everything else is fitted into the room that line leaves
+    const unread = schedule && waiting && reads.skipped ? INCOMPLETE : '';
+    const fits = MESSAGE_MAX - (unread ? unread.length + 1 : 0);
     const { display, crossing } = displayFor(args);
     if (crossing && 'message' in result) result = { ...result, message: '[hidden]' };
     const named = namedIn(result, args);
@@ -170,7 +174,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const said = raised.map((one) => labels.get(keyOf(one))?.detail || labels.get(keyOf(one))?.name || '');
     const extras = raised.length ? { names } : {};
     // The model's own message can be longer than a chat message holds; it was cut when its finish was read
-    const cut = typeof args.message === 'string' && hideSecrets(args.message).trim().length > MESSAGE_MAX;
+    const cut = typeof args.message === 'string' && hideSecrets(args.message).trim().length > fits;
     // The things as whole lines under the words, for a message cut short, and which of them went in
     const withLines = (words: string, max = MESSAGE_MAX, from = said): { words: string; at: number[] } => {
         const lines: string[] = [];
@@ -220,7 +224,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     // Words that fit by themselves are kept and the footer goes. Words over the chat limit give way to whole item lines when every new
     // item has something to say; otherwise they are kept as far as they fit, and nothing is recorded as told.
     let untold = false;
-    if (!rebuild && (cut || (still && clean(result.kind === 'tell' ? result.message : '').length + still.length + 1 > MESSAGE_MAX))) {
+    if (!rebuild && (cut || (still && clean(result.kind === 'tell' ? result.message : '').length + still.length + 1 > fits))) {
         if (cut && raised.length && said.every(Boolean)) rebuild = true;
         else {
             still = '';
@@ -232,7 +236,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     // Whole item lines only: a thing the message could not hold is never recorded as told, so a later check still reports it
     let fit = 0;
     if (rebuild) {
-        let room = MESSAGE_MAX - [...head, ...tail].reduce((sum, text) => sum + text.length + 1, 0);
+        let room = fits - [...head, ...tail].reduce((sum, text) => sum + text.length + 1, 0);
         for (const text of changed) {
             if (text.length + 1 > room) break;
             room -= text.length + 1;
@@ -243,12 +247,12 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
         const lines = rebuild ? [...head, ...changed.slice(0, count), ...(partial ? [INCOMPLETE] : [])] : ['message' in result ? result.message : ''];
         let text = lines.filter(Boolean).join('\n').replace(/^\s*Still open:.*$/gim, '').trim();
         if (!text) text = unverified ? UNMATCHED : 'Nothing new in this check.';
-        if (still) text = text.slice(0, MESSAGE_MAX - still.length - 1) + '\n' + still;
+        if (still) text = text.slice(0, fits - still.length - 1) + '\n' + still;
         return hideSecrets(text);
     };
     let message = compose(fit);
     // Hiding a secret that crosses two lines can make the text longer: fewer whole lines go out, never a line cut in the middle
-    while (rebuild && fit > 0 && message.length > MESSAGE_MAX) message = compose(--fit);
+    while (rebuild && fit > 0 && message.length > fits) message = compose(--fit);
     // Nothing to say and something it could not match: it has not seen that there is nothing new, so a watch is not ended by it. That is
     // said once; a watch that has spoken keeps it as a check that could not finish
     const unmatched = run.kind === 'watch' && message === UNMATCHED;
@@ -272,6 +276,6 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const more = run.kind === 'watch' && (left || once || unmatched);
     return {
         kind: 'tell', progress: result.progress, needsYou: result.kind === 'tell' && result.needsYou, ...(more ? { more: true } : {}),
-        message: message.slice(0, MESSAGE_MAX), ...facts, ...(carried.length ? { names: at.map((index) => names[index]) } : {}),
+        message: [message.slice(0, fits), unread].filter(Boolean).join('\n'), ...facts, ...(carried.length ? { names: at.map((index) => names[index]) } : {}),
     };
 }

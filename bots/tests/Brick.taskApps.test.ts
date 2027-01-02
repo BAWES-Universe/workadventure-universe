@@ -12,7 +12,7 @@ import type { DueRun } from '../server/BrickRunner';
 import { TaskApps, type TaskAppsDeps } from '../server/BrickTaskApps';
 import { ModelTaskRunner } from '../server/BrickTaskModel';
 import type { AIService } from '../ai/AIService';
-import { FINISH_CHECK_TOOL, READ_PAGE_TOOL, taskPrompt, type ToolDefinition } from '../server/BrickTaskRun';
+import { FINISH_CHECK_TOOL, MESSAGE_MAX, READ_PAGE_TOOL, taskPrompt, type ToolDefinition } from '../server/BrickTaskRun';
 
 const run = (over: Partial<DueRun> = {}): DueRun => ({
     runId: 'run-1',
@@ -329,6 +329,30 @@ describe('the model of a check with Apps', () => {
         expect(propose).toHaveBeenCalledTimes(2);
         // A briefing is always delivered
         expect(await runner.run(run({ kind: 'schedule' }), async () => true)).toMatchObject({ kind: 'result', result: { kind: 'tell' } });
+    });
+
+    it('says under a briefing that a read was left out, also while a card waits', async () => {
+        const { apps } = setUp({ create: RUN('makesNew') });
+        const briefing = async (message: string, leftOut: boolean) => {
+            const ai = {
+                runBrickTask: vi.fn(async (opts: any) => {
+                    await opts.runTool('create', { title: 'x' });
+                    await opts.runTool(FINISH_CHECK_TOOL, { result: 'tell_them', message });
+                    if (leftOut) opts.endRules.skipped();
+                    return { ended: 'final' };
+                }),
+            };
+            const runner = new ModelTaskRunner({ ai: ai as never, brick: async () => brick, readPage: vi.fn(), apps });
+            const outcome = await runner.run(run({ kind: 'schedule' }), async () => true);
+            return outcome.kind === 'result' && outcome.result.kind === 'tell' ? outcome.result.message : null;
+        };
+        const note = "I couldn't check everything this time.";
+        expect(await briefing('Sunny today.', false)).toBe('Sunny today.');
+        expect(await briefing('Sunny today.', true)).toBe(`Sunny today.\n${note}`);
+        // A long one gives up its end for the line, never the line
+        const long = await briefing('a'.repeat(MESSAGE_MAX), true);
+        expect(long).toHaveLength(MESSAGE_MAX);
+        expect(long?.endsWith(`\n${note}`)).toBe(true);
     });
 
     it('speaks as usual when no card waits', async () => {

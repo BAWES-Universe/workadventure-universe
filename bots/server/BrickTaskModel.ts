@@ -117,6 +117,7 @@ export class ModelTaskRunner implements BrickTaskModel {
             endRules: {
                 skipped: () => {
                     reads.incomplete = true;
+                    reads.skipped = true;
                 },
             },
             usage: { runId: run.runId, attempt: run.attempt, userId: run.userId },
