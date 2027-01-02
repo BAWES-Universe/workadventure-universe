@@ -16,9 +16,22 @@
  * - A reply written for one person alone (#1993) is said to that person and nobody else: it is handed to the voice with
  *   their name on it, and waits for their audio, not anyone's. Someone who walks up while it plays is sent none of it.
  *   When the voice cannot keep it to them (others would hear it), it is not said, and `onKeptQuiet` says so.
+ * - "Read it all" reads the reply before it in full, in parts: each part is one spoken reply, asked for and limited like any
+ *   other, and the reading ends when someone talks or stops it. A reply given to everyone is read again to everyone only while
+ *   all of them were there for it: with anyone there who was not, it is read to the person who asked and nobody else.
+ * - A Brick set to read every answer whole (on its maker's own speaking key) reads each long one in parts the same way, and
+ *   goes no further once it is no longer so set. It is read to nobody who came after the reply was given.
+ * - While the maker's own key speaks, the parts after the first are not counted again (`SpeechTurn.extra`).
+ * - A reading someone asked for ends when they leave the space. What the bot reads by itself goes on for those still there
+ *   (nothing is counted for its further parts, and their seconds are not booked to the one who left).
+ * - A reading ends when a part of it is stopped before its end, and each part is short enough to be said within the seconds
+ *   one reply may take.
+ * - A newer answer that is said ends an older reading, so its start never plays between two parts: the rest stays in the
+ *   chat, and a further part nobody has heard yet is taken back and given back. A greeting is not an answer and ends nothing.
  */
 import { NOTHING_SAVED_LINE } from '../ai/ArtifactTools';
-import { spokenVersion } from './SpokenText';
+import { isGreetingReply } from '../client/GreetingReply';
+import { spokenParts, spokenVersion } from './SpokenText';
 import { DEFAULT_REPLY_LIMITS, type ReplyLimits } from './settings';
 
 /** What the voice relay gives this class. */
@@ -31,6 +44,10 @@ export interface SpeechVoice {
     hasAudience(spaceName: string, onlyFor?: string): boolean;
     /** Whether a reply for this person alone would be heard by others if it were said now, so it must not be. */
     sharedWith?(spaceName: string, onlyFor: string): boolean;
+    /** The players in the space now: who was there to see a reply when it was given (see "read it all"). */
+    peopleIn?(spaceName: string): number[];
+    /** A player's id in the space, for audio that is theirs alone; undefined when they are not there. */
+    personIn?(spaceName: string, player: number): string | undefined;
     someoneSpeaking(spaceName: string): boolean;
     lastSpokenToAt(spaceName: string): number;
     /** Another voice bot is in this space: nothing is said out loud (#1670). */
@@ -54,17 +71,55 @@ export interface SpeechVoice {
 export interface SpeechTurn {
     turnId: string;
     playerId?: number;
+    /** A further part of a reply being read in full. */
+    extra?: boolean;
 }
 
 export interface TurnDecision {
     action: 'speak' | 'text' | 'wait';
     limits?: Partial<Pick<ReplyLimits, 'maxChars' | 'maxSeconds'>>;
+    /** The bot reads every answer whole: its maker chose so and pays for the speaking. */
+    whole?: boolean;
 }
 
 /** `checking`: Orbit is being asked (see `beforeSpeaking`); what comes of it is not known yet. */
 export type SpeechOutcome = 'spoken' | 'waiting' | 'held' | 'again' | 'overtaken' | 'unsaid' | 'checking';
 
 const MAX_REMEMBERED = 200;
+
+/** A reply as it was finished, kept so that "read it all" can read it. */
+interface Finished {
+    reply: string;
+    onlyFor?: string;
+    /** For a reply given to everyone: who was in the space then. Someone who came later is not read it. */
+    present?: ReadonlySet<number>;
+}
+
+/** What is left of a reply being read in full: the next part, and when the reading started (talking since then ends it). */
+interface Reading {
+    parts: string[];
+    next: number;
+    since: number;
+    onlyFor?: string;
+    /** Nobody asked: the bot reads every answer whole. It ends when the bot no longer does. */
+    unasked?: true;
+    /** For such a reading of a reply given to everyone: who was there when it was given. */
+    present?: ReadonlySet<number>;
+}
+
+interface Segment {
+    spaceName: string;
+    responseId: string;
+    /** What this part was asked and counted as: a later part of a reading is its own spoken reply. */
+    turnId: string;
+    heard: boolean;
+    /** The words handed to the voice: said again when someone walks in (see `arrived`). */
+    words: string;
+    /** The one person this audio is for. What is said about it goes to them alone. */
+    onlyFor?: string;
+    /** Set while there is more to read after this part. */
+    reading?: Reading;
+}
 
 interface Waiting {
     responseId: string;
@@ -78,7 +133,20 @@ interface Waiting {
 export class BotSpeech {
     private readonly started = new Map<string, number>();
     private readonly said = new Set<string>();
-    private readonly segments = new Map<string, { spaceName: string; responseId: string; heard: boolean }>();
+    private readonly segments = new Map<string, Segment>();
+    private whole = false;
+    /** Who was in the space when a reply to everyone was finished, by response id. */
+    private readonly givenTo = new Map<string, ReadonlySet<number>>();
+    /** The last reply finished in each space, and the last for each person: what "read it all" reads. */
+    private readonly lastReply = new Map<string, Finished>();
+    /** People (by space and player) who asked for it all: their next finished reply is the one before it, in full. */
+    private readonly asked = new Set<string>();
+    /** Replies to be read in full. */
+    private readonly inFull = new Set<string>();
+    /** Replies that read an earlier reply given to everyone again, by response id: who was there for that one. */
+    private readonly readAgain = new Map<string, ReadonlySet<number>>();
+    /** Readings whose next part is being asked for, by response id: stopping one here ends it. */
+    private readonly continuing = new Map<string, string>();
     /**
      * Who each reply was for, kept apart from `segments`: a reply stopped or retracted forgets its segment at once, yet the worker still reports the
      * seconds it did play afterwards, and those seconds belong to the person it was for. Only the size cap forgets an entry.
@@ -87,7 +155,7 @@ export class BotSpeech {
     /** Replies whose audio is not over yet, with the space each is in. */
     private readonly unfinished = new Map<string, string>();
     /** The segments people are hearing now (round 8): the reply shows Stop speaking until its audio is over, however it ends. */
-    private readonly speakingNow = new Map<string, { spaceName: string; responseId: string }>();
+    private readonly speakingNow = new Map<string, { spaceName: string; responseId: string; onlyFor?: string }>();
     private readonly held = new Set<string>();
     private readonly waiting = new Map<string, Waiting>();
     /** Replies Orbit is being asked about. They are not said yet, and not said twice meanwhile. */
@@ -126,6 +194,17 @@ export class BotSpeech {
         this.held.delete(`${spaceName}\n${playerId}`);
     }
 
+    /** This person asked to have it all read (the bot's own judgement): the reply that answers them reads the one before it in full. */
+    readItAll(spaceName: string, playerId: number): void {
+        remember(this.asked, `${spaceName}\n${playerId}`);
+    }
+
+    /** Whether the person this reply is for asked to have it all read: it is then finished here even with no words of its own. */
+    wantsAll(spaceName: string, responseId: string): boolean {
+        const person = playerOf(responseId);
+        return person !== undefined && this.asked.has(`${spaceName}\n${person}`);
+    }
+
     /** Whoever waits to know what became of a reply (see `outcome`). */
     private readonly outcomes = new Map<string, (spoken: boolean) => void>();
 
@@ -151,7 +230,28 @@ export class BotSpeech {
 
     /** A reply is finished and in the chat in full. `onlyFor`: the one person it was written for, when they were alone with the bot. */
     final(spaceName: string, responseId: string, reply: string, onlyFor?: string): SpeechOutcome {
-        const outcome = this.finish(spaceName, responseId, reply, onlyFor);
+        const person = playerOf(responseId);
+        let words = reply;
+        let only = onlyFor;
+        if (person !== undefined && !this.held.has(`${spaceName}\n${person}`)) {
+            const earlier = this.asked.delete(`${spaceName}\n${person}`) ? this.earlierReply(spaceName, person) : undefined;
+            if (earlier) {
+                words = earlier.reply;
+                // What was written for one person alone stays for them alone
+                only = earlier.onlyFor ?? onlyFor;
+                remember(this.inFull, responseId);
+                if (earlier.present && only === undefined) remember(this.readAgain, responseId, earlier.present);
+            } else if (!this.said.has(responseId)) {
+                const finished: Finished =
+                    onlyFor !== undefined ? { reply, onlyFor } : { reply, present: new Set([person, ...(this.voice.peopleIn?.(spaceName) ?? [])]) };
+                if (onlyFor === undefined) remember(this.lastReply, spaceName, finished);
+                remember(this.lastReply, `${spaceName}\n${person}`, finished);
+            }
+        }
+        if (only === undefined && !this.givenTo.has(responseId)) {
+            remember(this.givenTo, responseId, new Set([...(person !== undefined ? [person] : []), ...(this.voice.peopleIn?.(spaceName) ?? [])]));
+        }
+        const outcome = this.finish(spaceName, responseId, words, only);
         // 'checking' and 'waiting' are settled later: when it is said, or given up
         if (outcome !== 'checking' && outcome !== 'waiting') this.settle(responseId, outcome === 'spoken');
         return outcome;
@@ -180,6 +280,15 @@ export class BotSpeech {
             return 'waiting';
         }
         return this.speak(spaceName, responseId, reply, onlyFor);
+    }
+
+    /** What "read it all" from this person reads: the last thing said to everyone here that they were here for, else their own last reply. */
+    private earlierReply(spaceName: string, person: number): Finished | undefined {
+        const own = this.lastReply.get(`${spaceName}\n${person}`);
+        // Their own reply that was written for them alone is what they mean; otherwise the last one everyone got
+        if (own?.onlyFor !== undefined) return own;
+        const everyone = this.lastReply.get(spaceName);
+        return everyone?.present?.has(person) ? everyone : own;
     }
 
     /** Someone's audio has just connected in this bubble: a reply that was waiting for it is said now, once. */
@@ -211,7 +320,7 @@ export class BotSpeech {
     /** Called when the audio of a reply for this person is over, however it ended (#1220: their follow-up window starts then). */
     onOver?: (spaceName: string, personId: number) => void;
     /** A reply began to be heard (true), or its audio is over (false), however it ended (round 8). Never twice the same way for a segment. */
-    onSpeaking?: (spaceName: string, responseId: string, speaking: boolean) => void;
+    onSpeaking?: (spaceName: string, responseId: string, speaking: boolean, onlyFor?: string) => void;
 
     /** The person (their player id) the reply that was said as this segment was for, when it is still remembered. */
     playerOfSegment(segmentId: string): number | undefined {
@@ -227,17 +336,50 @@ export class BotSpeech {
         return false;
     }
 
-    /** The audio of a reply is over, however it ended. */
-    played(segmentId: string): void {
-        this.unfinished.delete(segmentId);
+    /** The audio of a reply is over, however it ended. `stopped`: it was stopped before its end, so nothing more of it is read. */
+    played(segmentId: string, stopped = false): void {
+        const wasOn = this.unfinished.delete(segmentId);
         this.quiet(segmentId);
         const segment = this.segments.get(segmentId);
+        // More of it to read: the follow-up window waits for the end of the reading
+        if (wasOn && segment?.heard && segment.reading && !stopped) {
+            this.readOn(segment.spaceName, segment.responseId, segment.reading);
+            return;
+        }
         const person = segment ? playerOf(segment.responseId) : undefined;
         if (segment && person !== undefined) this.onOver?.(segment.spaceName, person);
     }
 
+    /**
+     * This person left the space. A reading they asked for ends here: what is being said of it stops, and nothing more is
+     * said or counted. What the bot reads by itself is looked at again before each part (see `orphaned`).
+     */
+    left(spaceName: string, player: number): void {
+        const theirs = (responseId: string): boolean => this.inFull.has(responseId) && playerOf(responseId) === player;
+        const asked = new Set<string>();
+        for (const [responseId, space] of this.continuing) if (space === spaceName && theirs(responseId)) asked.add(responseId);
+        for (const [segmentId, space] of this.unfinished) {
+            const segment = this.segments.get(segmentId);
+            if (space === spaceName && segment && theirs(segment.responseId)) asked.add(segment.responseId);
+        }
+        for (const responseId of asked) this.stopReply(spaceName, responseId);
+    }
+
+    /** Whether the person this reply is for is known to be gone from the space. */
+    private gone(spaceName: string, responseId: string): boolean {
+        const person = playerOf(responseId);
+        return !!person && !!this.voice.personIn && this.voice.personIn(spaceName, person) === undefined;
+    }
+
+    /** A reading with nobody left to read it to: they asked for it and left, or it was theirs alone, or nobody is here. */
+    private orphaned(spaceName: string, responseId: string, reading: Reading): boolean {
+        if (!this.gone(spaceName, responseId)) return false;
+        return !reading.unasked || reading.onlyFor !== undefined || (this.voice.peopleIn?.(spaceName) ?? []).length === 0;
+    }
+
     /** A second voice bot arrived in this space: what was waiting is dropped, and what is playing or queued stops. */
     crowded(spaceName: string): void {
+        this.endReadings(spaceName);
         const waiting = this.unpark(spaceName);
         if (waiting) {
             remember(this.said, waiting.responseId);
@@ -257,6 +399,7 @@ export class BotSpeech {
      * answer to them, so their follow-up window does not start again when the audio ends. Others' replies are not touched.
      */
     endFor(spaceName: string, personId: number): void {
+        for (const [responseId, space] of this.continuing) if (space === spaceName && playerOf(responseId) === personId) this.continuing.delete(responseId);
         const waiting = this.waiting.get(spaceName);
         if (waiting && playerOf(waiting.responseId) === personId) {
             this.unpark(spaceName);
@@ -272,14 +415,17 @@ export class BotSpeech {
             this.segments.delete(segmentId);
             this.voice.retract?.(spaceName, segmentId);
             // Not a moment of it was heard: what was counted for it is given back
-            if (!segment.heard) this.giveUp(spaceName, segment.responseId);
+            if (!segment.heard) this.giveUp(spaceName, segment.responseId, segment.turnId);
         }
     }
 
     /** The voice worker cut a segment short because someone spoke: which reply it was, if it is one of ours. */
     stopped(spaceName: string, segmentId: string): string | undefined {
         const segment = this.segments.get(segmentId);
-        return segment && segment.spaceName === spaceName ? segment.responseId : undefined;
+        if (segment?.spaceName !== spaceName) return undefined;
+        // Someone spoke over it: nothing more of it is read
+        delete segment.reading;
+        return segment.responseId;
     }
 
     /**
@@ -290,7 +436,7 @@ export class BotSpeech {
         const segment = this.segments.get(segmentId);
         if (!segment || segment.spaceName !== spaceName) return;
         this.segments.delete(segmentId);
-        this.giveUp(spaceName, segment.responseId);
+        this.giveUp(spaceName, segment.responseId, segment.turnId);
     }
 
     /** Some of this segment has been played to someone: the reply stays counted, whatever happens to the session next. */
@@ -299,8 +445,9 @@ export class BotSpeech {
         if (!segment || segment.spaceName !== spaceName) return;
         segment.heard = true;
         if (this.unfinished.has(segmentId) && !this.speakingNow.has(segmentId)) {
-            this.speakingNow.set(segmentId, { spaceName, responseId: segment.responseId });
-            this.onSpeaking?.(spaceName, segment.responseId, true);
+            const onlyFor = segment.onlyFor;
+            this.speakingNow.set(segmentId, { spaceName, responseId: segment.responseId, ...(onlyFor !== undefined ? { onlyFor } : {}) });
+            this.onSpeaking?.(spaceName, segment.responseId, true, onlyFor);
         }
     }
 
@@ -311,6 +458,7 @@ export class BotSpeech {
      */
     stopReply(spaceName: string, responseId: string): boolean {
         let stopped = false;
+        this.continuing.delete(responseId);
         for (const [segmentId, space] of [...this.unfinished]) {
             const segment = this.segments.get(segmentId);
             if (space !== spaceName || !segment || segment.responseId !== responseId) continue;
@@ -321,7 +469,7 @@ export class BotSpeech {
             this.segments.delete(segmentId);
             this.voice.retract?.(spaceName, segmentId);
             // Not a moment of it was heard: what was counted for it is given back
-            if (!segment.heard) this.giveUp(spaceName, segment.responseId);
+            if (!segment.heard) this.giveUp(spaceName, segment.responseId, segment.turnId);
         }
         return stopped;
     }
@@ -346,7 +494,7 @@ export class BotSpeech {
         const speaking = this.speakingNow.get(segmentId);
         if (!speaking) return;
         this.speakingNow.delete(segmentId);
-        this.onSpeaking?.(speaking.spaceName, speaking.responseId, false);
+        this.onSpeaking?.(speaking.spaceName, speaking.responseId, false, speaking.onlyFor);
     }
 
     /**
@@ -354,6 +502,7 @@ export class BotSpeech {
      * sent to it and never began to play will not play now, and its final report may never come. Those are given back.
      */
     sessionEnded(spaceName: string): void {
+        this.endReadings(spaceName);
         // What was already playing has no one to report its end now: it is not "being played" any more (#1220)
         for (const [segmentId, space] of [...this.unfinished]) {
             if (space !== spaceName) continue;
@@ -363,11 +512,12 @@ export class BotSpeech {
         for (const [segmentId, segment] of [...this.segments]) {
             if (segment.spaceName !== spaceName || segment.heard) continue;
             this.segments.delete(segmentId);
-            this.giveUp(spaceName, segment.responseId);
+            this.giveUp(spaceName, segment.responseId, segment.turnId);
         }
     }
 
     spaceLeft(spaceName: string): void {
+        this.endReadings(spaceName);
         const waiting = this.unpark(spaceName);
         if (waiting) this.giveUp(spaceName, waiting.responseId);
         for (const [segmentId, space] of [...this.unfinished]) {
@@ -376,6 +526,10 @@ export class BotSpeech {
             this.quiet(segmentId);
         }
         for (const key of this.held) if (key.startsWith(`${spaceName}\n`)) this.held.delete(key);
+        // Nothing said in this bubble is read out in a later one
+        this.lastReply.delete(spaceName);
+        for (const key of this.lastReply.keys()) if (key.startsWith(`${spaceName}\n`)) this.lastReply.delete(key);
+        for (const key of this.asked) if (key.startsWith(`${spaceName}\n`)) this.asked.delete(key);
     }
 
     /** The bot is going away: whatever was waiting for someone to hear it will not be said. */
@@ -408,10 +562,10 @@ export class BotSpeech {
     }
 
     /** This reply will not be spoken: what was counted for it is given back. A failure there never reaches the reply. */
-    private giveUp(spaceName: string, responseId: string): void {
+    private giveUp(spaceName: string, responseId: string, turnId: string = responseId): void {
         this.settle(responseId, false);
         try {
-            this.voice.unspoken?.(spaceName, { turnId: responseId, playerId: playerOf(responseId) });
+            this.voice.unspoken?.(spaceName, { turnId, playerId: playerOf(responseId) });
         } catch {
             // Giving it back is best effort
         }
@@ -421,6 +575,122 @@ export class BotSpeech {
         // A reply that still carries the "nothing was saved" line said it made something it did not: only the line is true
         if (reply.includes(NOTHING_SAVED_LINE)) return NOTHING_SAVED_LINE;
         return spokenVersion(reply, this.limits.maxChars);
+    }
+
+    /** A newer answer is on its way to the voice: what is left of any earlier reading is not said. */
+    private endOlderReadings(spaceName: string, newer: string): void {
+        // Between two parts: the next one is being asked for, and is given back when the answer comes (see `readOn`)
+        for (const [responseId, space] of this.continuing) if (space === spaceName && responseId !== newer) this.continuing.delete(responseId);
+        for (const [segmentId, space] of [...this.unfinished]) {
+            const segment = this.segments.get(segmentId);
+            if (space !== spaceName || !segment || segment.responseId === newer) continue;
+            delete segment.reading;
+            // What is being heard plays out, and so does the start of a reply. A further part not heard yet is taken back
+            if (segment.turnId === segment.responseId || segment.heard) continue;
+            this.unfinished.delete(segmentId);
+            this.segments.delete(segmentId);
+            this.voice.retract?.(spaceName, segmentId);
+            this.giveUp(spaceName, segment.responseId, segment.turnId);
+            const person = playerOf(segment.responseId);
+            if (person !== undefined) this.onOver?.(spaceName, person);
+        }
+    }
+
+    private endReadings(spaceName: string): void {
+        for (const [responseId, space] of this.continuing) if (space === spaceName) this.continuing.delete(responseId);
+    }
+
+    /**
+     * The next part of a reply being read in full. It is asked for, limited and given back like any other spoken reply; Orbit's
+     * side decides whether it counts.
+     */
+    private readOn(spaceName: string, responseId: string, reading: Reading): void {
+        const turn = { turnId: `${responseId}~${reading.next + 1}`, playerId: playerOf(responseId), extra: true };
+        // Not even asked for: nothing is counted for someone who has gone
+        if (this.orphaned(spaceName, responseId, reading)) {
+            if (turn.playerId !== undefined) this.onOver?.(spaceName, turn.playerId);
+            return;
+        }
+        this.continuing.set(responseId, spaceName);
+        // From here on it is only for those who were there when it was given (part one was said as any reply is)
+        if (reading.present) remember(this.readAgain, responseId, reading.present);
+        const go = (decision: TurnDecision): void => {
+            const allowed = decision.action === 'speak' && (!reading.unasked || decision.whole === true);
+            const wanted =
+                this.continuing.delete(responseId) && !this.voice.someoneSpeaking(spaceName) && this.voice.lastSpokenToAt(spaceName) <= reading.since && !this.voice.crowded?.(spaceName);
+            // Asked again for each part: someone may have come in since the one before
+            const onlyFor = this.hearingOf(spaceName, responseId, reading.onlyFor);
+            const heardByNobody = this.orphaned(spaceName, responseId, reading);
+            if (allowed && wanted && !heardByNobody && onlyFor !== null && !(onlyFor !== undefined && this.voice.sharedWith?.(spaceName, onlyFor))) {
+                this.limits = { ...this.baseLimits, ...decision.limits };
+                if (this.send(spaceName, responseId, reading.parts[reading.next], { ...reading, next: reading.next + 1 }, onlyFor, turn.turnId)) return;
+            }
+            // The rest stays in the chat. What was counted for this part is given back, whatever the answer was: one
+            // told to wait, or to stay in text, may have been counted before the bubble changed
+            this.voice.unspoken?.(spaceName, turn);
+            if (turn.playerId !== undefined) this.onOver?.(spaceName, turn.playerId);
+        };
+        const ask = this.voice.beforeSpeaking;
+        if (!ask) return go({ action: 'speak' });
+        ask.call(this.voice, spaceName, turn).then(go, () => go({ action: 'text' }));
+    }
+
+    /**
+     * Whom a part of this reply is said to now: `onlyFor` as it was written, except that an earlier reply given to
+     * everyone is read to the person who asked alone once anyone is here who was not there for it. Null: it cannot be
+     * kept to them, so it is not said.
+     */
+    private hearingOf(spaceName: string, responseId: string, onlyFor: string | undefined): string | undefined | null {
+        const were = this.readAgain.get(responseId);
+        if (onlyFor !== undefined || !were) return onlyFor;
+        if ((this.voice.peopleIn?.(spaceName) ?? []).every((player) => were.has(player))) return undefined;
+        return this.askerIn(spaceName, responseId) ?? null;
+    }
+
+    private askerIn(spaceName: string, responseId: string): string | undefined {
+        const asker = playerOf(responseId);
+        return asker === undefined ? undefined : this.voice.personIn?.(spaceName, asker);
+    }
+
+    /**
+     * Someone came into the space. A part of an earlier reply they were not there for, being said to everyone, stops and
+     * starts again for the person who asked alone.
+     */
+    arrived(spaceName: string, player: number): void {
+        for (const [segmentId, space] of [...this.unfinished]) {
+            const segment = this.segments.get(segmentId);
+            if (space !== spaceName || !segment || segment.onlyFor !== undefined) continue;
+            const were = this.readAgain.get(segment.responseId);
+            if (!were || were.has(player)) continue;
+            this.unfinished.delete(segmentId);
+            this.quiet(segmentId);
+            this.segments.delete(segmentId);
+            this.voice.retract?.(spaceName, segmentId);
+            const asker = this.askerIn(spaceName, segment.responseId);
+            if (asker !== undefined && !this.voice.sharedWith?.(spaceName, asker) && this.send(spaceName, segment.responseId, segment.words, segment.reading, asker, segment.turnId)) continue;
+            if (!segment.heard) this.giveUp(spaceName, segment.responseId, segment.turnId);
+        }
+    }
+
+    /** Hands words to the voice. False when it would not take them. */
+    private send(spaceName: string, responseId: string, words: string, reading: Reading | undefined, onlyFor?: string, turnId: string = responseId): boolean {
+        const segmentId = `s${++this.seq}`;
+        const maxMs = Math.max(1000, this.limits.maxSeconds * 1000);
+        const sent = onlyFor === undefined ? this.voice.say(spaceName, segmentId, words, maxMs) : this.voice.say(spaceName, segmentId, words, maxMs, onlyFor);
+        if (!sent) return false;
+        this.segments.set(segmentId, { spaceName, responseId, turnId, heard: false, words, ...(onlyFor !== undefined ? { onlyFor } : {}), ...(reading && reading.next < reading.parts.length ? { reading } : {}) });
+        const player = playerOf(responseId);
+        // A further part said after they left is nobody's to be booked for
+        if (player !== undefined && !(turnId !== responseId && this.gone(spaceName, responseId))) {
+            remember(this.players, segmentId, player);
+            this.voice.noteRecipient?.(player);
+        }
+        remember(this.unfinished, segmentId, spaceName);
+        for (const oldest of this.segments.keys()) {
+            if (this.segments.size <= MAX_REMEMBERED) break;
+            this.segments.delete(oldest);
+        }
+        return true;
     }
 
     private speak(spaceName: string, responseId: string, reply: string, onlyFor?: string): SpeechOutcome {
@@ -462,6 +732,7 @@ export class BotSpeech {
             return;
         }
         this.limits = { ...this.baseLimits, ...decision.limits };
+        this.whole = decision.whole === true;
         this.say(spaceName, responseId, reply, onlyFor);
     }
 
@@ -473,31 +744,40 @@ export class BotSpeech {
             return 'unsaid';
         }
         // Written for one person, and others would hear it now: it stays in that person's chat, and they are told why
-        if (onlyFor !== undefined && this.voice.sharedWith?.(spaceName, onlyFor)) {
+        const to = this.hearingOf(spaceName, responseId, onlyFor);
+        if (to === null || (to !== undefined && this.voice.sharedWith?.(spaceName, to))) {
             remember(this.said, responseId);
             this.giveUp(spaceName, responseId);
             this.onKeptQuiet?.(spaceName, responseId);
             return 'unsaid';
         }
-        const segmentId = `s${++this.seq}`;
         remember(this.said, responseId);
-        const maxMs = Math.max(1000, this.limits.maxSeconds * 1000);
-        const sent = onlyFor === undefined ? this.voice.say(spaceName, segmentId, words, maxMs) : this.voice.say(spaceName, segmentId, words, maxMs, onlyFor);
-        if (!sent) {
+        let first = words;
+        let reading: Reading | undefined;
+        const asked = this.inFull.has(responseId);
+        // They asked to have it read and left while it was being settled: nothing is said, and what was counted is given back
+        if (asked && this.gone(spaceName, responseId)) {
             this.giveUp(spaceName, responseId);
             return 'unsaid';
         }
-        this.segments.set(segmentId, { spaceName, responseId, heard: false });
-        const player = playerOf(responseId);
-        if (player !== undefined) {
-            remember(this.players, segmentId, player);
-            this.voice.noteRecipient?.(player);
+        if ((asked || this.whole) && !reply.includes(NOTHING_SAVED_LINE)) {
+            const parts = spokenParts(reply, this.limits.maxChars, this.limits.maxSeconds * this.limits.charsPerSecond);
+            first = parts[0] ?? words;
+            const present = !asked && onlyFor === undefined ? this.givenTo.get(responseId) : undefined;
+            reading = {
+                parts,
+                next: 1,
+                since: this.now(),
+                ...(onlyFor !== undefined ? { onlyFor } : {}),
+                ...(asked ? {} : { unasked: true as const }),
+                ...(present ? { present } : {}),
+            };
         }
-        remember(this.unfinished, segmentId, spaceName);
-        for (const oldest of this.segments.keys()) {
-            if (this.segments.size <= MAX_REMEMBERED) break;
-            this.segments.delete(oldest);
+        if (!this.send(spaceName, responseId, first, reading, to)) {
+            this.giveUp(spaceName, responseId);
+            return 'unsaid';
         }
+        if (!isGreetingReply(responseId)) this.endOlderReadings(spaceName, responseId);
         // Said from here when it had to wait or be checked first: `final` only settles what it can answer at once
         this.settle(responseId, true);
         return 'spoken';

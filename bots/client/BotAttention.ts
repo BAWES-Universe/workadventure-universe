@@ -164,6 +164,11 @@ export class BotAttention {
         return this.isSummonedBy(speakerId);
     }
 
+    /** The person spoke to the bot by holding its button: that is as good as its name, so it is back for someone who had said they were done. */
+    addressed(spaceName: string, speakerId: number): void {
+        this.closed.get(spaceName)?.delete(speakerId);
+    }
+
     /** Whether this person shares the bubble with at least one other person (#1670: only then does a window exist to end). */
     inGroup(spaceName: string, speakerId: number): boolean {
         return this.isGroup(spaceName, speakerId);

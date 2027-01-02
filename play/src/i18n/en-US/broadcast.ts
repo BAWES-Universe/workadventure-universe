@@ -86,6 +86,15 @@ const broadcast: BaseTranslation = {
         live: "Live",
         end: "End",
         endTitle: "End the live broadcast",
+        alreadyLive: "{name:string} is live now",
+        alreadyLiveHint: "If you go live too, everyone hears you both.",
+        severalLive: "{names:string} are live now",
+        severalLiveHint: "If you go live too, everyone hears you all.",
+        goToo: "Go live too",
+    },
+    quieter: {
+        one: "{name:string} is quieter while {live:string} is live",
+        many: "People near you are quieter while {live:string} is live",
     },
     received: {
         gotIt: "Got it",

@@ -53,6 +53,10 @@ export class NearbyAsks implements NearbySurface, BotAsksPort {
         if (!bot.sendAskEvent(spaceName, person.playerId, { kind: 'card', id: ask.id, revision: ask.revision, body: JSON.stringify(ask) })) throw new Error('The bot is not in the bubble');
     }
 
+    playerNow(botId: string, spaceName: string, person: Asker): number | undefined {
+        return this.deps.bot(botId)?.playerNow(spaceName, person.uuid, person.playerId);
+    }
+
     /** GitHub's card (permission card, 7 Dec 2026) for a call this person approved, to them alone while they are in the bubble. */
     async gitHub(botId: string, spaceName: string, person: Asker, card: GitHubAccessCard): Promise<void> {
         const bot = this.deps.bot(botId);

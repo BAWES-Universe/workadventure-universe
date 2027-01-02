@@ -6,7 +6,7 @@
  * The date line (issue #268) must survive the reorder.
  */
 import { describe, it, expect } from 'vitest';
-import { buildSystemPrompt, buildNowLine, END_FOLLOW_UP_RULE } from '../ai/systemPrompt';
+import { buildSystemPrompt, buildNowLine, END_FOLLOW_UP_RULE, READ_IT_ALL_RULE } from '../ai/systemPrompt';
 
 const INSTRUCTIONS = 'You are Zed, a grumpy guard.';
 const MAP = `\n\nCurrent Location Context (you are always here):\n- Universe: BAWES\n- World: Hub\n- Room: Lobby`;
@@ -156,5 +156,24 @@ describe('ending a follow-up (#1670)', () => {
         expect(END_FOLLOW_UP_RULE).toContain('NO reply text');
         expect(END_FOLLOW_UP_RULE).toContain('"stop the music"');
         expect(END_FOLLOW_UP_RULE).toContain('never cancels');
+    });
+});
+
+describe('asking a Brick that is speaking to read it all', () => {
+    const base = { chatInstructions: INSTRUCTIONS, mapContextInfo: MAP, now: NOW };
+
+    it('is the only thing added to the prompt of a speaking bot, after the rules providers cache', () => {
+        const plain = buildSystemPrompt(base);
+        const speaking = buildSystemPrompt({ ...base, speaking: true });
+        expect(plain).not.toContain('readItAll');
+        expect(speaking).toContain(READ_IT_ALL_RULE);
+        expect(speaking.replace(READ_IT_ALL_RULE, '')).toBe(plain);
+        const fixed = plain.indexOf('**NOW:**');
+        expect(speaking.slice(0, fixed)).toBe(plain.slice(0, fixed));
+    });
+
+    it('does not ask for the answer to be written any shorter', () => {
+        expect(READ_IT_ALL_RULE).toContain('"readItAll": true');
+        expect(READ_IT_ALL_RULE).not.toMatch(/short answer|sentences|Begin with/i);
     });
 });

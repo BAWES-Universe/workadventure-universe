@@ -4,11 +4,12 @@
     import { ArtifactCoWebsite } from "../../../../WebRtc/CoWebsite/ArtifactCoWebsite";
     import type { ArtifactChat, ChatArtifact } from "../../../../Artifacts/ArtifactApi";
     import Cover from "../../../../Artifacts/Discover/Cover.svelte";
-    import { artifactKindName } from "../../../../Artifacts/artifactBadge";
-    import { artifactKindOf } from "../../../../Artifacts/artifactCard";
+    import { artifactBadge, artifactKindName } from "../../../../Artifacts/artifactBadge";
+    import { artifactKindOf, songKey } from "../../../../Artifacts/artifactCard";
     import { artifactCredit } from "../../../../Artifacts/artifactCredit";
     import { publishLineOf } from "../../../../Artifacts/publishState";
     import { openArtifactFromCard } from "../../../../Artifacts/openArtifact";
+    import { FileViewerCoWebsite } from "../../../../WebRtc/CoWebsite/FileViewerCoWebsite";
     import { sentLabel } from "./SharedItems";
 
     /**
@@ -57,8 +58,11 @@
           ]
               .filter(Boolean)
               .join(" · ");
+    // A song is open in the music player, every other kind in its own window
     $: isOpen = $coWebsites.some(
-        (coWebsite) => coWebsite instanceof ArtifactCoWebsite && coWebsite.artifactId === artifact.id
+        (coWebsite) =>
+            (coWebsite instanceof ArtifactCoWebsite && coWebsite.artifactId === artifact.id) ||
+            (coWebsite instanceof FileViewerCoWebsite && coWebsite.source.key === songKey(artifact.id))
     );
 
     function open() {
@@ -72,7 +76,9 @@
                 owner: artifact.owner?.name ?? undefined,
                 yours: artifact.yours,
             },
-            chat
+            chat,
+            undefined,
+            showMaker
         );
     }
 </script>
@@ -84,15 +90,26 @@
     on:click={open}
     data-testid="chatArtifact"
 >
-    <span class="thumb">
-        <Cover
-            chatRow
-            compact
-            item={{ subjectId: artifact.id, version: artifact.version, pictures: artifact.pictures }}
-            format={kind ?? "page"}
-            {chat}
-        />
-    </span>
+    {#if kind === "music"}
+        <!-- A song has no picture: it keeps its badge -->
+        <span
+            class="grid h-10 w-10 shrink-0 place-items-center rounded-lg text-[10px] font-bold tracking-wide text-white"
+            style="background: {artifactBadge(kind, $LL).color};"
+            aria-hidden="true"
+        >
+            {artifactBadge(kind, $LL).label}
+        </span>
+    {:else}
+        <span class="thumb">
+            <Cover
+                chatRow
+                compact
+                item={{ subjectId: artifact.id, version: artifact.version, pictures: artifact.pictures }}
+                format={kind ?? "page"}
+                {chat}
+            />
+        </span>
+    {/if}
     <span class="flex min-w-0 flex-1 flex-col">
         <span class="truncate text-sm text-white/90" dir="auto">{artifact.title}</span>
         <span class="text-[11px] text-white/45 [overflow-wrap:anywhere]" data-testid="chatArtifactLine"

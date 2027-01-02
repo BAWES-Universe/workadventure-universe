@@ -60,6 +60,9 @@ const OpenedVersionAnswer = VersionView.extend({
     media: z.array(z.unknown()).optional(),
 });
 
+/** The one file beside a Music artifact's page (game #1643): the game's own player plays it, so it is told its name. */
+const Song = z.object({ name: z.string(), contentType: z.string(), sizeBytes: z.number() });
+
 const ArtifactView = z.object({
     id: z.string(),
     title: z.string(),
@@ -113,7 +116,7 @@ export interface ArtifactAddressLife {
     urlHasMedia?: boolean;
 }
 export type OpenedArtifact = Omit<z.infer<typeof Opened>, "version"> & {
-    version: ArtifactVersionView & ArtifactAddressLife;
+    version: ArtifactVersionView & ArtifactAddressLife & { song?: z.infer<typeof Song> };
     renderToken?: string;
 };
 
@@ -199,7 +202,11 @@ const ChatArtifactPage = z.object({
 export type ChatArtifactPage = z.infer<typeof ChatArtifactPage>;
 
 /** A row of Your artifacts (game #1609): every one the person owns, with when it last changed. */
-const OwnedArtifactView = ArtifactView.extend({ updatedAt: z.string() });
+const OwnedArtifactView = ArtifactView.extend({
+    updatedAt: z.string(),
+    // The size of a song's file, for the player's list (game #1643)
+    songBytes: z.number().optional(),
+});
 const OwnedArtifactPage = z.object({
     artifacts: z.array(OwnedArtifactView),
     total: z.number().int().min(0),
@@ -359,11 +366,13 @@ export class ArtifactsService {
         const { urlExpiresAt, media, ...shown } = answer.version;
         // An address that never stops (every artifact but a "Just you" one) has no life to tell
         const life = shown.url !== null && urlExpiresAt ? Date.parse(urlExpiresAt) - this.now() : NaN;
+        const song = answer.artifact.kind === "music" ? Song.safeParse(media?.[0]) : undefined;
         return {
             ...opened,
             ...(renderToken && intent === "window" && !answer.you.owner ? { renderToken } : {}),
             version: {
                 ...shown,
+                ...(song?.success ? { song: song.data } : {}),
                 ...(Number.isFinite(life) && life > 0
                     ? { urlLifeMs: life, ...(media?.length ? { urlHasMedia: true } : {}) }
                     : {}),
@@ -512,10 +521,10 @@ export class ArtifactsService {
 
     /**
      * Every artifact the person owns, from every chat and bot, newest change first, a page at a time (Your artifacts in
-     * the window, game #1609). A guest owns none.
+     * the window, game #1609). A guest owns none. `kind` narrows it to the songs, for the player's list (game #1643).
      */
-    listOwned(person: ArtifactPerson, offset = 0): Promise<OwnedArtifactPage> {
-        return this.call("/api/artifacts/owned", { person, offset }, OwnedArtifactPage);
+    listOwned(person: ArtifactPerson, offset = 0, kind?: "music"): Promise<OwnedArtifactPage> {
+        return this.call("/api/artifacts/owned", { person, offset, ...(kind ? { kind } : {}) }, OwnedArtifactPage);
     }
 
     private async call<T>(

@@ -157,9 +157,19 @@ maker's browser ("Hear the bot say hello", game #1852). Same bearer secret as `/
 voiceId, key, endpoint?, region?, language? }, text, expression?, maxSeconds? }` (text up to 1000 characters, body up to
 16 KB). The answer is `200 audio/wav` (24 kHz mono 16-bit, `x-audio-ms` is its length), `400` for a request or an adapter the
 worker does not have, `401`, `413`, `429 {error:"busy"}` over `VOICE_MAX_PREVIEWS`, or `502 {error:"provider", status?,
-rejected}` when the voice company refused or failed (`rejected`: it refused the key). It uses the same connectors as a bubble,
+rejected}` when the voice company refused or failed (`rejected`: it refused the key). With `reply: true` (the Listen button
+on a bot's reply) the text may be up to 4000 characters and plays up to `VOICE_MAX_REPLY_SECONDS`, like a spoken reply. It uses the same connectors as a bubble,
 so ElevenLabs `eleven_v4_turbo` goes over the Text-to-Dialogue socket. The key is held for the call only and never logged. The
 call is cancelled if the caller goes away.
+
+### Held clips: `POST /hear`
+
+A person holds a bot's voice button, talks, and lets go (hold to talk). The bot server sends that one clip here with the
+hearing settings of a bubble and gets the words back. Same bearer secret. Body: `{ recognition: { adapter, model, key,
+endpoint?, region?, language?, terms? }, audio }`, `audio` being base64 G.711 mu-law, 16 kHz mono, at most
+`VOICE_MAX_UTTERANCE_SECONDS` long. The answer is `200 { text, ms }`, `400`, `401`, `413`, `429 {error:"busy"}` over
+`VOICE_MAX_HELD`, or `502 {error:"provider", status?, rejected, text}` (`text`: the words that had arrived). No session,
+lane or room is touched, so nothing can be heard by anyone, and neither the audio nor the words are kept.
 
 ### LiveKit tests
 
@@ -187,6 +197,8 @@ npm test
 | `VOICE_MAX_REPLY_SECONDS` | `60` | The longest one spoken reply plays, whatever the bot server asks (it asks for its own, up to this). |
 | `VOICE_MAX_PREVIEWS` | `8` | One-shot lines ("Hear the bot say hello", game #1852) rendered at once. Over it, `POST /preview` answers 429. |
 | `VOICE_MAX_PREVIEW_SECONDS` | `20` | The longest a one-shot line plays, whatever the bot server asks. |
+| `VOICE_MAX_HELD` | `8` | Held clips (hold to talk) heard at once. Over it, `POST /hear` answers 429. |
+| `VOICE_HELD_PACE` | `3` | How much faster than it was said a held clip is handed to the hearing provider. `1` is real time; lower it if a provider refuses faster audio. Not used for an own speech server, which takes the clip in one upload. |
 | `VOICE_SPEECH_TIMEOUT_SECONDS` | `15` | The longest a speech provider may go without sending the next piece of a reply's audio before the call counts as failed. |
 | `VOICE_RECOGNITION_FINAL_TIMEOUT_SECONDS` | `10` | The longest a hearing provider may take for a person's last words after they paused before the call counts as failed. |
 | `VOICE_BARGE_IN_MS` | `100` | Speech this long, from a person the bot hears, stops the bot's voice. A click or a cough is shorter. |

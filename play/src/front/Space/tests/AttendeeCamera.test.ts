@@ -10,6 +10,10 @@ vi.hoisted(() => {
     };
 });
 
+// Loaded with the file, not inside whichever test runs first: AttendeeCamera brings MediaStore and much of the game with it,
+// and transforming that the first time takes about 5 seconds, which counted against that test's 5 second limit.
+import "../AttendeeCamera";
+
 describe("showing our camera to a Stage's speakers (#1623)", () => {
     async function load() {
         const { showCameraToSpeakers, stopShowingCameraToSpeakers } = await import("../AttendeeCamera");

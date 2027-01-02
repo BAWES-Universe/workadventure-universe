@@ -83,6 +83,21 @@ describe('BotClient voice', () => {
         expect(hears('space-1', 'room_3', 'Echo, what time is it')).toBe(true);
     });
 
+    it('tells what is said of a person leaving, and of a reply stopped before its end', () => {
+        const { internals, bot } = setup(true);
+        internals.startVoice();
+        const { voice, speech } = bot as unknown as {
+            voice: { onPersonLeft(space: string, player: number): void; onPlayed(space: string, segment: string, stopped: boolean): void };
+            speech: { left(space: string, player: number): void; played(segment: string, stopped: boolean): void };
+        };
+        const left = vi.spyOn(speech, 'left');
+        const played = vi.spyOn(speech, 'played');
+        voice.onPersonLeft('space-1', 3);
+        voice.onPlayed('space-1', 's1', true);
+        expect(left).toHaveBeenCalledWith('space-1', 3);
+        expect(played).toHaveBeenCalledWith('s1', true);
+    });
+
     it('does not open a socket to the worker, or answer audio events, for a text-only bot', async () => {
         const { internals, send } = setup(false);
         internals.startVoice();

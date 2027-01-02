@@ -156,6 +156,14 @@ describe('a call that needs the OK, in a direct message (#1657)', () => {
         });
     });
 
+    it('takes a held turn as said out loud: a card to tap even where "allow more" covers it, and its lines for that person alone', async () => {
+        vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
+        const { service, propose } = dmService({ kind: 'waiting', result: { status: 'waiting_for_ok' } });
+        const nearby = { answersHeld: (playerId: number) => playerId === 7, isVoiceBot: () => true, getPersonForArtifacts: () => ({ signedIn: true, identifier: 'uuid-sara', name: 'Sara' }) };
+        await service['executeToolCalls']([{ id: 'c1', name: 'remove', arguments: '{"id":"7"}' }], nearby as never, undefined, SERVERS as never, undefined, 'room', 'b1', 7);
+        expect(propose).toHaveBeenCalledWith(expect.objectContaining({ cardOnly: true, spoken: true, alone: true, person: expect.objectContaining({ playerId: 7 }) }));
+    });
+
     it('never asks on a private answer for one person (onlyForThem): no card, so no GitHub card from an approved call either', async () => {
         const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
         const { service, propose } = dmService({ kind: 'waiting', result: { status: 'waiting_for_ok' } });

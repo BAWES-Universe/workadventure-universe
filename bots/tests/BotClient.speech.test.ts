@@ -352,6 +352,20 @@ describe('a reply for one person alone is said to that person and nobody else (#
         expect(speaking.map((s) => [s.speaking, s.onlyFor])).toEqual([[false, 'room_3']]);
     });
 
+    it('is not asked to start a re-reading over when another bot joins: a bot hears none of it', async () => {
+        const t = await voiceBot();
+        const speech = (t.bot as unknown as { speech: { arrived: (space: string, player: number) => void } }).speech;
+        const arrived = vi.spyOn(speech, 'arrived');
+        const join = (user: object) => t.receive({ $case: 'addSpaceUserMessage', addSpaceUserMessage: { spaceName: SPACE, user } });
+
+        await join({ spaceUserId: 'room_5', uuid: 'bot-helper', tags: [], name: 'Helper' });
+        await join({ spaceUserId: 'room_6', uuid: 'u6', tags: ['bot'], name: 'Other' });
+        expect(arrived).not.toHaveBeenCalled();
+
+        await walksUp(t);
+        expect(arrived.mock.calls).toEqual([[SPACE, 4]]);
+    });
+
     it('is still said to its person when someone walked up while it was being written', async () => {
         const t = await voiceBot();
         t.worker({ type: 'participant.join' });
@@ -420,5 +434,24 @@ describe('a reply for one person alone is said to that person and nobody else (#
             expect(toWorker('bot.say')).toEqual([]);
             expect(notes(t.send)).toEqual([[REPLY, 'unsaid', 'room_3']]);
         });
+    });
+});
+
+describe('a company whose model cannot speak the chosen language', () => {
+    it('leaves the reply in the chat, and the next one is said as usual', async () => {
+        const t = await voiceBot();
+        t.worker({ type: 'participant.join' });
+        t.bot.sendStreamMessage(SPACE, 'bot-voice-1-player-3-aaa', '', true, 'Hello there.');
+        t.worker({ type: 'provider.failed', part: 'speech', adapter: 'fake', status: 400 });
+        t.worker({ type: 'playback.progress', segmentId: 's1', playedMs: 0, totalMs: 0, finished: true, interrupted: true, reason: 'provider' });
+        t.bot.sendStreamMessage(SPACE, 'bot-voice-1-player-3-bbb', '', true, 'Still here.');
+
+        expect(streamed(t.send)).toEqual([
+            ['bot-voice-1-player-3-aaa', true, 'Hello there.', false],
+            ['bot-voice-1-player-3-bbb', true, 'Still here.', false],
+        ]);
+        // Nothing was heard of the first, so nothing says it was being spoken
+        expect(speakingEvents(t.send)).toEqual([]);
+        expect(says().map((m) => m.text)).toEqual(['Hello there.', 'Still here.']);
     });
 });

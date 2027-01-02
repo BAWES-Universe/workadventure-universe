@@ -88,7 +88,8 @@ export function isBotSocket(data: Pick<SocketData, "tags" | "userUuid">): boolea
 
 const ROOM_NAME_MAX_LENGTH = 80;
 const DEFAULT_COALESCE_MS = 500;
-const DEFAULT_PLACES_TTL_MS = 10 * 60 * 1000;
+// Short: a place's house rules (quiet, hidden room name) come with its names.
+const DEFAULT_PLACES_TTL_MS = 60 * 1000;
 const DEFAULT_PLACES_FAILURE_TTL_MS = 30 * 1000;
 const DEFAULT_PLACES_TIMEOUT_MS = 3000;
 const PLACES_CACHE_SWEEP_SIZE = 5000;
@@ -136,10 +137,16 @@ export function cleanRoomName(roomName: string): string {
     return roomName.trim().slice(0, ROOM_NAME_MAX_LENGTH);
 }
 
+/**
+ * Rooms as Orbit answered for them: null for a room it does not know, undefined when it did not answer (the lookup
+ * failed or timed out). Without an answer a house rule may be hiding the room, so nothing names it.
+ */
+export type PlaceAnswers = ReadonlyMap<string, FriendPlace | null | undefined>;
+
 export function computePresence(
     sessions: PresenceSession[],
     shareLocation: boolean,
-    places: ReadonlyMap<string, FriendPlace | null>
+    places: PlaceAnswers
 ): FriendPresence {
     const online = sessions.length > 0;
     const availabilityStatus = mostAvailableStatus(sessions.map((session) => session.availabilityStatus));
@@ -154,12 +161,15 @@ export function computePresence(
             .sort((a, b) => b.joinedAt - a.joinedAt)
             .map((session): FriendSession => {
                 const place = places.get(session.playUri);
+                // A house rule can hide the room: the world only, with no link that would name it.
+                const hidden = place === undefined || place?.hideRoomName === true;
                 return {
-                    playUri: session.playUri,
+                    playUri: hidden ? "" : session.playUri,
                     universeName: place?.universe ?? "",
                     worldName: place?.world ?? "",
-                    roomName: place?.room || session.roomName,
+                    roomName: hidden ? "" : place?.room || session.roomName,
                     availabilityStatus: session.availabilityStatus,
+                    quiet: place?.quiet === true,
                 };
             }),
     };
@@ -186,8 +196,10 @@ export class FriendsPresence<S extends FriendsSocket> {
     private readonly guests = new Map<string, Map<S, { availabilityStatus: AvailabilityStatus }>>();
     // socket => where a guest or a bot is: counted per room, never named
     private readonly visitors = new Map<S, { playUri: string; bot: boolean }>();
-    private readonly places = new Map<string, { place: FriendPlace | null; expiresAt: number }>();
+    private readonly places = new Map<string, { place: FriendPlace | null | undefined; expiresAt: number }>();
     private readonly placesInFlight = new Map<string, Promise<void>>();
+    // userUuid => rooms of theirs that went out unnamed because Orbit did not answer, to be asked about again
+    private readonly placeRetries = new Map<string, { playUris: string[] }>();
     // A friends list loaded before a block or a removal still has that person in it. Loads and unlinks are numbered on
     // one clock, so a load can tell it began before an unlink. Unlinks are only remembered while such a load runs.
     private clock = 0;
@@ -404,9 +416,9 @@ export class FriendsPresence<S extends FriendsSocket> {
         ]);
     }
 
-    /** Display names of one room, from the cache or Orbit; null when unknown or the lookup failed. */
-    async placeOf(playUri: string): Promise<FriendPlace | null> {
-        return (await this.resolvePlaces([playUri])).get(playUri) ?? null;
+    /** Display names of one room, from the cache or Orbit; null when unknown, undefined when Orbit did not answer. */
+    async placeOf(playUri: string): Promise<FriendPlace | null | undefined> {
+        return (await this.resolvePlaces([playUri])).get(playUri);
     }
 
     /** The current presence of each friend, for a friends list. */
@@ -415,6 +427,11 @@ export class FriendsPresence<S extends FriendsSocket> {
             .filter((friend) => friend.shareLocation)
             .flatMap((friend) => this.sessionsOf(friend.uuid).map((session) => session.playUri));
         const places = await this.resolvePlaces(playUris);
+        for (const friend of friends) {
+            if (!friend.shareLocation) continue;
+            const unanswered = this.unansweredRooms(friend.uuid, places);
+            if (unanswered.length > 0) this.retryPlaces(friend.uuid, unanswered);
+        }
         return new Map(
             friends.map((friend) => [
                 friend.uuid,
@@ -477,6 +494,7 @@ export class FriendsPresence<S extends FriendsSocket> {
             return;
         }
         places = await this.placesFor(userUuid, userWatchers, places);
+        this.retryPlaces(userUuid, this.seesPlaces(userWatchers) ? this.unansweredRooms(userUuid, places) : []);
         const sessions = this.sessionsOf(userUuid);
         const visible = computePresence(sessions, true, places);
         const hidden = computePresence(sessions, false, places);
@@ -501,9 +519,9 @@ export class FriendsPresence<S extends FriendsSocket> {
     private async placesFor(
         userUuid: string,
         userWatchers: Map<S, { shareLocation: boolean }>,
-        known: Map<string, FriendPlace | null>
-    ): Promise<Map<string, FriendPlace | null>> {
-        if (!Array.from(userWatchers.values()).some((watch) => watch.shareLocation)) {
+        known: PlaceAnswers
+    ): Promise<PlaceAnswers> {
+        if (!this.seesPlaces(userWatchers)) {
             return known;
         }
         const missing = this.sessionsOf(userUuid)
@@ -515,8 +533,57 @@ export class FriendsPresence<S extends FriendsSocket> {
         return new Map([...known, ...(await this.resolvePlaces(missing))]);
     }
 
+    private seesPlaces(userWatchers: Map<S, { shareLocation: boolean }> | undefined): boolean {
+        return Array.from(userWatchers?.values() ?? []).some((watch) => watch.shareLocation);
+    }
+
+    private unansweredRooms(userUuid: string, places: PlaceAnswers): string[] {
+        return this.sessionsOf(userUuid)
+            .map((session) => session.playUri)
+            .filter((playUri) => places.get(playUri) === undefined);
+    }
+
+    /**
+     * Watchers were given blank places: ask again once the failure period is over, until Orbit answers or nobody
+     * needs the answer any more. No rooms means everything has been named since.
+     */
+    private retryPlaces(userUuid: string, playUris: string[]): void {
+        const waiting = this.placeRetries.get(userUuid);
+        if (playUris.length === 0) {
+            this.placeRetries.delete(userUuid);
+        } else if (waiting) {
+            waiting.playUris = playUris;
+        } else {
+            const retry = { playUris };
+            this.placeRetries.set(userUuid, retry);
+            setTimeout(() => {
+                // Dropped, or replaced by a later one, since it was set.
+                if (this.placeRetries.get(userUuid) !== retry) return;
+                this.placeRetries.delete(userUuid);
+                this.pushOnceNamed(userUuid, retry.playUris).catch((e) => {
+                    console.error("FriendsPresence => error while pushing a presence", e);
+                });
+            }, this.placesFailureTtlMs);
+        }
+    }
+
+    /** Tells the watchers again only when one of the rooms that went out unnamed now has an answer. */
+    private async pushOnceNamed(userUuid: string, playUris: string[]): Promise<void> {
+        const current = new Set(this.sessionsOf(userUuid).map((session) => session.playUri));
+        const waiting = playUris.filter((playUri) => current.has(playUri));
+        if (waiting.length === 0 || !this.seesPlaces(this.watchers.get(userUuid))) {
+            return;
+        }
+        const places = await this.resolvePlaces(waiting);
+        if (waiting.some((playUri) => places.get(playUri) !== undefined)) {
+            await this.push(userUuid);
+        } else {
+            this.retryPlaces(userUuid, waiting);
+        }
+    }
+
     /** Room names by play URI, from the cache or Orbit; never waits longer than placesTimeoutMs. */
-    private async resolvePlaces(playUris: string[]): Promise<Map<string, FriendPlace | null>> {
+    private async resolvePlaces(playUris: string[]): Promise<PlaceAnswers> {
         const uris = Array.from(new Set(playUris));
         const now = this.now();
         const missing = uris.filter((uri) => {
@@ -549,7 +616,13 @@ export class FriendsPresence<S extends FriendsSocket> {
             clearTimeout(timeout);
         }
 
-        return new Map(uris.map((uri) => [uri, this.places.get(uri)?.place ?? null]));
+        // An answer older than its time is not one for now: the room's rules may have changed since.
+        return new Map(
+            uris.map((uri) => {
+                const cached = this.places.get(uri);
+                return [uri, cached && cached.expiresAt > now ? cached.place : undefined];
+            })
+        );
     }
 
     private async lookupPlaces(chunk: string[]): Promise<void> {
@@ -561,10 +634,10 @@ export class FriendsPresence<S extends FriendsSocket> {
             }
         } catch (e) {
             console.warn("FriendsPresence => could not look up room names", e);
-            // Keep any older names and do not ask again for a while.
+            // No answer: name none of these rooms, and do not ask again for a while.
             const expiresAt = this.now() + this.placesFailureTtlMs;
             for (const uri of chunk) {
-                this.places.set(uri, { place: this.places.get(uri)?.place ?? null, expiresAt });
+                this.places.set(uri, { place: undefined, expiresAt });
             }
         }
         this.sweepPlaces();

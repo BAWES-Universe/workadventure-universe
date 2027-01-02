@@ -154,6 +154,8 @@ import { reportJoinStep } from "../../Stores/LoaderStore";
 import { exploreStore } from "../../Stores/ExploreStore";
 import { friendsStore } from "../../Chat/Stores/FriendsStore";
 import { ringStore } from "../../Chat/Stores/RingStore";
+import { openPendingFriendLink } from "../../Chat/Components/UserList/OpenFriendLink";
+import { houseRulesStore } from "../../Chat/Stores/HouseRulesStore";
 import { inExternalServiceStore, myCameraBlockedStore, myMicrophoneBlockedStore } from "../../Stores/MyMediaStore";
 import type { GameStateEvent } from "../../Api/Events/GameStateEvent";
 import { currentPlayerWokaStore } from "../../Stores/CurrentPlayerWokaStore";
@@ -1426,6 +1428,7 @@ export class GameScene extends DirtyScene {
         if (this.connection) {
             friendsStore.detach(this.connection);
             ringStore.detach(this.connection);
+            houseRulesStore.detach(this.connection);
         }
         this.connection?.closeConnection();
         this.outlineManager?.clear();
@@ -2210,6 +2213,9 @@ export class GameScene extends DirtyScene {
                 ensureRequestBlockSync();
                 friendsStore.attach(this.connection, localUserStore.isLogged());
                 ringStore.attach(this.connection);
+                // The card of a friend link that brought the player here.
+                openPendingFriendLink(this.connection).catch((e) => console.error(e));
+                houseRulesStore.attach(this.connection);
 
                 // Initialize TURN credentials manager
                 iceServersManager.init(this.connection, this.abortController.signal);

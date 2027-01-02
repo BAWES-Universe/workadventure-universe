@@ -77,7 +77,7 @@ function createFakeSpace() {
         observeUserLeft: new Subject<SpaceUserExtended>(),
         onLeaveSpace: new Subject<void>(),
         observePublicEvent: (name: string) => eventSubject(name).asObservable(),
-        observePrivateEvent: (name: string) => eventSubject(name).asObservable(),
+        observePrivateEvent: (name: string) => eventSubject(`private:${name}`).asObservable(),
         emitPublicMessage: vi.fn(),
         getName: () => "bubble",
     };
@@ -209,5 +209,20 @@ describe("ProximityChatRoom typing indicator", () => {
 
         expect(typingIds()).toEqual([]);
         expect(vi.getTimerCount()).toBe(0);
+    });
+
+    // A bot thinking about something private to this person sends them its dots as a one-person event
+    const ownTyping = (tags: string[], isTyping: boolean) => ({
+        sender: { spaceUserId: "room_9", uuid: "bot-b-1", tags },
+        spaceIsTyping: { isTyping, characterTextures: [], name: "Nora" },
+    });
+
+    it("shows the same dots for a bot's dots sent to this person alone", () => {
+        fake.emit("private:spaceIsTyping", ownTyping(["bot"], true) as unknown as PublicEvent);
+        expect(typingIds()).toEqual(["room_9"]);
+
+        fake.emit("private:spaceIsTyping", ownTyping(["bot"], false) as unknown as PublicEvent);
+        vi.advanceTimersByTime(TYPING_STOP_GRACE_MS);
+        expect(typingIds()).toEqual([]);
     });
 });

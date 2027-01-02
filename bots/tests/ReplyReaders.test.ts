@@ -417,6 +417,22 @@ describe('BotClient: who a reply is sent to', () => {
         expect(sentMarks()).toHaveLength(2);
     });
 
+    it('sends the speaking mark to whoever the audio is for, even when its reply id is a public one', async () => {
+        const { bot, internals, init } = setup();
+        Object.assign(internals, { speech: { begin: vi.fn(), final: vi.fn(), hush: vi.fn() }, voice: voice(true) });
+        await init([KHALID, SARA]);
+        bot.replyStarts(SPACE, 7, false);
+        bot.sendStreamMessage(SPACE, REPLY, '', true, 'Here it is.');
+        const marks = bot as unknown as { sendSpeaking(s: string, r: string, on: boolean, onlyFor?: string): void };
+
+        marks.sendSpeaking(SPACE, REPLY, true, 'room-1_7');
+
+        const pieces = ((bot as unknown as { send: ReturnType<typeof vi.fn> }).send.mock.calls as unknown[][])
+            .map((call) => (call[0] as { message?: { publicEvent?: { spaceEvent?: { event?: { spaceStreamMessage?: Record<string, unknown> } } } } })?.message?.publicEvent?.spaceEvent?.event?.spaceStreamMessage)
+            .filter((piece): piece is Record<string, unknown> => piece?.speaking === true);
+        expect(pieces.map((piece) => piece.onlyFor)).toEqual(['room-1_7']);
+    });
+
     it('hands a reply for everyone to the voice as before, with nobody on it', async () => {
         const { bot, internals, init } = setup();
         const speech = { begin: vi.fn(), final: vi.fn(), hush: vi.fn() };

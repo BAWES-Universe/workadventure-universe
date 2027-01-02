@@ -1,7 +1,7 @@
 import type { PublicEventFrontToPusher } from "@workadventure/messages";
 import { describe, expect, it, vi } from "vitest";
 import { mock } from "vitest-mock-extended";
-import { onlyForOfBotsOnly } from "../../src/pusher/models/SpaceToFrontDispatcher";
+import { onlyForOfBotsOnly, onlyReaderOf } from "../../src/pusher/models/SpaceToFrontDispatcher";
 import type { SpaceConnection } from "../../src/pusher/models/SpaceConnection";
 import type { Socket } from "../../src/pusher/services/SocketManager";
 import { SocketManager } from "../../src/pusher/services/SocketManager";
@@ -65,6 +65,19 @@ describe("only a bot may say that an event is for one person alone (what the sen
         expect(onlyForOfBotsOnly(stream, person)).toMatchObject({
             $case: "spaceStreamMessage",
             spaceStreamMessage: { messageId: "m1", chunk: "Hello", onlyFor: "" },
+        });
+    });
+
+    it("keeps a bot's word on what it heard in a voice note, and clears anyone else's", () => {
+        const transcript = {
+            $case: "spaceMessageTranscript",
+            spaceMessageTranscript: { messageId: "n1", state: "heard", senderUserId: "room_7", onlyFor: "room_7" },
+        } as unknown as Ev;
+        expect(onlyReaderOf(transcript, bot)).toBe("room_7");
+        expect(onlyForOfBotsOnly(transcript, bot)).toBe(transcript);
+        expect(onlyReaderOf(transcript, person)).toBeUndefined();
+        expect(onlyForOfBotsOnly(transcript, person)).toMatchObject({
+            spaceMessageTranscript: { messageId: "n1", onlyFor: "" },
         });
     });
 

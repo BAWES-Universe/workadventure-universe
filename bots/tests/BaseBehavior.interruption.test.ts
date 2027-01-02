@@ -11,10 +11,14 @@
  *  - flushMessageQueue: does not drop a message when a generation is active
  *  - abortCurrentStream: finalizes the active bubble id, not a phantom one
  */
+import { inTurn, privateTurn } from '../client/PrivateTurn';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import { BaseBehavior, BUSY_LINE } from '../behaviors/BaseBehavior';
 import type { BehaviorConfig } from '../behaviors/BaseBehavior';
+import { IdleBehavior } from '../behaviors/IdleBehavior';
+import { PatrolBehavior } from '../behaviors/PatrolBehavior';
+import { SocialBehavior } from '../behaviors/SocialBehavior';
 import { ConversationMemory } from '../memory/ConversationMemory';
 
 class TestableBehavior extends BaseBehavior {
@@ -162,7 +166,7 @@ describe('BaseBehavior interruption routing', () => {
 
         expect(action).toBe('queued');
         const state = behavior.getState(SENDER);
-        expect(state.pendingAnswers).toEqual(['the quick answer']);
+        expect(state.pendingAnswers).toEqual([{ text: 'the quick answer' }]);
         expect(state.messageQueue).toHaveLength(0);
     });
 
@@ -595,5 +599,139 @@ describe('BaseBehavior: when an answer is finished (#1220)', () => {
         behavior.testFinishGeneration(7, true);
         expect(finished).toEqual([]);
         expect(behavior.isBusyWith(7)).toBe(false);
+    });
+});
+
+describe('a turn said by holding the button: answered to that person alone', () => {
+    const SPACE = 'bubble';
+    function setup() {
+        const behavior = new TestableBehavior();
+        const bot = { ...createBotMock(), mayEndFollowUp: vi.fn(() => false), saidOutLoud: vi.fn(() => false) };
+        const ai = createAiMock();
+        behavior.setBot(bot as any);
+        behavior.setServices(ai as any, {} as any);
+        const inner = behavior as any;
+        const answering: (() => void)[] = [];
+        const generate = (held: boolean, text: string) =>
+            inner.safeGenerateResponse(SPACE, 42, text, text, 'bot-1', () => new Promise<void>((done) => answering.push(done)), undefined, undefined, undefined, undefined, Date.now(), undefined, held) as Promise<string>;
+        const published = () => bot.sendStreamMessage.mock.calls.map((call: any[]) => call[4]).filter(Boolean);
+        return { behavior, bot, ai, generate, answering, published };
+    }
+    const started = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    it('runs as a private turn of its holder, to the end of its answer, and nothing after it does', async () => {
+        const t = setup();
+        const seen: unknown[] = [];
+        let finish = () => {};
+        await Promise.all([
+            (t.behavior as any).safeGenerateResponse(SPACE, 42, 'q', 'q', 'bot-1', async () => {
+                await new Promise<void>((done) => (finish = done));
+                seen.push(privateTurn());
+            }, undefined, undefined, undefined, undefined, Date.now(), undefined, true),
+            started().then(() => finish()),
+        ]);
+        expect(seen).toEqual([{ playerId: 42, spaceName: SPACE }]);
+        expect(privateTurn()).toBeUndefined();
+    });
+
+    it('stops at once, though others are around and it was said out loud: a held "stop" is never room talk', async () => {
+        const t = setup();
+        t.bot.mayEndFollowUp.mockReturnValue(true);
+        t.bot.saidOutLoud.mockReturnValue(true);
+        void t.generate(false, 'tell us about the demo');
+        await started();
+        t.ai.quickClassify.mockResolvedValueOnce({ action: 'cancel', message: 'Stopping' });
+        expect(await t.generate(true, 'stop')).toBe('cancelled');
+        expect(t.behavior.getState(42).messageQueue).toEqual([]);
+    });
+
+    it('waiting in line, is kept when the person says they are done, though it does not name the bot', async () => {
+        const t = setup();
+        void t.generate(false, 'when is the demo?');
+        await started();
+        t.ai.quickClassify.mockResolvedValue({ action: 'queue', message: '' });
+        await t.generate(true, 'what is my code');
+        await t.generate(false, 'so anyway');
+        Object.assign(t.bot, { endFollowUp: vi.fn(() => true), isForBot: vi.fn(() => false) });
+        (t.behavior as any).personIsDone(SPACE, 42, { doneTalking: true });
+        expect(t.behavior.getState(42).messageQueue.map((q: any) => q.originalMessage)).toEqual(['what is my code']);
+    });
+
+    it('waiting in line, is answered in its own private turn, not in the one that let it through', async () => {
+        const t = setup();
+        const turns: unknown[] = [];
+        (t.behavior as any).generateAIResponseStream = vi.fn(async () => void turns.push(privateTurn()));
+        const first = t.generate(false, 'when is the demo?');
+        await started();
+        t.ai.quickClassify.mockResolvedValue({ action: 'queue', message: '' });
+        await inTurn({ playerId: 42, spaceName: SPACE, who: 'uuid-khalid' }, () => t.generate(true, 'what is my code'));
+        t.answering[0]();
+        await first;
+        await started();
+        expect(turns).toEqual([{ playerId: 42, spaceName: SPACE, who: 'uuid-khalid' }]);
+    });
+
+    it.each(['queue', 'answer', 'update'] as const)('is not spoken of in the bubble when a typed line arrives meanwhile (%s): it waits, and nothing is said about it', async (action) => {
+        const t = setup();
+        void t.generate(true, 'what is my code');
+        await started();
+        t.ai.quickClassify.mockResolvedValueOnce({ action, message: 'About your code, one moment' });
+        expect(await t.generate(false, 'and the time?')).toBe('queued');
+        expect(t.published()).toEqual([]);
+        expect(t.behavior.getState(42).pendingAnswers).toEqual([]);
+        expect(t.behavior.getState(42).messageQueue.map((q: any) => [q.originalMessage, q.held === true])).toEqual([['and the time?', false]]);
+    });
+
+    it('waits without a word when it arrives during an answer for everyone, and is answered on its own as held', async () => {
+        const t = setup();
+        void t.generate(false, 'when is the demo?');
+        await started();
+        t.ai.quickClassify.mockResolvedValueOnce({ action: 'answer', message: 'Your code is 4411' });
+        expect(await t.generate(true, 'what is my code')).toBe('queued');
+        t.ai.quickClassify.mockResolvedValueOnce({ action: 'queue', message: 'ok' });
+        await t.generate(false, 'and the time?');
+        const queue = t.behavior.getState(42).messageQueue;
+        expect(queue.map((q: any) => [q.originalMessage, q.held === true])).toEqual([['what is my code', true], ['and the time?', false]]);
+
+        const next = vi.fn(async () => 'generated');
+        (t.behavior as any).safeGenerateResponse = next;
+        t.behavior.getState(42).isGenerating = false;
+        t.behavior.testFlushMessageQueue(42);
+        const args = next.mock.calls[0] as unknown[];
+        expect([args[2], args[12]]).toEqual(['what is my code', true]);
+        expect(t.behavior.getState(42).messageQueue).toHaveLength(1);
+    });
+
+    it('can still be stopped, without a word about it', async () => {
+        const t = setup();
+        void t.generate(true, 'what is my code');
+        await started();
+        t.ai.quickClassify.mockResolvedValueOnce({ action: 'cancel', message: 'Stopping your code' });
+        expect(await t.generate(false, 'stop')).toBe('cancelled');
+        expect(t.published()).toEqual([]);
+    });
+
+    it.each([
+        ['IdleBehavior', () => new IdleBehavior({ type: 'idle' } as never)],
+        ['PatrolBehavior', () => new PatrolBehavior({ type: 'patrol', waypoints: [] } as never)],
+        ['SocialBehavior', () => new SocialBehavior({ type: 'social' } as never)],
+    ])('%s remembers its words as said with nobody else there', async (_name, make) => {
+        const behavior = make() as any;
+        const bot = { ...createBotMock(), getPlayerInfo: vi.fn(() => ({ name: 'Khalid' })) };
+        const memory = new ConversationMemory();
+        memory.useHeard(() => ({ place: 'nearby', with: ['uuid-sara'] }));
+        behavior.bot = bot;
+        behavior.conversationMemory = memory;
+        behavior.userIdToUuid.set(42, 'uuid-khalid');
+        behavior.activeConversations.set(42, { playerId: 42, spaceName: SPACE, messageQueue: [], pendingAnswers: [], generation: 0, lastMessageTime: Date.now(), startTime: Date.now(), isGenerating: false, currentTask: '' });
+        const answered: (number | undefined)[] = [];
+        behavior.generateAIResponseStream = vi.fn(async () => void answered.push(privateTurn()?.playerId));
+
+        await behavior.onChatMessage(SPACE, 'My code is 4411', 42, undefined, undefined, undefined, undefined, undefined, Date.now(), true);
+        await behavior.onChatMessage(SPACE, 'The demo is on Sunday', 42);
+
+        const lines = memory.getMemory('bot-1', 42)!.conversationHistory;
+        expect(lines.map((line) => line.heard)).toEqual([{ place: 'nearby', with: [] }, { place: 'nearby', with: ['uuid-sara'] }]);
+        expect(answered).toEqual([42, undefined]);
     });
 });

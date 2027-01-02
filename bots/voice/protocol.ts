@@ -85,6 +85,8 @@ export interface VoiceDraft {
     state: 'live' | 'final' | 'lost' | 'cleared';
     text: string;
     reason?: LostReason;
+    /** A held turn: said to the bot alone, so its line is shown to this person only. */
+    onlyYou?: boolean;
 }
 
 export type FromWorker =

@@ -30,6 +30,18 @@ export class SpaceAudience {
         for (const user of users) this.joined(spaceName, user);
     }
 
+    /** Who has this id in the space now, by who they are; undefined when nobody does, or the bot does not see the space. */
+    who(spaceName: string, spaceUserId: string): string | undefined {
+        return this.spaces.get(spaceName)?.get(spaceUserId);
+    }
+
+    /** The ids this person has in the space now (more than one with two tabs). */
+    idsOf(spaceName: string, who: string): string[] {
+        return [...(this.spaces.get(spaceName) ?? [])]
+            .filter(([, member]) => member === who)
+            .map(([spaceUserId]) => spaceUserId);
+    }
+
     left(spaceName: string, spaceUserId: string | undefined): void {
         if (spaceUserId) this.spaces.get(spaceName)?.delete(spaceUserId);
     }

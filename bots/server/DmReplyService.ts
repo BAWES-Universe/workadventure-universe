@@ -147,6 +147,8 @@ export interface DmReplyHooks {
     onMoreWords?: () => void;
     /** Says an answer in the call: for a spoken line answered together with an earlier typed one, whose own reply knows of no call. */
     sayAnswer?: (answer: DmReply) => Promise<void>;
+    /** The answer will be said in a live call, by `sayAnswer` or by the one of a line that waits with it. Set here, not by callers. */
+    inCall?: boolean;
     /** A change to how much it says was just saved: its card is written down as owed, and the id it is sent under is given back. */
     answersSaved?: (note: AnswersNote) => Promise<string | undefined>;
     /** Text the bot says before it runs a tool ("Let me look that up"), sent as its own message like a bubble. */
@@ -201,6 +203,8 @@ export interface DmReply {
     mood?: string;
     /** It was said in the person's live call: the chat shows the mic mark beside it. */
     spokenInCall?: boolean;
+    /** They asked in a call to have it all read: the reply before this one is said in full (see BotSpeech). */
+    readItAll?: boolean;
     /** Said in a call and waiting for the person's OK: what for, in one line (see CALL_ASK_KEY) */
     callAsk?: string;
     /** Media the bot's tools produced, to send after the text. */
@@ -527,7 +531,7 @@ export class DmReplyService extends BaseBehavior {
             .then(() => {
                 if (this.waiting.get(key) === batch) this.waiting.delete(key);
                 const pointedArtifactIds = [...new Set(batch.pointed)];
-                const merged = { ...hooks, ...(batch.outLoud ? { outLoud: true } : {}), ...(batch.noteSpoken ? { noteSpoken: true } : {}), noteAskedAt: batch.noteAskedAt, ...(batch.texts.length > 1 ? { joined: true } : {}) };
+                const merged = { ...hooks, ...(batch.saysItself || batch.say ? { inCall: true } : {}), ...(batch.outLoud ? { outLoud: true } : {}), ...(batch.noteSpoken ? { noteSpoken: true } : {}), noteAskedAt: batch.noteAskedAt, ...(batch.texts.length > 1 ? { joined: true } : {}) };
                 return this.replyNow(botId, person, batch.texts.join('\n'), attachments, pointedArtifactIds.length ? { ...merged, pointedArtifactIds } : merged);
             })
             .then(async (reply) => {
@@ -742,6 +746,7 @@ export class DmReplyService extends BaseBehavior {
         const held = this.conversationMemory?.getMemory(botId, playerId);
         const spoken = this.spokenTurn(botId, person, hooks);
         if (held) held.dmSpoken = spoken;
+        if (held) held.dmInCall = hooks.inCall === true;
         // Words said in a call are a transcript: marked on the line just kept, so they never pass for what the person types
         if (!hooks.note && hooks.outLoud) this.conversationMemory?.markSpoken?.(botId, playerId);
         // Only words said now are stamped: a system line counted as spoken for want of a mark says nothing about what was said
@@ -1055,6 +1060,7 @@ export class DmReplyService extends BaseBehavior {
 
         let replyText = '';
         let replyMood: string | undefined;
+        let readItAll = false;
         let askedForRoom = false;
         // A failure past the stream still stops the line, so it never spins on
         try {
@@ -1062,6 +1068,7 @@ export class DmReplyService extends BaseBehavior {
             const parsed = parseEmotionsFromResponse(fullMessage);
             replyText = parsed.cleanedResponse;
             replyMood = moodOf(parsed.emotions);
+            readItAll = parsed.emotions?.readItAll === true;
             memory.updateEmotionsFromAI(
                 botId,
                 playerId,
@@ -1254,6 +1261,7 @@ export class DmReplyService extends BaseBehavior {
         return {
             text: replyText,
             ...(replyMood ? { mood: replyMood } : {}),
+            ...(readItAll ? { readItAll: true } : {}),
             media,
             newJobDelivered: () => {
                 if (newJob?.ask && askedLine) rememberAskedNewJob(askedLine, hooks.roomId, newJob.title);

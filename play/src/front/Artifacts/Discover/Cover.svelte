@@ -5,7 +5,8 @@
     import type { Format } from "./api";
 
     export let item: PreviewItem;
-    export let format: Format;
+    /** What is pictured. A song (game #1643) is never listed in Discover, but shows in chats and libraries. */
+    export let format: Format | "music";
     export let compact = false;
     export let chat: ArtifactChat | undefined = undefined;
     export let chatCard = false;
@@ -66,7 +67,7 @@
     class:chat={chatCard}
     class:center={format === "app"}
     class:blocked
-    class:none={chatCard && shown.none}
+    class:none={chatCard && (shown.none || format === "music")}
     aria-hidden="true"
 >
     {#if shown.card && !blocked}

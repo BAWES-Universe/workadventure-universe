@@ -2,19 +2,25 @@
     import type { Readable } from "svelte/store";
     import type { FriendRequest } from "@workadventure/messages";
     import { LL, locale } from "../../../../i18n/i18n-svelte";
+    import { showSettingsPage } from "../../../Stores/MenuStore";
     import FriendAvatar from "./FriendAvatar.svelte";
     import FriendMenuButton from "./FriendMenuButton.svelte";
-    import { relativeTime } from "./Friends";
+    import { metWhen, relativeTime } from "./Friends";
     import { runFriendAction } from "./FriendActions";
-    import { IconCheck, IconForbid } from "@wa-icons";
+    import { messageFirst } from "./MessageFirst";
+    import { requestMenuItems } from "./RequestMenu";
+    import { IconCheck, IconChevronRight, IconForbid } from "@wa-icons";
 
     /**
-     * The Requests view: requests waiting for you, as cards with Accept and Not now (Block under ⋮), what being
-     * friends shares, then the ones you sent, which you can cancel. "Not now" tells the sender nothing.
+     * The Requests view: requests waiting for you, as cards with Accept and Not now (Message first and Block under
+     * ⋮), what being friends shares, then the ones you sent, which you can cancel, and the way to the people you
+     * blocked. "Not now" tells the sender nothing.
      */
     export let incoming: FriendRequest[];
     export let outgoing: FriendRequest[];
     export let query = "";
+    export let isMatrixChatEnabled = false;
+    export let blockedCount = 0;
     /** Their woka and colour, for people who are in this world; everyone else gets the default woka. */
     export let lookOf: (uuid: string) => { picture?: Readable<string | undefined>; color?: string } = () => ({});
 
@@ -35,6 +41,12 @@
     }
 
     function detail(request: FriendRequest): string {
+        if (request.metRoom) {
+            return $LL.chat.friends.metIn({
+                room: request.metRoom,
+                when: metWhen(request.metAt, Date.now(), $locale),
+            });
+        }
         if (request.sharedWorld) return $LL.chat.friends.sharedWorld({ world: request.sharedWorld });
         return $LL.chat.friends.wantsToBeFriends();
     }
@@ -62,7 +74,7 @@
                     <div class="flex items-center gap-1.5">
                         <button
                             type="button"
-                            class="u-cta m-0 flex h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full px-3 text-sm font-bold text-white disabled:opacity-60"
+                            class="u-cta m-0 flex h-9 [@media(pointer:coarse)]:relative [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:inset-x-0 [@media(pointer:coarse)]:after:-inset-y-[5px] [@media(pointer:coarse)]:after:content-[''] [@media(pointer:coarse)]:overflow-visible [@media(pointer:coarse)]:[&::before]:rounded-[inherit] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full px-3 text-sm font-bold text-white disabled:opacity-60"
                             aria-label={$LL.chat.friends.acceptFrom({ userName: request.name })}
                             disabled={busy.has(request.uuid)}
                             data-testid={`accept-${request.name}`}
@@ -73,7 +85,7 @@
                         </button>
                         <button
                             type="button"
-                            class="u-cta-secondary m-0 flex h-9 min-w-0 flex-1 items-center justify-center rounded-full px-3 text-sm font-bold text-white disabled:opacity-60"
+                            class="u-cta-secondary m-0 flex h-9 [@media(pointer:coarse)]:relative [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:inset-x-0 [@media(pointer:coarse)]:after:-inset-y-[5px] [@media(pointer:coarse)]:after:content-[''] min-w-0 flex-1 items-center justify-center rounded-full px-3 text-sm font-bold text-white disabled:opacity-60"
                             aria-label={$LL.chat.friends.notNowFrom({ userName: request.name })}
                             disabled={busy.has(request.uuid)}
                             data-testid={`not-now-${request.name}`}
@@ -83,15 +95,18 @@
                         </button>
                         <FriendMenuButton
                             label={$LL.chat.userList.moreActions({ userName: request.name })}
-                            items={[
-                                {
-                                    key: "block",
-                                    label: $LL.chat.friends.block(),
-                                    icon: IconForbid,
-                                    danger: true,
-                                    act: () => act(request, "block"),
-                                },
-                            ]}
+                            items={requestMenuItems(
+                                request.name,
+                                $LL,
+                                isMatrixChatEnabled
+                                    ? () => {
+                                          messageFirst(request.uuid, request.name).catch((e) => console.error(e));
+                                      }
+                                    : undefined,
+                                () => {
+                                    act(request, "block").catch((e) => console.error(e));
+                                }
+                            )}
                         />
                     </div>
                 </li>
@@ -117,7 +132,7 @@
                     </div>
                     <button
                         type="button"
-                        class="u-cta-secondary m-0 flex h-8 shrink-0 items-center rounded-full px-3 text-xs font-bold text-white disabled:opacity-60"
+                        class="u-cta-secondary m-0 flex h-8 [@media(pointer:coarse)]:relative [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:inset-x-0 [@media(pointer:coarse)]:after:-inset-y-[7px] [@media(pointer:coarse)]:after:content-[''] shrink-0 items-center rounded-full px-3 text-xs font-bold text-white disabled:opacity-60"
                         aria-label={$LL.chat.friends.cancelTo({ userName: request.name })}
                         disabled={busy.has(request.uuid)}
                         data-testid={`cancel-${request.name}`}
@@ -128,6 +143,20 @@
                 </li>
             {/each}
         </ul>
+    {/if}
+
+    {#if blockedCount > 0 && query === ""}
+        <button
+            type="button"
+            class="m-0 flex h-11 w-full items-center gap-2.5 rounded-none px-4 text-start text-sm font-bold text-white/85 hover:bg-white/5"
+            data-testid="requestsBlocked"
+            on:click={() => showSettingsPage("general")}
+        >
+            <IconForbid font-size="18" class="shrink-0 text-white/60" />
+            <span class="min-w-0 flex-1 truncate">{$LL.chat.friends.blockedPeople()}</span>
+            <span class="u-count shrink-0">{blockedCount}</span>
+            <IconChevronRight font-size="16" class="shrink-0 text-white/50 rtl:rotate-180" />
+        </button>
     {/if}
 
     {#if incomingShown.length === 0 && outgoingShown.length === 0}

@@ -75,6 +75,8 @@ export function chatRefusedForGood(error: unknown): boolean {
 export const ROOM_LINK_KEY = 'universe.room_link';
 /** The words of a voice note the bot heard, carried by a notice that points at the note: `{ v: 1, for, state, text }`. */
 export const TRANSCRIPT_KEY = 'universe.transcript';
+/** On a bot's words that answer a voice note: the chat draws a Listen button under them (see ReplyListen). */
+export const LISTEN_KEY = 'universe.listen';
 /** What `hearNote` returns when the words heard look like a key (not a real transcript: it cannot be spoken). */
 export const HEARD_A_KEY = '\u0000key';
 /** Marks the one copy, in a direct chat, of an answer its person got in nearby chat with others around (game #1993). */
@@ -341,6 +343,8 @@ export interface MatrixDmBridgeDeps {
     uploadAttachment?(data: Buffer, mimeType: string, filename: string): Promise<string | null>;
     /** Hearing for voice notes (#1979 follow-up): without it a note reaches the bot as the audio file it always was. */
     noteHearing?: Pick<NoteHearingService, 'hear' | 'canHear' | 'limits'>;
+    /** Whether this bot can say a reply out loud now: only then does a reply to a voice note get the Listen button. */
+    canSpeakReply?: (botId: string) => Promise<boolean>;
     /** A line said in a call that is refused, or that a resting or unset Brick will not answer now (#2004). */
     spokenUnanswered?: (botId: string, turnId: string, words: string) => void;
     /** The languages this person writes to this bot in, for hearing their voice notes. Without it a note is heard among all languages. */
@@ -1875,6 +1879,19 @@ export class MatrixDmBridge implements MatrixEventHandler {
         return (await this.directRoomOf(botId, matrixUserId).catch(() => null)) === roomId;
     }
 
+    /**
+     * The words of a reply of this bot that has the Listen button, read from the person's own chat with it: what is said is
+     * never words their device sent. Null when the room is not their direct chat with the bot, or the message is not such a reply.
+     */
+    async listenableReply(botId: string, matrixUserId: string, roomId: string, eventId: string): Promise<string | null> {
+        if (!(await this.isDirectRoomOf(botId, roomId, matrixUserId))) return null;
+        const botUserId = this.botUserId(botId);
+        const event = await this.client.getEvent(botUserId, roomId, eventId);
+        const content = event?.content;
+        if (!event || event.sender !== botUserId || !content?.[LISTEN_KEY] || typeof content.body !== 'string') return null;
+        return content.body.trim() || null;
+    }
+
     private botUserId(botId: string): string {
         return `@${BOT_LOCALPART_PREFIX}${botId}:${this.config.domain}`;
     }
@@ -3094,6 +3111,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             await refuseKey();
             return;
         }
+        // Their words came as a voice note the bot heard: the answer may be listened to
+        let heardNote = false;
         if (read.note && this.deps.noteHearing) {
             // A voice note is heard once, here: the bot answers the words, and the note shows what was heard (or that it could not be)
             const expect = await this.deps.noteLanguages?.(botId, { matrixUserId: event.sender, uuid: user.uuid, isGuest: user.isGuest }).catch(() => undefined);
@@ -3108,6 +3127,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // The words heard in a forwarded note are material the person showed, like the rest of what was forwarded
                 const line = forwardedOf(content) ? forwardedHeard(heard) : `[Voice note] ${heard}`;
                 text = text ? `${text}\n${line}` : line;
+                // A forwarded note is someone else's words, and a guest has no session to ask for the audio with
+                heardNote = !forwardedOf(content) && !user.isGuest;
             }
         }
         if (!text && attachments.length === 0) {
@@ -3345,7 +3366,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const unconfirmed = !!reply.bricks?.some((note) => note.kind === 'report_unconfirmed');
             const reportField = { ...(reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {}), ...(unconfirmed ? { [BRICK_REPORT_UNCONFIRMED_KEY]: true } : {}) };
             // Said in the person's call: the mic mark shows beside it (#2004). What waits for their OK is named for their locked phone, said in time or not
-            const spokenField = callFieldsOf(reply.spokenInCall, reply.callAsk);
+            const spokenField: Record<string, unknown> = {
+                ...callFieldsOf(reply.spokenInCall, reply.callAsk),
+                ...(heardNote && reply.text && (await this.deps.canSpeakReply?.(botId).catch(() => false)) ? { [LISTEN_KEY]: { v: 1 } } : {}),
+            };
             // The request this reply made to another Brick: on the words from the start, since the game never reads it from a later edit
             const workField = reply.work ? { [BRICK_WORK_KEY]: { v: 1, id: reply.work, at: 'start' } } : {};
             if (reply.roomLink && reply.text) {
@@ -3366,7 +3390,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // The Bricks this reply made: the game shows a line for each, one tap from its chat (#1996)
                 const made = reply.bricks.flatMap((note) => (note.kind === 'made' ? [{ id: note.id, name: note.name, line: note.line, look: note.look, made: note.made }] : []));
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...cardsField, ...reportField, ...spokenField, ...workField });
-            } else if (reply.text && (reportsHere.length > 0 || unconfirmed || cardsField[REPLY_BLOCKS_FIELD] || reply.spokenInCall || reply.callAsk || reply.work)) {
+            } else if (reply.text && (reportsHere.length > 0 || unconfirmed || cardsField[REPLY_BLOCKS_FIELD] || Object.keys(spokenField).length > 0 || reply.work)) {
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...cardsField, ...reportField, ...spokenField, ...workField });
             } else if (reply.text) {
                 wordsEvent = await out.sendText(botUserId, event.room_id, reply.text);

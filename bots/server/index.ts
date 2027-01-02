@@ -70,6 +70,7 @@ import type { DeviceTurns } from '../devices/DeviceTurns';
 import { buildDeviceTurns } from '../devices/DeviceTurnsWiring';
 import { createDeviceTurnRoutes } from '../devices/deviceRoutes';
 import { sharedNoteHearing, type NoteHearingService } from '../voice/NoteHearingWiring';
+import { buildReplyListen } from '../voice/ReplyListenWiring';
 import { captureServerEvent } from '../ai/PostHogClient';
 
 // Before anything calls Orbit or an MCP server: a failed call must never put a token or a transcript in the logs
@@ -192,11 +193,11 @@ const questions = new QuestionCards({
     waitMinutes: async (botId) => (await orbitActions.cardSettings(botId)).cardWaitMinutes,
     onlyTheirs: (botId, roomId) => matrixBridge?.roomIsOnlyBrickAnd(botId, roomId) ?? false,
     // The bot goes on with the pick in the background: the tap that brought it is not held until the job is done
-    picked: async ({ botId, roomId, person, nearby, text }) => {
+    picked: async ({ botId, roomId, person, nearby, text, alone }) => {
         if (nearby) {
             if (person.playerId === undefined) return false;
             // Whether the bot took it on: false when the person left the bubble or chat is closed to them now
-            return (await botManager.getBot(botId)?.answerFromCard(roomId, person.playerId, text).catch(() => false)) ?? false;
+            return (await botManager.getBot(botId)?.answerFromCard(roomId, person.playerId, text, alone).catch(() => false)) ?? false;
         }
         void matrixBridge?.carryOnWith(roomId, person, text);
     },
@@ -236,6 +237,10 @@ const approvals = new ToolApprovals({
         marked: (actionId) => botRegistry.taskCardUnshown(actionId),
         clear: (actionId) => botRegistry.clearTaskCardUnshown(actionId),
     },
+    cardAudience: {
+        keep: (actionId, audience) => botRegistry.keepCardAudience(actionId, audience),
+        read: (actionId) => botRegistry.cardAudience(actionId),
+    },
     followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(),
     // GitHub said no to a call the owner approved: their card, where the card that asked was
     gitHubCard: async ({ botId, roomId, person, nearby }, card) => {
@@ -252,6 +257,9 @@ let directChat: ((botId: string, chatId: string) => Promise<DirectChatAnswer>) |
 let brickChanged: ((botId: string, ownerId: string) => boolean) | undefined;
 let carryGuestChat: ((botId: string, chatId: string, carryId: string, lines: GuestChatNote[], part?: CarriedPart | null) => Promise<'sent' | 'already' | 'wait' | 'not_brick'>) | undefined;
 let carryBrick: ((botId: string) => Promise<boolean>) | undefined;
+let listenableReply: ((botId: string, chatId: string, roomId: string, eventId: string) => Promise<string | null>) | undefined;
+/** Says a reply for its Listen button; built once, so two taps and a later one share what was already made. */
+const replyListen = buildReplyListen(adminApiService);
 /** How often Orbit is asked to remove deleted Bricks whose days are over (#1996). Nothing depends on when it runs. */
 const BRICK_SWEEP_EVERY_MS = 60 * 60 * 1000;
 // A job that stopped renewing its room is stopped safely and jobs in line are tried again (#2000)
@@ -360,6 +368,7 @@ async function setupMatrix(): Promise<void> {
         // A line said in a call that is not going to be answered ends the call that heard it (#2004)
         spokenUnanswered: (botId, turnId, words) => void botManager.hangUpHeard(botId, turnId, words),
         noteHearing: (noteHearing = sharedNoteHearing(adminApiService)) ?? undefined,
+        canSpeakReply: async (botId) => (await replyListen?.canSpeak(botId)) ?? false,
         noteLanguages: (botId, person) => dmReplyService.typedLanguagesFor(botId, person),
         restingLine: (config, text, asker) => dmReplyService.restingLine(config, text, asker),
         waiting: botRegistry,
@@ -414,6 +423,7 @@ async function setupMatrix(): Promise<void> {
     dmRoom = (botId) => dmReplyService.roomOf(botId);
     // One chat for a person and a bot across their devices (#1995)
     directChat = (botId, chatId) => bridge.directChatFor(botId, chatId);
+    listenableReply = (botId, chatId, roomId, eventId) => bridge.listenableReply(botId, chatId, roomId, eventId);
     // A Brick that was just deleted, or taken back with Undo, is read again before its next message (#1996)
     // On every bot server, not only this one
     const forgetEverywhere = brickChangedEverywhere(botRegistry, (botId, ownerId) => dmReplyService.forgetBrickOf(botId, ownerId));
@@ -565,7 +575,7 @@ async function start() {
 
         // Before any bot connects: a bot shows Message only when Synapse accepted the registration
         await setupMatrix();
-        botAPI = new BotAPI(botManager, adminApiService, botRegistry, preRouters, { dmStatus, dmRoom, directChat, brickChanged, carryGuestChat, carryBrick, noteHearing: noteHearing ?? undefined });
+        botAPI = new BotAPI(botManager, adminApiService, botRegistry, preRouters, { dmStatus, dmRoom, directChat, brickChanged, carryGuestChat, carryBrick, noteHearing: noteHearing ?? undefined, listenableReply, replyListen });
 
         // Initialize bot manager
         await botManager.initialize();

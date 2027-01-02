@@ -96,6 +96,27 @@ describe("eventProcessorInit", () => {
             ).toThrow("A bot can only send its own reply limit card");
         });
     });
+    describe("spaceIsTyping to one person", () => {
+        const typing = {
+            $case: "spaceIsTyping" as const,
+            spaceIsTyping: { isTyping: true, characterTextures: [], name: "Someone else" },
+        };
+        const person = spaceUser("room_7", []);
+
+        it("passes on a bot's dots, under the name the server knows it by", () => {
+            const bot = spaceUser("room_12", ["bot"], undefined, "bot-b-1");
+            expect(eventProcessor.processPrivateEvent(typing, bot, person)).toEqual({
+                $case: "spaceIsTyping",
+                spaceIsTyping: { isTyping: true, characterTextures: undefined, name: "room_12" },
+            });
+        });
+
+        it("refuses dots from a player, so nobody can put them on someone else's screen", () => {
+            expect(() =>
+                eventProcessor.processPrivateEvent(typing, spaceUser("room_9", ["member"], undefined, "u-9"), person)
+            ).toThrow("Only a bot can show its typing to one person");
+        });
+    });
     describe("botVoiceDraft", () => {
         const draft = {
             $case: "botVoiceDraft" as const,
@@ -106,6 +127,7 @@ describe("eventProcessorInit", () => {
                 state: "live",
                 text: "Actually which",
                 reason: "",
+                onlyYou: false,
             },
         };
         const person = spaceUser("room_7", []);
@@ -162,7 +184,10 @@ describe("eventProcessorInit", () => {
         });
     });
     describe("voiceModeChoice", () => {
-        const choice = { $case: "voiceModeChoice" as const, voiceModeChoice: { mode: "type_and_listen", listen: "", stopSpeaking: "" } };
+        const choice = {
+            $case: "voiceModeChoice" as const,
+            voiceModeChoice: { mode: "type_and_listen", listen: "", stopSpeaking: "" },
+        };
         const sender = spaceUser("room_7", []);
 
         it("passes on a choice sent to a bot", () => {
@@ -219,6 +244,23 @@ describe("eventProcessorInit", () => {
             expect(() =>
                 eventProcessor.processPrivateEvent(tap, sender, spaceUser("room_9", ["member"], undefined, "u-9"))
             ).toThrow("A tap on a card can only be sent to a bot");
+        });
+    });
+
+    describe("voiceHeld", () => {
+        const held = { $case: "voiceHeld" as const, voiceHeld: { audio: new Uint8Array([1, 2, 3]), turnId: "" } };
+        const person = spaceUser("room_7", []);
+
+        it("goes to a bot, by its tag or its uuid", () => {
+            for (const bot of [spaceUser("room_9", ["bot"]), spaceUser("room_9", [], undefined, "bot-1")]) {
+                expect(eventProcessor.processPrivateEvent(held, person, bot)).toEqual(held);
+            }
+        });
+
+        it("never reaches a person: it is somebody's voice", () => {
+            expect(() =>
+                eventProcessor.processPrivateEvent(held, person, spaceUser("room_8", ["admin"], undefined, "u-8"))
+            ).toThrow("Held words can only be sent to a bot");
         });
     });
 });

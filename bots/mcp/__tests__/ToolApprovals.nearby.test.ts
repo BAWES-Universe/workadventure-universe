@@ -10,6 +10,7 @@ import type { AskField } from '../ApprovalCard';
 import type { GateDecision } from '../ToolGate';
 import type { ToolServerEntry } from '../MCPConnector';
 import { QuestionCards } from '../QuestionCards';
+import { inTurn, privateTurn } from '../../client/PrivateTurn';
 import { AIService } from '../../ai/AIService';
 
 vi.mock('../../client/BotClient', () => ({ BotClient: vi.fn() }));
@@ -102,8 +103,10 @@ interface Setup {
     gitHub: Array<{ place: { botId: string; roomId: string; person: Asker; nearby: boolean }; card: unknown }>;
 }
 
-function setup(options: { write?: (prompt: string) => string | null | Promise<string | null>; runResult?: unknown; cardFails?: boolean } = {}): Setup {
-    const orbit = new FakeOrbit();
+function setup(options: { write?: (prompt: string) => string | null | Promise<string | null>; runResult?: unknown; cardFails?: boolean; orbit?: FakeOrbit; audiences?: Map<string, string> } = {}): Setup {
+    const orbit = options.orbit ?? new FakeOrbit();
+    // The shared store: it outlives a bot server
+    const audiences = options.audiences ?? new Map<string, string>();
     const cards: Setup['cards'] = [];
     const replies: Setup['replies'] = [];
     const lines: string[] = [];
@@ -137,6 +140,7 @@ function setup(options: { write?: (prompt: string) => string | null | Promise<st
         tools: { find: async () => ENTRY, run },
         followUp: async () => undefined,
         gitHubCard: async (place, card) => void gitHub.push({ place, card }),
+        cardAudience: { keep: async (id, audience) => void audiences.set(id, audience), read: async (id) => audiences.get(id) ?? null },
         now: () => clock.now,
     });
     return { approvals, orbit, cards, replies, lines, dmSent, written, run, clock, gitHub };
@@ -162,6 +166,141 @@ async function proposeSaid(input: Parameters<ToolApprovals['propose']>[0]) {
 }
 
 describe('the card in a bubble', () => {
+    it('asked by holding the button: how it ends is told to that person alone, never said to the bubble', async () => {
+        await proposeSaid(input({ spoken: true, cardOnly: true, alone: true }));
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'decline' }));
+        await settle();
+        await settle();
+        expect(s.lines).toEqual([]);
+        expect(s.replies.map((reply) => [reply.person.playerId, reply.text])).toEqual([[7, "Khalid, I didn't send the email."]]);
+    });
+
+    /** A card asked in one bot server, tapped "Don't send" in another that started since. */
+    async function declinedAfterRestart(asked: Partial<ProposeInput>, store: 'kept' | 'lost' = 'kept') {
+        const audiences = new Map<string, string>();
+        s = setup({ write: fits, audiences });
+        const before = s.orbit;
+        await proposeSaid(input(asked));
+        if (store === 'lost') audiences.clear();
+        s = setup({ write: fits, orbit: before, audiences });
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'decline' }));
+        await settle();
+        await settle();
+        return { lines: s.lines, told: s.replies.map((reply) => [reply.person.playerId, reply.text]) };
+    }
+
+    it('asked by holding the button, stays its person\'s alone after a restart', async () => {
+        expect(await declinedAfterRestart({ alone: true })).toEqual({ lines: [], told: [[7, "Khalid, I didn't send the email."]] });
+    });
+
+    /** A typed line answered while Khalid was alone with the Brick (see PrivateTurn). */
+    const typedAlone = <T>(work: () => Promise<T>) => inTurn({ playerId: 7, spaceName: SPACE, typed: true }, work);
+    /** Records, for each line said in the bubble, whose turn it was said in: BotClient sends it to that person alone. */
+    function linesSaidFor() {
+        const nearby = (s.approvals as unknown as { deps: { nearby: { say: (...args: unknown[]) => Promise<void> } } }).deps.nearby;
+        const saidFor: Array<number | undefined> = [];
+        vi.spyOn(nearby, 'say').mockImplementation(async () => void saidFor.push(privateTurn()?.playerId));
+        return saidFor;
+    }
+    async function decline() {
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'decline' }));
+        await settle();
+        await settle();
+    }
+
+    it('asked by a line typed while alone: how it ends is said as theirs alone, not as a private reply', async () => {
+        const saidFor = linesSaidFor();
+        await typedAlone(() => proposeSaid(input()));
+        await decline();
+        expect(saidFor).toEqual([7]);
+        expect(s.replies).toEqual([]);
+    });
+
+    it('asked by a line typed while alone, stays so after a restart', async () => {
+        const audiences = new Map<string, string>();
+        s = setup({ write: fits, audiences });
+        const before = s.orbit;
+        await typedAlone(() => proposeSaid(input()));
+        s = setup({ write: fits, orbit: before, audiences });
+        const saidFor = linesSaidFor();
+        await decline();
+        expect(saidFor).toEqual([7]);
+    });
+
+    it('asked by a line typed while alone, is shown and said to them under the number a reload gave them', async () => {
+        const nearby = (s.approvals as unknown as { deps: { nearby: { say: (...args: unknown[]) => Promise<void>; card: (...args: unknown[]) => Promise<void> } } }).deps.nearby;
+        await typedAlone(() => proposeSaid(input()));
+        const said: unknown[] = [];
+        const shown: unknown[] = [];
+        vi.spyOn(nearby, 'say').mockImplementation(async () => void said.push(privateTurn()));
+        vi.spyOn(nearby, 'card').mockImplementation(async () => void shown.push(privateTurn()));
+        const back = { ...KHALID, playerId: 12 };
+        await s.approvals.personBack('b1', SPACE, back);
+        shown.length = 0;
+        await s.approvals.handleTap('b1', SPACE, back, tap('act_1', 1, { action: 'decide', option: 'decline' }));
+        await settle();
+        await settle();
+        const theirs = expect.objectContaining({ playerId: 12, who: 'uuid-khalid', typed: true });
+        expect(said).toEqual([theirs]);
+        expect(shown.length).toBeGreaterThan(0);
+        for (const turn of shown) expect(turn).toEqual(theirs);
+    });
+
+    it.each([
+        ['typed while alone', true],
+        ['asked by holding the button', undefined],
+    ] as const)('%s: a reload while the tool runs still shows them how it ended', async (_how, typed) => {
+        let finish: (value: unknown) => void = () => {};
+        s = setup({ write: fits, runResult: () => new Promise((resolve) => (finish = resolve)) });
+        const nearby = (s.approvals as unknown as { deps: { nearby: { say: (...args: unknown[]) => Promise<void>; card: (...args: unknown[]) => Promise<void>; reply: (...args: unknown[]) => Promise<void> } } }).deps.nearby;
+        await inTurn({ playerId: 7, spaceName: SPACE, ...(typed ? { typed } : {}) }, () => proposeSaid(input()));
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        await s.approvals.personBack('b1', SPACE, { ...KHALID, playerId: 12 });
+        const turns: unknown[] = [];
+        for (const name of ['say', 'card', 'reply'] as const) vi.spyOn(nearby, name).mockImplementation(async () => void turns.push(privateTurn()?.playerId));
+        finish([{ type: 'text', text: 'Sent' }]);
+        for (let i = 0; i < 5; i++) await settle();
+        // The card as it ended, and the line about it
+        expect(turns).toEqual([12, 12]);
+    });
+
+    it('asked in front of everyone, is still said to everyone after a restart', async () => {
+        expect(await declinedAfterRestart({})).toEqual({ lines: ["Khalid, I didn't send the email."], told: [] });
+    });
+
+    it('with nothing kept about it, is its person\'s alone after a restart', async () => {
+        expect(await declinedAfterRestart({}, 'lost')).toEqual({ lines: [], told: [[7, "Khalid, I didn't send the email."]] });
+    });
+
+    it('asked again by holding the button, stays theirs alone after a restart', async () => {
+        const audiences = new Map<string, string>();
+        s = setup({ write: fits, audiences });
+        await proposeSaid(input());
+        await inTurn({ playerId: 7, spaceName: SPACE }, () => s.approvals.propose(input()));
+        expect([...audiences.values()]).toEqual(['alone']);
+    });
+
+    it('asked in front of everyone and again by typing while alone, ends for that person alone, also after a restart', async () => {
+        const audiences = new Map<string, string>();
+        s = setup({ write: fits, audiences });
+        await proposeSaid(input());
+        await typedAlone(() => s.approvals.propose(input()));
+        expect([...audiences.values()]).toEqual(['typed']);
+        const saidFor = linesSaidFor();
+        await decline();
+        expect(saidFor).toEqual([7]);
+    });
+
+    it('asked in a held turn, is its person\'s alone without being told so', async () => {
+        await inTurn({ playerId: 7, spaceName: SPACE }, () => proposeSaid(input()));
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'decline' }));
+        await settle();
+        await settle();
+        expect(s.lines).toEqual([]);
+        expect(s.replies).toHaveLength(1);
+    });
+
     it('goes to the person who asked, as the same card, saved for a bubble and never as a direct message', async () => {
         const result = await proposeSaid(input());
         expect(result.kind).toBe('waiting');

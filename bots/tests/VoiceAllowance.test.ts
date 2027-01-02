@@ -83,6 +83,9 @@ function bot(options: { owners?: { recognition: boolean; speech: boolean }; peop
     calls.onUnplayed = (space, segmentId) => speech.unplayed(space, segmentId);
     calls.onHeard = (space, segmentId) => speech.heard(space, segmentId);
     calls.onSessionEnded = (space) => speech.sessionEnded(space);
+    calls.onPlayed = (_space, segmentId, stopped) => speech.played(segmentId, stopped);
+    calls.onStopped = (space, segmentId) => void speech.stopped(space, segmentId);
+    calls.onPersonLeft = (space, player) => speech.left(space, player);
     /** Everyone who has connected, as the space lists them. */
     const present = new Set<string>();
     const t = {
@@ -804,5 +807,165 @@ describe('the allowance gate and what is left', () => {
         expect(await gate.leftForPlayer(8)).toBeNull();
         voiceRepliesLeft.mockRejectedValueOnce(new Error('down'));
         expect(await gate.leftForPlayer(7)).toBeNull();
+    });
+});
+
+describe('an answer read whole, and who pays', () => {
+    const LONG = 'The spice shops close first, around seven in the evening. '.repeat(5).trim();
+
+    /** Universe AI hears; `speech`: whether the maker's key speaks. */
+    async function reading(speech: boolean, whole: boolean, people?: Record<number, { userId: string; isGuest: boolean }>) {
+        const b = bot({ owners: { recognition: false, speech }, ...(people ? { people } : {}) });
+        const set = (on: boolean) => {
+            b.state.active = { ...speakingNow({ recognition: false, speech }), replyLimits: { maxChars: 100 }, ...(on ? { whole: true as const } : {}) };
+        };
+        set(whole);
+        await b.connect();
+        const playAll = async () => {
+            for (let part = 0; part < 8; part++) {
+                const last = [...b.sent].reverse().find((m) => m.type === 'bot.say') as Extract<ToWorker, { type: 'bot.say' }>;
+                b.speech.heard(SPACE, last.segmentId);
+                b.speech.played(last.segmentId);
+                await flush();
+            }
+        };
+        const counted = () => b.orbit.checkVoiceAllowance.mock.calls.map((call) => call[1].turnId);
+        return { ...b, set, playAll, counted };
+    }
+
+    it('on the maker\'s key is one counted reply, however many parts, though Universe AI hears', async () => {
+        const b = await reading(true, true);
+        await b.say(reply(1), LONG);
+        await b.playAll();
+        expect(b.says().length).toBeGreaterThan(2);
+        expect(b.says().join(' ')).toBe(LONG);
+        expect(b.counted()).toEqual([reply(1)]);
+        expect(b.orbit.releaseVoiceReply).not.toHaveBeenCalled();
+    });
+
+    it('that they asked for, on a Brick set to read everything, adds nothing to the count beyond its answer', async () => {
+        const b = await reading(true, true);
+        await b.say(reply(1), LONG);
+        await b.playAll();
+        b.speech.readItAll(SPACE, 7);
+        await b.say(reply(2), 'Here it is.');
+        await b.playAll();
+        expect(b.counted()).toEqual([reply(1), reply(2)]);
+    });
+
+    it('that they asked for, on the maker\'s key, counts no further part, on a Brick not set to read everything', async () => {
+        const b = await reading(true, false);
+        await b.say(reply(1), LONG);
+        await b.playAll();
+        b.speech.readItAll(SPACE, 7);
+        await b.say(reply(2), 'Here it is.');
+        await b.playAll();
+        expect(b.says().length).toBeGreaterThan(3);
+        expect(b.counted()).toEqual([reply(1), reply(2)]);
+    });
+
+    it('that they asked for, spoken by Universe AI, counts each part', async () => {
+        const b = await reading(false, false);
+        await b.say(reply(1), LONG);
+        await b.playAll();
+        const start = b.says().length;
+        expect(start).toBe(1);
+        b.speech.readItAll(SPACE, 7);
+        await b.say(reply(2), 'Here it is.');
+        await b.playAll();
+        const parts = b.says().length - start;
+        expect(parts).toBeGreaterThan(2);
+        expect(b.counted()).toEqual([reply(1), reply(2), ...Array.from({ length: parts - 1 }, (_, i) => `${reply(2)}~${i + 2}`)]);
+    });
+
+    const lastSaid = (b: Awaited<ReturnType<typeof reading>>) => [...b.sent].reverse().find((m) => m.type === 'bot.say') as Extract<ToWorker, { type: 'bot.say' }>;
+    /** The worker's last word on the part it was given last. */
+    const report = async (b: Awaited<ReturnType<typeof reading>>, how: { interrupted: boolean; reason: string }) => {
+        const { segmentId } = lastSaid(b);
+        b.workerSays({ type: 'playback.progress', segmentId, playedMs: 1800, totalMs: 4000, finished: false, interrupted: false });
+        b.workerSays({ type: 'playback.progress', segmentId, playedMs: 1800, totalMs: 4000, finished: true, ...how });
+        await flush();
+    };
+    /** Universe AI speaks, and the person asked to have the last reply read: its first part is on its way. */
+    const asked = async (people?: Record<number, { userId: string; isGuest: boolean }>) => {
+        const b = await reading(false, false, people);
+        await b.say(reply(1), LONG);
+        await b.playAll();
+        b.speech.readItAll(SPACE, 7);
+        await b.say(reply(2), 'Here it is.');
+        expect(b.says().at(-1)).not.toBe(LONG);
+        return b;
+    };
+
+    it.each(['barge_in', 'voice_stop', 'mode', 'private', 'provider'])('reads no further once a part is stopped (%s)', async (reason) => {
+        const b = await reading(true, true);
+        await b.say(reply(1), LONG);
+        await report(b, { interrupted: true, reason });
+        expect(b.says()).toHaveLength(1);
+    });
+
+    it.each([
+        ['completed', false],
+        ['limit', true],
+    ])('reads on after a part that ran to its end (%s)', async (reason, interrupted) => {
+        const b = await reading(true, true);
+        await b.say(reply(1), LONG);
+        await report(b, { interrupted, reason });
+        expect(b.says()).toHaveLength(2);
+    });
+
+    it('by the maker\'s key leaves a person whose replies ran out held back: an uncounted part lifts nothing', async () => {
+        const b = await reading(true, true);
+        await b.say(reply(1), LONG);
+        // Another reply of theirs is refused: their replies are used up
+        b.state.answers = [{ allowed: false, resetsAt: new Date(Date.now() + 3600_000).toISOString() }];
+        await b.say(reply(3), 'Something else.');
+        expect(b.statuses.at(-1)).toBe('room_7:paused');
+        const told = b.statuses.length;
+        await report(b, { interrupted: false, reason: 'completed' });
+        // The reading goes on at the maker's expense; their microphone is still not taken and nothing says voice is back
+        expect(b.says()).toHaveLength(2);
+        expect(b.statuses.slice(told)).toEqual([]);
+    });
+
+    it('that they asked for ends when they leave: nothing more is said or counted', async () => {
+        const b = await asked();
+        await b.connect('room_8');
+        const said = b.says().length;
+        const counted = b.counted().length;
+        const { segmentId } = lastSaid(b);
+        b.speech.heard(SPACE, segmentId);
+        b.calls.spaceUserLeft(SPACE, 'room_7');
+        expect(b.sent).toContainEqual(expect.objectContaining({ type: 'bot.retract', segmentId }));
+        b.speech.played(segmentId);
+        await flush();
+        expect(b.says()).toHaveLength(said);
+        expect(b.counted()).toHaveLength(counted);
+    });
+
+    it('that they asked for ends when a new list of who is there no longer has them', async () => {
+        const b = await asked();
+        const said = b.says().length;
+        b.calls.spaceUsers(SPACE, [{ spaceUserId: 'room_8', uuid: 'uuid-room_8', tags: [], name: 'room_8' } as never]);
+        await b.playAll();
+        expect(b.says()).toHaveLength(said);
+    });
+
+    it('is not read on Universe AI\'s voice for someone who can no longer be named', async () => {
+        const people: Record<number, { userId: string; isGuest: boolean }> = { 7: { userId: 'uuid-room_7', isGuest: false } };
+        const b = await asked(people);
+        const said = b.says().length;
+        delete people[7];
+        await b.playAll();
+        expect(b.says()).toHaveLength(said);
+    });
+
+    it('stops, with nothing left counted for the unsaid part, when Universe AI starts speaking instead', async () => {
+        const b = await reading(true, true);
+        await b.say(reply(1), LONG);
+        b.state.active = { ...speakingNow({ recognition: false, speech: false }), replyLimits: { maxChars: 100 } };
+        await b.playAll();
+        expect(b.says()).toHaveLength(1);
+        expect(b.orbit.releaseVoiceReply).toHaveBeenCalledWith('sam', { turnId: `${reply(1)}~2` });
     });
 });

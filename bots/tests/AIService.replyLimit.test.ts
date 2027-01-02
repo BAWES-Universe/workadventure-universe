@@ -110,3 +110,40 @@ describe("AIService: reply limits (#1159)", () => {
         expect(adminApi.checkReplyAllowance).toHaveBeenCalledWith("bot-1", expect.objectContaining({ userId: "wa-uuid-guest", isGuest: true }));
     });
 });
+
+describe("the same question before anything is paid for a held clip", () => {
+    afterEach(() => vi.resetModules());
+
+    async function behaviorAt(allowance: object) {
+        const { AIService } = await import("../ai/AIService");
+        const { IdleBehavior } = await import("../behaviors/IdleBehavior");
+        const adminApi = adminApiMock();
+        adminApi.checkReplyAllowance.mockResolvedValue(allowance);
+        const behavior = new IdleBehavior({ type: "idle" } as never);
+        behavior.setBot({
+            getBotId: () => "bot-1",
+            getFullConfig: () => ({ aiProviderRef: "test-provider" }),
+            getState: () => ({ getPosition: () => ({ x: 0, y: 0 }) }),
+        } as never);
+        behavior.setServices(new AIService({} as never, adminApi, "http://admin.local"), adminApi);
+        const known = behavior as unknown as { userIdToUuid: Map<number, string>; userIdToIsLogged: Map<number, boolean> };
+        known.userIdToUuid.set(7, "wa-uuid-sara");
+        known.userIdToIsLogged.set(7, true);
+        return { behavior, adminApi };
+    }
+
+    it("gives the limit card's facts for the person who holds the button", async () => {
+        const { behavior, adminApi } = await behaviorAt(REACHED);
+        expect(await behavior.replyLimitFor(7)).toEqual({ limit: "universe-ai", resetsAt: REACHED.resetsAt, who: "member" });
+        expect(adminApi.checkReplyAllowance).toHaveBeenCalledWith("bot-1", { userId: "wa-uuid-sara", isGuest: false, source: "provider" });
+        expect(adminApi.trackAIUsage).not.toHaveBeenCalled();
+    });
+
+    it("is nothing while they have a reply left, or when nobody can be named", async () => {
+        const { behavior, adminApi } = await behaviorAt({ allowed: true });
+        expect(await behavior.replyLimitFor(7)).toBeNull();
+        adminApi.checkReplyAllowance.mockClear();
+        expect(await behavior.replyLimitFor(8)).toBeNull();
+        expect(adminApi.checkReplyAllowance).not.toHaveBeenCalled();
+    });
+});

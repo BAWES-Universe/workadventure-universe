@@ -21,11 +21,16 @@ import {
     readBotVoice,
     readVoiceChoices,
     settleTalk,
+    settleVoice,
     talkingModelsOf,
     talksLive,
     modelDoes,
+    languageChoices,
     readHello,
+    readSpeakingNow,
+    replacedVoice,
     sourceOf,
+    styleReaches,
     splitChoices,
     splitPlaces,
     speaksLive as speaksOnTalkingModel,
@@ -829,5 +834,151 @@ describe("a speech server that lists no voices (#1874)", () => {
     it("tells a speech server of the person's own by its adapter", () => {
         expect(isOwnServer({ adapter: "openai-compatible" })).toBe(true);
         expect(isOwnServer({ adapter: "elevenlabs" })).toBe(false);
+    });
+});
+
+describe("How it speaks is offered only where the company uses it", () => {
+    it("is offered on Universe AI's speaking company when its connector passes the style on", () => {
+        expect(styleReaches(on(uaiProfile), uaiProfile)).toBe(true);
+        const fish = on(uaiProfile, {
+            universeAi: {
+                ...orbitAnswer().universeAi,
+                speech: { ...orbitAnswer().universeAi.speech, adapter: "fish" },
+            },
+        });
+        expect(styleReaches(fish, uaiProfile)).toBe(false);
+    });
+
+    it("follows the lent key's company, and whether its model speaks or talks live", () => {
+        const keyed: VoiceProfile = { ...uaiProfile, speech: { providerId: "key-1", model: "m", voiceId: "v" } };
+        const withKey = (adapter: string, kind: string) =>
+            on(keyed, { lentKeys: [keyAnswer({ id: "key-1", adapter, models: [{ id: "m", kind }] })] });
+        expect(styleReaches(withKey("elevenlabs", "speech"), keyed)).toBe(true);
+        expect(styleReaches(withKey("deepgram", "speech"), keyed)).toBe(false);
+        expect(styleReaches(withKey("soniox", "speech"), keyed)).toBe(false);
+        expect(styleReaches(withKey("openai", "talk"), keyed)).toBe(true);
+        expect(styleReaches(withKey("azure", "talk"), keyed)).toBe(true);
+        expect(styleReaches(withKey("inworld", "talk"), keyed)).toBe(false);
+        // A company's plain speaking job can ignore it even where its talking model uses it
+        expect(styleReaches(withKey("google", "speech"), keyed)).toBe(false);
+        // A model the key no longer lists can't be told apart, so the row stays
+        const unlisted = on(keyed, {
+            lentKeys: [keyAnswer({ id: "key-1", adapter: "openai", models: [{ id: "other", kind: "talk" }] })],
+        });
+        expect(styleReaches(unlisted, keyed)).toBe(true);
+    });
+
+    it("is not offered on a Cartesia model older than Sonic 3, which is sent no style", () => {
+        const withModel = (model: string): [VoiceProfile, ReturnType<typeof on>] => {
+            const keyed: VoiceProfile = { ...uaiProfile, speech: { providerId: "key-1", model, voiceId: "v" } };
+            const key = keyAnswer({ id: "key-1", adapter: "cartesia", models: [{ id: model, kind: "speech" }] });
+            return [keyed, on(keyed, { lentKeys: [key] })];
+        };
+        for (const [model, shown] of [
+            ["sonic-3.6", true],
+            ["sonic-latest", true],
+            ["sonic-2", false],
+            ["sonic-turbo", false],
+        ] as const) {
+            const [profile, voice] = withModel(model);
+            expect(styleReaches(voice, profile)).toBe(shown);
+        }
+    });
+
+    it("stays offered when the company can't be told", () => {
+        const gone: VoiceProfile = { ...uaiProfile, speech: { providerId: "key-old", model: "m", voiceId: "v" } };
+        expect(styleReaches(on(gone), gone)).toBe(true);
+        const stayed: VoiceProfile = {
+            ...uaiProfile,
+            speech: { providerId: "uai-old-speak", model: "m", voiceId: "v" },
+        };
+        expect(styleReaches(on(stayed, { serverProviderIds: ["uai-old-speak"] }), stayed)).toBe(true);
+    });
+});
+
+describe("how much is said aloud", () => {
+    const profile = {
+        recognition: { providerId: "ears", model: "stt" },
+        speech: { providerId: "voice", model: "tts", voiceId: "v1" },
+    };
+
+    it("is not named for a Brick whose maker chose nothing, so nothing new is saved for it", () => {
+        expect(fullProfile(profile)).not.toHaveProperty("aloud");
+    });
+
+    it("keeps what was chosen through a later change", () => {
+        expect(fullProfile({ ...profile, aloud: "all" })).toMatchObject({ aloud: "all" });
+    });
+});
+
+describe("All of it, when speaking moves", () => {
+    const voice = on(uaiProfile, { lentKeys: [keyAnswer()] });
+    const onKey = fullProfile({
+        ...uaiProfile,
+        speech: { ...uaiProfile.speech, providerId: "key-el" },
+        aloud: "all",
+    }) as FullVoiceProfile;
+
+    it("is kept while speaking is on the key, and dropped once Universe AI speaks, which Orbit would refuse", () => {
+        expect(settleVoice(voice, onKey).aloud).toBe("all");
+        const moved = { ...onKey, speech: { ...onKey.speech, providerId: "uai-speak" } };
+        expect(settleVoice(voice, moved)).not.toHaveProperty("aloud");
+    });
+});
+
+describe("what Orbit swaps the saved voice for", () => {
+    const voice = readBotVoice({
+        enabled: true,
+        universeAllows: true,
+        serverProviderIds: ["ears", "old"],
+        revision: null,
+        revisions: [],
+        lentKeys: [],
+        universeAi: {
+            recognition: { providerId: "ears", adapter: "soniox", model: "stt" },
+            speech: { providerId: "voice", adapter: "cartesia", model: "sonic-3" },
+        },
+        voiceLimits: {
+            limits: { turnSeconds: 30, replyCharacters: 600, replySeconds: 60, listenMinutesPerDay: 60 },
+            window: { hours: 5, signedIn: { voiceReplies: 25 } },
+        },
+    })!;
+    const saved = {
+        recognition: { providerId: "ears", model: "stt" },
+        speech: { providerId: "voice", model: "sonic-2", voiceId: "v1" },
+    };
+    const now = (speech: Record<string, string>) => readSpeakingNow({ speaks: true, reason: null, speech })!;
+
+    it("is not another voice when only the model is newer", () => {
+        expect(replacedVoice(voice, saved, now({ ...saved.speech, model: "sonic-3" }))).toBeNull();
+    });
+
+    it("is the stand-in when the voice differs", () => {
+        expect(replacedVoice(voice, saved, now({ ...saved.speech, voiceId: "v2" }))).toMatchObject({
+            spoken: { speech: { voiceId: "v2" } },
+        });
+    });
+
+    it("pauses only for a provider that can't be used", () => {
+        const silent = (reason: string) => readSpeakingNow({ speaks: false, reason })!;
+        expect(replacedVoice(voice, saved, silent("provider"))?.pause).toEqual({
+            kind: "universe-ai-off",
+            part: "speech",
+        });
+        expect(replacedVoice(voice, saved, silent("off"))).toBeNull();
+    });
+});
+
+describe("the languages Always one language offers", () => {
+    it("are all of them, whatever the company's voices list, by name in the page's language", () => {
+        const codes = languageChoices(["en"], "en-US");
+        expect(codes).toEqual(expect.arrayContaining(["ar", "en", "hi", "sw", "ur", "zh"]));
+        expect(codes.length).toBeGreaterThan(150);
+        expect(codes.indexOf("ar")).toBeLessThan(codes.indexOf("sw"));
+        expect(new Set(codes).size).toBe(codes.length);
+    });
+
+    it("keeps a listed or saved code with no two-letter form", () => {
+        expect(languageChoices(["fil", "yue"], "ar-SA")).toEqual(expect.arrayContaining(["fil", "yue"]));
     });
 });

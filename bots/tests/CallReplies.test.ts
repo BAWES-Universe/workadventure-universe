@@ -241,6 +241,19 @@ describe('the call client', () => {
         expect(speech.final.mock.calls[0][2]).toBe('It is 3 pm.');
     });
 
+    it('keeps "read it all" with a reply held by a hold, and asks the voice for it after Resume', async () => {
+        const { bot, takesMicFrom, speech } = callClient();
+        const readItAll = vi.fn();
+        Object.assign(speech, { readItAll });
+        takesMicFrom.mockReturnValue(false);
+        await bot.startCallReply(SPACE)!.say('Here it is.', undefined, true);
+        takesMicFrom.mockReturnValue(true);
+        (bot as unknown as { sayHeldReply(space: string, person: string): void }).sayHeldReply(SPACE, 'room_7');
+        // The number the voice knows the caller by, as in the reply's own id: not their room's 7
+        const number = (bot as unknown as { personNumber(spaceUserId: string): number }).personNumber('room_7');
+        expect(readItAll).toHaveBeenCalledWith(SPACE, number);
+    });
+
     it('counts the quiet of a call only while nothing is under way and the caller is not on hold', () => {
         vi.useFakeTimers();
         try {

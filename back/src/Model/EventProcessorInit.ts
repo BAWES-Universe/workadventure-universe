@@ -82,6 +82,8 @@ eventProcessor.registerPublicEventProcessor("spaceMessageTranscript", (event, se
             state: event.spaceMessageTranscript.state,
             text: event.spaceMessageTranscript.text,
             senderUserId: event.spaceMessageTranscript.senderUserId,
+            // The one person a bot's transcript is for: passed on as it is, as for its messages
+            onlyFor: event.spaceMessageTranscript.onlyFor,
         },
     };
 });

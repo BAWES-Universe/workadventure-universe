@@ -111,7 +111,7 @@ export class IdleBehavior extends BaseBehavior {
                             }
                             // Send goodbye message, then end leading and return
                             const trip = this.tripCount;
-                            this.sendPersonArrivalMessage(targetPersonName, followers).then(() => {
+                            this.sayArrival(followers, (hearing) => this.sendPersonArrivalMessage(targetPersonName, hearing)).then(() => {
                                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                                     console.log(`[IdleBehavior] ✅ Person arrival message sent, ending leading and returning`);
                                 }
@@ -150,7 +150,7 @@ export class IdleBehavior extends BaseBehavior {
                             }
                             // Send goodbye message, then end leading and return
                             const trip = this.tripCount;
-                            this.sendAreaArrivalMessage(areaName, followers).then(() => {
+                            this.sayArrival(followers, (hearing) => this.sendAreaArrivalMessage(areaName, hearing)).then(() => {
                                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                                     console.log(`[IdleBehavior] ✅ Area arrival message sent, ending leading and returning`);
                                 }
@@ -366,7 +366,7 @@ export class IdleBehavior extends BaseBehavior {
         super.onSpaceLeft(spaceName);
     }
 
-    async onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt = Date.now()): Promise<void> {
+    async onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt = Date.now(), held = false): Promise<void> {
         if (!this.bot) {
             return;
         }
@@ -375,7 +375,7 @@ export class IdleBehavior extends BaseBehavior {
         const spoken = this.bot.saidOutLoud?.(spaceName, senderId) === true;
         const botId = this.bot.getBotId();
         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-            console.log(`[IdleBehavior] onChatMessage: botId=${botId}, senderId=${senderId}, message="${message}", spaceName=${spaceName}`);
+            console.log(`[IdleBehavior] onChatMessage: botId=${botId}, senderId=${senderId}, message="${held ? '(held)' : message}", spaceName=${spaceName}`);
         }
 
         // Save the original message for persistence — augmented version
@@ -393,6 +393,8 @@ export class IdleBehavior extends BaseBehavior {
             keepFiles = files.keep;
             arrived = files.arrived;
         }
+        // Said by holding the bot's button: nobody else heard it, so it is kept as said with nobody else there
+        if (held) arrived = { heard: { place: 'nearby', with: [] } };
 
         // Get user info from bot's player map
         const playerInfo = this.bot.getPlayerInfo(senderId);
@@ -455,7 +457,7 @@ export class IdleBehavior extends BaseBehavior {
         // Interruption-safe generation (handles queue, abort, update, generation tracking)
         await this.safeGenerateResponse(spaceName, senderId, originalUserMessage, message, botId,
             (signal, images) => this.generateAIResponseStream(spaceName, senderId, message, botId, signal, images),
-            url, mediaType, mimeType, galleryUrls, heardAt
+            url, mediaType, mimeType, galleryUrls, heardAt, undefined, held
         );
     }
 

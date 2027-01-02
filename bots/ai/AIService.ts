@@ -47,8 +47,10 @@ import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, typ
 import { SHOW_CARDS_TOOL, isShowCardsTool, linksIn, reportLine, runShowCards, showCardsDefinition } from './ReplyCards';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
+import { voiceSpeaks } from '../voice/VoiceSettings';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
 import { MarkerWatch, PrivateAnswers, answeredPrivatelyLine, continuedIn, emotionBlockOf, onlyForThemRule, othersHereRule, privateAnswerRule, privateBodyOf, type PrivateAnswerCopies } from './PrivateAnswers';
+import { privateTurn } from '../client/PrivateTurn';
 import { describeStep, resultOf, showsAsStep, stepDetails, type ToolStep } from './ToolSteps';
 import { heldContinuation, holdToolsOff, toolsOffClosing, type HeldToolsOff, type ToolsOffOutcome } from './ToolsOffAnswer';
 import { jsonrepair } from 'jsonrepair';
@@ -221,6 +223,7 @@ import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNo
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, ASK_BRICK_TOOL, LIST_BRICK_WORK_TOOL, STOP_BRICK_WORK_TOOL, type TaskSettings, type WorkTurn } from './BrickTasks';
 import { linkOfStore } from '../services/ChatFiles';
 import { addTurnMedia, startTurnMedia, turnMediaNotice, type TurnMedia } from './ArtifactMedia';
+import { keepSongs, makesSongs, songTitle } from './MusicArtifacts';
 import { charsToFree, StepRoom, stepOf, stepsAsText, withStepsAsText, type ReplySteps } from './replySteps';
 
 /** The case an Instant App's run is sent to in the tool switch: its tool names are made from Orbit's list, so none is known ahead. */
@@ -349,10 +352,11 @@ interface TurnOptions {
 
 /**
  * The one person a reply's pictures, files and cards go to (#1993). A reply is written for its person alone unless other
- * people read it, and what it sends follows it: someone who walks up while it is being made is sent none of it.
+ * people read it, and what it sends follows it: someone who walks up while it is being made is sent none of it. In a
+ * private turn it is that turn's person whatever the reply was built as: what waits to be sent later keeps their name.
  */
-function sentOnlyTo(options: TurnOptions | undefined, playerId: number | undefined): number | undefined {
-    return options?.shared ? undefined : playerId;
+function sentOnlyTo(shared: boolean | undefined, playerId: number | undefined): number | undefined {
+    return privateTurn()?.playerId ?? (shared ? undefined : playerId);
 }
 
 /** A bot's provider, resolved by bot id (#374): the settings to call, where they came from, or "resting". */
@@ -1024,9 +1028,11 @@ export class AIService {
         return `guest:${this.chatCallFor(botId, playerId, botClient, spaceName)?.person.identifier || (playerUuid && !playerUuid.startsWith('temp-') ? playerUuid : playerId)}`;
     }
 
-    /** Whether the words of this turn were said out loud in a call (game #2004): only a direct message can carry them. */
+    /** Whether the words of this turn were said out loud: in a call (game #2004, a direct message) or by holding the button. */
     private saidOutLoud(botId: string | undefined, playerId: number | undefined, botClient?: BotClient): boolean {
-        return !botClient && !!botId && playerId !== undefined && this.conversationMemory?.getMemory(botId, playerId)?.dmSpoken === true;
+        // In nearby chat: a turn said by holding the bot's button
+        if (botClient) return playerId !== undefined && botClient.answersHeld?.(playerId) === true;
+        return !!botId && playerId !== undefined && this.conversationMemory?.getMemory(botId, playerId)?.dmSpoken === true;
     }
 
     private gateCallFor(botId: string, toolName: string, entry: ToolServerEntry, person: BotAccessPerson, botClient?: BotClient, args?: unknown, spoken = false): GateCall {
@@ -1190,6 +1196,30 @@ export class AIService {
             const owner = this.ownerRefOf(botId);
             const resolved = await this.resolveProvider(providerId, botId, owner ? this.brickAsk(botId, owner) : undefined);
             return resolved.resting ? null : resolved.source;
+        } catch {
+            return null;
+        }
+    }
+
+    /** Whether a card of this person's waits for their answer in this bubble (ToolApprovals). */
+    cardWaits(botId: string, spaceName: string, person: { uuid: string; name: string | null; playerId: number }): boolean {
+        return !!this.approvals?.waitingLabel(botId, spaceName, person);
+    }
+
+    /**
+     * The reply limit this person is at with this bot (#1159), asked as a reply asks before any AI call; null when they may
+     * have one more, or it cannot be told. Only asks: nothing is counted.
+     */
+    async replyLimitFor(providerId: string, botId: string, talker: { userId: string; isGuest: boolean }): Promise<ReplyLimitReached | null> {
+        try {
+            const visit = this.roomBrickFor(botId, talker.userId);
+            const resolved = await this.resolveProvider(providerId, botId, this.brickAsk(botId, talker.userId, visit?.roomUrl));
+            // A resting Brick has no source: it only says its one line, so no reply of theirs is at stake
+            if (!('source' in resolved)) return null;
+            const allowance = await this.adminApiService.checkReplyAllowance?.(botId, { ...talker, source: resolved.source });
+            if (!allowance || !('limit' in allowance)) return null;
+            const { limit, resetsAt, who } = allowance;
+            return { limit, resetsAt, who };
         } catch {
             return null;
         }
@@ -1578,8 +1608,20 @@ export class AIService {
         if (instantTurn) instantTurn.over = false;
         // The cards of the reply being written again are dropped with it, so the new attempt may show its own (show_cards refuses a second set)
         if (isRetry && memory) delete memory.pendingCards;
+        const spaceName = args[5];
+        const botClient = args[7];
+        let text = '';
         try {
-            yield* this.streamBotResponse(...args);
+            for await (const chunk of this.streamBotResponse(...args)) {
+                if (chunk.reset) text = '';
+                text += chunk.content ?? '';
+                // They asked to have it all read: the voice is told before the reply is finished.
+                // A call's own reply carries it to the call instead (DmReplyService)
+                if (chunk.done && spaceName && playerId !== undefined && text.includes('"readItAll"') && parseEmotionsFromResponse(text).emotions?.readItAll) {
+                    botClient?.readItAll?.(spaceName, playerId);
+                }
+                yield chunk;
+            }
         } finally {
             // However the turn ends, the Instant tasks it ran get their receipts closed once (game #2053)
             await this.endInstantTurn(botId, memory?.userUuid, instantTurn, adminApiService);
@@ -1617,7 +1659,8 @@ export class AIService {
         // Who else reads this reply (#1993). With other people in the bubble or meeting room it is built again from only
         // what all of them were there for, whatever the caller passed: nothing private is put in front of the model, so
         // there is nothing in the reply to keep secret.
-        const others = hearing && channel === 'world' && playerId !== undefined ? this.othersReading(playerId, hearing.spaceName, hearing.botClient) : undefined;
+        // A held turn is answered to its person alone, so it is built as for someone alone with the bot
+        const others = hearing && channel === 'world' && playerId !== undefined && !hearing.botClient.answersHeld?.(playerId) ? this.othersReading(playerId, hearing.spaceName, hearing.botClient) : undefined;
         const context = others ? this.conversationMemory.getConversationContext(botId, playerId, others) : conversationContext;
         // The same answer decides who is sent the reply: written for someone alone with the bot, it reaches nobody who
         // walks up while it is being written
@@ -2455,6 +2498,11 @@ export class AIService {
                 recentFiles: await recentFiles,
                 // A voice bot with others in the bubble tells, by its own judgement, when this person is done talking with it (#1670)
                 endFollowUp: channel === 'world' && !!spaceName && playerId !== undefined && !!botClient?.mayEndFollowUp?.(spaceName, playerId),
+                // Where a reply can be read to them, it can be asked to read one in full: in a bubble they hear it in, and in a live call
+                speaking:
+                    channel === 'world'
+                        ? !!spaceName && playerId !== undefined && !!botClient?.readsTo?.(spaceName, playerId)
+                        : !!botId && playerId !== undefined && voiceSpeaks(botId) && this.conversationMemory?.getMemory(botId, playerId)?.dmInCall === true,
             });
 
             // Check if Qwen model (for /no_think directive)
@@ -2633,7 +2681,8 @@ export class AIService {
             // Hide bot conversations (#1166): a private bot sends no conversation or player ids to Sentry and no
             // text to PostHog. Anything else (usage counts, memory, errors) is unchanged.
             // An answer only its person reads is kept out of them the same way (#1993)
-            const privateBot = options?.onlyForThem === true || (await this.isPrivateBot(botId));
+            // ...and so is a held turn (see PrivateTurn)
+            const privateBot = options?.onlyForThem === true || (playerId !== undefined && botClient?.answersHeld?.(playerId) === true) || (await this.isPrivateBot(botId));
             // Every PostHog capture of this turn goes through here, so a private bot cannot miss one
             const captureGeneration: typeof captureAiGeneration = (params) => {
                 if (!privateBot) captureAiGeneration(params);
@@ -3213,9 +3262,9 @@ export class AIService {
                             // (user leaves mid-turn), the URLs are already persisted
                             // and will be delivered by flushPendingMedia on re-entry.
                             // A card result of the built-in tool carries no media to send (its name is ours, so an App's own tool of any other name is never taken for it)
-                            this.preQueueToolResults(toolResults, iterationSentUrls, botId, playerId, channel === 'dm', sentOnlyTo(options, playerId));
+                            this.preQueueToolResults(toolResults, iterationSentUrls, botId, playerId, channel === 'dm', sentOnlyTo(options?.shared, playerId));
                             // Before the auto-send below replaces results that carried media with a short note
-                            const turnMediaSoFar = this.noteTurnMedia(toolResults, turnMedia);
+                            const turnMediaSoFar = this.noteTurnMedia(toolResults, turnMedia, pendingToolCalls, artifactsEnabled() ? this.chatCallFor(botId, playerId, botClient, spaceName) : null, botId);
 
                             // Cancellation during tool execution: persist the queued
                             // media (safety net above) but skip inline delivery and
@@ -3225,7 +3274,7 @@ export class AIService {
 
                             // Auto-send interceptor: scan all tool results for media URLs
                             // and send them inline. Non-media results pass through unchanged.
-                            await this.autoSendMedia(toolResults, botClient, spaceName, iterationSentUrls, botId, playerId, priorPendingKeys, sentOnlyTo(options, playerId));
+                            await this.autoSendMedia(toolResults, botClient, spaceName, iterationSentUrls, botId, playerId, priorPendingKeys, sentOnlyTo(options?.shared, playerId));
 
                             // At every 20 steps an App took in this reply: a line for the model's copy of the App's last result, put first so that
                             // cutting a long result never cuts it. What the person sees of the step is left as it was. The turn is already over when it was
@@ -4128,7 +4177,7 @@ ${toolsOffClosing()}`;
                 // context. Preserve the items for the next re-entry instead.
                 if (streamCompleted) {
                     // With other people here, only what this answer made goes into the chat (#1993)
-                    this.flushPendingMedia(botClient, spaceName, botId, playerId, options?.shared || options?.onlyForThem ? startTime : undefined, sentOnlyTo(options, playerId));
+                    this.flushPendingMedia(botClient, spaceName, botId, playerId, options?.shared || options?.onlyForThem ? startTime : undefined, sentOnlyTo(options?.shared, playerId));
                 }
                 // Always track usage, even if stream doesn't complete normally
                 const latency = Date.now() - startTime;
@@ -4227,6 +4276,13 @@ ${toolsOffClosing()}`;
                     error: true,
                 },
             };
+        } finally {
+            // Songs made in this reply are kept in the asker's Your artifacts (game #1643): never waited for, and never fails the reply
+            const orbit = adminApiService ?? this.adminApiService;
+            if (orbit?.isConfigured?.() && turnMedia.some((entry) => entry.song && !entry.song.kept)) {
+                const limits = this.limitsFor(botId);
+                void keepSongs(turnMedia, { admin: orbit, maxBytes: limits.artifactMediaBytes, timeoutMs: limits.artifactSaveSeconds * 1000 });
+            }
         }
     }
 
@@ -6002,7 +6058,7 @@ ${toolsOffClosing()}`;
                     spaceName,
                     botId,
                     playerId,
-                    only: present === undefined ? playerId : undefined,
+                    only: sentOnlyTo(present !== undefined, playerId),
                     ...(present ? { mayGo: () => !this.someoneCameSince(botClient, spaceName, playerId, present) } : {}),
                 }, memory);
             },
@@ -6107,7 +6163,7 @@ ${toolsOffClosing()}`;
                           spaceName,
                           botId,
                           playerId,
-                          only: present === undefined ? playerId : undefined,
+                          only: sentOnlyTo(present !== undefined, playerId),
                           // Looked at once more when a link has been uploaded, at the moment it goes into the space
                           ...(present ? { mayGo: () => !this.someoneCameSince(botClient, spaceName, playerId, present) } : {}),
                       }),
@@ -6157,7 +6213,7 @@ ${toolsOffClosing()}`;
             });
             if (!run.card) return run.result;
             if (this.someoneCameSince(botClient, spaceName, playerId, present)) return { error: SOMEONE_CAME };
-            if (!this.deliverArtifactCard(run.card, botClient, spaceName, memory, present === undefined ? playerId : undefined)) {
+            if (!this.deliverArtifactCard(run.card, botClient, spaceName, memory, sentOnlyTo(present !== undefined, playerId))) {
                 return { error: 'The conversation ended before the card could be placed in chat. Say so; do not claim it was shown.' };
             }
             return run.result;
@@ -6349,7 +6405,7 @@ ${toolsOffClosing()}`;
             const owed = unshownCards.get(earlier);
             if (!owed) return { ...earlier, replayed: true };
             if (this.someoneCameSince(botClient, spaceName, playerId, present)) return { ...earlier, notShown: SOMEONE_CAME, replayed: true };
-            if (!this.deliverArtifactCard(owed, botClient, spaceName, memory, present === undefined ? playerId : undefined)) {
+            if (!this.deliverArtifactCard(owed, botClient, spaceName, memory, sentOnlyTo(present !== undefined, playerId))) {
                 return { ...earlier, notShown: ARTIFACT_NOT_PLACED, replayed: true };
             }
             unshownCards.delete(earlier);
@@ -6377,7 +6433,7 @@ ${toolsOffClosing()}`;
             unshownCards.set(run.result, run.card);
             return { ...run.result, notShown: SOMEONE_CAME };
         }
-        if (!this.deliverArtifactCard(run.card, botClient, spaceName, memory, present === undefined ? playerId : undefined)) {
+        if (!this.deliverArtifactCard(run.card, botClient, spaceName, memory, sentOnlyTo(present !== undefined, playerId))) {
             // The bubble closed while the file was being made: the file is saved, but nobody was shown it, so a retry may place it
             unshownCards.set(run.result, run.card);
             return { ...run.result, notShown: ARTIFACT_NOT_PLACED };
@@ -6446,7 +6502,7 @@ ${toolsOffClosing()}`;
         computerTurn?: ComputerRequest
     ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
-        const only = present === undefined ? playerId : undefined;
+        const only = sentOnlyTo(present !== undefined, playerId);
         // Filter out invalid tool calls (empty name, undefined, etc.)
         const validToolCalls = toolCalls.filter(tc => tc && tc.name && tc.name.trim() !== '');
         
@@ -7672,6 +7728,8 @@ ${toolsOffClosing()}`;
             ownersCard: true,
             // Said out loud: always a card to tap, also where an "allow more" would have covered it
             ...(this.saidOutLoud(botId, playerId, botClient) ? { cardOnly: true, spoken: true } : { spoken: false }),
+            // Asked by holding the button: how the card ends is for that person alone
+            ...(playerId !== undefined && botClient?.answersHeld?.(playerId) ? { alone: true } : {}),
         });
         if (proposed.kind === 'run') return { kind: 'run' };
         // The line everyone in the bubble reads travels with the result: it is the bot's whole reply (see the follow-up)
@@ -7709,14 +7767,30 @@ ${toolsOffClosing()}`;
      * them in an artifact by their short names. Only while artifacts are on; the media tools and artifact tools are left
      * out as autoSendMedia leaves them, since they made nothing new. Answers the whole list so far.
      */
-    private noteTurnMedia(toolResults: Array<{ id: string; name: string; result: any; readsData?: boolean }>, list: TurnMedia[]): TurnMedia[] {
+    private noteTurnMedia(
+        toolResults: Array<{ id: string; name: string; result: any; readsData?: boolean }>,
+        list: TurnMedia[],
+        toolCalls: ToolCall[] = [],
+        /** Who asked and where: what a song made now is kept for (game #1643). None, and no song is kept. */
+        asker?: { person: { signedIn: boolean; identifier: string | null; name: string | null }; chat: { kind: 'nearby' | 'dm'; ref: string } } | null,
+        botId?: string
+    ): TurnMedia[] {
         if (!artifactsEnabled()) return [];
-        const found: Array<{ url: string }> = [];
         for (const tr of toolResults) {
             if (['send_image', 'send_file', 'send_audio', 'send_video', READ_WEB_PAGE_TOOL].includes(tr.name) || isArtifactTool(tr.name)) continue;
-            for (const url of this.extractUrlsFromResult(tr.result, tr)) found.push({ url });
+            const added = addTurnMedia(list, this.extractUrlsFromResult(tr.result, tr).map((url) => ({ url })), 'tool');
+            if (!asker || !botId || !makesSongs(tr.name)) continue;
+            const raw = toolCalls.find((call) => call.id === tr.id)?.arguments;
+            let args: Record<string, unknown> = {};
+            try {
+                if (raw) args = this.safeParseToolArgs(raw);
+            } catch {
+                // The title then comes from the tool's answer or the file
+            }
+            for (const entry of added) {
+                if (entry.kind === 'audio') entry.song = { title: songTitle(args ?? {}, tr.result, entry.url, promptOfToolCall(raw)), call: { botId, ...asker } };
+            }
         }
-        addTurnMedia(list, found, 'tool');
         return list;
     }
 
@@ -8758,10 +8832,22 @@ ${toolsOffClosing()}`;
      * Used by BaseBehavior.handleInterruption to route mid-stream messages.
      * Uses the bot's OWN configured provider (not a hardcoded one), so the
      * interruption feature works for bots on any provider.
-     * Returns the action and a message to say as a followup.
+     * Returns the action and a message to say as a followup. `wordless`: nothing may be said about the answer under way
+     * (it is private to someone, see BaseBehavior.handleInterruption), so no words are asked for and none are returned.
      */
-    async quickClassify(providerId: string, currentTask: string, newMessage: string, botId?: string, asker?: string): Promise<{ action: InterruptionAction; message: string }> {
-        const prompt = `Current task: "${currentTask}"
+    async quickClassify(providerId: string, currentTask: string, newMessage: string, botId?: string, asker?: string, wordless = false): Promise<{ action: InterruptionAction; message: string }> {
+        const prompt = wordless
+            ? `Current task: "${currentTask}"
+New message: "${newMessage}"
+
+Classify:
+- "update": They're correcting, refining, or changing the current request.
+- "cancel": They want to stop entirely.
+- "answer": They're asking something about the current task.
+- "queue": They're starting something unrelated.
+
+Return JSON: { "action": "..." }`
+            : `Current task: "${currentTask}"
 New message: "${newMessage}"
 
 Classify and respond:
@@ -8781,7 +8867,7 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
         // until this call resolves. Fall back to queue on deadline expiry.
         const result = await this.runBoundedProviderCall(providerId, (provider, config, signal) =>
             provider.generate(
-                'Classify the following message. Return JSON with action and message.',
+                wordless ? 'Classify the following message. Return JSON with the action only.' : 'Classify the following message. Return JSON with action and message.',
                 prompt,
                 config,
                 undefined,
@@ -8794,7 +8880,7 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
         if (!result) return { action: 'queue', message: '' };
 
         const parsed = this.parseInterruptionResult(result.content);
-        if (parsed) return parsed;
+        if (parsed) return wordless ? { action: parsed.action, message: '' } : parsed;
 
         // Fallback: try to parse from raw text response
         const trimmed = result.content.trim().toLowerCase();

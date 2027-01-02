@@ -27,9 +27,11 @@ import {
 import {
     readBotVoice,
     readHello,
+    readSpeakingNow,
     readVoiceChoices,
     type BotVoice,
     type FullVoiceProfile,
+    type SpeakingNowAnswer,
     type TypedVoice,
     type VoiceChoice,
     type VoiceListPart,
@@ -946,6 +948,12 @@ export class BotApiService {
         });
     }
 
+    /** What a bot speaks with right now, as the bot server hears it from Orbit. Null when it can't be read. */
+    async getBotVoiceSpeaking(botId: string): Promise<SpeakingNowAnswer | null> {
+        const response = await this.fetchBotServer(`/api/bots/${encodeURIComponent(botId)}/voice/speaking`);
+        return readSpeakingNow(await response.json());
+    }
+
     /**
      * Voice on or off for one bot. Answers with how it stands; a 409 says why it can't be turned on. Once Orbit has saved it,
      * the bot server is told to look at this room again: the voice tag is part of the bot's token, and the bot server only
@@ -1025,6 +1033,18 @@ export class BotApiService {
         const hello = await this.requestHello(botId, locale, typed);
         const bytes = Uint8Array.from(atob(hello.audio), (character) => character.charCodeAt(0));
         return { text: hello.text, url: URL.createObjectURL(new Blob([bytes], { type: hello.mime })) };
+    }
+
+    /**
+     * A Brick's reply said in its voice, for the Listen button under it. Only the message's address goes: the bot server reads
+     * the words from the person's own chat with the Brick. Throws the bot server's error, with its status and answer.
+     */
+    async listenToReply(botId: string, message: { chatId: string; roomId: string; eventId: string }): Promise<Blob> {
+        const response = await this.fetchBotServer(`/api/bots/${encodeURIComponent(botId)}/listen`, {
+            method: "POST",
+            body: JSON.stringify(message),
+        });
+        return response.blob();
     }
 
     /**

@@ -589,6 +589,10 @@ message QueryMessage {
     RingReplyQuery ringReplyQuery = 27;
     ChatPersonQuery chatPersonQuery = 28;
     UploadCopiesQuery uploadCopiesQuery = 29;
+    FriendMetQuery friendMetQuery = 30;
+    FriendLinkQuery friendLinkQuery = 31;
+    FriendMessageQuery friendMessageQuery = 32;
+    HouseRulesQuery houseRulesQuery = 33;
   }
 }
 
@@ -675,6 +679,8 @@ message FriendSession {
   string worldName = 3;
   string roomName = 4;
   AvailabilityStatus availabilityStatus = 5;
+  // House rules there: a quiet room, invites don't arrive.
+  bool quiet = 6;
 }
 
 message FriendPresence {
@@ -709,6 +715,9 @@ message FriendRequest {
   string chatId = 5;
   // Their Woka (bottom layer first); empty when they have none to show and the game draws its default.
   repeated CharacterTextureMessage characterTextures = 6;
+  // Incoming requests only: the room you last shared a bubble with them in, and when (ISO). Empty when you haven't.
+  string metRoom = 7;
+  string metAt = 8;
 }
 
 message BlockedPerson {
@@ -753,6 +762,58 @@ message FriendSettingsAnswer {
   FriendSettings settings = 1;
 }
 
+// The "Add a friend" screen: your own friend link, and the signed-in people you've shared a bubble with.
+message FriendMetQuery {
+}
+
+message FriendMetPerson {
+  string uuid = 1;
+  string name = 2;
+  repeated CharacterTextureMessage characterTextures = 3;
+  // The room you last shared a bubble in; empty when it is no longer known.
+  string room = 4;
+  // ISO date of that bubble.
+  string metAt = 5;
+  // none | request_sent | request_received (friends and blocked people are not listed)
+  string relationship = 6;
+}
+
+message FriendMetAnswer {
+  // The code of your friend link (/u/<code>).
+  string linkCode = 1;
+  // Newest first.
+  repeated FriendMetPerson people = 2;
+}
+
+// Whose friend link this is, to show their card. Guests can ask too: they sign in to add.
+message FriendLinkQuery {
+  string code = 1;
+}
+
+message FriendLinkAnswer {
+  // False when the code is nobody's, or the asker has blocked its owner. A block by the link's owner changes nothing
+  // here, on purpose, so the person they blocked cannot tell.
+  bool found = 1;
+  string uuid = 2;
+  string name = 3;
+  repeated CharacterTextureMessage characterTextures = 4;
+  // Their profile card (bio and links); empty when they have none.
+  string visitCardUrl = 5;
+  // self | none | friends | request_sent | request_received
+  string relationship = 6;
+}
+
+// "Message first" on a request waiting for you: the chat ID of the person who sent it, asked for only then.
+message FriendMessageQuery {
+  string targetUuid = 1;
+}
+
+message FriendMessageAnswer {
+  string chatId = 1;
+  // Why not (no_request, no_chat); empty when done.
+  string error = 2;
+}
+
 // Pushed to a player while they are connected.
 message FriendsUpdateMessage {
   oneof update {
@@ -783,7 +844,7 @@ message RingQuery {
 }
 
 message RingAnswer {
-  // ringing | not_friends | not_allowed | offline | busy | already_ringing | too_soon
+  // ringing | not_friends | not_allowed | offline | busy | already_ringing | too_soon | quiet (a house rule)
   string outcome = 1;
   string ringId = 2;
   // For too_soon: when they can be rung again.
@@ -811,6 +872,8 @@ message RingIncoming {
   string worldName = 6;
   string universeName = 7;
   int32 expiresInMs = 8;
+  // The caller is in the room this tab is in. playUri can be empty (a house rule hides the room), so the server says.
+  bool sameRoom = 9;
 }
 
 message RingEnded {
@@ -901,7 +964,44 @@ message AnswerMessage {
     RingReplyAnswer ringReplyAnswer = 25;
     ChatPersonAnswer chatPersonAnswer = 26;
     UploadCopiesAnswer uploadCopiesAnswer = 27;
+    FriendMetAnswer friendMetAnswer = 28;
+    FriendLinkAnswer friendLinkAnswer = 29;
+    FriendMessageAnswer friendMessageAnswer = 30;
+    HouseRulesAnswer houseRulesAnswer = 31;
   }
+}
+
+// The house rules of the room you are in.
+message HouseRulesQuery {
+}
+
+message HouseRulesAnswer {
+  // Missing when this room has no rules.
+  optional HouseRules rules = 1;
+}
+
+// What a universe, world or room makes quieter for everyone inside it.
+message HouseRules {
+  string roomName = 1;
+  string worldName = 2;
+  string universeName = 3;
+  // Whose admins set it: world | universe. One answer for the whole card, for an Orbit from before ringsBy and the like.
+  string setBy = 4;
+  // "" (no rule) | off | members
+  string rings = 5;
+  // For members: the world or universe whose members may.
+  string ringsMembersOf = 6;
+  string friendRequests = 7;
+  string friendRequestsMembersOf = 8;
+  bool findByNameOff = 9;
+  bool hideRoomName = 10;
+  // When only this room holds invites back: who may invite you elsewhere in this world. "" | friends | friends_and_members
+  string elsewhere = 11;
+  // The level each rule comes from: "" (no rule, or an Orbit that doesn't say) | universe | world | room
+  string ringsBy = 12;
+  string friendRequestsBy = 13;
+  string findByNameBy = 14;
+  string hideRoomNameBy = 15;
 }
 
 
@@ -1448,7 +1548,20 @@ message PrivateSpaceEvent {
     InviteToSpeakPrivateMessage inviteToSpeak = 30;
     DeclineToSpeakPrivateMessage declineToSpeak = 31;
     MoveToAudiencePrivateMessage moveToAudience = 32;
+    // Ours, well clear of the numbers upstream is taking.
+    VoiceHeldMessage voiceHeld = 40;
+    // A bot's typing dots for one person alone: it is thinking about something only they are answered. Only a bot may send it
+    SpaceIsTyping spaceIsTyping = 41;
   }
+}
+
+/**
+ * What a person said while holding a bot's voice button (hold to talk). It goes to that bot and to nobody else: it is
+ * recorded apart from the call microphone and sent once, when they let go. Sliding away sends nothing.
+ */
+message VoiceHeldMessage {
+  bytes audio = 1;       // 16 kHz mono, G.711 mu-law
+  string turnId = 2;     // "Send" on words that were offered back: the bot takes what it heard for this turn; no audio
 }
 
 /**
@@ -1502,6 +1615,7 @@ message BotVoiceDraftMessage {
   string state = 4;     // "live" (words so far) | "final" (finished: the person's game sends it) | "lost" (words that didn't come through) | "cleared"
   string text = 5;
   string reason = 6;    // "lost" only: "cap" | "gap" | "path" | "stopped" | "provider"
+  bool onlyYou = 7;     // said to this bot alone by holding its button: the line is shown to this person only and sent to nobody
 }
 
 /**
@@ -1628,6 +1742,7 @@ message SpaceMessageTranscript {
   string state = 2;           // "listening", "heard" or "failed"
   optional string text = 3;   // the words, once heard
   string senderUserId = 4;    // the spaceUserId of the person who sent the note
+  optional string onlyFor = 5; // a note sent to a bot while its sender was alone with it: that person. The pusher delivers it to nobody else, and only a bot's word counts. Not set: everyone in the space, as before
 }
 
 message SpaceIsTyping {

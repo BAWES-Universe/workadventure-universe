@@ -3,7 +3,7 @@
  * left out, and no more than the limit.
  */
 import { describe, expect, it } from 'vitest';
-import { SPOKEN_PHRASES, spokenVersion } from '../voice/SpokenText';
+import { SPOKEN_PHRASES, spokenParts, spokenVersion } from '../voice/SpokenText';
 
 const LIMIT = 600;
 
@@ -94,5 +94,40 @@ describe('the limit', () => {
         const spoken = spokenVersion(sentence.repeat(10).trim(), 120);
         expect(spoken.length).toBeLessThanOrEqual(120);
         expect(spoken.endsWith(SPOKEN_PHRASES.rest)).toBe(true);
+    });
+});
+
+/** The plan from the approved picture (item 59). */
+const SOUQ_PLAN = `Go on Thursday evening. It's cooler, and the crowd is smaller than on Friday.
+
+Here's the full plan. Leave at 5:15 to miss the traffic on Gulf Road. Park behind the library: it's free after 5. Start at the spice shops, because they close first, around 7. Walk to the old coffee house for a break; ask for the table upstairs. Dinner is best at 8, before the families arrive. The grilled fish place takes no bookings, so put your name down on the way in. After dinner, see the gold shops, which stay open until 10. Bring cash for the small stalls. Go home by the inner road, since the front is slow after 10.
+
+If it rains, swap the walk for the covered part.`;
+
+describe('a long reply, unless the Brick is set to read it all', () => {
+    it('is said from its start, then that the rest is in the chat', () => {
+        const spoken = spokenVersion(SOUQ_PLAN, 300);
+        expect(spoken.startsWith('Go on Thursday evening.')).toBe(true);
+        expect(spoken.endsWith(SPOKEN_PHRASES.rest)).toBe(true);
+        expect(spoken.length).toBeLessThanOrEqual(300);
+    });
+
+    it('is cut where it was cut before: an Arabic question mark does not move the cut', () => {
+        const reply = 'Go on Thursday. هل أحجز لك؟ then a long tail of words that will not fit in what is left of the reply';
+        expect(spokenVersion(reply, 70)).toBe(`Go on Thursday. ${SPOKEN_PHRASES.rest}`);
+    });
+});
+
+describe('read it all', () => {
+    it('reads every word in parts no longer than the longest spoken reply', () => {
+        const parts = spokenParts(SOUQ_PLAN, 300);
+        expect(parts.length).toBeGreaterThan(1);
+        expect(parts.every((part) => part.length <= 300)).toBe(true);
+        expect(parts.join(' ')).toBe(spokenParts(SOUQ_PLAN, 100000)[0]);
+        expect(parts.join(' ')).toContain('If it rains, swap the walk for the covered part.');
+    });
+
+    it('cuts a text with no sentence or space to cut at', () => {
+        expect(spokenParts('x'.repeat(25), 10).join('')).toBe('x'.repeat(25));
     });
 });

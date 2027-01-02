@@ -12,6 +12,8 @@ import {
     relativeTime,
     savedLook,
     worldOf,
+    metWhen,
+    otherSessionsOf,
 } from "./Friends";
 
 const HERE = "https://play.test/@/bawes/hub/lobby";
@@ -19,7 +21,7 @@ const SAME_WORLD = "https://play.test/@/bawes/hub/cafe";
 const OTHER_WORLD = "https://play.test/@/nebula/library/main";
 
 function session(playUri: string, status = AvailabilityStatus.ONLINE): FriendSession {
-    return { playUri, universeName: "U", worldName: "W", roomName: "R", availabilityStatus: status };
+    return { playUri, universeName: "U", worldName: "W", roomName: "R", availabilityStatus: status, quiet: false };
 }
 
 function friend(name: string, sessions: FriendSession[] = [], extra: Partial<Friend> = {}): Friend {
@@ -128,6 +130,33 @@ describe("relativeTime", () => {
         expect(relativeTime("2026-10-03T12:00:00Z", now, "en")).toBe("yesterday");
         expect(relativeTime("", now, "en")).toBe("");
         expect(relativeTime("not a date", now, "en")).toBe("");
+    });
+});
+
+describe("otherSessionsOf", () => {
+    const at = (playUri: string, worldName = ""): FriendSession => ({
+        playUri,
+        universeName: "",
+        worldName,
+        roomName: "",
+        availabilityStatus: AvailabilityStatus.ONLINE,
+        quiet: false,
+    });
+
+    it("leaves out every tab in the row's room", () => {
+        const here = at("/@/u/w/a");
+        expect(otherSessionsOf([here, at("/@/u/w/a"), at("/@/u/w/b")], here)).toEqual([at("/@/u/w/b")]);
+    });
+
+    it("counts each session with no link, hidden or unnamed", () => {
+        const sessions = [at("", "Office"), at("", "Office"), at("")];
+        expect(otherSessionsOf(sessions, sessions[0])).toEqual([sessions[1], sessions[2]]);
+        expect(otherSessionsOf(sessions, sessions[2])).toEqual([sessions[0], sessions[1]]);
+    });
+
+    it("takes one session with no link as the one the world's list names", () => {
+        const sessions = [at("", "Office"), at("", "Office")];
+        expect(otherSessionsOf(sessions, at("/@/u/w/a"))).toEqual([sessions[1]]);
     });
 });
 
@@ -277,5 +306,19 @@ describe("onlineFriendsCount", () => {
             placeFriends([friend("Layla", [session(OTHER_WORLD)]), friend("Hamad")], HERE, nowhere, true)
         );
         expect([before, after]).toEqual([0, 1]);
+    });
+});
+
+describe("metWhen", () => {
+    const now = new Date(2026, 11, 22, 12).getTime();
+    const ago = (days: number) => new Date(2026, 11, 22 - days, 12).toISOString();
+
+    it("counts days this week, then weeks", () => {
+        expect(metWhen(ago(1), now, "en")).toBe("yesterday");
+        expect(metWhen(ago(3), now, "en")).toBe("3 days ago");
+        expect(metWhen(ago(8), now, "en")).toBe("last week");
+        expect(metWhen(ago(15), now, "en")).toBe("2 weeks ago");
+        expect(metWhen(ago(70), now, "en")).toBe("2 months ago");
+        expect(metWhen("", now, "en")).toBe("");
     });
 });

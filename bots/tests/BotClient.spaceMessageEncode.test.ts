@@ -29,7 +29,7 @@ describe('what the bot says on the map', () => {
         const { BotClient } = await import('../client/BotClient');
         const client = Object.create(BotClient.prototype) as InstanceType<typeof BotClient>;
         const send = vi.fn();
-        Object.assign(client, { behavior: {}, config: { botId: 'bot-1', name: 'Guide' }, spaces: new Map([['space-1', 7]]), send, readerOf: () => undefined, readers: { complete: vi.fn() } });
+        Object.assign(client, { behavior: {}, config: { botId: 'bot-1', name: 'Guide' }, spaces: new Map([['space-1', 7]]), send, readerOf: () => undefined, readers: { complete: vi.fn(), turnOf: () => undefined } });
         const said = () => send.mock.calls.map(([message]) => message.message.publicEvent.spaceEvent.event.spaceStreamMessage as { token: string; finalContent?: string; isFinal: boolean });
         return { client, send, said };
     };

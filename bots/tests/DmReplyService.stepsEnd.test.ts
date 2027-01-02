@@ -167,6 +167,19 @@ describe('a line from the system after something said in a call (#2004)', () => 
     };
     const note = '[Gmail is connected now.]';
 
+    it('marks a turn as part of a live call only when its answer is said there', async () => {
+        const t = await chat();
+        // The queue that lines wait in, which this hand-built service does not have
+        Object.assign(t.dm as object, { queues: new Map(), waiting: new Map() });
+        const inCall = () => (t.dm as any).conversationMemory.getMemory(BOT, (t.dm as any).playerIds.values().next().value)?.dmInCall;
+        const sayAnswer = vi.fn(async () => undefined);
+        await (t.dm as any).reply(BOT, person, 'read it all', [], { roomId: '!room', outLoud: true, sayAnswer });
+        expect(inCall()).toBe(true);
+        // A line marked as said in a call, with no call now (a voice note, a line answered late): nothing can be read
+        await (t.dm as any).reply(BOT, person, 'read it all', [], { roomId: '!room', outLoud: true });
+        expect(inCall()).toBe(false);
+    });
+
     it('keeps a line said in a call marked as said, and a typed one unmarked', async () => {
         const t = await chat();
         const lines = () => (t.dm as any).conversationMemory.getMemory(BOT, (t.dm as any).playerIds.values().next().value).conversationHistory;
