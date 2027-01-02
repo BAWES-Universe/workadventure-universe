@@ -13,20 +13,20 @@ const member = (name: string, over: Record<string, unknown> = {}) => ({ uuid: `u
 const person = (name: string, over: Record<string, unknown> = {}) => ({ uuid: `u-${name.toLowerCase().replace(/ /g, '-')}`, name, friend: true, universe: null, ...over });
 
 /** Orbit, as far as these tools ask it. */
-function orbit(you: 'holder' | 'runs' | 'uses', people: unknown[], addable: ReturnType<typeof person>[] = []) {
+function orbit(you: 'holder' | 'runs' | 'uses', people: unknown[], addable: ReturnType<typeof person>[] = [], myKey: unknown = null) {
     return {
         readTeam: vi.fn(async (_bot: string, _user: string, ask: { brickId?: string | null; find?: string } = {}) => ({
             bricks: [{ id: SOCIAL, name: 'Social Brick', you }],
-            ...(ask.brickId ? { brick: { id: SOCIAL, name: 'Social Brick', you, description: 'Plans posts', chatInstructions: 'Post at 4 PM.', characterTextureId: 'brick-orange', people, teams: [] } } : {}),
+            ...(ask.brickId ? { brick: { id: SOCIAL, name: 'Social Brick', you, description: 'Plans posts', chatInstructions: 'Post at 4 PM.', characterTextureId: 'brick-orange', people, teams: [], ...(myKey ? { myKey: myKey as never } : {}) } } : {}),
             ...(ask.find !== undefined ? { found: { people: addable.filter((one) => one.name.toLowerCase().includes(ask.find!.toLowerCase())), universes: [{ universeId: 'uni', name: 'Sunset Studio' }] } } : {}),
         })),
     };
 }
 
-async function propose(you: 'holder' | 'runs' | 'uses', args: Record<string, unknown>, people: unknown[], addable: ReturnType<typeof person>[] = []) {
+async function propose(you: 'holder' | 'runs' | 'uses', args: Record<string, unknown>, people: unknown[], addable: ReturnType<typeof person>[] = [], myKey: unknown = null) {
     let shown: TeamChangeArgs | undefined;
     const context: TeamToolContext = {
-        admin: orbit(you, people, addable),
+        admin: orbit(you, people, addable, myKey),
         botId: SOCIAL,
         userId: 'u-adam',
         propose: async (_tool, value) => {
@@ -73,6 +73,12 @@ describe('asking to change a shared Brick', () => {
         expect(teamCardWords(TEAM_CHANGE_TOOL, { ...one.shown! })!.lines[0]).toEqual({ label: 'Lina', text: 'Invited to use it (in Sunset Studio)' });
         const nobody = await propose('holder', { add: [{ name: 'Zed', part: 'uses' }] }, team, two);
         expect(nobody.answer.error).toContain('Nobody called "Zed"');
+    });
+
+    it('takes "usual" as no key of theirs, whatever their keys are called', async () => {
+        const myKey = { chosen: 'k1', options: [{ id: 'k1', name: 'My usual key' }] };
+        const { shown } = await propose('uses', { my_key: 'usual' }, team, [], myKey);
+        expect(shown?.myKey).toEqual({ id: null, name: '' });
     });
 
     it('makes a new Brick and invites people on one card', async () => {

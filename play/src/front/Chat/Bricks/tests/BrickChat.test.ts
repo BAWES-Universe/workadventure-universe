@@ -79,7 +79,14 @@ vi.mock("../BrickLookPicture", async () => {
 import type { ChatConnectionInterface } from "../../Connection/ChatConnection";
 import type { BrickCard } from "../Brick";
 import { PendingBrickChatRoom } from "../PendingBrickChat";
-import { bricksWithoutChat, directChatWith, openBrickChat, openingBrickChats, unopenedBricksOf } from "../BrickChat";
+import {
+    bricksWithoutChat,
+    cancelBrickChatShow,
+    directChatWith,
+    openBrickChat,
+    openingBrickChats,
+    unopenedBricksOf,
+} from "../BrickChat";
 
 const signedIn = game.signedIn as Writable<boolean>;
 const selected = game.selected as Writable<unknown>;
@@ -273,6 +280,34 @@ describe("opening a Brick's chat from the game", () => {
         // The Brick is not in the list the game read: no screen of its own, the chat is shown as before
         expect(game.showRoom).toHaveBeenCalledTimes(1);
         expect(game.showRoom).toHaveBeenCalledWith({ id: `chat with ${chatIdOf(BRICK)}` });
+    });
+
+    it("does not put the chat over the team chat chosen while it opened, until it is asked for again", async () => {
+        const { connection, directRooms } = fakeConnection();
+        game.connection = connection;
+        directRooms.set([fakeRoom("!own:chat.test")]);
+        const brick = "3e0f4051-4444-4555-8666-c77788889999";
+        let answer: (value: unknown) => void = () => undefined;
+        const later = () =>
+            new Promise((resolve) => {
+                answer = resolve;
+            });
+        game.askDirectChat.mockImplementation(later);
+        const asked = (times: number) => vi.waitFor(() => expect(game.askDirectChat).toHaveBeenCalledTimes(times));
+        const turnedFrom = openBrickChat(brick);
+        cancelBrickChatShow(brick);
+        await asked(1);
+        answer({ roomId: "!own:chat.test" });
+        await turnedFrom;
+        expect(game.showRoom).not.toHaveBeenCalled();
+
+        const askedAgain = openBrickChat(brick);
+        cancelBrickChatShow(brick);
+        expect(openBrickChat(brick)).toBe(askedAgain);
+        await asked(2);
+        answer({ roomId: "!own:chat.test" });
+        await askedAgain;
+        expect(game.showRoom).toHaveBeenCalledTimes(1);
     });
 
     it("runs once for a Brick however often its row is tapped, and says so while it runs", async () => {

@@ -24,6 +24,8 @@ const opening = writable<ReadonlySet<string>>(new Set());
 export const openingBrickChats: Readable<ReadonlySet<string>> = { subscribe: opening.subscribe };
 
 const running = new Map<string, Promise<ChatRoom | undefined>>();
+/** Chats still being opened that the person has since turned away from: they are not shown when they arrive. */
+const turnedAway = new Set<string>();
 const makeIt: MakeItMemory = new Map();
 
 /** The Bricks whose chat this device has shown, until the chat server's own list of direct chats says so (it follows a moment later). */
@@ -144,6 +146,7 @@ async function carryTyped(room: ChatRoom, typed: string): Promise<void> {
 async function reveal(brickId: string, room: ChatRoom): Promise<void> {
     const pending = pendings.get(brickId);
     if (!pending) {
+        if (turnedAway.has(brickId)) return;
         markOpened(brickId);
         const kept = strays.get(brickId);
         if (kept) {
@@ -182,10 +185,16 @@ function listed(connection: ChatConnectionInterface, roomId: string): boolean {
     );
 }
 
+/** The person chose the team chat while their own chat with the Brick was still opening: it does not take its place. */
+export function cancelBrickChatShow(brickId: string): void {
+    if (running.has(brickId)) turnedAway.add(brickId);
+}
+
 /** Opens the chat with one of the person's own Bricks: the one chat they have, on every device (see openBrickChatWith). */
 export function openBrickChat(brickId: string): Promise<ChatRoom | undefined> {
     // The Brick for guests has no chat on any server: its chat is the one this device keeps
     if (brickId === GUEST_BRICK_ID) return Promise.resolve(openGuestBrickChat());
+    turnedAway.delete(brickId);
     const already = running.get(brickId);
     if (already) {
         // Tapped again while its chat is made: the screen that holds the person's words is shown again

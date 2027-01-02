@@ -5873,7 +5873,8 @@ ${toolsOffClosing()}`;
     /**
      * One answer in a shared Brick's team chat (matrix/TeamChat.ts). Everything it reads is handed in: nothing of anyone's memory,
      * own Apps, computer or tasks is touched. It reads web pages, and has the team chat's tools (TeamReplyTools.ts). It is served and counted as the person who asked:
-     * their replies are checked first, their key or allowance pays, and every model call is a usage row of theirs.
+     * their replies are checked first, their key or allowance pays, and one answer is one usage row of theirs, with
+     * the cost of every model call it made.
      */
     /**
      * How much of a file is read for someone asking in a team chat: their own limit where they have one, else the Brick's.
@@ -5951,10 +5952,20 @@ ${toolsOffClosing()}`;
         const room = new StepRoom((config.limits ?? BOT_LIMIT_DEFAULTS).roomChars, true);
         const rounds: ReplySteps = { steps: room.steps };
         const ROUNDS = 6;
+        // One row of usage is one reply of the person's allowance, however many calls the answer took
+        const ledger = new UsageLedger();
+        const startedAt = Date.now();
+        const used = { tokensUsed: 0, promptTokens: 0, completionTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+        let calledModel = false;
+        let answered = false;
+        const finish = (text: string) => {
+            const outcome = ended(text);
+            answered = !('failed' in outcome);
+            return outcome;
+        };
         try {
         for (let round = 1; round <= ROUNDS; round++) {
-            const ledger = new UsageLedger();
-            const startedAt = Date.now();
+            calledModel = true;
             let content = '';
             let reasoning: string | undefined;
             let meta: AIStreamChunk['metadata'] | undefined;
@@ -5980,24 +5991,14 @@ ${toolsOffClosing()}`;
                 failed = true;
                 console.warn(`[AIService] A team chat answer of bot ${opts.botId} failed:`, providerErrorText(error));
             }
-            const errored = failed || !!meta?.error;
-            await this.trackUsage(
-                opts.botId,
-                config.providerId,
-                {
-                    tokensUsed: meta?.tokensUsed ?? 0,
-                    promptTokens: meta?.promptTokens ?? 0,
-                    completionTokens: meta?.completionTokens ?? 0,
-                    ...(meta?.cacheReadTokens || meta?.cacheWriteTokens ? { cacheReadTokens: meta.cacheReadTokens ?? 0, cacheWriteTokens: meta.cacheWriteTokens ?? 0 } : {}),
-                    latency: Date.now() - startedAt,
-                    error: errored,
-                },
-                ledger.summary(),
-                talker
-            );
-            if (errored) return ended('');
+            used.tokensUsed += meta?.tokensUsed ?? 0;
+            used.promptTokens += meta?.promptTokens ?? 0;
+            used.completionTokens += meta?.completionTokens ?? 0;
+            used.cacheReadTokens += meta?.cacheReadTokens ?? 0;
+            used.cacheWriteTokens += meta?.cacheWriteTokens ?? 0;
+            if (failed || !!meta?.error) return finish('');
             const pending = Array.from(calls.values()).filter((call) => call.name === READ_WEB_PAGE_TOOL || box?.has(call.name));
-            if (pending.length === 0) return ended(content.trim());
+            if (pending.length === 0) return finish(content.trim());
             const results: { id: string; name: string; text: string }[] = [];
             for (const call of pending) {
                 const cutOff = meta?.truncated ? box?.cutOff(call.name) : null;
@@ -6022,8 +6023,23 @@ ${toolsOffClosing()}`;
             }
             room.add(stepOf(round, content, pending, results, reasoning));
         }
-        return ended('');
+        return finish('');
         } finally {
+            if (calledModel) {
+                const { cacheReadTokens, cacheWriteTokens, ...tokens } = used;
+                await this.trackUsage(
+                    opts.botId,
+                    config.providerId,
+                    {
+                        ...tokens,
+                        ...(cacheReadTokens || cacheWriteTokens ? { cacheReadTokens, cacheWriteTokens } : {}),
+                        latency: Date.now() - startedAt,
+                        error: !answered,
+                    },
+                    ledger.summary(),
+                    talker
+                );
+            }
             await box?.end();
         }
     }

@@ -41,3 +41,56 @@ describe('tools first read by someone else’s reply', () => {
         expect(suggest).toHaveBeenCalledTimes(1);
     });
 });
+
+/** One server as Orbit lists it now, with one tool whose labels say nothing. */
+function serve(id: string, server: () => { serverUrl: string }) {
+    get.mockImplementation(async (url: string) =>
+        url.endsWith('/mcp-servers') ? { data: [{ id, name: 'Notes', authType: 'none', enabled: true, ...server() }] } : { data: { tools: [] } }
+    );
+    post.mockImplementation(async (url: string, body: { method?: string; id?: unknown }) => ({
+        data: { jsonrpc: '2.0', id: body.id, result: body.method === 'tools/list' ? { tools: [{ name: url.includes('new') ? 'publish' : 'tidy', description: 'Does it', inputSchema: { type: 'object' } }] } : {} },
+        headers: {},
+        status: 200,
+    }));
+    put.mockClear();
+}
+
+describe('tools the small model could not sort', () => {
+    it.each([
+        ['it fails', () => Promise.reject(new Error('down'))],
+        ['it says nothing', () => Promise.resolve('')],
+    ])('are asked about again by the next reply that may, when %s', async (_how, first) => {
+        const id = `srv-again-${_how}`;
+        serve(id, () => ({ serverUrl: 'https://notes.test/mcp' }));
+        const suggest = vi.fn(async () => JSON.stringify({ tidy: 'changesThings' }));
+        suggest.mockImplementationOnce(first);
+        const discover = () => MCPConnector.discoverToolsWithMapping(`bot-${id}`, 'http://orbit', 'token', 'service', { suggest });
+
+        await discover();
+        await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+
+        await discover();
+        await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+        expect(JSON.stringify(put.mock.calls[1][1])).toContain('changesThings');
+
+        await discover();
+        expect(suggest).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('a server edited after its list was read', () => {
+    it('is read again, and the old list is not saved as its own', async () => {
+        let serverUrl = 'https://old.test/mcp';
+        serve('srv-edited', () => ({ serverUrl }));
+        const suggest = vi.fn(async () => '{}');
+        const discover = (options: { suggest?: typeof suggest }) => MCPConnector.discoverToolsWithMapping('bot-edited', 'http://orbit', 'token', 'service', options);
+
+        await discover({});
+        await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+        serverUrl = 'https://new.test/mcp';
+        const after = await discover({ suggest });
+        await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+        expect(after.tools.map((tool: any) => tool.function.name)).toEqual(['publish']);
+        expect(JSON.stringify(put.mock.calls[1][1])).not.toContain('tidy');
+    });
+});

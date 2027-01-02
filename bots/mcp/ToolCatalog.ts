@@ -395,7 +395,8 @@ export async function saveCatalog(
 const inFlight = new Map<string, { list: string; run: Promise<SyncResult>; asked: boolean }>();
 
 /** `ownedByOrbit` on a skip: nothing failed, Orbit keeps these rows itself (a ready-made App's actions), so the list read stays as read. */
-export type SyncResult = { result: 'saved'; saved: SavedCatalog; tools: number } | { result: 'unchanged'; tools: number } | { result: 'skipped'; reason: string; ownedByOrbit?: true };
+/** `unanswered`: headings were asked for and the small model did not answer, so tools may still be without one. */
+export type SyncResult = { result: 'saved'; saved: SavedCatalog; tools: number; unanswered?: true } | { result: 'unchanged'; tools: number; unanswered?: true } | { result: 'skipped'; reason: string; ownedByOrbit?: true };
 
 /**
  * Brings Orbit's list for one server up to date with what the server just said. Never throws: a failure means Orbit keeps
@@ -429,11 +430,26 @@ export function syncCatalog(args: {
         }
         // A ready-made App's rows are its actions, made by Orbit from the App's own list: the link's tools are never sorted or saved over them
         if (known.appActions) return { result: 'skipped', reason: 'the rows are an App’s actions, kept by Orbit', ownedByOrbit: true };
+        let unanswered = false;
+        const { ask } = args;
+        const watched: ToolSuggester | undefined =
+            ask &&
+            (async (system, user) => {
+                try {
+                    const answer = await ask(system, user);
+                    if (!answer) unanswered = true;
+                    return answer;
+                } catch (error) {
+                    unanswered = true;
+                    throw error;
+                }
+            });
         try {
-            const catalog = await buildCatalog(args.raw, args.server, { known: known.tools, ask: args.ask });
+            const catalog = await buildCatalog(args.raw, args.server, { known: known.tools, ask: watched });
+            const asked = unanswered ? ({ unanswered: true } as const) : {};
             // The same tools are not enough: Orbit also has to say what this read says about the list being cut
-            if (sameCatalog(catalog, known.tools) && (!known.knowsCut || sameCut(known, cut))) return { result: 'unchanged', tools: catalog.length };
-            return { result: 'saved', saved: await saveCatalog(args.orbit, args.botId, args.serverId, catalog, { cut, knowsCut: known.knowsCut }), tools: catalog.length };
+            if (sameCatalog(catalog, known.tools) && (!known.knowsCut || sameCut(known, cut))) return { result: 'unchanged', tools: catalog.length, ...asked };
+            return { result: 'saved', saved: await saveCatalog(args.orbit, args.botId, args.serverId, catalog, { cut, knowsCut: known.knowsCut }), tools: catalog.length, ...asked };
         } catch (error) {
             return { result: 'skipped', reason: `could not save the list: ${(error as Error)?.message ?? error}` };
         }

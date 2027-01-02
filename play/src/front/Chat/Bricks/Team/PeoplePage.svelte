@@ -164,6 +164,7 @@
                                 type="button"
                                 class="bkt-pill"
                                 data-testid="brickPersonChange"
+                                disabled={busy}
                                 aria-label={t.changeFor({ name: person.name })}
                                 on:click={() => open({ kind: "person", person })}>{t.change()}</button
                             >
@@ -177,6 +178,7 @@
                                 type="button"
                                 class="bkt-pill"
                                 data-testid="brickTeamStop"
+                                disabled={busy}
                                 on:click={() =>
                                     open({ kind: "universe", universeId: team.universeId, name: team.name })}
                                 >{t.stopSharing()}</button
@@ -234,7 +236,11 @@
                         onNo={() => open(undefined)}
                     >
                         <p>{person.part === "runs" ? t.makeUsesLine() : t.makeRunsLine()}</p>
-                        <button type="button" class="bkt-link bad" on:click={() => open({ kind: "remove", person })}
+                        <button
+                            type="button"
+                            class="bkt-link bad"
+                            disabled={busy}
+                            on:click={() => open({ kind: "remove", person })}
                             >{t.removeName({ name: person.name })}</button
                         >
                     </ConfirmCard>
@@ -320,6 +326,7 @@
                                         class="bkt-pill"
                                         aria-pressed={successor === person.uuid}
                                         data-testid="brickLeaveNext"
+                                        disabled={busy}
                                         on:click={() => (successor = person.uuid)}
                                         >{successor === person.uuid ? "✓ " : ""}{person.name}</button
                                     >
@@ -341,8 +348,12 @@
                 {/if}
 
                 {#if runs}
-                    <button type="button" class="bkt-link" data-testid="brickAddPeople" on:click={() => (adding = true)}
-                        >{t.addPeople()}</button
+                    <button
+                        type="button"
+                        class="bkt-link"
+                        data-testid="brickAddPeople"
+                        disabled={busy}
+                        on:click={() => (adding = true)}>{t.addPeople()}</button
                     >
                 {/if}
                 {#if !alone}
@@ -350,6 +361,7 @@
                         type="button"
                         class="bkt-link bad"
                         data-testid="brickLeave"
+                        disabled={busy}
                         on:click={() => open({ kind: "leave" })}>{t.leaveBrick()}</button
                     >
                 {/if}

@@ -165,16 +165,9 @@ export function asEdited(event: MatrixEvent, history: MatrixEvent[]): MatrixEven
 /** The chat as lines of "who: what", with edits applied and the Brick's notes left out. */
 export function teamLines(events: MatrixEvent[], people: TeamPerson[], botUserId: string, brickName: string): TeamLine[] {
     const names = new Map(people.flatMap((person) => (person.chatId ? [[person.chatId, person.name] as const] : [])));
-    const edits = new Map<string, Record<string, any>>();
-    for (const event of events) {
-        const relates = event.content?.['m.relates_to'];
-        // Only the writer's own edit counts
-        const original = relates?.rel_type === 'm.replace' ? events.find((one) => one.event_id === relates.event_id) : undefined;
-        if (original && original.sender === event.sender && event.content?.['m.new_content']) edits.set(original.event_id, event.content['m.new_content']);
-    }
     return events.flatMap((event): TeamLine[] => {
         if (event.type !== 'm.room.message' || event.content?.['m.relates_to']?.rel_type === 'm.replace') return [];
-        const content = edits.get(event.event_id) ?? event.content ?? {};
+        const content = asEdited(event, events).content ?? {};
         if (content.msgtype === 'm.notice' || typeof content.body !== 'string' || holdsRefused(content)) return [];
         const who = event.sender === botUserId ? brickName : (names.get(event.sender) ?? 'Someone who left');
         const kind = FILE_TYPES[content.msgtype];
@@ -293,7 +286,12 @@ export class TeamChat {
                 else if (now.blocked) sent = await this.say(botId, roomId, TEAM_HELD_LINE, {}, 'm.notice');
                 else {
                     sent = await this.say(botId, roomId, 'resting' in answer ? answer.resting : answer.text, { [TEAM_FOR_KEY]: event.sender });
-                    if ('text' in answer && answer.made) await this.bridge.attach(botId, roomId, answer.made, event.sender);
+                    if ('text' in answer && answer.made) {
+                        // The words are out: that is kept before what was made is got ready, which can take a while
+                        if (sent) await hooks?.answered?.(sent);
+                        await this.bridge.attach(botId, roomId, answer.made, event.sender);
+                        return;
+                    }
                 }
             }
             if (sent) await hooks?.answered?.(sent);

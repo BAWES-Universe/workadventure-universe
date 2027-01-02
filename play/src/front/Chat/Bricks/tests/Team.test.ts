@@ -204,6 +204,24 @@ describe("a Brick a team shares: its people", () => {
         expect(api.removeBrickPerson).toHaveBeenCalledWith(BRICK, "u-lina");
     });
 
+    it("holds everything that asks for something else while a change is on its way", async () => {
+        api.removeBrickUniverse.mockReturnValue(
+            new Promise(() => {
+                // Never answers: it stays on its way
+            })
+        );
+        await open(
+            view("runs", [person("Adam", { holder: true }), person("Omar", { you: true }), person("Lina")], {
+                teams: [{ universeId: "uni-1", name: "Sunset Studio" }],
+            })
+        );
+        await click("brickTeamStop");
+        await click("brickTeamAskYes");
+        for (const control of ["brickPersonChange", "brickTeamStop", "brickAddPeople", "brickLeave"]) {
+            expect(byId(control).disabled).toBe(true);
+        }
+    });
+
     it("gives someone who only uses it no way to change anyone or add to it", async () => {
         await open(view("uses", [person("Adam", { holder: true }), person("Omar", { you: true })]));
         expect(byId("brickPersonChange")).toBeUndefined();
@@ -404,6 +422,25 @@ describe("a Brick a team shares: its own page", () => {
     }
     const save = () => target.querySelector<HTMLButtonElement>('[data-testid="sharedBrickSave"]')!.click();
     const status = () => target.querySelector('[role="status"]')?.textContent;
+
+    it("reads what the team shares once someone lets them run it, and keeps what they type after", async () => {
+        const brick = (part: string) =>
+            parseTeamLists({ shared: [{ id: BRICK, name: "Social Brick", part }] }).shared[0];
+        target = document.body.appendChild(document.createElement("div"));
+        const view = new SharedBrickPage({ target, props: { brick: brick("uses"), onBack: vi.fn(), onChat: vi.fn() } });
+        page = view;
+        await settle();
+        expect(api.getSharedBrick).not.toHaveBeenCalled();
+        view.$set({ brick: brick("runs") });
+        await settle();
+        type("bkt-name", "Social");
+        view.$set({ brick: brick("uses") });
+        await settle();
+        view.$set({ brick: brick("runs") });
+        await settle();
+        expect(api.getSharedBrick).toHaveBeenCalledTimes(1);
+        expect(field("bkt-name").value).toBe("Social");
+    });
 
     it("sends only what was changed, and shows what a teammate saved meanwhile in the rest", async () => {
         await open();

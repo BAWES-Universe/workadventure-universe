@@ -7,7 +7,7 @@ import { BOT_LIMIT_DEFAULTS } from '../ai/types';
 import { isOwnUpload } from '../services/OurUploads';
 
 /** One reply of a shared Brick's team chat, with a model that calls what each round says and an Orbit that records what it is asked. */
-function team(rounds: Array<Array<{ name: string; args: Record<string, unknown> | string | null }> | string>, metadata: Record<string, unknown> = {}) {
+function team(rounds: Array<Array<{ name: string; args: Record<string, unknown> | string | null }> | string | Error>, metadata: Record<string, unknown> = {}) {
     const orbit = {
         isConfigured: () => true,
         checkReplyAllowance: vi.fn(async () => ({ allowed: true })),
@@ -23,19 +23,22 @@ function team(rounds: Array<Array<{ name: string; args: Record<string, unknown> 
     const inner = ai as unknown as Record<string, any>;
     inner.adminApiService = orbit;
     vi.spyOn(inner, 'resolveProvider').mockResolvedValue({ resting: false, source: 'universe-ai', config: { providerId: 'p', limits: BOT_LIMIT_DEFAULTS } } as never);
-    vi.spyOn(inner, 'trackUsage').mockResolvedValue(undefined as never);
+    const usage = vi.spyOn(inner, 'trackUsage').mockResolvedValue(undefined as never);
     const seen: Array<{ system: string; tools: string[]; steps: string }> = [];
     let round = 0;
     vi.spyOn(inner, 'meteredStream').mockImplementation((async function* (...args: any[]) {
         const [, , system, , , tools, , , replySteps] = args;
         seen.push({ system, tools: (tools ?? []).map((tool: any) => tool.function.name), steps: JSON.stringify(replySteps ?? null) });
         const next = rounds[round++];
+        // Each call adds its own cost to the ledger it is handed, as the real one does
+        args[0].add({ cost: { basis: 'priced', micros: 5, source: null, version: null }, usage: { inputTokens: 7, cachedTokens: 0, cacheWriteTokens: 0, outputTokens: 3, reasoningTokens: 0 } });
+        if (next instanceof Error) throw next;
         if (typeof next === 'string') yield { content: next };
         else for (const [i, call] of (next ?? []).entries()) yield { toolCalls: [{ id: `c${round}-${i}`, name: call.name, arguments: typeof call.args === 'string' ? call.args : JSON.stringify(call.args) }] };
         yield { done: true, metadata: typeof next === 'string' ? {} : metadata };
     }) as never);
     const ask = () => ai.runTeamReply({ botId: 'bot1', providerId: 'p', askerUuid: 'uuid-omar', askerName: 'Omar', roomId: '!team:matrix.test', system: 'You are Social.', user: 'Omar says now:\nfind it' });
-    return { ai, orbit, seen, ask };
+    return { ai, orbit, seen, ask, usage };
 }
 
 beforeEach(() => {
@@ -134,5 +137,26 @@ describe("a tool with a team chat tool's name", () => {
         const ours = vi.spyOn(inner, 'runTeamChatToolCall');
         await inner.executeToolCalls([{ id: 'c1', name: 'read_team_chat', arguments: '{}' }], botClient, undefined, servers, 'uuid-omar', undefined, 'bot1', 7).catch(() => undefined);
         expect(ours).not.toHaveBeenCalled();
+    });
+});
+
+describe('the usage of a team chat reply', () => {
+    const counted = { tokensUsed: 10, promptTokens: 7, completionTokens: 3 };
+    const listing = [{ name: 'list_artifacts', args: {} }];
+
+    it('is one row for the whole answer, with every call added up', async () => {
+        const t = team([listing, listing, 'Done.'], counted);
+        await t.ask();
+        expect(t.usage).toHaveBeenCalledTimes(1);
+        expect(t.usage.mock.calls[0][2]).toMatchObject({ tokensUsed: 20, promptTokens: 14, completionTokens: 6, error: false });
+        expect(t.usage.mock.calls[0][3]).toMatchObject({ micros: 15, usage: { inputTokens: 21, outputTokens: 9 } });
+    });
+
+    it('is one row marked as failed when a later call leaves the asker without an answer', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const t = team([listing, new Error('down')], counted);
+        expect(await t.ask()).toEqual({ failed: true });
+        expect(t.usage).toHaveBeenCalledTimes(1);
+        expect(t.usage.mock.calls[0][2]).toMatchObject({ tokensUsed: 10, error: true });
     });
 });

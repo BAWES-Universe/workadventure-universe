@@ -111,7 +111,8 @@
     }
 </script>
 
-<svelte:window bind:innerWidth />
+<!-- A mouse let go outside the track before the drag took hold ends it all the same -->
+<svelte:window bind:innerWidth on:pointerup={endDrag} on:pointercancel={endDrag} />
 <div
     class="chat-tabs u-glass relative flex grow min-w-0 gap-1 rounded-full p-1"
     class:compact

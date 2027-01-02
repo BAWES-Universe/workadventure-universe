@@ -1,5 +1,4 @@
 <script lang="ts">
-    import { onMount } from "svelte";
     import LL from "../../../../i18n/i18n-svelte";
     import PanelHeader from "../../../Components/MapEditor/EditMode/PanelHeader.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
@@ -103,9 +102,11 @@
         save(change).catch((error) => console.error(error));
     }
 
-    onMount(() => {
-        if (brick.part === "runs") load().catch((error) => console.error(error));
-    });
+    /** Read when the person runs it, from the start or from when someone lets them; what is already here is kept. */
+    function loadMissing() {
+        if (!settings) load().catch((error) => console.error(error));
+    }
+    $: if (runs) loadMissing();
 </script>
 
 {#if people}

@@ -244,6 +244,7 @@ import { forgetMyApps } from "../Apps/AppsStore";
 import { openBrickPage } from "../Templates/OpenBrick";
 import BricksPage from "../BricksPage.svelte";
 import BrickVisitCard from "../BrickVisitCard.svelte";
+import { openingTeamChat } from "../Team/TeamChatStore";
 
 const BRICK = "0b7c1d2e-1111-4222-8333-944455556666";
 const MADE = "1c8d2e3f-2222-4333-8444-a55566667777";
@@ -626,6 +627,32 @@ describe("the Bricks page (#1995)", () => {
         expect(target.querySelector<HTMLInputElement>('[data-testid="bot-name"]')?.value).toBe("Recipe Brick");
         warn.mockRestore();
     });
+
+    it.each(["their own Brick", "the page itself is left"])(
+        "lets go of a team chat still opening when the person moves to %s",
+        async (where) => {
+            game.openTeamChat.mockReturnValueOnce(
+                new Promise(() => {
+                    // Never answers: it stays on its way
+                })
+            );
+            game.listMyBricks.mockResolvedValue({
+                bricks: [card(), made()],
+                shared: [{ id: "s1", name: "Social Brick", part: "uses", people: 2 }],
+            });
+            await open();
+            byId("bricksSharedRow")?.click();
+            await settle();
+            expect(get(openingTeamChat)).toBe("s1");
+            if (where === "their own Brick") rows()[1].click();
+            else {
+                page?.$destroy();
+                page = undefined;
+            }
+            await settle();
+            expect(get(openingTeamChat)).toBeUndefined();
+        }
+    );
 
     it("starts afresh when another shared Brick is asked for while one is open", async () => {
         game.getSharedBrick.mockImplementation((id: string) =>

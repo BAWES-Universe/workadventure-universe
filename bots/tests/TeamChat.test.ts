@@ -562,6 +562,13 @@ describe('who a message is for', () => {
         ]);
     });
 
+    it('writes a line as last edited when the edit comes with the message', () => {
+        const first = { ...message('Frday'), event_id: '$1' };
+        const edit = { ...message('* Friday', OMAR, { 'm.new_content': { msgtype: 'm.text', body: 'Friday' }, 'm.relates_to': { rel_type: 'm.replace', event_id: '$1' } }), event_id: '$2' };
+        const bundled = { ...first, unsigned: { 'm.relations': { 'm.replace': edit } } };
+        expect(teamLines([bundled], [person('Omar', OMAR)], BOT_USER, 'Social Brick')).toEqual([{ who: 'Omar', text: 'Friday' }]);
+    });
+
     it('reads only a roster that is whole', () => {
         expect(teamRosterOf({ botId: BOT })).toBeNull();
         expect(teamRosterOf({ botId: BOT, name: 'B', shared: true, roomId: null, people: [{ uuid: 'u', name: 'N', chatId: '', part: 'x' }] })?.people).toEqual([{ uuid: 'u', name: 'N', chatId: null, part: 'uses', holder: false }]);
@@ -583,6 +590,20 @@ describe('what an answer makes, in the team chat', () => {
         expect(sent[1]['universe.artifact']).toEqual(CARD);
         expect(sent[2]).toMatchObject({ msgtype: 'm.file', url: 'mxc://matrix.test/made', filename: 'Plan.md' });
         expect(sent.every((content) => content[TEAM_FOR_KEY] === OMAR)).toBe(true);
+    });
+
+    it('keeps that the words are out before it gets ready what was made', async () => {
+        const w = world();
+        await w.open();
+        w.reply.mockResolvedValueOnce({ text: 'Done.', made: { artifacts: [CARD], files: [] } });
+        const answered = vi.fn(async (_replyId: string) => undefined);
+        const sentByThen: string[][] = [];
+        answered.mockImplementation(async () => void sentByThen.push(w.botSaid()));
+        const event = w.put(w.roster.roomId!, OMAR, { msgtype: 'm.text', body: 'Social Brick, make the autumn plan as a page' });
+        await (w.bridge as any).teamChat.onMessage(BOT, event, { paid: async () => undefined, answered });
+        expect(answered).toHaveBeenCalledTimes(1);
+        expect(sentByThen).toEqual([['Done.']]);
+        expect(w.botSaid()).toEqual(['Done.', 'Autumn plan · Page · Version 1']);
     });
 
     it('asks once more who is in the chat before it withholds a card', async () => {

@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onMount } from "svelte";
+    import { onDestroy, onMount } from "svelte";
     import { openModal } from "svelte-modals";
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import PanelHeader from "../../Components/MapEditor/EditMode/PanelHeader.svelte";
@@ -30,7 +30,7 @@
     import NewBrickDialog from "./NewBrickDialog.svelte";
     import InviteCard from "./Team/InviteCard.svelte";
     import SharedBrickPage from "./Team/SharedBrickPage.svelte";
-    import { openTeamChat } from "./Team/TeamChatStore";
+    import { cancelTeamChatOpen, openTeamChat } from "./Team/TeamChatStore";
     import { refusalCode, type BrickInvite, type SharedBrickCard } from "./Team/Team";
     import AppsPage from "./Apps/AppsPage.svelte";
     import { appsRowNames } from "./Apps/Apps";
@@ -292,6 +292,10 @@
         event.preventDefault();
         open(brick);
     }
+
+    // A team chat still being opened is not shown over a page the person went to meanwhile, nor after they left the list
+    $: if (pageOfId || sharedOfId || appsOpen || usageOpen || goalsOpen) cancelTeamChatOpen();
+    onDestroy(cancelTeamChatOpen);
 
     // Read again each time the page opens: a Brick made or switched on another device shows.
     onMount(load);

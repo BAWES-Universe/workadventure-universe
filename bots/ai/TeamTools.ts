@@ -311,12 +311,14 @@ async function shownFor(args: Raw, context: TeamToolContext): Promise<TeamChange
     if (mine) {
         if (args.take_over === true) say(`Taking ${brick.name} over makes it theirs, and its AI key is then set on its own page. Leave out my_key.`);
         const keys = brick.myKey ?? say(brick.you === 'holder' ? `${brick.name} is theirs, so its AI key is set on its own page. Tell them that.` : `${brick.name}'s AI cannot be changed for one person: it is set to a provider of its own. Tell them that.`);
-        const named = meant(mine, keys.options);
+        // "usual" is the reserved word for no key of theirs, whatever their keys are called
+        const usual = fold(mine) === 'usual';
+        const named = usual ? [] : meant(mine, keys.options);
         if (named.length > 1) say(`They have more than one AI key called "${mine}". Ask them to pick it on the Brick's People page.`);
         if (named.length === 1) {
             if (named[0].id === keys.chosen) say(`Their chats with ${brick.name} use that key already.`);
             shown.myKey = { id: named[0].id, name: named[0].name };
-        } else if (fold(mine) === 'usual') {
+        } else if (usual) {
             if (!keys.chosen) say(`Their chats with ${brick.name} are as usual already: no key of theirs is chosen for it.`);
             shown.myKey = { id: null, name: '' };
         } else {

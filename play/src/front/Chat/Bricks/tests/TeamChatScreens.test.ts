@@ -209,6 +209,23 @@ describe("the two chats' tabs and the team chat's header", () => {
         expect(onTeam).toHaveBeenCalled();
     });
 
+    it("forgets a press let go outside the track, so the next drag starts where it begins", async () => {
+        const onTeam = vi.fn();
+        const view = new BrickChatTabs({ target: document.body, props: { team: false, onOwn: vi.fn(), onTeam } });
+        const track = document.querySelector<HTMLElement>('[data-testid="brickChatTabs"]')!;
+        Object.defineProperty(track, "clientWidth", { value: 204 });
+        const send = (on: Element, name: string, x: number) =>
+            on.dispatchEvent(new MouseEvent(name, { bubbles: true, clientX: x }));
+        await tick();
+        send(track, "pointerdown", 203);
+        send(document.body, "pointerup", 230);
+        send(track, "pointerdown", 50);
+        send(track, "pointermove", 120);
+        send(track, "pointerup", 120);
+        expect(onTeam).toHaveBeenCalledTimes(1);
+        view.$destroy();
+    });
+
     it.each(["ltr", "rtl"])("slides, cancels and selects the team chat with the shared track in %s", async (dir) => {
         const onOwn = vi.fn();
         const onTeam = vi.fn();
