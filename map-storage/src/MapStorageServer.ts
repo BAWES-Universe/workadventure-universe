@@ -35,6 +35,7 @@ import type {
 import type { Empty } from "@workadventure/messages/src/ts-proto-generated/google/protobuf/empty";
 import type { MapStorageServer } from "@workadventure/messages/src/ts-proto-generated/services";
 import { asError } from "catch-unknown";
+import { reportFailure } from "@workadventure/shared-utils/src/ReportFailure";
 import { DeleteCustomEntityMapStorageCommand } from "./Commands/Entity/DeleteCustomEntityMapStorageCommand";
 import { ModifyCustomEntityMapStorageCommand } from "./Commands/Entity/ModifyCustomEntityMapStorageCommand";
 import { UploadEntityMapStorageCommand } from "./Commands/Entity/UploadEntityMapStorageCommand";
@@ -53,6 +54,8 @@ import { DeleteEntityMapStorageCommand } from "./Commands/Entity/DeleteEntityMap
 import { UploadFileMapStorageCommand } from "./Commands/File/UploadFileMapStorageCommand";
 import { hookManager } from "./Modules/HookManager";
 import { UpdateEntityMapStorageCommand } from "./Commands/Entity/UpdateEntityMapStorageCommand";
+
+class NotAllowedToSeeUploadError extends Error {}
 
 /**
  * List of commands that can be executed even if the user does not have edit rights on the map
@@ -246,7 +249,9 @@ const mapStorageServer: MapStorageServer = {
                     { uuid: userUUID, tags: connectedUserTags, canEdit: userCanEdit }
                 ))
             ) {
-                throw new Error(`User ${userUUID} is not allowed to see where the object ${id} is placed`);
+                throw new NotAllowedToSeeUploadError(
+                    `User ${userUUID} is not allowed to see where the object ${id} is placed`
+                );
             }
             const rooms = await countCopiesByRoom(
                 mapKey,
@@ -262,6 +267,9 @@ const mapStorageServer: MapStorageServer = {
             });
         })().catch((e: unknown) => {
             console.error(e);
+            // Being refused is the rule working, and reporting it would hold back a real failure of this step for ten minutes
+            if (!(e instanceof NotAllowedToSeeUploadError))
+                reportFailure("map-storage/MapStorageServer", "in handleUploadCopiesQuery", e);
             callback({ name: "MapStorageError", message: getMessageFromError(e) }, null);
         });
     },

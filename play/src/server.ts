@@ -3,7 +3,7 @@ import process from "process";
 import * as Sentry from "@sentry/node";
 import * as grpc from "@grpc/grpc-js";
 import { RoomApiService } from "@workadventure/messages/src/ts-proto-generated/room-api";
-import { setErrorHandler } from "@workadventure/shared-utils";
+import { keepAllowlisted, setErrorHandler, setFailureSender } from "@workadventure/shared-utils";
 import { cleanSentryRequest, withoutConsoleLines } from "@workadventure/shared-utils/src/SentryRequest";
 import app from "./pusher/app";
 import {
@@ -40,7 +40,8 @@ if (SENTRY_DSN != undefined) {
             integrations: [Sentry.httpIntegration({ maxIncomingRequestBodySize: "none" })],
         };
 
-        Sentry.init(sentryOptions);
+        Sentry.init({ ...sentryOptions, beforeSend: (event) => keepAllowlisted(cleanSentryRequest(event)) });
+        setFailureSender((error, context) => Sentry.captureException(error, context));
 
         setErrorHandler((error: Error) => {
             console.error(error);

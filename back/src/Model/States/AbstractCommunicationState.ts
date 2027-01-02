@@ -1,5 +1,6 @@
 import * as Sentry from "@sentry/node";
 import type { SpaceUser, PrivateEvent } from "@workadventure/messages";
+import { reportFailure } from "@workadventure/shared-utils";
 import type { CommunicationType } from "../Types/CommunicationTypes";
 import type { ICommunicationState, StateTransitionResult } from "../Interfaces/ICommunicationState";
 import type { ICommunicationStrategy } from "../Interfaces/ICommunicationStrategy";
@@ -54,6 +55,7 @@ export abstract class CommunicationState implements ICommunicationState {
             return Promise.resolve();
         } catch (e) {
             console.error(e);
+            reportFailure("back/Model/States/AbstractCommunicationState", "in handleUserAdded", e);
             return Promise.resolve();
         }
     }
@@ -76,6 +78,7 @@ export abstract class CommunicationState implements ICommunicationState {
             });
         } catch (e) {
             console.error(e);
+            reportFailure("back/Model/States/AbstractCommunicationState", "in handleUserToNotifyAdded", e);
             return Promise.resolve();
         }
         return Promise.resolve();

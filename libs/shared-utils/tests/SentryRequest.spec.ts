@@ -471,6 +471,10 @@ describe("every Sentry setup in the repository", () => {
         expect(source).toContain("beforeSend: cleanSentryRequest,");
         expect(source).toContain("beforeSendTransaction: cleanSentryRequest,");
         expect(source).toContain('Sentry.httpIntegration({ maxIncomingRequestBodySize: "none" })');
+        // A second beforeSend at init would replace the cleaning, so it has to call it
+        if (source.includes("keepAllowlisted")) {
+            expect(source).toContain("beforeSend: (event) => keepAllowlisted(cleanSentryRequest(event))");
+        }
     });
 
     // bots also cuts a model provider's words (bots/utils/sanitizedError.ts)

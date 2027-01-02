@@ -25,4 +25,5 @@ export * from "./Follow/FollowRequest";
 export * from "./Calendar/EventInterface";
 export * from "./TodoList/TodoListInterface";
 export { errorHandler, setErrorHandler } from "./ErrorHandler";
+export { reportFailure, setFailureSender, keepAllowlisted, failureCode } from "./ReportFailure";
 export * from "./Application/MediaLink";

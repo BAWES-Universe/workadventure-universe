@@ -1,5 +1,6 @@
 import type { SubMessage, PusherToBackSpaceMessage, BackToPusherSpaceMessage } from "@workadventure/messages";
 import { SpaceUser } from "@workadventure/messages";
+import { setFailureSender } from "@workadventure/shared-utils";
 import { describe, it, vi, expect } from "vitest";
 import { mock } from "vitest-mock-extended";
 import { EventProcessor } from "../../src/pusher/models/EventProcessor";
@@ -389,6 +390,28 @@ describe("SpaceToFrontDispatcher", () => {
                     },
                 });
                 expect(mockEmitInBatch).toHaveBeenCalledOnce();
+            });
+        });
+        describe("updateSpaceMetadataMessage that is not JSON", () => {
+            it("reports fixed words, never the text", () => {
+                const send = vi.fn();
+                setFailureSender(send);
+                const spaceDispatcher = new SpaceToFrontDispatcher(
+                    { metadata: new Map(), localName: "localTest" } as unknown as Space,
+                    new EventProcessor()
+                );
+
+                spaceDispatcher.handleMessage({
+                    message: {
+                        $case: "updateSpaceMetadataMessage",
+                        updateSpaceMetadataMessage: { spaceName: "test", metadata: "Sara wrote hello" },
+                    },
+                });
+
+                expect(send).toHaveBeenCalledOnce();
+                const [error, context] = send.mock.calls[0] as [Error, unknown];
+                expect(error.message).toContain("Invalid metadata received");
+                expect(`${error.stack} ${JSON.stringify(context)}`).not.toContain("Sara");
             });
         });
         describe("pingMessage", () => {

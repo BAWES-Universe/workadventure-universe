@@ -178,6 +178,19 @@ describe("a look Universe AI's vision takes at an image", () => {
         expect(mockGenerateStream).toHaveBeenCalledTimes(1);
     });
 
+    it("says why a look failed, from the status the provider answered", async () => {
+        const describer = {
+            supportsVision: () => true,
+            generate: vi.fn().mockResolvedValue({ content: "", tokensUsed: 0, latency: 5, error: true, failedCall: { status: 401, errorText: "OpenAI API error: 401 words that stay here" } }),
+        };
+        const { admin, service } = setUp(ownKey({ vision: { choice: "universe-ai" } }), describer);
+        await replyWithImages(service);
+        await settle();
+        const look = reports(admin).find((entry: any) => entry.imageRead);
+        expect(look).toMatchObject({ error: true, errorReason: "key_turned_down" });
+        expect(JSON.stringify(look)).not.toContain("words that stay here");
+    });
+
     it("is not reported when nothing was called: no default Vision provider", async () => {
         const { admin, memory } = buildMocks();
         admin.getBotAiCredentials.mockResolvedValue(ownKey({ vision: { choice: "universe-ai" } }));

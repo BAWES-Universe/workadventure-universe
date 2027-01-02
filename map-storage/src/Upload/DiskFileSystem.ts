@@ -7,6 +7,7 @@ import type { Archiver } from "archiver";
 import type { NextFunction, Response } from "express";
 import * as fs from "fs-extra";
 import type * as unzipper from "unzipper";
+import { reportFailure } from "@workadventure/shared-utils/src/ReportFailure";
 import { MapListService } from "../Services/MapListService";
 import { FileNotFoundError } from "./FileNotFoundError";
 import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
@@ -181,9 +182,14 @@ export class DiskFileSystem implements FileSystemInterface {
             }
             await fs.promises.rename(temporary, target);
         } catch (error) {
-            await fs.promises
-                .rm(temporary, { force: true })
-                .catch((cleanupError) => console.error("Failed to clean up", temporary, cleanupError));
+            await fs.promises.rm(temporary, { force: true }).catch((cleanupError) => {
+                console.error("Failed to clean up", temporary, cleanupError);
+                reportFailure(
+                    "map-storage/Upload/DiskFileSystem",
+                    "Failed to clean up after writing a file",
+                    cleanupError
+                );
+            });
             const code = (error as NodeJS.ErrnoException).code;
             // A full disk met while writing the temporary file is thrown, never written in place.
             if (!found || !["EACCES", "EPERM", "EBUSY", "EROFS"].includes(code ?? "")) throw error;
@@ -292,9 +298,10 @@ export class DiskFileSystem implements FileSystemInterface {
                 await handle.close();
             }
         } catch (error) {
-            await fs.promises
-                .rm(fullPath, { force: true })
-                .catch((cleanupError) => console.error("Failed to clean up", fullPath, cleanupError));
+            await fs.promises.rm(fullPath, { force: true }).catch((cleanupError) => {
+                console.error("Failed to clean up", fullPath, cleanupError);
+                reportFailure("map-storage/Upload/DiskFileSystem", "Failed to clean up after a new file", cleanupError);
+            });
             throw error;
         }
         return true;
@@ -325,7 +332,14 @@ export class DiskFileSystem implements FileSystemInterface {
                 return await this.writeNewFile(fullPath, content);
             }
         } finally {
-            await fs.promises.unlink(temporary).catch((error) => console.error("Failed to clean up", temporary, error));
+            await fs.promises.unlink(temporary).catch((error) => {
+                console.error("Failed to clean up", temporary, error);
+                reportFailure(
+                    "map-storage/Upload/DiskFileSystem",
+                    "Failed to clean up after linking a new file",
+                    error
+                );
+            });
         }
     }
 
