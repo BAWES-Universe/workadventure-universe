@@ -120,16 +120,56 @@ function markLinks(html: string, addresses: string[]): string {
     return out.join('');
 }
 
+// Cleaning stays fast on badly written pages: nothing here looks ahead for a closer that is not there, again and again.
+
+/** For a pattern that ends at ">": applied only up to the last one, as nothing after it can match. */
+function upToLastClose(text: string, change: (head: string) => string): string {
+    const end = text.lastIndexOf('>') + 1;
+    return change(text.slice(0, end)) + text.slice(end);
+}
+
+/** Each comment, up to its first "-->", as one space. */
+function withoutComments(html: string): string {
+    let out = '';
+    let from = 0;
+    for (let start = html.indexOf('<!--'); start !== -1; start = html.indexOf('<!--', from)) {
+        const end = html.indexOf('-->', start + 4);
+        if (end === -1) break;
+        out += `${html.slice(from, start)} `;
+        from = end + 3;
+    }
+    return out + html.slice(from);
+}
+
+/** Each style, script and head, up to the first closer of its own name, as one space. */
+function withoutHidden(html: string): string {
+    const opener = /<(style|script|head)\b/gi;
+    const closers: Record<string, RegExp> = { style: /<\/style>/gi, script: /<\/script>/gi, head: /<\/head>/gi };
+    /** Names with no closer further on: never looked for again. */
+    const unclosed = new Set<string>();
+    let out = '';
+    let from = 0;
+    for (let found = opener.exec(html); found; found = opener.exec(html)) {
+        const name = found[1]!.toLowerCase();
+        const closer = closers[name]!;
+        if (unclosed.has(name)) continue;
+        closer.lastIndex = opener.lastIndex;
+        if (!closer.exec(html)) {
+            unclosed.add(name);
+            continue;
+        }
+        out += `${html.slice(from, found.index)} `;
+        from = opener.lastIndex = closer.lastIndex;
+    }
+    return out + html.slice(from);
+}
+
 /** The text of a mail or page written in HTML: no tags, styles or scripts, one blank line between blocks. Chat is also told it is that. */
 function htmlAsText(html: string, chat?: Pick<Chat, 'links'>): string {
     const addresses: string[] = [];
-    let source = html
-        .replace(/<(style|script|head)\b[\s\S]*?<\/\1>/gi, ' ')
-        .replace(/<!--[\s\S]*?-->/g, ' ');
+    let source = withoutComments(withoutHidden(html));
     if (chat) source = markLinks(source.replace(/\0/g, ''), addresses);
-    let text = source
-        .replace(/<(?:br|\/p|\/div|\/tr|\/li|\/h[1-6])\b[^>]*>/gi, '\n')
-        .replace(/<[^>]+>/g, ' ')
+    let text = upToLastClose(source, (head) => head.replace(/<(?:br|\/p|\/div|\/tr|\/li|\/h[1-6])\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' '))
         .replace(/&(#?\w+);/g, (whole, name: string) => {
             const numeric = /^#(\d+)$/.exec(name);
             if (numeric) {
@@ -155,7 +195,12 @@ function htmlAsText(html: string, chat?: Pick<Chat, 'links'>): string {
 function looksLikeHtml(text: string): boolean {
     if (text.length < 200) return false;
     if (HTML_DOCUMENT.test(text)) return true;
-    return (text.match(HTML_TAG) ?? []).length >= 10;
+    let tags = 0;
+    upToLastClose(text, (head) => {
+        tags = head.match(HTML_TAG)?.length ?? 0;
+        return head;
+    });
+    return tags >= 10;
 }
 
 // Headers only a mail has (an HTTP response shares From, Date and Content-Type with it, so those alone do not say it is a mail)
@@ -188,14 +233,21 @@ interface Taken {
 const leftOut = (text: string) => `[encoded content left out, ${text.length.toLocaleString('en-US')} characters]`;
 
 /** Strings, and numbers (a number is the whole token, so a digit inside a longer one is never taken for a number of its own). */
-const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+const NUMBER = /-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+/** A string that never closes is taken as one piece (no quote inside it closes either), so it is read once and not again from each of them. */
+const JSON_TOKEN = /"(?:[^"\\]|\\.)*("?)|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+const asString = (token: string) => (/[.eE]/.test(token) || Number.isSafeInteger(Number(token)) ? token : `"${token}"`);
 
 /**
  * JSON text with each whole number too big for a number to hold exactly (a 64-bit id) written as a string, so reading it does not round it:
  * the model must get back the id it was given.
  */
 function keepBigNumbers(text: string): string {
-    return text.replace(JSON_TOKEN, (token) => (token.startsWith('"') || /[.eE]/.test(token) || Number.isSafeInteger(Number(token)) ? token : `"${token}"`));
+    return text.replace(JSON_TOKEN, (token: string, closed: string | undefined) => {
+        if (!token.startsWith('"')) return asString(token);
+        // Numbers in a string that never closes are read as they always were
+        return closed ? token : token.replace(NUMBER, asString);
+    });
 }
 
 /** A text from an App: JSON written as text (an App's answer is often a text block holding JSON) is read as JSON, so what is in it can be left out. */
@@ -245,7 +297,8 @@ function findOnlyCopy(message: Record<string, unknown>, chat: Chat): void {
         const body = part.body as { data: string };
         const decoded = Buffer.from(body.data, 'base64').toString('utf8');
         const read = (links: boolean) => (type === 'text/html' ? htmlAsText(decoded, { links }) : decoded);
-        if (!saysElsewhere(message, read(false).length / 2)) chat.bodies.set(body, read(chat.links));
+        const bare = read(false);
+        if (!saysElsewhere(message, bare.length / 2)) chat.bodies.set(body, chat.links ? read(true) : bare);
         return;
     }
 }
