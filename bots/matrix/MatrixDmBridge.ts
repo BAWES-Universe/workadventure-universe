@@ -137,6 +137,8 @@ export function newJobOfferOf(value: unknown): { title: string } | null {
  * Universe team" under the answer, with what was sent and Take it back. Each carries the key that takes it back, so anyone in the chat can.
  */
 export const BRICK_REPORTS_KEY = 'universe.brick_reports';
+/** On a reply's words: what the Brick changed about itself, each part as it was and is now, for the card with Undo (ai/BrickSelf.ts). */
+export const BRICK_CHANGED_KEY = 'universe.brick_changed';
 /** On the words of a Brick's answer: a note it tried to send may not have gone. The game says so under the answer; never "Sent". */
 export const BRICK_REPORT_UNCONFIRMED_KEY = 'universe.brick_report_unconfirmed';
 export const APP_OFFER_KEY = 'universe.app_offer';
@@ -3055,6 +3057,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             await refuseKey();
             return;
         }
+        // Their own voice note, heard into words: not a file from outside for what a Brick may do on those words
+        let spokenUrl: string | undefined;
         if (read.note && this.deps.noteHearing) {
             // A voice note is heard once, here: the bot answers the words, and the note shows what was heard (or that it could not be)
             const expect = await this.deps.noteLanguages?.(botId, { matrixUserId: event.sender, uuid: user.uuid, isGuest: user.isGuest }).catch(() => undefined);
@@ -3069,6 +3073,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // The words heard in a forwarded note are material the person showed, like the rest of what was forwarded
                 const line = forwardedOf(content) ? forwardedHeard(heard) : `[Voice note] ${heard}`;
                 text = text ? `${text}\n${line}` : line;
+                if (!forwardedOf(content)) spokenUrl = read.attachments[0]?.url;
             }
         }
         if (!text && attachments.length === 0) {
@@ -3137,6 +3142,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 roomId: event.room_id,
                 answersSaved: (note) => this.oweAnswersCard({ botId, roomId: event.room_id, matrixUserId: person.matrixUserId, card: answersCardOf(note), at: Date.now() }),
                 ...(event.event_id ? { eventId: event.event_id } : {}),
+                ...(spokenUrl ? { spokenUrl } : {}),
                 // The moment of consent a start key carries (GPT's seventh and eighth notes, A2): the event's own time, and nothing else. An event with no time of its own, or one kept for a
                 // resting Brick that had none (`universe_no_ts`), has none: no clock (this try's, the inbox's arrival) may stand in for it, so a redelivery can never gain new spending permission
                 ...(typeof event.origin_server_ts === 'number' && event.unsigned?.universe_no_ts !== true ? { eventTs: event.origin_server_ts } : {}),
@@ -3298,6 +3304,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
             const unconfirmed = !!reply.bricks?.some((note) => note.kind === 'report_unconfirmed');
             const reportField = { ...(reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {}), ...(unconfirmed ? { [BRICK_REPORT_UNCONFIRMED_KEY]: true } : {}) };
+            // What it changed about itself names what it is told to be like, so it rides only into a chat still theirs and the Brick's alone
+            const changed = reply.bricks?.find((note) => note.kind === 'changed');
+            // A change of voice alone has no card
+            const changedHere = changed?.kind === 'changed' && (changed.name || changed.look || changed.personality) && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? changed : undefined;
+            const changedField = changedHere ? { [BRICK_CHANGED_KEY]: { name: changedHere.name, look: changedHere.look, personality: changedHere.personality } } : {};
             // The request this reply made to another Brick: on the words from the start, since the game never reads it from a later edit
             const workField = reply.work ? { [BRICK_WORK_KEY]: { v: 1, id: reply.work, at: 'start' } } : {};
             if (reply.roomLink && reply.text) {
@@ -3306,19 +3317,20 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     msgtype: 'm.text',
                     body: reply.text,
                     [ROOM_LINK_KEY]: reply.roomLink,
+                    ...changedField,
                     ...cardsField,
                     ...reportField,
                     ...workField,
                 });
             } else if (reply.text && reply.ideas) {
                 // A Brick's fixed "what I can do": the game shows its ideas to tap with it (#1995)
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_IDEAS_KEY]: true, ...cardsField, ...reportField, ...workField });
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_IDEAS_KEY]: true, ...changedField, ...cardsField, ...reportField, ...workField });
             } else if (reply.text && reply.bricks?.some((note) => note.kind === 'made')) {
                 // The Bricks this reply made: the game shows a line for each, one tap from its chat (#1996)
                 const made = reply.bricks.flatMap((note) => (note.kind === 'made' ? [{ id: note.id, name: note.name, line: note.line, look: note.look, made: note.made }] : []));
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...cardsField, ...reportField, ...workField });
-            } else if (reply.text && (reportsHere.length > 0 || unconfirmed || cardsField[REPLY_BLOCKS_FIELD] || reply.work)) {
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...cardsField, ...reportField, ...workField });
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...changedField, ...cardsField, ...reportField, ...workField });
+            } else if (reply.text && (changedHere || reportsHere.length > 0 || unconfirmed || cardsField[REPLY_BLOCKS_FIELD] || reply.work)) {
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...changedField, ...cardsField, ...reportField, ...workField });
             } else if (reply.text) {
                 wordsEvent = await out.sendText(botUserId, event.room_id, reply.text);
             }

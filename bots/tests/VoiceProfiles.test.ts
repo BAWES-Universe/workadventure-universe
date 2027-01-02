@@ -13,7 +13,8 @@ import { hearingTerms } from '../voice/VoiceTerms';
 import type { FromWorker, ToWorker } from '../voice/protocol';
 import type { VoiceLink } from '../voice/VoiceLink';
 import { DEFAULT_REPLY_LIMITS, DEFAULT_VOICE_ORBIT_SETTINGS, voiceOrbitSettings } from '../voice/settings';
-import { BotVoiceSettings, type VoiceActiveAnswer, type VoiceCredentialsAnswer, type VoiceHealthReport, type VoiceOrbit } from '../voice/VoiceSettings';
+import { AdminApiService } from '../server/AdminApiService';
+import { BotVoiceSettings, noteVoiceSaved, type VoiceActiveAnswer, type VoiceCredentialsAnswer, type VoiceHealthReport, type VoiceOrbit } from '../voice/VoiceSettings';
 
 const SPACE = 'proximity-1';
 const BOT_SPACE_ID = 'room_9';
@@ -751,6 +752,58 @@ describe('without Orbit', () => {
         } as never);
         expect(sent[0]).toEqual({ type: 'session.open', sessionId: expect.any(String), bubbleId: SPACE, botId: 'plain' });
         expect(calls.beforeSpeaking).toBeUndefined();
+    });
+});
+
+describe('a voice saved from the chat', () => {
+    const long = { timeoutMs: 1000, activeCacheMs: 60000, limitsCacheMs: 0 };
+    const voiceOf = (answer: Awaited<ReturnType<BotVoiceSettings['active']>>) => ('profile' in answer ? answer.profile.voiceId : answer.reason);
+    const inVoice = (voiceId: string) => {
+        const answer = speaking();
+        return { ...answer, profile: { ...answer.profile!, speech: { ...answer.profile!.speech!, voiceId } } };
+    };
+
+    it('is the one the next words are spoken in, however new the copy held', async () => {
+        const o = orbit();
+        o.state.active.saver = inVoice('old');
+        const settings = new BotVoiceSettings('saver', o.fake, long);
+        expect(voiceOf(await settings.active())).toBe('old');
+        o.state.active.saver = inVoice('new');
+        expect(voiceOf(await settings.active())).toBe('old');
+        noteVoiceSaved('saver');
+        expect(voiceOf(await settings.active())).toBe('new');
+    });
+
+    it('is not undone by a read that was already on its way', async () => {
+        const o = orbit();
+        const answers: ((answer: VoiceActiveAnswer) => void)[] = [];
+        o.fake.getVoiceActive.mockImplementation(() => new Promise<VoiceActiveAnswer>((resolve) => answers.push(resolve)));
+        const settings = new BotVoiceSettings('racer', o.fake, long);
+        const before = settings.active();
+        noteVoiceSaved('racer');
+        const after = settings.active();
+        await flush();
+        expect(answers).toHaveLength(2);
+        answers[1](inVoice('new'));
+        expect(voiceOf(await after)).toBe('new');
+        answers[0](inVoice('old'));
+        await before;
+        expect(voiceOf(await settings.active())).toBe('new');
+    });
+
+    it('is noted when the Brick changes its own voice, also when the answer is lost, and not for another change', async () => {
+        const o = orbit();
+        o.state.active.asker = inVoice('old');
+        const settings = new BotVoiceSettings('asker', o.fake, long);
+        const admin = new AdminApiService('http://orbit.test', 'token');
+        const call = vi.spyOn(admin as unknown as { brickCall: () => Promise<unknown> }, 'brickCall').mockResolvedValue({ data: { changed: { name: { after: 'Sam' } } } });
+        await settings.active();
+        o.state.active.asker = inVoice('new');
+        await admin.changeBrickItself('asker', 'owner', { name: 'Sam' });
+        expect(voiceOf(await settings.active())).toBe('old');
+        call.mockRejectedValueOnce(new Error('the answer was lost'));
+        await expect(admin.changeBrickItself('asker', 'owner', { voice: { voiceId: 'new' } })).rejects.toThrow('the answer was lost');
+        expect(voiceOf(await settings.active())).toBe('new');
     });
 });
 

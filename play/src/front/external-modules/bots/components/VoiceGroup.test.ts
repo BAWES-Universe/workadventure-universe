@@ -261,19 +261,24 @@ describe("the bot page's Voice group (#1668)", () => {
 
     it("turns on with one tap on Use, with the picked voice and Universe AI's current models", async () => {
         mocks.api.getBotVoice.mockResolvedValue(answer());
-        mocks.api.saveBotVoice.mockResolvedValue(answer());
+        // Another page published 3 right after this one's 2: the page turns on the one it made
+        mocks.api.saveBotVoice.mockResolvedValue(turnedOn(uaiProfile, { revision: 3, published: 2 }));
         mocks.api.setBotVoiceEnabled.mockResolvedValue(turnedOn());
         await mount();
         await startChoosing();
         await click("bot-voice-option");
         await click("bot-voice-go");
-        expect(mocks.api.saveBotVoice).toHaveBeenCalledWith("b1", {
-            recognition: { providerId: "uai-listen", model: "stt-rt-v6" },
-            speech: { providerId: "uai-speak", model: "eleven_v4_turbo", voiceId: "v-river", voiceName: "River" },
-            expression: "natural",
-            language: { mode: "follow" },
-        });
-        expect(mocks.api.setBotVoiceEnabled).toHaveBeenCalledWith("b1", true);
+        expect(mocks.api.saveBotVoice).toHaveBeenCalledWith(
+            "b1",
+            {
+                recognition: { providerId: "uai-listen", model: "stt-rt-v6" },
+                speech: { providerId: "uai-speak", model: "eleven_v4_turbo", voiceId: "v-river", voiceName: "River" },
+                expression: "natural",
+                language: { mode: "follow" },
+            },
+            expect.toBeOneOf([null, 1, 2])
+        );
+        expect(mocks.api.setBotVoiceEnabled).toHaveBeenCalledWith("b1", true, 2);
         // No note repeating what the header and the voice card already say
         expect(text()).not.toContain("talks in bubbles now");
         expect(byTestId("bot-voice-first-on")).toHaveLength(0);
@@ -329,7 +334,7 @@ describe("the bot page's Voice group (#1668)", () => {
         await click("bot-voice-option", 3);
         await click("bot-voice-use");
         expect(mocks.api.saveBotVoice.mock.calls[0][1].speech).toMatchObject({ voiceId: "v-omar", voiceName: "Omar" });
-        expect(mocks.api.setBotVoiceEnabled).toHaveBeenCalledWith("b1", true);
+        expect(mocks.api.setBotVoiceEnabled).toHaveBeenCalledWith("b1", true, null);
         expect(byTestId("bot-voice-picker-title")).toHaveLength(0);
     });
 
@@ -382,7 +387,7 @@ describe("the bot page's Voice group (#1668)", () => {
         await mount();
         await click("bot-voice-switch");
         expect(mocks.api.saveBotVoice).not.toHaveBeenCalled();
-        expect(mocks.api.setBotVoiceEnabled).toHaveBeenCalledWith("b1", true);
+        expect(mocks.api.setBotVoiceEnabled).toHaveBeenCalledWith("b1", true, 2);
         expect((byTestId("bot-voice-switch")[0] as HTMLInputElement).checked).toBe(true);
         expect(byTestId("bot-voice-option")).toHaveLength(0);
         expect(byTestId("bot-voice-card")).toHaveLength(1);
@@ -492,7 +497,11 @@ describe("the bot page's Voice group (#1668)", () => {
         expect(byTestId("bot-voice-card")[0].textContent).not.toContain("Eleven");
         expect((byTestId("bot-voice-card-play")[0] as HTMLButtonElement).disabled).toBe(false);
         await click("bot-voice-style-expressive");
-        expect(mocks.api.saveBotVoice).toHaveBeenCalledWith("b1", { ...uaiProfile, expression: "expressive" });
+        expect(mocks.api.saveBotVoice).toHaveBeenCalledWith(
+            "b1",
+            { ...uaiProfile, expression: "expressive" },
+            expect.toBeOneOf([null, 1, 2])
+        );
         expect(text()).toContain("River · Expressive · Universe AI");
     });
 
@@ -865,6 +874,25 @@ describe("the bot page's Voice group (#1668)", () => {
         expect(text()).toContain("River · Natural · Universe AI");
     });
 
+    it("saves over the version it shows, and shows the newer one when the voice changed meanwhile", async () => {
+        const changed = { ...uaiProfile, expression: "expressive" };
+        const newer = turnedOn(changed, {
+            revision: 3,
+            revisions: [{ number: 3, profile: changed, publishedById: "u1", publishedAt: "2026-11-04T07:00:00Z" }],
+        });
+        mocks.api.getBotVoice.mockResolvedValueOnce(turnedOn()).mockResolvedValue(newer);
+        mocks.api.saveBotVoice.mockRejectedValue(
+            Object.assign(new Error("Its voice changed meanwhile."), { status: 409 })
+        );
+        await mount();
+        await click("bot-voice-style-restrained");
+        expect(mocks.api.saveBotVoice.mock.calls[0][2]).toBe(2);
+        expect(mocks.api.getBotVoice).toHaveBeenCalledTimes(2);
+        expect(text()).toContain("Its voice changed meanwhile.");
+        await click("bot-voice-style-restrained");
+        expect(mocks.api.saveBotVoice.mock.calls[1][2]).toBe(3);
+    });
+
     it("says why turning voice on failed, and stays off with the voices still open to try again", async () => {
         mocks.api.getBotVoice.mockResolvedValue(answer());
         mocks.api.saveBotVoice.mockRejectedValue(new Error("nope"));
@@ -1169,10 +1197,14 @@ describe("the bot page's Voice group (#1668)", () => {
                 "Pick this if most people here speak one language and Tinyfish mishears them."
             );
             await click("bot-voice-language-fixed");
-            expect(mocks.api.saveBotVoice).toHaveBeenCalledWith("b1", {
-                ...uaiProfile,
-                language: { mode: "fixed", code: "en" },
-            });
+            expect(mocks.api.saveBotVoice).toHaveBeenCalledWith(
+                "b1",
+                {
+                    ...uaiProfile,
+                    language: { mode: "fixed", code: "en" },
+                },
+                expect.toBeOneOf([null, 1, 2])
+            );
             expect(byTestId("bot-voice-language-select")).toHaveLength(1);
             expect(byTestId("bot-voice-language-change")[0].textContent).toContain("Always English");
         });
@@ -1187,7 +1219,11 @@ describe("the bot page's Voice group (#1668)", () => {
             expect(byTestId("bot-voice-language-change")[0].textContent).toContain("Always Arabic");
             await click("bot-voice-language-change");
             await click("bot-voice-language-follow");
-            expect(mocks.api.saveBotVoice).toHaveBeenCalledWith("b1", { ...uaiProfile, language: { mode: "follow" } });
+            expect(mocks.api.saveBotVoice).toHaveBeenCalledWith(
+                "b1",
+                { ...uaiProfile, language: { mode: "follow" } },
+                expect.toBeOneOf([null, 1, 2])
+            );
         });
 
         it("says what a key's limits are and what the key spent this month", async () => {
@@ -1343,13 +1379,17 @@ describe("the bot page's Voice group (#1668)", () => {
                 voiceId: "bm_george",
                 source: { providerId: "key-own", model: "kokoro" },
             });
-            expect(mocks.api.saveBotVoice).toHaveBeenCalledWith("b1", {
-                recognition: { providerId: "key-own", model: "whisper-1" },
-                speech: { providerId: "key-own", model: "kokoro", voiceId: "bm_george", voiceName: "bm_george" },
-                expression: "natural",
-                language: { mode: "follow" },
-            });
-            expect(mocks.api.setBotVoiceEnabled).toHaveBeenCalledWith("b1", true);
+            expect(mocks.api.saveBotVoice).toHaveBeenCalledWith(
+                "b1",
+                {
+                    recognition: { providerId: "key-own", model: "whisper-1" },
+                    speech: { providerId: "key-own", model: "kokoro", voiceId: "bm_george", voiceName: "bm_george" },
+                    expression: "natural",
+                    language: { mode: "follow" },
+                },
+                expect.toBeOneOf([null, 1, 2])
+            );
+            expect(mocks.api.setBotVoiceEnabled).toHaveBeenCalledWith("b1", true, null);
             expect(byTestId("bot-voice-card")[0].textContent).toContain("bm_george");
         });
 
@@ -1449,12 +1489,16 @@ describe("the bot page's Voice group (#1668)", () => {
                 voiceId: "bm_george",
                 source: { providerId: "key-own", model: "kokoro" },
             });
-            expect(mocks.api.saveBotVoice).toHaveBeenCalledWith("b1", {
-                recognition: { providerId: "key-own", model: "whisper-1" },
-                speech: { providerId: "key-own", model: "kokoro", voiceId: "bm_george", voiceName: "bm_george" },
-                expression: "natural",
-                language: { mode: "follow" },
-            });
+            expect(mocks.api.saveBotVoice).toHaveBeenCalledWith(
+                "b1",
+                {
+                    recognition: { providerId: "key-own", model: "whisper-1" },
+                    speech: { providerId: "key-own", model: "kokoro", voiceId: "bm_george", voiceName: "bm_george" },
+                    expression: "natural",
+                    language: { mode: "follow" },
+                },
+                expect.toBeOneOf([null, 1, 2])
+            );
             expect(byTestId("bot-voice-typed")).toHaveLength(0);
         });
 

@@ -224,6 +224,8 @@ export interface BotPlayerMemory {
     dmEventTs?: number;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
+    /** This direct-message turn read something from outside the chat (a file, a web page, an App): the Brick does not change itself in it (ai/BrickSelf.ts). Runtime only. */
+    outsideRead?: boolean;
     /** Writes the card of a saved change to how much it says down as owed, and gives the id it is sent under. Runtime only. */
     answersSaved?: (note: import('../ai/AnswerTools').AnswersNote) => Promise<string | undefined>;
     /**
