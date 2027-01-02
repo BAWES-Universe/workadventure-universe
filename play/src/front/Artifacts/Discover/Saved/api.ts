@@ -1,10 +1,10 @@
-import type { Collection, Entry, GalleryEndpoint, Maker, Profile, Subject } from "../../../../common/SavedGallery";
+import type { Collection, Entry, GalleryEndpoint, Maker, Subject } from "../../../../common/SavedGallery";
 import { savedWords } from "../../../../i18n/savedGallery";
 import { localUserStore } from "../../../Connection/LocalUserStore";
 import type { ArtifactChat } from "../../ArtifactApi";
 import type { DiscoverCard } from "../api";
 
-export type { Collection, Entry, Maker, Profile, Subject };
+export type { Collection, Entry, Maker, Subject };
 export type Versioned = Subject & { version: number };
 
 async function read<T>(path: GalleryEndpoint, data: Record<string, unknown>): Promise<T> {
@@ -88,9 +88,6 @@ export const makerPage = async (
     action: { action: "get"; handle: string } | { action: "visit"; userId: string } | { action: "preview" }
 ) => (await read<{ maker: Maker }>("makers", action)).maker;
 
-export const makerSettings = async (action: { action: "me" | "disable" } | ({ action: "save" } & Profile)) =>
-    (await read<{ profile: Profile | null }>("makers", action)).profile;
-
 export function itemCount(collection: Collection, locale: string) {
     const count = collection.entries.length;
     const words = savedWords(locale);
@@ -149,12 +146,13 @@ export async function copyPublicAddress(resource: Shared): Promise<{ address: st
     }
 }
 
-export function imageSource(layer: string): string | undefined {
+/** A picture or link another person's page may point at: http(s), with no credentials in it. */
+export function webAddress(value: string): string | undefined {
     try {
-        const url = new URL(layer);
+        const url = new URL(value);
         if (/^https?:$/.test(url.protocol) && !url.username && !url.password) return url.href;
     } catch {
-        // A missing layer never prevents access to a public page.
+        // A missing picture or link never prevents access to a public page.
     }
     return;
 }
