@@ -71,6 +71,75 @@ describe("a guest's chat with the Brick for guests (#1997)", () => {
         expect(asked).toEqual([]);
     });
 
+    it("opens with nothing when the kept chat cannot be read, and leaves it on the device", () => {
+        const drop = vi.fn();
+        const readSaved = () => {
+            throw new DOMException("The operation is insecure.", "SecurityError");
+        };
+        const { room } = setup({ readSaved, drop });
+        expect(() => room.refresh()).not.toThrow();
+        expect(get(room.messages)).toEqual([]);
+        expect(drop).not.toHaveBeenCalled();
+    });
+
+    it("never writes over the kept chat with one begun while it could not be read", async () => {
+        let readable = false;
+        const { room, device, settle } = setup({
+            readSaved: () => {
+                if (!readable) throw new DOMException("The operation is insecure.", "SecurityError");
+                return device.saved;
+            },
+        });
+        device.saved = "the chat from before";
+        room.sendMessage("hello");
+        readable = true;
+        await settle();
+        room.sendMessage("and again");
+        await settle();
+        expect(device.saved).toBe("the chat from before");
+    });
+
+    it("keeps a chat begun while it could not be read, when there turns out to be none", async () => {
+        let readable = false;
+        const { room, device, settle } = setup({
+            readSaved: () => {
+                if (!readable) throw new DOMException("The operation is insecure.", "SecurityError");
+                return device.saved;
+            },
+        });
+        room.sendMessage("hello");
+        readable = true;
+        await settle();
+        room.sendMessage("and again");
+        await settle();
+        expect(device.saved).toContain("and again");
+    });
+
+    it("goes on keeping a chat begun blind when the read right after its first save fails", async () => {
+        let failures = 1;
+        let failAfterSave = true;
+        const device = { saved: null as string | null };
+        const { room, settle } = setup({
+            readSaved: () => {
+                if (failures > 0) {
+                    failures -= 1;
+                    throw new DOMException("The operation is insecure.", "SecurityError");
+                }
+                return device.saved;
+            },
+            save: (raw) => {
+                device.saved = raw;
+                if (failAfterSave) failures = 1;
+                failAfterSave = false;
+            },
+        });
+        room.sendMessage("hello");
+        await settle();
+        room.sendMessage("and again");
+        await settle();
+        expect(device.saved).toContain("and again");
+    });
+
     it("tells what is kept outside it whether the chat is still the same one", async () => {
         let guest = GUEST;
         const { room, device, settle } = setup({ guestId: () => guest });
