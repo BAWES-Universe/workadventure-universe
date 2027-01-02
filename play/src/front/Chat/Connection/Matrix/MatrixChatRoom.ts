@@ -1545,7 +1545,7 @@ export class MatrixChatRoom
                 for (const [index, copy] of material.files.entries()) {
                     // Read and uploaded one after the other, before anything is sent
                     // eslint-disable-next-line no-await-in-loop
-                    const file = await fileFromAddress(copy.url, copy.name);
+                    const file = await (copy.makeFile?.() ?? fileFromAddress(copy.url, copy.name));
                     const voice =
                         index === 0 && material.voice
                             ? { duration: material.voice.duration, waveform: material.voice.waveform ?? [] }

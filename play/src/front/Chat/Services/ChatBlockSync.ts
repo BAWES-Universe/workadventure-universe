@@ -1,7 +1,30 @@
-import { derived } from "svelte/store";
+import { derived, readable, writable, type Readable } from "svelte/store";
 import type { ChatConnectionInterface, ChatUser } from "../Connection/ChatConnection";
 import type { UserProviderMerger } from "../UserProviderMerger/UserProviderMerger";
 import { blackListManager } from "../../WebRtc/BlackListManager";
+
+/** Everyone you blocked in chat, in Universe or not. */
+const ignoredInChat = writable<readonly string[]>([]);
+
+/** Whether you blocked whoever this is, in chat or in the game. */
+export function senderBlocked(chatId: string | undefined, uuid: string | undefined): Readable<boolean> {
+    return readable(false, (set) => {
+        let ignored: readonly string[] = [];
+        const update = () =>
+            set((!!chatId && ignored.includes(chatId)) || (!!uuid && blackListManager.isBlackListed(uuid)));
+        const stop = ignoredInChat.subscribe((list) => {
+            ignored = list;
+            update();
+        });
+        const blocks = blackListManager.onBlockStream.subscribe(update);
+        const unblocks = blackListManager.onUnBlockStream.subscribe(update);
+        return () => {
+            stop();
+            blocks.unsubscribe();
+            unblocks.unsubscribe();
+        };
+    });
+}
 
 /** Account ids of the people in Universe right now whom you blocked in chat, with their chat ids. */
 export function blockedPlayers(
@@ -53,6 +76,7 @@ export function startChatBlockSync(chatConnection: ChatConnectionInterface, merg
     let synced = new Map<string, string>();
     return derived([chatConnection.ignoredUsers, merger.usersByRoomStore], (stores) => stores).subscribe(
         ([ignored, usersByRoom]) => {
+            ignoredInChat.set(ignored);
             const step = chatBlockSyncStep(synced, ignored, usersByRoom);
             synced = step.synced;
             for (const uuid of step.toUnblock) blackListManager.cancelBlackList(uuid);

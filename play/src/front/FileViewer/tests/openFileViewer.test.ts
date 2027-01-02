@@ -2,13 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { get, readable } from "svelte/store";
 
 const { saveMessageFiles, sendFileTo } = vi.hoisted(() => ({
-    saveMessageFiles: vi.fn(() => Promise.resolve()),
+    saveMessageFiles: vi.fn((_files: { url: string; name: string }[]) => Promise.resolve()),
     sendFileTo: vi.fn(),
 }));
 vi.mock("../../Chat/Components/Room/MessageActions/availableActions", () => ({ saveMessageFiles, sendFileTo }));
 const { lowerChatSheet } = vi.hoisted(() => ({ lowerChatSheet: vi.fn() }));
 vi.mock("../../Chat/ChatSheetStore", () => ({ lowerChatSheet }));
 
+import { laterAddress } from "../laterFiles";
+import { saveFiles } from "../../Chat/Components/Room/MessageActions/saveFiles";
 import { coWebsites, fullScreenCowebsite } from "../../Stores/CoWebsiteStore";
 import { FileViewerCoWebsite } from "../../WebRtc/CoWebsite/FileViewerCoWebsite";
 import type { SharedItem } from "../../Chat/Components/Room/Details/SharedItems";
@@ -107,6 +109,53 @@ describe("opening a chat file in the viewer", () => {
         vi.unstubAllGlobals();
     });
 
+    it("fetches a file the chat still holds back only when the window reads it", async () => {
+        const fetched = vi.fn(() => Promise.resolve(new Response("<p>big</p>")));
+        vi.stubGlobal("fetch", fetched);
+        const address = laterAddress("$big", () => Promise.resolve("blob:http://play/fetched"));
+
+        openChatFileInViewer({ url: address, name: "tour.html" });
+        expect(fetched).not.toHaveBeenCalled();
+
+        await opened()[0].source.load(new AbortController().signal);
+        expect(fetched).toHaveBeenCalledWith("blob:http://play/fetched", expect.anything());
+        vi.unstubAllGlobals();
+    });
+
+    it("shares each held file on the phone and releases its prepared bytes when the temporary URL goes", async () => {
+        // Reuse the same temporary address to detect a stale cache hit on the second save.
+        const fetch = vi.fn(() => Promise.resolve({ ok: true, blob: () => Promise.resolve(new Blob(["abc"])) }));
+        const share = vi.fn((_data: ShareData) => Promise.resolve());
+        const revoke = vi.fn();
+        const save = async (files: { url: string; name: string }[]) => {
+            expect(await saveFiles(files)).toBe("shared");
+        };
+        saveMessageFiles.mockImplementationOnce(save).mockImplementationOnce(save);
+        vi.stubGlobal("fetch", fetch);
+        vi.stubGlobal("matchMedia", () => ({ matches: true }));
+        vi.stubGlobal("navigator", { canShare: () => true, share });
+        vi.stubGlobal(
+            "URL",
+            class extends URL {
+                static createObjectURL = () => "blob:temporary";
+                static revokeObjectURL = revoke;
+            }
+        );
+        try {
+            const url = laterAddress("$save", () => Promise.resolve("blob:fetched"));
+            openChatFileInViewer({ url, name: "tour.html" });
+            const bytes = new Uint8Array([1, 2, 3]).buffer;
+            await opened()[0].source.download(bytes);
+            await opened()[0].source.download(bytes);
+            expect(share).toHaveBeenCalledTimes(2);
+            expect(share.mock.calls[0][0].files?.[0]).toMatchObject({ name: "tour.html", size: 3 });
+            expect(fetch).toHaveBeenCalledTimes(2);
+            expect(revoke).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
     it("saves with the same call as the card's Download button and the message menu", async () => {
         openChatFileInViewer({ url: "blob:http://play/abc", name: "plan.pdf" });
 
@@ -118,7 +167,7 @@ describe("opening a chat file in the viewer", () => {
     it("gives the window a Send to that opens the same pick of who and what as the card's menu", () => {
         openChatFileInViewer({ url: "blob:http://play/abc", name: "Calendar notes.xlsx" });
         const [viewer] = opened();
-        viewer.source.sendTo?.();
+        viewer.source.sendTo?.(undefined);
         expect(sendFileTo).toHaveBeenCalledExactlyOnceWith({
             url: "blob:http://play/abc",
             name: "Calendar notes.xlsx",

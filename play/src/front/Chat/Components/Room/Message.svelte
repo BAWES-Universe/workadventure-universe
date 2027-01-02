@@ -25,6 +25,7 @@
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
     import { bodyShownWithCard, previewedLinkOf } from "../../LinkPreview/ChatLinkKind";
     import { roomLinkOfChat } from "../../LinkPreview/roomLinkOfChat";
+    import { pageCardStandsAlone, showsPageAsCard } from "./MessageActions/messageActions";
     import MessageOptions from "./MessageOptions.svelte";
     import MessageImage from "./Message/MessageImage.svelte";
     import MessageText from "./Message/MessageText.svelte";
@@ -131,6 +132,10 @@
         messageId: id,
         sentAt: date ?? undefined,
         brickDirect: message.brickDirect === true,
+        brick: showsPageAsCard(message),
+        chatId: sender?.chatId,
+        uuid: sender?.uuid,
+        nearby: message instanceof ProximityChatMessage,
     });
 
     $: senderPicture = personPicture($wokaByChatId, sender?.chatId, sender?.pictureStore) ?? readable(undefined);
@@ -259,6 +264,7 @@
     $: artifactCard = $isDeleted
         ? undefined
         : message.artifact ?? readArtifactLine($content?.body, sender?.isBot === true);
+    $: pageAlone = !$isDeleted && $content !== undefined && pageCardStandsAlone(message, contentType, $content);
     $: hasLinkCard = replyDepth === 0 && !isQuotedMessage && (contentType === "text" || contentType === "proximity");
     // A video or app link that ends the message is shown by its card, not as a long address. Only what is shown
     // changes: the message keeps its link for copying, replies and bots.
@@ -385,6 +391,7 @@
             !isSteps &&
             !isAnswers &&
             !artifactCard &&
+            !pageAlone &&
             !bareRoomCard &&
             replyDepth === 0
                 ? 'bg-contrast'
@@ -393,6 +400,7 @@
             !messageFromSystem &&
             !$isDeleted &&
             !artifactCard &&
+            !pageAlone &&
             !bareRoomCard &&
             replyDepth === 0 &&
             !notSent
@@ -476,12 +484,14 @@
                     {:else if $content.loadFile}
                         <MessageFile {content} />
                     {:else if !hasLinkCard}
-                        <svelte:component
-                            this={messageType[contentType]}
-                            on:updateMessageBody={updateMessageBody}
-                            {content}
-                            {...galleryProps}
-                        />
+                        <div class:artifact-card-holder={pageAlone} class:contents={!pageAlone}>
+                            <svelte:component
+                                this={messageType[contentType]}
+                                on:updateMessageBody={updateMessageBody}
+                                {content}
+                                {...galleryProps}
+                            />
+                        </div>
                     {:else}
                         {#if shownBody !== ""}
                             <svelte:component
@@ -829,6 +839,11 @@
     .artifact-card-holder {
         width: 318px;
         max-width: 100%;
+    }
+    .artifact-card-holder :global(.brick-page) {
+        width: 100%;
+        max-width: 100%;
+        margin: 0;
     }
 
     .message {

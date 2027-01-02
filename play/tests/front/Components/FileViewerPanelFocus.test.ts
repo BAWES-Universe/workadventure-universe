@@ -17,16 +17,68 @@ vi.mock("svelte", async (importOriginal) => {
 import FileViewerCowebsiteComponent from "../../../src/front/Components/Cowebsites/FileViewerCowebsiteComponent.svelte";
 import { FileViewerCoWebsite } from "../../../src/front/WebRtc/CoWebsite/FileViewerCoWebsite";
 import { inputFormFocusStore } from "../../../src/front/Stores/UserInputStore";
-import { setLocale } from "../../../src/i18n/i18n-svelte";
+import { describeCoWebsite } from "../../../src/front/Components/EmbedScreens/describeCoWebsite";
+import { slideLabels } from "../../../src/front/FileViewer/slidesStrings";
+import LL, { setLocale } from "../../../src/i18n/i18n-svelte";
 import { loadLocaleAsync } from "../../../src/i18n/i18n-util.async";
+
+beforeAll(async () => {
+    await loadLocaleAsync("en-US");
+    setLocale("en-US");
+});
+
+describe("the file panel of a file the chat shows as a card", () => {
+    it("wears the card's badge and title, and keeps the file's name for saving", async () => {
+        const target = document.createElement("div");
+        document.body.appendChild(target);
+        const coWebsite = new FileViewerCoWebsite({
+            key: "chat:blob:http://play/week",
+            name: "week.html",
+            card: { title: "Orders this week", badge: { label: "PAGE", color: "#2563eb" } },
+            load: () => new Promise<ArrayBuffer>(() => {}),
+            download: () => Promise.resolve(),
+        });
+        const panel = new FileViewerCowebsiteComponent({
+            target,
+            props: { actualCowebsite: coWebsite, visible: true },
+        });
+        await tick();
+
+        expect(target.textContent).toContain("Orders this week");
+        expect(target.textContent).toContain("PAGE");
+        expect(target.textContent).not.toContain("week.html");
+        expect(describeCoWebsite(coWebsite, get(LL)).name).toBe("Orders this week");
+
+        panel.$destroy();
+        target.remove();
+    });
+
+    it("keeps the card title and the slide-specific size notice on a large presentation", async () => {
+        const target = document.createElement("div");
+        document.body.appendChild(target);
+        const coWebsite = new FileViewerCoWebsite({
+            key: "chat:blob:http://play/deck",
+            name: "week.pptx",
+            card: { title: "Weekly slides", badge: { label: "PPTX", color: "#BF400C" } },
+            load: () => Promise.resolve(new ArrayBuffer(30 * 1024 * 1024 + 1)),
+            download: () => Promise.resolve(),
+        });
+        const panel = new FileViewerCowebsiteComponent({
+            target,
+            props: { actualCowebsite: coWebsite, visible: true },
+        });
+        try {
+            await vi.waitFor(() => expect(target.textContent).toContain(slideLabels("en-US").size));
+            expect(target.textContent).toContain("Weekly slides");
+        } finally {
+            panel.$destroy();
+            target.remove();
+        }
+    });
+});
 
 describe("the file panel and the game's keys", () => {
     let target: HTMLElement | undefined;
-
-    beforeAll(async () => {
-        await loadLocaleAsync("en-US");
-        setLocale("en-US");
-    });
 
     afterEach(() => {
         target?.remove();

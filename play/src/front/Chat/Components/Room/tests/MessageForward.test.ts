@@ -33,7 +33,9 @@ import MessageMoreMenu from "../MessageActions/MessageMoreMenu.svelte";
 import MessageOptions from "../MessageOptions.svelte";
 import { showFloatingUi } from "../../../../Utils/svelte-floatingui-show";
 import MessageForwarded from "../Message/MessageForwarded.svelte";
-import { availableActions, hasAnyAction } from "../MessageActions/availableActions";
+import { closeSendTo, sendToRequest } from "../../../../Artifacts/sendToStore";
+import { forgetLaterAddress, laterAddress, resolveFileAddress } from "../../../../FileViewer/laterFiles";
+import { availableActions, forwardMessage, hasAnyAction, sendFileTo } from "../MessageActions/availableActions";
 
 function content(partial: Partial<ChatMessageContent>): ChatMessageContent {
     return { body: "", url: undefined, urls: undefined, filename: undefined, fileNames: undefined, ...partial };
@@ -114,6 +116,36 @@ describe("Forward on a message's menus", () => {
             words: "",
             files: [{ url: "blob:notes", name: "Calendar notes.md" }],
         });
+    });
+
+    it("keeps each pending forward and Send to tied to its original file across timeline replacement", async () => {
+        const original = vi.fn(() => Promise.resolve("blob:original"));
+        const replacement = vi.fn(() => Promise.resolve("blob:replacement"));
+        const address = laterAddress("$file", original);
+        const name = "tour.html";
+        const fetch = vi.fn(() => Promise.resolve(new Response("tour")));
+        vi.stubGlobal("fetch", fetch);
+        try {
+            forwardMessage(message("file", { body: name, deferred: { size: 6000000, address, load: vi.fn() } }));
+            sendFileTo({ url: address, name });
+            expect(original).not.toHaveBeenCalled();
+            laterAddress("$file", replacement);
+            forgetLaterAddress("$file", original);
+            await expect(resolveFileAddress(address)).resolves.toBe("blob:replacement");
+            forgetLaterAddress("$file", replacement);
+            await expect(resolveFileAddress(address)).rejects.toThrow();
+            await expect(get(forwardRequest)?.material.files[0].makeFile?.()).resolves.toMatchObject({ name });
+            await expect(get(sendToRequest)?.makeFile()).resolves.toMatchObject({ name });
+            expect(original).toHaveBeenCalledTimes(2);
+            expect(replacement).toHaveBeenCalledTimes(1);
+            expect(fetch).toHaveBeenCalledWith("blob:original", expect.anything());
+        } finally {
+            closeSendTo();
+            closeForward();
+            vi.unstubAllGlobals();
+        }
+        expect(get(sendToRequest)).toBeUndefined();
+        expect(get(forwardRequest)).toBeUndefined();
     });
 
     it("is an arrow right after Reply on the desktop hover bar", async () => {
@@ -298,6 +330,7 @@ describe("Forward on a message's menus", () => {
             reply: false,
             copyText: undefined,
             files: [],
+            code: undefined,
             edit: false,
             delete: false,
             pin: undefined,

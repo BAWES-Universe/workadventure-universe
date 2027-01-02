@@ -10,9 +10,10 @@ import type { PickedEmoji } from "../../../../Components/EmojiPicker/emojiData";
 import { pinActionOf, type PinAction } from "../Details/Pins";
 import { openSendTo } from "../../../../Artifacts/sendToStore";
 import { fileFromAddress } from "../../../../Artifacts/fileFromAddress";
+import { captureFileAddress, isLaterAddress } from "../../../../FileViewer/laterFiles";
 import { forwardMaterialOf } from "../../../Forward/forward";
 import { openForward } from "../../../Forward/forwardStore";
-import { getCopyableText, getSaveableFiles, type SaveableFile } from "./messageActions";
+import { getCopyableText, getSaveableFiles, pageCodeFile, type SaveableFile } from "./messageActions";
 import { saveFiles } from "./saveFiles";
 
 export interface AvailableActions {
@@ -20,6 +21,8 @@ export interface AvailableActions {
     reply: boolean;
     copyText: string | undefined;
     files: SaveableFile[];
+    /** "Code", for a web page file whose card only opens it running. */
+    code: SaveableFile | undefined;
     /** Forward: the message goes on to up to five chats, as the person's own message marked "Forwarded". */
     forward: boolean;
     edit: boolean;
@@ -37,6 +40,7 @@ export function availableActions(message: ChatMessage): Readable<AvailableAction
             reply: $canReply,
             copyText: getCopyableText(message.type, $content),
             files: getSaveableFiles(message.type, $content),
+            code: pageCodeFile(message, message.type, $content),
             forward: message.forwardable === true && forwardMaterialOf(message, $content) !== undefined,
             // A forwarded message is not edited: its words are a copy, and the note is the person's own
             edit: message.isMyMessage && message.type === "text" && $content.forwarded === undefined,
@@ -46,15 +50,24 @@ export function availableActions(message: ChatMessage): Readable<AvailableAction
     );
 }
 
+function fileForSheet(file: SaveableFile): () => Promise<File> {
+    const address = captureFileAddress(file.url);
+    return async () => fileFromAddress(await address(), file.name);
+}
+
 /** Opens "Send to…" for a chat file: it is read when Send is pressed, the same way Save reads it. */
 export function sendFileTo(file: SaveableFile): void {
-    openSendTo({ fileName: file.name, makeFile: () => fileFromAddress(file.url, file.name) });
+    openSendTo({ fileName: file.name, makeFile: fileForSheet(file) });
 }
 
 /** Opens the Forward sheet for a message: its words and files are copied when Send is pressed. */
 export function forwardMessage(message: ChatMessage): void {
     const material = forwardMaterialOf(message, get(message.content));
-    if (material) openForward({ material });
+    if (!material) return;
+    for (const file of material.files) {
+        if (isLaterAddress(file.url)) file.makeFile = fileForSheet(file);
+    }
+    openForward({ material });
 }
 
 export function hasAnyAction(actions: AvailableActions): boolean {
@@ -63,6 +76,7 @@ export function hasAnyAction(actions: AvailableActions): boolean {
         actions.reply ||
         actions.copyText !== undefined ||
         actions.files.length > 0 ||
+        actions.code !== undefined ||
         actions.forward ||
         actions.edit ||
         actions.delete ||
