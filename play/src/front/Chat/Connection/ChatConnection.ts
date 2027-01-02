@@ -368,6 +368,11 @@ export type ChatMessageType =
     | "video"
     | "gallery";
 export type ChatMessageContent = {
+    thumbnail?: string;
+    fileSize?: number;
+    /** Oversized attachments are held back until the person asks for the file. */
+    loadFile?: () => void;
+    requestedFile?: boolean;
     /**
      * The body can contain HTML. It will be run against DOMPurify before being outputted to the user.
      */
@@ -404,6 +409,8 @@ export type ChatMessageContent = {
      * What each file of a gallery is, in the order of `url` then `urls`, when its address cannot tell (a file kept by
      * the chat server has none). Without it the gallery reads the kind from the end of each address.
      */
+    deferredFiles?: ChatMessageContent[];
+    itemMedia?: Array<Pick<ChatMessageContent, "thumbnail" | "fileSize" | "requestedFile">>;
     itemTypes?: Array<"image" | "video" | "audio" | "file">;
 };
 export const historyVisibilityOptions = ["joined", "invited", "world_readable"] as const;
