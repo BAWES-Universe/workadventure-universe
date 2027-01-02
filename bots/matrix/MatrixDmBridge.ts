@@ -281,6 +281,8 @@ export interface MatrixDmBridgeDeps {
     confirmReadyApps?(botId: string, userUuid: string, keys: string[]): Promise<void>;
     releaseReadyApps?(botId: string, userUuid: string, keys: string[]): Promise<void>;
     reply(botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks): Promise<DmReply | null>;
+    /** The draft a Brick writes for its own person when a friend's Brick asks them something. */
+    friendDraft?(botId: string, question: import('../server/FriendAskDraft').FriendQuestion): Promise<import('../server/FriendAskDraft').Preview>;
     /** What a bot posted on its own in a person's direct chat: kept in its conversation with them, so their answer is read against it. Never throws. */
     keepPosted?(botId: string, person: Pick<DmPerson, 'matrixUserId' | 'uuid' | 'isGuest'>, words: string, at: number, eventId: string, posted?: number): Promise<boolean | void>;
     /** The Forgets so far, taken before a post is sent and handed to keepPosted with it. Never throws. */
@@ -882,6 +884,19 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (this.waitingTimer) return;
         this.waitingTimer = setInterval(() => void this.checkWaiting(), WAITING_CHECK_MS);
         this.waitingTimer.unref?.();
+        const draft = this.deps.friendDraft;
+        if (draft) void import('../server/FriendAskRunner').then(({ startFriendAsks }) => startFriendAsks({
+            draft,
+            stopped: () => this.stopping,
+            read: (botId, roomId, eventId) => this.client.getEvent(this.botUserId(botId), roomId, eventId),
+            send: async ({ botId, matrixUserId, roomId }, content, txn) => {
+                const config = await this.deps.getBotConfig(botId, true);
+                if (!config?.brick?.ownerUuid || config.enabled === false || config.brick.deleted) return;
+                const room = await this.roomFor(botId, matrixUserId, roomId);
+                if ('reason' in room || room.person?.uuid !== config.brick.ownerUuid || room.person.isGuest || this.stopping) return;
+                return this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, content, txn));
+            },
+        }));
     }
 
     /**

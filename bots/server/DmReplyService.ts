@@ -11,6 +11,8 @@
  */
 import { hideSecrets } from './hideSecretsInChat';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
+import { friendTurnFor, offerFromOwner } from './FriendAskRunner';
+import type { FriendQuestion, Preview } from './FriendAskDraft';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { typedLanguages } from '../voice/NoteWords';
 import { BotClient } from '../client/BotClient';
@@ -678,11 +680,25 @@ export class DmReplyService extends BaseBehavior {
         this.loadedBots.add(botId);
     }
 
+    /** The draft for a friend's question, on the Brick's own settings. No draft when the Brick is gone or off. */
+    async friendDraft(botId: string, question: FriendQuestion): Promise<Preview> {
+        const config = await this.getBotConfig(botId);
+        if (!config?.aiProviderRef || !this.aiService || config.enabled === false || !config.brick?.ownerUuid || config.brick.deleted)
+            return { topic: 'general', words: null };
+        this.aiService.noteBrick?.(botId, config.brick, config.name);
+        return this.aiService.draftForFriend(botId, config.aiProviderRef, config.brick.ownerUuid, question);
+    }
+
     private async replyNow(botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks): Promise<DmReply | null> {
         const config = await this.getBotConfig(botId);
         if (!config?.aiProviderRef || !this.aiService || !this.conversationMemory) return null;
         // A Brick its owner deleted answers nobody while it waits for Undo (#1996)
         if (config.brick?.deleted) return null;
+        // Whether this message may offer to ask a friend's Brick: its owner's own words, reread from the homeserver
+        const friendAsk =
+            config.brick?.ownerUuid && config.brick.ownerUuid === person.uuid && config.enabled !== false && !person.isGuest && hooks.eventId
+                ? await friendTurnFor({ botId, ownerUuid: config.brick.ownerUuid, person, text, attachments, hooks })
+                : undefined;
         // A person's own first Brick can make Bricks and suggest one (#1996)
         this.aiService.noteBrick?.(botId, config.brick, config.name);
         this.aiService.noteAnswerLength?.(botId, config.behaviorConfig);
@@ -827,6 +843,7 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.dmRoomId = hooks.roomId;
             turnMemory.dmEventId = hooks.eventId;
             turnMemory.dmEventTs = hooks.eventTs;
+            turnMemory.friendAsk = friendAsk;
             // What a request to another Brick may be made from: this message alone. Whatever the last reply made is not this one's
             turnMemory.workRequest = workRequestOf(text, attachments, read, person, hooks);
             delete turnMemory.workTurn;
@@ -866,6 +883,8 @@ export class DmReplyService extends BaseBehavior {
         // The bot's own "Show tool calls" switch (#742) decides whether this reply shows its steps line (#1545)
         let steps: ReplySteps | undefined;
         let showSteps: boolean | undefined;
+        /** A tool ran in this turn, whether or not a steps line shows it. */
+        let ranTools = false;
         const showStepsNow = async () => {
             // `usedReviewNotes` rides with the line: a step names what the Brick made or sent (a file made from a review's notes carries its name), so the chat holds it to the same room check
             if (steps && hooks.onSteps) await hooks.onSteps(steps.field(), steps.text(), usedReviewNotes);
@@ -907,6 +926,7 @@ export class DmReplyService extends BaseBehavior {
                 peopleInRoom
             )) {
                 if (chunk.reset || chunk.toolSteps?.length) {
+                    ranTools = true;
                     // The model said something before calling tools: in a bubble that stays as its own bubble. Calls that
                     // only began (their arguments are still coming in) say it now too, so the chat shows the work from the
                     // first second instead of after a minute; the reset that follows adds nothing to say.
@@ -968,6 +988,30 @@ export class DmReplyService extends BaseBehavior {
             await stopSteps();
             toolSignInDelivery?.(false);
             return this.savedAnyway(memory, botId, playerId, text) ?? { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
+        }
+
+        // The Brick asked to ask a friend. When that is all the turn did, the card (or why there is none) is the whole reply.
+        // A file, a card or any other tool's work goes out as usual, with why there is no card after its words.
+        let friendCard: DmReply | undefined;
+        let friendSays = '';
+        if (friendAsk?.asked) {
+            const offered = await offerFromOwner(friendAsk, text);
+            if (offered) {
+                const held = memory.getMemory(botId, playerId);
+                const made = !!(held?.pendingMedia?.length || held?.pendingArtifacts?.length || held?.pendingCards || held?.pendingBricks?.length || held?.pendingNewJob || held?.pendingWork);
+                // What the history keeps, so the next message isn't read as if the question went unanswered
+                const kept = offered.text || 'I put your question for a friend on a card. Nothing is sent until you tap Ask.';
+                if (!ranTools && !made && !githubAccess && !toolSignIn) {
+                    await stopSteps();
+                    memory.addMessage(botId, playerId, kept, 'bot', DM_SPACE_NAME);
+                    return offered;
+                }
+                memory.addMessage(botId, playerId, kept, 'bot', DM_SPACE_NAME);
+                friendSays = offered.text;
+                if (!offered.text) friendCard = offered;
+                // The stand-in words of a turn that only asked
+                if (fullMessage.trim() === friendAsk.asked.question) fullMessage = '';
+            }
         }
 
         let replyText = '';
@@ -1135,6 +1179,7 @@ export class DmReplyService extends BaseBehavior {
         // ended), in the SAME text event: that event is the only one that confirms those jobs. The model's own sentence can say anything (or something else: "The clock is ready.")
         const lines = confirmations?.tell() ?? [];
         replyText = withJobLines(replyText, lines);
+        if (friendSays) replyText = [replyText.trim(), friendSays].filter(Boolean).join('\n\n');
         // The cards go with the words only when the words that are sent are the ones they were built with (a status line may follow them)
         const cardsOutcome = cardsForReply(pendingCards, replyText);
         if (cardsOutcome.reason) console.log(`[ReplyCards] card_dropped:${cardsOutcome.reason}`);
@@ -1162,6 +1207,8 @@ export class DmReplyService extends BaseBehavior {
             const made = this.aiService?.madeFor(item.originalUrl, item.url) ?? null;
             void chatFileKeeper.keepAll(admin, [sentMediaJob({ ...item, mimeType: item.mimeType || null, caption: item.caption || null }, where, made)]);
         };
+        // The other work left nothing to send here: the card is the reply
+        if (friendCard && !replyText.trim() && !media.length && !artifacts.length && !toolSignIn && !githubAccess) return friendCard;
         // A reply that said nothing on an own key says why (cut off); one that has words never carries a reason, and the one kept is let go
         const silent = this.keyFailureField(botId, playerId);
         // ...and one that is let go must not keep holding the notice it may have reserved
