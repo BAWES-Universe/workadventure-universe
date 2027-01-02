@@ -22,9 +22,11 @@ import dailyPublishing from "./dailyPublishing";
 import discover from "./discover";
 import discoverShare from "./discoverShare";
 import savedGallery from "./savedGallery";
+import slides from "./slides";
 
 const zh_CN = merge(en_US, {
     savedGallery,
+    slides,
     discoverShare,
     discover,
     dailyPublishing,
