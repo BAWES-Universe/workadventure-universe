@@ -208,8 +208,8 @@ export class BotVoiceSettings implements VoiceSettings {
             return { value: { speaks: false, reason: 'orbit' }, keep: false };
         }
         const known = isOrbitAnswer(answer);
-        const sideTalkCheck = known ? answer?.sideTalkCheck === true : this.sideTalk?.value ?? false;
-        if (known) this.sideTalk = { value: sideTalkCheck, at: this.now() };
+        const sideTalkCheck = known ? answer?.sideTalkCheck === true : this.sideTalk?.value;
+        if (known) this.sideTalk = { value: answer?.sideTalkCheck === true, at: this.now() };
         if (!answer) return { value: { speaks: false, reason: 'unknown-bot', sideTalkCheck }, keep: true };
         if (answer.speaks !== true) return { value: { speaks: false, reason: typeof answer.reason === 'string' && answer.reason ? answer.reason : 'off', sideTalkCheck }, keep: true };
         const profile = answer.profile;
