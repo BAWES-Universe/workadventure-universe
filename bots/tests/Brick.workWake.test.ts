@@ -151,14 +151,14 @@ it('sends a usage report again before it goes on, so one lost report does not le
     }
 });
 
-it('stops the run on a call that cannot be counted, hands the job back, and keeps sending the report', async () => {
+it('keeps the answer of a call that cannot be counted, never runs the job again, and keeps sending the report', async () => {
     vi.useFakeTimers();
     try {
         const reports = [false, false, false, false, true];
         const { commands, streamed, trackUsage } = await onFakeClock(() => realCall(true, async () => reports.shift()));
         expect(streamed).toHaveBeenCalledTimes(1);
-        expect(commands.some((c) => c.op === 'finish' || c.op === 'end')).toBe(false);
-        expect(commands.filter((c) => c.op === 'retry')).toHaveLength(1);
+        expect(commands.filter((c) => c.op === 'finish')).toEqual([expect.objectContaining({ answer: 'Settings checked.' })]);
+        expect(commands.filter((c) => c.op === 'retry')).toEqual([]);
         expect(trackUsage).toHaveBeenCalledTimes(3);
         await vi.advanceTimersByTimeAsync(30_000 + 120_000);
         expect(trackUsage).toHaveBeenCalledTimes(5);

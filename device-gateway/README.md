@@ -75,11 +75,16 @@ Text frames of JSON, at most 4 KB, `t` naming the type. One connection per devic
 | `answer` { deviceCode, answer, approval, nextDigest, signature }       | `linked` { name, seats } or `ended`                          |
 | `signin` { firmwareVersion, challenge, secret, nextDigest, signature } | `linked` { name, seats } or `refused`                        |
 | `again` { deviceCode }                                                 | `pairing_state` { state }                                    |
+| `bye` { challenge, link, signature } (a sealed key, after Unlink)      | `bye_ok`, then the connection closes                         |
 |                                                                        | `bricks` { name, seats } on a change                         |
-|                                                                        | `unlinked`, `update`, `busy` { retryIn }                     |
+|                                                                        | `unlinked`, `over`, `update`, `busy` { retryIn }             |
 
-`refused` and `unlinked` are the only messages that make a device forget its link, and they are sent only for Orbit's
-own refusal. A `challenge` may come at any time and replaces the one before it.
+A device has one of two kinds of key (docs/DEVICE-LINK.md in Orbit). For an `ES256` key, `refused` and `unlinked` are
+the messages that make it forget its link, sent only for Orbit's own refusal. A sealed key (`PS256`: `publicKey` 563
+characters, `signature` 512, both allowed up to 600) forgets only on `over`, sent only for Orbit's own `410 Over`; it
+keeps its link through `refused` and is never told `unlinked`. Its `signin` has an empty `nextDigest`. After Unlink it
+says `bye` before anything else, with `link` the digest of the old link's secret, and gets the same `bye_ok` whatever
+Orbit held. A `challenge` may come at any time and replaces the one before it.
 
 An `answer` can count for nothing because the pick changed while it was on its way. While the link is still open the
 gateway then sends `confirm` again, or `pairing_state` { show_code } until a pick is made, and the device may answer anew.

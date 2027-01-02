@@ -50,6 +50,7 @@ vi.mock("../../../src/front/Stores/MediaStore", async () => {
     return {
         localStreamStore: writable({ type: "success", stream: undefined }),
         speakerSelectedStore: writable(undefined),
+        obtainedMediaConstraintStore: writable({ audio: false, video: false }),
     };
 });
 vi.mock("../../../src/front/Stores/ScreenSharingStore", async () => {

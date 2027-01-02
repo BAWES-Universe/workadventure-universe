@@ -32,14 +32,15 @@ describe("picking how a file is shown", () => {
         expect(extensionOfLink(undefined)).toBe("");
     });
 
-    it("shows PDFs, pictures and Word files, and nothing else yet", () => {
+    it("shows PDFs, pictures, Word and PowerPoint files with their own readers", () => {
         expect(fileKindOf("plan.pdf")).toBe("pdf");
         for (const name of ["a.png", "a.jpg", "a.jpeg", "a.gif", "a.webp", "a.bmp", "a.svg"]) {
             expect(fileKindOf(name)).toBe("image");
         }
         expect(fileKindOf("a.docx")).toBe("word");
         expect(fileKindOf("a.doc")).toBe("oldword");
-        for (const name of ["a.zip", "a.pptx", "a.exe", "a.rs", "a"]) {
+        expect(fileKindOf("a.pptx")).toBe("slides");
+        for (const name of ["a.zip", "a.ppt", "a.pptm", "a.exe", "a.rs", "a"]) {
             expect(fileKindOf(name)).toBeUndefined();
         }
         for (const name of ["a.js", "a.ts", "a.html", "a.css", "a.py", "a.yml", "a.sh", "a.sql"]) {
@@ -51,11 +52,13 @@ describe("picking how a file is shown", () => {
         expect(fileKindOf("a.svg")).toBe("image");
     });
 
-    it("opens only PDFs from a chat card: pictures keep the picture viewer, other files stay downloads", () => {
+    it("opens supported documents from a chat card and keeps the picture viewer", () => {
         expect(chatFileOpensInViewer("plan.pdf")).toBe(true);
         expect(chatFileOpensInViewer("photo.png")).toBe(false);
         expect(chatFileOpensInViewer("archive.zip")).toBe(false);
-        expect(chatFileOpensInViewer("slides.pptx")).toBe(false);
+        expect(chatFileOpensInViewer("slides.pptx")).toBe(true);
+        expect(chatFileOpensInViewer("slides.ppt")).toBe(false);
+        expect(mapFileKinds.has("slides")).toBe(false);
         expect(chatFileOpensInViewer("page.html")).toBe(true);
         expect(chatFileOpensInViewer("welcome.ts")).toBe(true);
         expect(chatFileOpensInViewer("program.exe")).toBe(false);
