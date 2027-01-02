@@ -50,6 +50,8 @@ const game = vi.hoisted(() => ({
     getBotVoice: vi.fn<(brickId: string) => Promise<unknown>>(),
     getMyVoiceKeys: vi.fn<() => Promise<unknown>>(),
     getBotPermissions: vi.fn<(brickId: string) => Promise<unknown>>(),
+    openTeamChat: vi.fn<(brickId: string) => Promise<unknown>>(),
+    getSharedBrick: vi.fn<(brickId: string) => Promise<unknown>>(),
 }));
 const looks = vi.hoisted(() => {
     // A tiny store, made before the modules load: the WOKAs the game offers a bot
@@ -99,6 +101,8 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
         getBotVoice: game.getBotVoice,
         getMyVoiceKeys: game.getMyVoiceKeys,
         getBotPermissions: game.getBotPermissions,
+        openTeamChat: game.openTeamChat,
+        getSharedBrick: game.getSharedBrick,
         isInitialized: () => true,
         getBrickItems: () => Promise.resolve({ items: [] }),
         getAllBrickItems: game.getAllBrickItems,
@@ -240,6 +244,7 @@ import { forgetMyApps } from "../Apps/AppsStore";
 import { openBrickPage } from "../Templates/OpenBrick";
 import BricksPage from "../BricksPage.svelte";
 import BrickVisitCard from "../BrickVisitCard.svelte";
+import { openingTeamChat } from "../Team/TeamChatStore";
 
 const BRICK = "0b7c1d2e-1111-4222-8333-944455556666";
 const MADE = "1c8d2e3f-2222-4333-8444-a55566667777";
@@ -582,6 +587,93 @@ describe("the Bricks page (#1995)", () => {
         expect(rows()).toHaveLength(2);
     });
 
+    it("shows a shared Brick and an invitation when the person's own Bricks could not be read", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        game.ensureMyBrick.mockRejectedValue(new Error("offline"));
+        game.listMyBricks.mockResolvedValue({
+            bricks: [],
+            shared: [{ id: "s1", name: "Social Brick", part: "uses", people: 2 }],
+            invites: [{ id: "s2", name: "Travel Brick", part: "uses", with: [] }],
+        });
+        await open();
+        expect(byId("bricksSharedRow")?.textContent).toContain("Social Brick");
+        expect(text()).toContain("Travel Brick");
+        expect(byId("bricksLoadFailed")?.textContent).toBe("Couldn't load your Bricks.");
+        expect(byId("bricksTryAgain")).not.toBeNull();
+        expect(byId("bricksNew")).toBeNull();
+        warn.mockRestore();
+    });
+
+    it("leaves the page the person went to when a team chat then fails to open", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        let fail!: (error: Error) => void;
+        game.openTeamChat.mockReturnValueOnce(
+            new Promise((_resolve, reject) => {
+                fail = reject;
+            })
+        );
+        game.listMyBricks.mockResolvedValue({
+            bricks: [card(), made()],
+            shared: [{ id: "s1", name: "Social Brick", part: "uses", people: 2 }],
+        });
+        await open();
+        byId("bricksSharedRow")?.click();
+        await settle();
+        rows()[1].click();
+        await settle();
+        fail(Object.assign(new Error("no"), { code: "not_shared" }));
+        await settle();
+        expect(byId("sharedBrickPage")).toBeNull();
+        expect(target.querySelector<HTMLInputElement>('[data-testid="bot-name"]')?.value).toBe("Recipe Brick");
+        warn.mockRestore();
+    });
+
+    it.each(["their own Brick", "the page itself is left"])(
+        "lets go of a team chat still opening when the person moves to %s",
+        async (where) => {
+            game.openTeamChat.mockReturnValueOnce(
+                new Promise(() => {
+                    // Never answers: it stays on its way
+                })
+            );
+            game.listMyBricks.mockResolvedValue({
+                bricks: [card(), made()],
+                shared: [{ id: "s1", name: "Social Brick", part: "uses", people: 2 }],
+            });
+            await open();
+            byId("bricksSharedRow")?.click();
+            await settle();
+            expect(get(openingTeamChat)).toBe("s1");
+            if (where === "their own Brick") rows()[1].click();
+            else {
+                page?.$destroy();
+                page = undefined;
+            }
+            await settle();
+            expect(get(openingTeamChat)).toBeUndefined();
+        }
+    );
+
+    it("starts afresh when another shared Brick is asked for while one is open", async () => {
+        game.getSharedBrick.mockImplementation((id: string) =>
+            Promise.resolve({ brick: { id, name: id === "s1" ? "Social Brick" : "Travel Brick" } })
+        );
+        game.listMyBricks.mockResolvedValue({
+            bricks: [card()],
+            shared: [
+                { id: "s1", name: "Social Brick", part: "runs", people: 2 },
+                { id: "s2", name: "Travel Brick", part: "runs", people: 2 },
+            ],
+        });
+        await open();
+        openBrickPage("s1");
+        await settle();
+        openBrickPage("s2");
+        await settle();
+        expect(game.getSharedBrick).toHaveBeenLastCalledWith("s2");
+        expect(target.querySelector<HTMLInputElement>("#bkt-name")?.value).toBe("Travel Brick");
+    });
+
     it("says so to someone who has no Brick", async () => {
         game.ensureMyBrick.mockResolvedValue({ brick: null, made: false, deleted: true });
         game.listMyBricks.mockResolvedValue({ bricks: [] });
@@ -691,6 +783,8 @@ describe("the Bricks page (#1995)", () => {
                 (group) => group.dataset.testid
             );
             expect(groups).toEqual([
+                // Share sits under the name, with what else is about the Brick itself
+                "bot-page-group-people",
                 "bot-page-group-mind",
                 "bot-page-group-vision",
                 "bot-page-group-say",
@@ -709,7 +803,7 @@ describe("the Bricks page (#1995)", () => {
             expect(byId("bot-page-group-mind")?.textContent).toContain("Universe AI");
             expect(byId("bot-page-group-voice")?.textContent).toContain("Off · Give Recipe Brick a voice");
             expect(byId("bot-page-group-behavior")?.textContent).toContain("Stays put · waits for people");
-            expect(byId("bot-page-group-access")?.textContent).toContain("Only you");
+            expect(byId("bot-page-group-access")?.textContent).toContain("You and your people");
             expect(byId("bot-page-group-companion")?.textContent).toContain("None yet");
             expect(byId("bot-page-group-advanced")?.textContent).toContain("Brick chat telemetry off");
             expect(target.querySelector(".bp-meta")?.textContent).toMatch(/^Made by Omar · .+ · Changed .+$/);
@@ -1035,14 +1129,14 @@ describe("the Bricks page (#1995)", () => {
                 expect(text()).not.toContain("this universe");
             });
 
-            it("says 'Only you' for Permissions, because it is on no map, and asks Orbit for no roles or rules", async () => {
+            it("says who it is for under Permissions, because it is on no map, and asks Orbit for no roles or rules", async () => {
                 await open();
                 await openPage();
                 expect(game.getBotPermissions).not.toHaveBeenCalled();
                 await openGroup("access");
-                expect(byId("brick-access")?.textContent).toContain("Only you for now");
-                expect(byId("brick-access")?.textContent).toContain("talks with you and nobody else");
-                expect(byId("brick-access")?.textContent).toContain("the place’s rules decide who can talk with");
+                expect(byId("brick-access")?.textContent).toContain("You and the people you add");
+                expect(byId("brick-access")?.textContent).toContain("talks with you and the people you share it with");
+                expect(byId("brick-access")?.textContent).toContain("the place’s rules decide who else can talk with");
                 // A visiting Brick has no rules of its own (Orbit #927): nothing promises a role editor here
                 expect(byId("brick-access")?.textContent).not.toContain("roles");
                 // No Private switch, no rows to add, no refused line: those are for people it can reach

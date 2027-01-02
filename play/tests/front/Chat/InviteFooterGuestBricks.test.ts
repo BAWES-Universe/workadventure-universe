@@ -53,6 +53,11 @@ vi.mock("../../../src/front/Chat/Bricks/GuestBrickStore", async () => {
 });
 const openModal = vi.hoisted(() => vi.fn());
 vi.mock("svelte-modals", () => ({ openModal }));
+// A guest has no shared Bricks
+vi.mock("../../../src/front/Chat/Bricks/MyBricksStore", async () => {
+    const { readable: r } = await import("svelte/store");
+    return { myTeamBricksStore: r({ invites: [] }) };
+});
 vi.mock("../../../src/i18n/i18n-svelte", () => {
     const deep = (): unknown => new Proxy(() => "", { get: () => deep() });
     return { default: readable(deep()) };

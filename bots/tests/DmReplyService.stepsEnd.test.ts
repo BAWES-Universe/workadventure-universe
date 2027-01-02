@@ -401,3 +401,39 @@ describe('the steps line and a review\'s notes (CodeRabbit round 11)', () => {
         expect([...(dm2 as any).playerIds.values()].some((id: number) => memory2.holdsReviewWords(BOT, id))).toBe(true);
     });
 });
+
+describe('a full chat with no limits of theirs known', () => {
+    it('asks for them before a line of text is added', async () => {
+        const readyReplyLimits = vi.fn(async () => undefined);
+        const dm = await service(async function* () {
+            yield answer;
+        });
+        (dm as any).aiService.readyReplyLimits = readyReplyLimits;
+        await lastLine(dm);
+        expect(readyReplyLimits).not.toHaveBeenCalled();
+        const memory = (dm as any).conversationMemory;
+        for (let i = 0; i < 30; i++) memory.addMessage(BOT, -1, `line ${i}`, 'bot', 'matrix-dm');
+        await lastLine(dm);
+        expect(readyReplyLimits).toHaveBeenCalledWith(BOT, -1, 'p', 'dm', 'uuid-alice');
+        // Limits already known are asked for again: they may allow more now
+        memory.getMemory(BOT, -1).replyLimits = { messages: 30 };
+        readyReplyLimits.mockClear();
+        await lastLine(dm);
+        expect(readyReplyLimits).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('a team reply with nothing left to say after clean-up', () => {
+    it('still sends what it made', async () => {
+        const made = { files: [{ url: 'https://files.test/p.md', name: 'p.md', mimeType: 'text/markdown' }], artifacts: [] };
+        const runTeamReply = vi.fn(async (): Promise<unknown> => ({ text: '[EMOTION_UPDATE]{}[/EMOTION_UPDATE]', made }));
+        const dm = await service(async function* () {
+            yield answer;
+        });
+        (dm as any).aiService.runTeamReply = runTeamReply;
+        const ask = { botId: BOT, config: { aiProviderRef: 'p', name: 'Guide' }, asker: { uuid: 'u', name: 'Alice' }, attachments: [], history: [], team: ['Alice'], text: 'make it', roomId: '!r', pointed: [] };
+        await expect(dm.teamReply(ask as never)).resolves.toEqual({ text: 'Here it is.', made });
+        runTeamReply.mockResolvedValueOnce({ text: '[EMOTION_UPDATE]{}[/EMOTION_UPDATE]' });
+        await expect(dm.teamReply(ask as never)).resolves.toEqual({ failed: true });
+    });
+});

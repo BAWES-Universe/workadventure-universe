@@ -15,7 +15,8 @@ import { wordsAsComposerHtml } from "../Components/Room/ComposerWords";
 import { openBrickChatWith, unopenedBrickIds, type BrickCard, type MakeItMemory } from "./Brick";
 import { GUEST_BRICK_ID } from "./GuestBrick";
 import { openGuestBrickChat } from "./GuestBrickStore";
-import { myBricksByChatId, myBricksStore } from "./MyBricksStore";
+import { myBricksByChatId, myBricksStore, myTeamBricksStore, sharedAsCard } from "./MyBricksStore";
+import type { SharedBrickCard } from "./Team/Team";
 import { PendingBrickChatRoom, type PendingSend } from "./PendingBrickChat";
 
 /** The Bricks whose chat is being opened right now, so their row can say so and a second tap does nothing more. */
@@ -23,6 +24,8 @@ const opening = writable<ReadonlySet<string>>(new Set());
 export const openingBrickChats: Readable<ReadonlySet<string>> = { subscribe: opening.subscribe };
 
 const running = new Map<string, Promise<ChatRoom | undefined>>();
+/** Chats still being opened that the person has since turned away from: they are not shown when they arrive. */
+const turnedAway = new Set<string>();
 const makeIt: MakeItMemory = new Map();
 
 /** The Bricks whose chat this device has shown, until the chat server's own list of direct chats says so (it follows a moment later). */
@@ -69,11 +72,14 @@ const pendings = new Map<string, PendingBrickChatRoom>();
 const strays = new Map<string, string>();
 
 function makePending(brickId: string): PendingBrickChatRoom | undefined {
-    const first = (get(myBricksStore) ?? []).find((brick) => brick.id === brickId);
+    const listed = (bricks: BrickCard[] | undefined, teamBricks: { shared: SharedBrickCard[] }) =>
+        (bricks ?? []).find((brick) => brick.id === brickId) ??
+        teamBricks.shared.filter((brick) => brick.id === brickId).map(sharedAsCard)[0];
+    const first = listed(get(myBricksStore), get(myTeamBricksStore));
     if (!first) return undefined;
     const card: Readable<BrickCard> = derived(
-        myBricksStore,
-        ($bricks) => $bricks?.find((brick) => brick.id === brickId) ?? first
+        [myBricksStore, myTeamBricksStore],
+        ([$bricks, $team]) => listed($bricks, $team) ?? first
     );
     const holder: { room?: PendingBrickChatRoom } = {};
     const room = new PendingBrickChatRoom(card, {
@@ -140,6 +146,7 @@ async function carryTyped(room: ChatRoom, typed: string): Promise<void> {
 async function reveal(brickId: string, room: ChatRoom): Promise<void> {
     const pending = pendings.get(brickId);
     if (!pending) {
+        if (turnedAway.has(brickId)) return;
         markOpened(brickId);
         const kept = strays.get(brickId);
         if (kept) {
@@ -178,10 +185,16 @@ function listed(connection: ChatConnectionInterface, roomId: string): boolean {
     );
 }
 
+/** The person chose the team chat while their own chat with the Brick was still opening: it does not take its place. */
+export function cancelBrickChatShow(brickId: string): void {
+    if (running.has(brickId)) turnedAway.add(brickId);
+}
+
 /** Opens the chat with one of the person's own Bricks: the one chat they have, on every device (see openBrickChatWith). */
 export function openBrickChat(brickId: string): Promise<ChatRoom | undefined> {
     // The Brick for guests has no chat on any server: its chat is the one this device keeps
     if (brickId === GUEST_BRICK_ID) return Promise.resolve(openGuestBrickChat());
+    turnedAway.delete(brickId);
     const already = running.get(brickId);
     if (already) {
         // Tapped again while its chat is made: the screen that holds the person's words is shown again

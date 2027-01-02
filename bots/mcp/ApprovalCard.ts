@@ -11,6 +11,7 @@ import type { RememberScope, SavedAction } from './OrbitActions';
 import type { ToolHeading } from './ToolCatalog';
 import { fitAppAnswer, RUN_ANSWER_MAX } from '../server/BrickAppAnswer';
 import { fileCardWords, isBuiltInFileAction } from './ComputerFileCard';
+import { isBuiltInTeamAction, teamCardWords } from './TeamCard';
 import { batchCalls, batchExtras, describeBatch, plainLabel, plainList, plainWords, readsAsWords, withoutProvider } from './AppBatch';
 
 export const ASK_KEY = 'universe.ask';
@@ -148,6 +149,9 @@ export function cardWords(toolName: string, toolTitle: string | undefined, args:
     // The cards of a chat file going to the Brick's computer have their own words (file reading, steps 6 and 7): only when the action is ours (an App's tool of the same name is read as that App's)
     const file = isBuiltInFileAction(toolName, serverId) ? fileCardWords(toolName, args) : null;
     if (file) return file;
+    // So has the card of a change to a shared Brick
+    const team = isBuiltInTeamAction(toolName, serverId) ? teamCardWords(toolName, args) : null;
+    if (team) return team;
     const batch = describeBatch(args, appName);
     if (!batch) return { title: cardTitle(toolName, toolTitle), lines: argumentLines(args, inputSchema) };
     const title = clip(batch.title, TITLE_MAX);

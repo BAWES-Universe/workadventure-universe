@@ -31,6 +31,7 @@ import {
 import {
     MAX_TOOLS_PER_SERVER,
     fingerprintTool,
+    stableJson,
     keptTools,
     syncCatalog,
     toRawTool,
@@ -127,6 +128,12 @@ interface CachedTools {
     raw: RawTool[];
     cachedAt: number;
     serverId: string;
+    /** Read for a reply that may not make the sorting call (someone else's, on a shared Brick): the next one that may, sorts it. */
+    unsorted?: { cut: ToolListCut | null };
+    /** A save that asks for those headings is on its way. */
+    sorting?: boolean;
+    /** The server as it was when this list was read (see `serverIdentity`). */
+    readFrom?: string;
 }
 
 /** Where a tool lives, for routing a call to it and for telling whether it is the tool a person confirmed. */
@@ -179,6 +186,16 @@ export interface ToolServerEntry {
 // ---------------------------------------------------------------------------
 
 const toolListCache = new Map<string, CachedTools>();
+
+/** What a tool list was read from: the address and the sign-in. As in `fingerprintTool`, a token that renews on its own is not part of it. */
+const serverIdentity = (server: McpServerConfig): string =>
+    stableJson([
+        server.serverUrl,
+        server.authType,
+        server.authType === 'bearer' || server.authType === 'api-key' ? (server.authConfig ?? null) : null,
+        server.headers ?? null,
+        server.connectionId ?? null,
+    ]);
 const CACHE_TTL = 60 * 60 * 1000; // 1 hour
 export const REQUEST_TIMEOUT = 90_000; // 90 seconds
 /**
@@ -1048,6 +1065,20 @@ export class MCPConnector {
             staged.set(args[1].id, list);
         }
 
+        // Saves a list to Orbit without making the reply wait, with suggested headings when this reply may ask for them
+        function save(server: McpServerConfig, entry: CachedTools, cut: ToolListCut | null) {
+            const cacheKey = `${botId}:${server.id}`;
+            if (options.suggest) entry.sorting = true;
+            void MCPConnector.saveListToOrbit(botId, server, entry.raw, { adminApiUrl, adminApiToken }, options.suggest, cut).then((outcome) => {
+                // Orbit did not get the list: forget it here too, so the next read tries to save it again (not in an hour)
+                if (outcome.result === 'skipped' && !outcome.ownedByOrbit && toolListCache.get(cacheKey) === entry) toolListCache.delete(cacheKey);
+                if (!options.suggest) return;
+                // The small model did not answer: the next reply that may ask tries again
+                entry.sorting = false;
+                entry.unsorted = outcome.result !== 'skipped' && outcome.unanswered ? { cut } : undefined;
+            });
+        }
+
         // Process all servers concurrently with a concurrency cap
         async function discoverServerTools(
             server: McpServerConfig
@@ -1060,8 +1091,10 @@ export class MCPConnector {
                 return;
             }
             const cached = toolListCache.get(cacheKey);
+            const readFrom = serverIdentity(server);
 
-            if (cached && Date.now() < cached.cachedAt + CACHE_TTL) {
+            // A list read before the server was edited is not this server's: it is read again
+            if (cached && cached.readFrom === readFrom && Date.now() < cached.cachedAt + CACHE_TTL) {
                 // A list in the cache was read from a server that answered: a mark taken from Orbit's list while its
                 // `ok` was still on the way is old
                 MCPConnector.health.ok(botId, server.id);
@@ -1069,6 +1102,7 @@ export class MCPConnector {
                 for (const tool of cached.tools) {
                     stageTool(tool, server, cached.titles[tool.function.name], rawByName.get(tool.function.name));
                 }
+                if (cached.unsorted && !cached.sorting && options.suggest) save(server, cached, cached.unsorted.cut);
                 return;
             }
 
@@ -1094,12 +1128,14 @@ export class MCPConnector {
                         : undefined;
 
                 // Cache the result
-                const entry = {
+                const entry: CachedTools = {
                     tools: toolDefs,
                     titles,
                     raw,
                     cachedAt: Date.now(),
                     serverId: server.id,
+                    readFrom,
+                    ...(options.suggest ? {} : { unsorted: { cut: read.cut } }),
                 };
                 toolListCache.set(cacheKey, entry);
 
@@ -1111,10 +1147,7 @@ export class MCPConnector {
                 for (const toolDef of toolDefs) {
                     stageTool(toolDef, server, titles[toolDef.function.name], rawByName.get(toolDef.function.name));
                 }
-                void MCPConnector.saveListToOrbit(botId, server, raw, { adminApiUrl, adminApiToken }, options.suggest, read.cut).then((outcome) => {
-                    // Orbit did not get the list: forget it here too, so the next read tries to save it again (not in an hour)
-                    if (outcome.result === 'skipped' && !outcome.ownedByOrbit && toolListCache.get(cacheKey) === entry) toolListCache.delete(cacheKey);
-                });
+                save(server, entry, read.cut);
             } else {
                 console.warn(
                     `[MCPConnector] Server ${server.name} (${server.id}) returned no tools or invalid response`
@@ -1264,7 +1297,7 @@ export class MCPConnector {
         const raw = read.tools;
         const { tools, titles } = this.toDefinitions(raw);
         const cacheKey = `${botId}:${server.id}`;
-        const entry = { tools, titles, raw, cachedAt: Date.now(), serverId: server.id };
+        const entry: CachedTools = { tools, titles, raw, cachedAt: Date.now(), serverId: server.id, readFrom: serverIdentity(server) };
         toolListCache.set(cacheKey, entry);
         // Orbit did not hear it: the next read goes to the server again and tells Orbit again (this list only: one that replaced it stays)
         void told?.then((ok) => {
@@ -1273,6 +1306,7 @@ export class MCPConnector {
         const saved = await this.saveListToOrbit(botId, server, raw, { adminApiUrl, adminApiToken }, suggest, read.cut);
         // Orbit did not get it: the next read tries to save it again
         if (saved.result === 'skipped' && !saved.ownedByOrbit && toolListCache.get(cacheKey) === entry) toolListCache.delete(cacheKey);
+        if (saved.result !== 'skipped' && saved.unanswered) entry.unsorted = { cut: read.cut };
         return { read: true, tools: raw.length, saved };
     }
 
