@@ -1,7 +1,7 @@
 /**
- * An App's answer in chat, read as a goal reads it (#2677): what nobody reads is taken out first, whole items only after that. One round's
- * results share the Brick's room here, so the step room does not cut them again in the middle of an item. Also the count of what still did
- * not reach the model: numbers only, never a word, a name or an id.
+ * An App's answer in chat (#2677). A round that fits the Brick's room goes as it came. One that does not is read as a goal reads it: what
+ * nobody reads is taken out first, whole items only after that; and its results share the room here, so the step room does not cut them
+ * again in the middle of an item. Also the count of what was taken out or did not reach the model: numbers only, never a word, a name or an id.
  */
 import { cleanedLength, fitAppAnswerCounted, isMailTool } from '../server/BrickAppAnswer';
 import { captureServerEvent } from './PostHogClient';
@@ -10,21 +10,23 @@ import { captureServerEvent } from './PostHogClient';
 export type AnswerPart = (value: unknown, today: string) => string;
 export const asToday: AnswerPart = (_value, today) => today;
 
-/** App answers that lost whole items or were cut, and the characters that took. */
+/** App answers that lost whole items or were cut, and the characters that took; those only cleaned to make room are counted apart. */
 export interface AppLoss {
     shortened: number;
+    cleaned: number;
     chars: number;
 }
 
-/** Something that asks for `want` characters of a room: `take` is told how many it may have, and says how many it used. */
+/** Something that asks for `want` characters of a room, and can use up to `most` of it: `take` is told how many it may have, and says how many it used. */
 export interface Sharer {
     want: number;
+    most?: number;
     take(max: number): number;
 }
 
 /**
  * Shares a room, shortest first, so what a short one leaves goes to longer ones. When all that is wanted fits, each may also have what is
- * spare (to keep what it would otherwise take out); when it does not, each has at most an even share of what is left.
+ * spare, up to its `most` (to keep what it would otherwise take out); when it does not, each has at most an even share of what is left.
  */
 export function shareRoom(sharers: Sharer[], room: number): void {
     const order = [...sharers].sort((a, b) => a.want - b.want);
@@ -32,7 +34,7 @@ export function shareRoom(sharers: Sharer[], room: number): void {
     let wanted = order.reduce((total, one) => total + one.want, 0);
     order.forEach((one, i) => {
         const spare = left - wanted;
-        const max = spare >= 0 ? one.want + spare : Math.max(0, Math.min(one.want, Math.floor(left / (order.length - i))));
+        const max = spare >= 0 ? Math.min(one.most ?? Infinity, one.want + spare) : Math.max(0, Math.min(one.want, Math.floor(left / (order.length - i))));
         left -= one.take(max);
         wanted -= one.want;
     });
@@ -45,27 +47,29 @@ interface Piece {
     mail: boolean;
     text: string;
     lost: number;
+    cleaned: boolean;
 }
 
 /** A piece in at most `max` characters. As it is written today when there is nothing to take out and it fits, or when cleaning it fails. */
 function fitPiece(piece: Piece, max: number): number {
     try {
         const asIs = typeof piece.value === 'string' ? piece.value : JSON.stringify(piece.value);
-        let fitted = fitAppAnswerCounted(piece.value, max, piece.mail);
+        let fitted = fitAppAnswerCounted(piece.value, max, piece.mail, { chat: true });
         // The note of a cut comes on top of the room asked for: ask again for that much less
         const over = fitted.text.length - max;
-        if (fitted.lost && over > 0) fitted = fitAppAnswerCounted(piece.value, Math.max(0, max - over), piece.mail);
+        if (fitted.lost && over > 0) fitted = fitAppAnswerCounted(piece.value, Math.max(0, max - over), piece.mail, { chat: true });
         piece.text = fitted.text === asIs ? piece.today : fitted.text;
         piece.lost = fitted.lost;
+        piece.cleaned = fitted.cleaned;
     } catch {
         piece.text = piece.today;
     }
     return piece.text.length;
 }
 
-function wantOf(piece: Piece): number {
+function wantOf(piece: Piece, links: boolean): number {
     try {
-        return cleanedLength(piece.value, piece.mail);
+        return cleanedLength(piece.value, piece.mail, { links });
     } catch {
         return piece.today.length;
     }
@@ -85,7 +89,7 @@ export interface RoundOfResults<R> {
     loss: AppLoss;
 }
 
-/** The text of each result of one round, in order: App answers cleaned and, with everything else in the round, sized to the room. */
+/** The text of each result of one round, in order: as today when the round fits, else App answers cleaned and sized to the room. */
 export function appResultsInChat<R extends { id: string; name: string }>(results: R[], round: RoundOfResults<R>): string[] {
     const pieces: Piece[] = [];
     const others: { length: number }[] = [];
@@ -96,7 +100,7 @@ export function appResultsInChat<R extends { id: string; name: string }>(results
         const before = pieces.length;
         let frame = 0;
         const text = round.format(result, (value, asWritten) => {
-            if (app) pieces.push({ result: at, value, today: asWritten, mail: isMailTool(result.name, app.serverName), text: asWritten, lost: 0 });
+            if (app) pieces.push({ result: at, value, today: asWritten, mail: isMailTool(result.name, app.serverName), text: asWritten, lost: 0, cleaned: false });
             frame += asWritten.length;
             return asWritten;
         });
@@ -112,28 +116,36 @@ export function appResultsInChat<R extends { id: string; name: string }>(results
     const beside = content.length + (reasoning?.length ?? 0) + calls.reduce((total, call) => total + call.name.length + call.arguments.length, 0);
     const full = Math.max(0, round.room - beside - around);
     const otherChars = others.reduce((total, one) => total + one.length, 0);
-    const tooMuch = pieces.reduce((total, one) => total + one.today.length, 0) + otherChars > full;
-    const wants = pieces.map((piece) => (tooMuch ? wantOf(piece) : piece.today.length));
-    // What fits the whole room, as it is or once cleaned, is not shortened. Only when something must be is the tenth a goal's answer leaves
-    // free kept too (less when what the model said and called already takes more than that)
-    const fits = !tooMuch || wants.reduce((total, want) => total + want, otherChars) <= full;
-    const room = fits ? full : Math.max(0, Math.min(Math.floor(round.room * 0.9), round.room - beside) - around);
+    if (pieces.reduce((total, one) => total + one.today.length, otherChars) <= full) return today;
+
+    const fitsFull = (wants: number[]) => wants.reduce((total, want) => total + want, otherChars) <= full;
+    const linked = pieces.map((piece) => wantOf(piece, true));
+    // Link addresses are given up only when the cleaned answers do not fit with them
+    const allLinked = fitsFull(linked);
+    const wants = allLinked ? linked : pieces.map((piece) => wantOf(piece, false));
+    // What fits the whole room once cleaned loses no item. Only when something must is the tenth a goal's answer leaves free kept too
+    // (less when what the model said and called already takes more than that)
+    const room = allLinked || fitsFull(wants) ? full : Math.max(0, Math.min(Math.floor(round.room * 0.9), round.room - beside) - around);
     shareRoom(
         [
-            ...pieces.map((piece, i) => ({ want: wants[i]!, take: (max: number) => fitPiece(piece, max) })),
+            ...pieces.map((piece, i) => ({ want: wants[i]!, most: allLinked ? undefined : linked[i], take: (max: number) => fitPiece(piece, max) })),
             // Other results are not shortened here, but they take their share: the step room cuts them to about that
             ...others.map((one) => ({ want: one.length, take: (max: number) => Math.min(one.length, max) })),
         ],
         room
     );
 
-    const lost = new Set<number>();
+    const shortened = new Set<number>();
+    const cleaned = new Set<number>();
     for (const piece of pieces) {
+        if (piece.cleaned) cleaned.add(piece.result);
         if (!piece.lost) continue;
-        lost.add(piece.result);
+        shortened.add(piece.result);
         round.loss.chars += piece.lost;
     }
-    round.loss.shortened += lost.size;
+    // An answer is counted in one of the two only
+    round.loss.shortened += shortened.size;
+    round.loss.cleaned += [...cleaned].filter((result) => !shortened.has(result)).length;
 
     let next = 0;
     return results.map((result, at) => {
@@ -142,20 +154,21 @@ export function appResultsInChat<R extends { id: string; name: string }>(results
     });
 }
 
-/** One event for a reply or run that could not give its model everything, and none otherwise. Never throws, never waited for. */
+/** One event for a reply or run that took something out to fit, or could not give its model everything, and none otherwise. Never throws, never waited for. */
 export function reportRoomLoss(
     place: 'direct' | 'room' | 'goal',
     roomChars: number,
     room: { cut: number; setAside: number; chars: number },
-    apps: AppLoss = { shortened: 0, chars: 0 }
+    apps: AppLoss = { shortened: 0, cleaned: 0, chars: 0 }
 ): void {
     try {
-        if (!room.cut && !room.setAside && !apps.shortened) return;
+        if (!room.cut && !room.setAside && !apps.shortened && !apps.cleaned) return;
         // One id for everyone: which Brick, person or conversation it was is not sent
         captureServerEvent('bot-server', 'tool_results_shortened', {
             results_cut: room.cut,
             results_set_aside: room.setAside,
             app_answers_shortened: apps.shortened,
+            app_answers_cleaned: apps.cleaned,
             characters_lost: room.chars + apps.chars,
             place,
             room_chars: roomChars,

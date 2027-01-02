@@ -8,7 +8,7 @@ import { MCPConnector } from '../mcp/MCPConnector';
 import { appResultsInChat, reportRoomLoss, shareRoom } from '../ai/appAnswersInChat';
 import { StepRoom } from '../ai/replySteps';
 import { allowed, SERVER_EVENTS } from '../ai/telemetryAllowlist';
-import { cleanedLength } from '../server/BrickAppAnswer';
+import { cleanedLength, fitAppAnswer, fitAppAnswerCounted } from '../server/BrickAppAnswer';
 import { captureServerEvent } from '../ai/PostHogClient';
 
 const broken = vi.hoisted(() => ({ cleaning: false }));
@@ -171,8 +171,8 @@ describe('an App answer in chat', () => {
         expect(content).not.toContain('Only the first');
         expect(content).not.toContain('Showing');
         expect(content).not.toContain('Received');
-        // Only clutter went: nothing to count
-        expect(events()).toHaveLength(0);
+        // Only clutter went: counted as cleaned, nothing lost
+        expect(events()[0]![2]).toMatchObject({ app_answers_cleaned: 1, app_answers_shortened: 0, characters_lost: 0 });
     });
 
     it('leaves whole items out of a long list, says so, and counts it without a word of it', async () => {
@@ -185,7 +185,7 @@ describe('an App answer in chat', () => {
         expect(events()).toHaveLength(1);
         const [distinctId, event, properties] = events()[0]!;
         expect([distinctId, event]).toEqual(['bot-server', 'tool_results_shortened']);
-        expect(properties).toEqual({ results_cut: 0, results_set_aside: 0, app_answers_shortened: 1, characters_lost: expect.any(Number), place: 'direct', room_chars: ROOM });
+        expect(properties).toEqual({ results_cut: 0, results_set_aside: 0, app_answers_shortened: 1, app_answers_cleaned: 0, characters_lost: expect.any(Number), place: 'direct', room_chars: ROOM });
         expect(properties.characters_lost as number).toBeGreaterThan(100_000);
         expect(allowed(event, SERVER_EVENTS[event]!, properties)).toEqual(properties);
     });
@@ -301,15 +301,17 @@ describe('an App answer in chat', () => {
         expect(read(content!).messages).toHaveLength(20);
         expect(content).not.toContain('Only the first');
         expect(content).not.toContain('Showing');
-        expect(events()).toHaveLength(0);
+        expect(events()[0]![2]).toMatchObject({ app_answers_cleaned: 1, app_answers_shortened: 0, characters_lost: 0 });
     });
 
     it('is written as before when cleaning it fails', async () => {
         broken.cleaning = true;
-        const answer = blocks({ messages: [mail(1, 2_000)] });
+        const answer = blocks({ messages: [mail(1, 40_000)] });
         apps([['GMAIL_FETCH_EMAILS', answer]]);
         const [content] = await reply(buildService(), ['GMAIL_FETCH_EMAILS']);
-        expect(content).toBe(`GMAIL_FETCH_EMAILS: ${answer[0]!.text}`);
+        // As written today, so the room cuts it as it did
+        expect(content!.startsWith(`GMAIL_FETCH_EMAILS: ${answer[0]!.text.slice(0, 50_000)}`)).toBe(true);
+        expect(content).toContain('Only the first');
     });
 
     it('is counted when the reply then fails or is stopped', async () => {
@@ -332,19 +334,135 @@ describe('an App answer in chat', () => {
     });
 });
 
+/** An HTML-only newsletter, mostly markup, with these links in it. */
+const newsletter = (links: string[], markup: number) =>
+    `<html><body>${links.map((href, i) => `<p style="${'margin:0;'.repeat(20)}"><a class="x" href="${href}">Story ${i}</a></p>`).join('')}${'<div style="padding:0;margin:0;font-family:Arial,sans-serif"></div>'.repeat(Math.ceil(markup / 68))}</body></html>`;
+const encoded = (text: string) => Buffer.from(text).toString('base64url');
+/** A message as a mail service's own API gives it: every body encoded, a snippet beside them. */
+const apiMail = (n: number, parts: Array<[mimeType: string, text: string]>) => ({
+    id: `m${n}`,
+    threadId: `t${n}`,
+    snippet: `Snippet ${n}`,
+    payload: { mimeType: 'multipart/alternative', body: { size: 0 }, parts: parts.map(([mimeType, text]) => ({ mimeType, filename: '', body: { data: encoded(text) } })) },
+});
+
+describe('links and words in what is read from HTML or from an encoded body', () => {
+    it('keeps the links of a newsletter, however they are written', async () => {
+        const html = newsletter(['https://example.com/a?x=1&amp;y=2', 'https://example.com/b'], 100_000).replace(
+            '</body>',
+            `<a href='https://example.com/c'>Third</a> <a href=https://example.com/d>Fourth</a> <a href="mailto:news@example.com">news@example.com</a> <a href="https://example.com/e"><img src="x.png"></a> <a href="/relative">Local</a></body>`
+        );
+        apps([['GMAIL_FETCH_EMAILS', blocks({ subject: 'Weekly', html })]]);
+        const [content] = await reply(buildService(), ['GMAIL_FETCH_EMAILS']);
+        const text = read(content!).html as string;
+        for (const link of ['Story 0 (https://example.com/a?x=1&y=2)', 'Story 1 (https://example.com/b)', 'Third (https://example.com/c)', 'Fourth (https://example.com/d)', 'mailto:news@example.com', 'https://example.com/e']) {
+            expect(text).toContain(link);
+        }
+        expect(text).not.toContain('(mailto:');
+        expect(text).not.toContain('relative');
+        expect(text).toMatch(/\[Read from HTML: [\d,]+ characters of markup left out\.\]$/);
+        expect(events()[0]![2]).toMatchObject({ app_answers_cleaned: 1, app_answers_shortened: 0, characters_lost: 0 });
+    });
+
+    it('leaves the link addresses out, and says so, only when they do not fit', async () => {
+        const links = Array.from({ length: 10 }, (_, i) => `https://example.com/t/${'q'.repeat(500)}${i}`);
+        apps([['GMAIL_FETCH_EMAILS', blocks({ subject: 'Weekly', html: newsletter(links, 2_000).replace('</body>', '<p>Run start() now.</p></body>') })]]);
+        const [content] = await reply(buildService({ roomChars: 2_000 }), ['GMAIL_FETCH_EMAILS']);
+        const text = read(content!).html as string;
+        for (let i = 0; i < 10; i++) expect(text).toContain(`Story ${i}`);
+        expect(text).not.toContain('https://');
+        expect(text).toContain('Run start() now.');
+        expect(text).toMatch(/Story 9\n/);
+        expect(text).toContain('Its links were left out to make room.');
+        expect(events()[0]![2]).toMatchObject({ app_answers_cleaned: 1, app_answers_shortened: 0, characters_lost: 0 });
+    });
+
+    it('shows all 20 newsletters full of long tracking links', async () => {
+        const links = Array.from({ length: 30 }, (_, i) => `https://example.com/t/${'q'.repeat(400)}${i}`);
+        apps([['GMAIL_FETCH_EMAILS', blocks({ messages: Array.from({ length: 20 }, (_, n) => ({ subject: `Subject ${n}.`, html: newsletter(links, 2_000) })) })]]);
+        const [content] = await reply(buildService(), ['GMAIL_FETCH_EMAILS']);
+        for (let n = 0; n < 20; n++) expect(content).toContain(`Subject ${n}.`);
+        expect(content).not.toContain('Showing');
+        expect(content).not.toContain('Only the first');
+        expect(events()[0]![2]).toMatchObject({ app_answers_shortened: 0 });
+    });
+
+    it('writes links quickly on a large page of unclosed tags and quotes', () => {
+        const started = Date.now();
+        fitAppAnswerCounted({ html: `<html><body>${'<a href="x <a '.repeat(20_000)}<p>end</p>` }, 1_000, true, { chat: true });
+        expect(Date.now() - started).toBeLessThan(3_000);
+    });
+
+    it('reads the only copy of a mail\'s words, plain before HTML, and leaves an attachment out', async () => {
+        const messages = Array.from({ length: 3 }, (_, n) => apiMail(n, [['text/html', newsletter([], 3_000)], ['text/plain', `Words of mail ${n}. ${prose(30_000)}`]]));
+        const htmlOnly = apiMail(3, [['text/html', newsletter(['https://example.com/only'], 3_000)]]);
+        const attached = apiMail(4, [['text/plain', `Attached file. ${prose(3_000)}`]]);
+        attached.payload.parts[0]!.filename = 'notes.txt';
+        apps([['GMAIL_FETCH_EMAILS', blocks({ messages: [...messages, htmlOnly, attached] })]]);
+        const [content] = await reply(buildService({ roomChars: 110_000 }), ['GMAIL_FETCH_EMAILS']);
+        for (let n = 0; n < 3; n++) expect(content).toContain(`Words of mail ${n}.`);
+        expect(content).toContain('Story 0 (https://example.com/only)');
+        expect(content).not.toContain('Attached file');
+        // The HTML copy of a message that has a plain one stays out
+        expect(content!.match(/encoded content left out/g)).toHaveLength(4);
+    });
+
+    it('gives one copy when a message already has its words in another field', async () => {
+        const words = `Words once. ${prose(40_000)}`;
+        const messages = [
+            { ...apiMail(1, [['text/plain', words]]), messageText: words },
+            { ...apiMail(2, [['text/html', `<html><body><p>Other words. ${prose(40_000)}</p></body></html>`]]), html: `<html><body><p>Other words. ${prose(40_000)}</p></body></html>` },
+        ];
+        apps([['GMAIL_FETCH_EMAILS', blocks({ messages })]]);
+        const [content] = await reply(buildService({ roomChars: 100_000 }), ['GMAIL_FETCH_EMAILS']);
+        expect(content!.match(/Words once\./g)).toHaveLength(1);
+        expect(content!.match(/Other words\./g)).toHaveLength(1);
+        expect(content!.match(/encoded content left out/g)).toHaveLength(2);
+    });
+
+    it('leaves a non-mail App\'s encoded document as it came when the answer fits', async () => {
+        const answer = blocks({ name: 'doc.bin', data: encoded(prose(5_000)), html: newsletter(['https://example.com/a'], 2_000) });
+        apps([['get_doc', answer]]);
+        const [content] = await reply(buildService(), ['get_doc']);
+        expect(content).toBe(`get_doc: ${answer[0]!.text}`);
+        expect(events()).toHaveLength(0);
+    });
+
+    it('says the markup of a too long page source was left out', async () => {
+        apps([['get_source', [{ type: 'text', text: newsletter(['https://example.com/a'], 100_000) }]]]);
+        const [content] = await reply(buildService(), ['get_source']);
+        expect(content).toContain('Story 0 (https://example.com/a)');
+        expect(content).toMatch(/\[Read from HTML: 9\d,\d{3} characters of markup left out\.\]$/);
+    });
+
+    it('does not change what a goal reads', () => {
+        const answer = { messages: [apiMail(1, [['text/plain', prose(3_000)]])], html: newsletter(['https://example.com/a'], 100_000) };
+        const text = fitAppAnswer(answer, 10_000, true);
+        expect(text).toContain('encoded content left out');
+        expect(text).not.toContain('https://example.com/a');
+        expect(text).not.toContain('Read from HTML');
+    });
+
+    it('counts cleaned and shortened answers apart', async () => {
+        apps([['get_source', [{ type: 'text', text: newsletter([], 100_000) }]], ['list_rows', blocks(rows(200))]]);
+        await reply(buildService(), ['get_source', 'list_rows']);
+        expect(events()[0]![2]).toMatchObject({ app_answers_cleaned: 1, app_answers_shortened: 1 });
+    });
+});
+
 describe('what is not from a tool server', () => {
     const service = new AIService(null!, null!, '');
     const format = (r: any, part: any) => service['formatToolResult'](r, 'bot-1', false, part);
-    const round = (room: number) => ({ format, app: () => undefined, note: () => undefined, room, said: { content: '', calls: [] }, loss: { shortened: 0, chars: 0 } });
+    const round = (room: number) => ({ format, app: () => undefined, note: () => undefined, room, said: { content: '', calls: [] }, loss: { shortened: 0, cleaned: 0, chars: 0 } });
 
     it('is left as it was, however long: a built-in tool and an Instant App', () => {
         const results = [
             { id: '1', name: 'get_bot_position', result: { x: 1, y: 2 } },
             { id: '2', name: 'instant_app_weather', result: { rows: rows(200), html: mail(1, 5_000).html } },
         ];
-        const loss = { shortened: 0, chars: 0 };
+        const loss = { shortened: 0, cleaned: 0, chars: 0 };
         expect(appResultsInChat(results, { ...round(1_000), loss })).toEqual(results.map((r) => service['formatToolResult'](r, 'bot-1', false)));
-        expect(loss).toEqual({ shortened: 0, chars: 0 });
+        expect(loss).toEqual({ shortened: 0, cleaned: 0, chars: 0 });
     });
 
     it('still takes its share of the room beside an App answer', () => {
