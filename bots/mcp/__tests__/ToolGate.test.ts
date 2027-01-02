@@ -481,3 +481,34 @@ describe('a GitHub change that may touch a workflow (Change workflow files, cons
         expect(await gateWith(github(), 'not_allowed').gate.decide(commit())).toMatchObject({ kind: 'run' });
     });
 });
+
+describe('words said out loud (#2004)', () => {
+    const open: Record<ToolHeading, ToolSetting> = { looksUp: 'rightAway', makesNew: 'rightAway', changesThings: 'rightAway', deletesOrSends: 'rightAway' };
+    const args = { to: 'ali' };
+
+    it.each(['makesNew', 'changesThings', 'deletesOrSends'] as const)('asks on a card for what %s, set to run right away', async (heading) => {
+        const { gate } = gateFor(policy({ settings: open, tools: [['tool', { heading }]] }));
+        expect(await gate.decide(call({ spoken: true, args }))).toEqual({ kind: 'ask', heading, notReviewed: false, policyRevision: 7, fingerprint: 'fp' });
+        expect(await gate.decide(call({ args }))).toMatchObject({ kind: 'run', heading });
+        // Only offered to the model, not called: nothing to hold
+        expect(await gate.decide(call({ spoken: true }))).toMatchObject({ kind: 'run' });
+    });
+
+    it('looks things up as before, and never uses a server that was not checked', async () => {
+        const { gate } = gateFor(policy({ settings: open, tools: [['tool', { heading: 'looksUp' }]] }));
+        expect(await gate.decide(call({ spoken: true, args }))).toMatchObject({ kind: 'run', heading: 'looksUp' });
+        const unchecked = gateFor(policy({ state: 'notCheckedYet' }));
+        expect(await unchecked.gate.decide(call({ spoken: true, args }))).toMatchObject({ kind: 'refuse', why: 'voice_unchecked' });
+    });
+
+    it("asks for each action of a ready-made App's batch that does something", async () => {
+        const served = policy({ kind: 'appActions', settings: open, tools: [['GMAIL_SEND_EMAIL', { heading: 'deletesOrSends' }], ['GMAIL_FETCH_EMAILS', { heading: 'looksUp' }]] });
+        const { gate } = gateFor(served);
+        const batch = call({ toolName: 'COMPOSIO_MULTI_EXECUTE_TOOL', spoken: true, args: { tools: [{ tool_slug: 'GMAIL_SEND_EMAIL', arguments: {} }, { tool_slug: 'GMAIL_FETCH_EMAILS', arguments: {} }] } });
+        const split = await gate.split(batch);
+        expect(split.kind === 'parts' && split.parts.map((part) => part.decision.kind)).toEqual(['ask', 'run']);
+        const typed = await gate.split({ ...batch, spoken: false });
+        expect(typed.kind === 'parts' && typed.parts.map((part) => part.decision.kind)).toEqual(['run', 'run']);
+        expect(await gate.decide(batch)).toMatchObject({ kind: 'ask', heading: 'deletesOrSends' });
+    });
+});

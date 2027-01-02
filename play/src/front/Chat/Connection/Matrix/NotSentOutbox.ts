@@ -15,7 +15,8 @@
  *
  * There is one outbox for each SDK room, however many times the chat's own room object is made for it.
  */
-import { EventStatus, EventType, RelationType, RoomEvent } from "matrix-js-sdk";
+import { CALL_SPOKEN_KEY } from "@workadventure/shared-utils/src/Space/callSpaceName";
+import { EventStatus, EventType, MatrixError, RelationType, RoomEvent } from "matrix-js-sdk";
 import type { IEvent, MatrixClient, MatrixEvent, Room } from "matrix-js-sdk";
 import type { Readable } from "svelte/store";
 import { writable } from "svelte/store";
@@ -117,6 +118,7 @@ export class NotSentOutbox {
         this.client = room.client;
         this.generation = signInOf(this.client);
         keepQueueAfterRefusal(this.client);
+        keepSpokenBetweenTwo(this.client);
         room.on(RoomEvent.LocalEchoUpdated, this.onLocalEcho);
         this.ready = this.restore().catch((error) => console.warn("Unable to read back the unsent messages", error));
     }
@@ -370,6 +372,11 @@ export class NotSentOutbox {
     }
 }
 
+/** Nobody but the person and one other, joined or invited. */
+function isChatOfTwo(room: Room): boolean {
+    return room.getJoinedMemberCount() + room.getInvitedMemberCount() === 2;
+}
+
 /** What the person wrote or attached: the only thing kept when refused. An edit is not: its editor still holds the words. */
 function isMessage(event: MatrixEvent): boolean {
     return event.getType() === EventType.RoomMessage && event.getRelation()?.rel_type !== RelationType.Replace;
@@ -382,6 +389,27 @@ interface QueueInternals {
 }
 
 const patched = new WeakSet<object>();
+const guarded = new WeakSet<object>();
+
+/**
+ * Words said in a call go only into the chat of the two of them. Asked at each request, so it also holds for the SDK's own
+ * retries, a message queued behind a slow one, and one sent again later. Refused here, it shows as "Not sent".
+ */
+function keepSpokenBetweenTwo(client: MatrixClient): void {
+    const scheduler = client.scheduler as unknown as { procFn?: (event: MatrixEvent) => Promise<unknown> } | undefined;
+    if (!scheduler || guarded.has(scheduler)) return;
+    const send = scheduler.procFn;
+    if (typeof send !== "function") return;
+    guarded.add(scheduler);
+    scheduler.procFn = (event) => {
+        const room = client.getRoom(event.getRoomId());
+        if (event.getContent()[CALL_SPOKEN_KEY] && !(room && isChatOfTwo(room))) {
+            // As a refusal by the server, which the SDK does not try again
+            return Promise.reject(new MatrixError({ errcode: "M_FORBIDDEN" }, 403));
+        }
+        return send(event);
+    };
+}
 
 /**
  * The SDK sends messages one behind the other, and when one is refused it fails everything queued behind it (in every chat) with

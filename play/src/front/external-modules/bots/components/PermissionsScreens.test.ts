@@ -31,7 +31,15 @@ const roles: BotRole[] = [
         name: "Everyone",
         color: "#999999",
         builtIn: true,
-        defaults: { chat: true, dm: false, summon: false, manage: false, change: false, deleteOrSend: false },
+        defaults: {
+            chat: true,
+            dm: false,
+            call: false,
+            summon: false,
+            manage: false,
+            change: false,
+            deleteOrSend: false,
+        },
     },
     {
         id: "role-member",
@@ -39,7 +47,7 @@ const roles: BotRole[] = [
         name: "Member",
         color: "#3b82f6",
         builtIn: true,
-        defaults: { chat: true, dm: true, summon: true, manage: false, change: true, deleteOrSend: false },
+        defaults: { chat: true, dm: true, call: false, summon: true, manage: false, change: true, deleteOrSend: false },
     },
 ];
 
@@ -52,6 +60,7 @@ function rule(partial: Partial<BotRule> = {}): BotRule {
         person: null,
         chat: "default",
         dm: "default",
+        call: "default",
         summon: "default",
         manage: "default",
         change: "default",
@@ -399,11 +408,47 @@ describe("the Permissions screens", () => {
         expect(text()).toContain("One to one with this Brick, from anywhere. Needs sign-in");
         expect(text()).toContain("Default here means Yes, from Member");
         expect(text()).toContain("Default here means No");
-        // Summon is the third group of three choices, after nearby chat and direct messages; No is its first
-        byTestId("bot-rule-no")[2].click();
+        // Summon is the fourth group of three choices, after nearby chat, direct messages and Call; No is its first
+        byTestId("bot-rule-no")[3].click();
         await settle();
         expect(mocks.saveBotRule).toHaveBeenCalledWith("b1", { roleId: "role-member" }, { summon: "no" });
         expect(get(botPermissionsStore)?.data?.rules[0].summon).toBe("no");
+    });
+
+    it("offers Call, No by default, and saves a Yes for it", async () => {
+        await open(permissions({ rules: [rule()] }));
+        mocks.saveBotRule.mockResolvedValue(rule({ call: "yes" }));
+        const component = new BotRuleScreen({
+            target,
+            props: { botId: "b1", botName: "Linear SH", ruleId: "r1", onClose: vi.fn() },
+        });
+        destroy = () => component.$destroy();
+        await settle();
+        expect(text()).toContain("Talk to this Brick out loud, from anywhere. Needs sign-in, and a Brick with a voice");
+        expect(byTestId("bot-rule-default-line")[2].textContent).toBe(
+            "Default here means No, so only you and this Brick's managers can call. Voice, access and usage settings still apply"
+        );
+        byTestId("bot-rule-yes")[2].click();
+        await settle();
+        expect(mocks.saveBotRule).toHaveBeenCalledWith("b1", { roleId: "role-member" }, { call: "yes" });
+        expect(get(botPermissionsStore)?.data?.rules[0].call).toBe("yes");
+    });
+
+    it("does not say Call is No for a role when Everyone's row on this bot says Yes", async () => {
+        const everyone = rule({
+            id: "r0",
+            roleId: "role-everyone",
+            role: { key: "everyone", name: "Everyone", color: "" },
+            call: "yes",
+        });
+        await open(permissions({ rules: [everyone, rule()] }));
+        const component = new BotRuleScreen({
+            target,
+            props: { botId: "b1", botName: "Linear SH", ruleId: "r1", onClose: vi.fn() },
+        });
+        destroy = () => component.$destroy();
+        await settle();
+        expect(byTestId("bot-rule-default-line")[2].textContent).toBe("Default here means Yes, from Everyone");
     });
 
     it("shows the two rows for changing, and deleting or sending, between Summon and Manage, and saves them", async () => {
@@ -419,6 +464,7 @@ describe("the Permissions screens", () => {
         expect(titles).toEqual([
             "Chat nearby",
             "Direct messages",
+            "Call",
             "Summon",
             "Ask this Brick to create and edit in Apps",
             "Ask this Brick to delete and send in Apps",
@@ -433,9 +479,9 @@ describe("the Permissions screens", () => {
         expect(text()).toContain("Member then goes back to the Member role's settings in Orbit");
         // Member's role gives changing but not deleting or sending, so Default means Yes for one and No for the other
         const defaults = byTestId("bot-rule-default-line").map((line) => line.textContent);
-        expect(defaults[3]).toBe("Default here means Yes, from Member");
-        expect(defaults[4]).toBe("Default here means No");
-        byTestId("bot-rule-yes")[4].click();
+        expect(defaults[4]).toBe("Default here means Yes, from Member");
+        expect(defaults[5]).toBe("Default here means No");
+        byTestId("bot-rule-yes")[5].click();
         await settle();
         expect(mocks.saveBotRule).toHaveBeenCalledWith("b1", { roleId: "role-member" }, { deleteOrSend: "yes" });
     });

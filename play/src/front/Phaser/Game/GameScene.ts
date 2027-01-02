@@ -69,6 +69,8 @@ import { refreshThisDeviceOnce } from "../../Notification/Push/PushDevice";
 import { clearHandsOffHere, myHandRaisedStore, raisedHandsStore } from "../../Space/RaiseHand/RaiseHandStore";
 import { attendeeCameraAreaSpacesStore, stopShowingCameraToSpeakers } from "../../Space/AttendeeCamera";
 import { shareOnACall } from "../../Chat/Bricks/Call/CallPresence";
+import { ownOnACallCaption } from "../../Chat/Bricks/Call/OnACallCaption";
+import { onACallStore } from "../../Chat/Bricks/Call/CallStore";
 import { bindPodiumToRaiseHand, clearStageState } from "../../Space/RaiseHand/PodiumStore";
 import { Loader } from "../Components/Loader";
 import { RemotePlayer } from "../Entity/RemotePlayer";
@@ -433,6 +435,7 @@ export class GameScene extends DirtyScene {
     private _userProviderMergerDeferred: Deferred<UserProviderMerger> = new Deferred();
     private unsubscribeChatBlockSync: (() => void) | undefined;
     private unsubscribeOnACall: (() => void) | undefined;
+    private unsubscribeOwnOnACall: (() => void) | undefined;
     private _worldUserCounter: ForwardableStore<number> = new ForwardableStore(0);
     private _worldPeopleCounter: ForwardableStore<number> = new ForwardableStore(0);
     // Everyone in the world space (the unfiltered source behind the People tab), undefined until the space is joined
@@ -1013,6 +1016,10 @@ export class GameScene extends DirtyScene {
 
         //notify game manager can to create currentUser in map
         this.createCurrentPlayer();
+        // "On a call" under our own name while a call with a Brick lasts (#2004)
+        this.unsubscribeOwnOnACall = ownOnACallCaption(onACallStore, LL).subscribe((caption) =>
+            this.CurrentPlayer.setCaption(caption)
+        );
         this.removeAllRemotePlayers(); //cleanup the list  of remote players in case the scene was rebooted
 
         this.tryMovePlayerWithMoveToParameter();
@@ -1370,6 +1377,8 @@ export class GameScene extends DirtyScene {
         this.unsubscribeChatBlockSync = undefined;
         this.unsubscribeOnACall?.();
         this.unsubscribeOnACall = undefined;
+        this.unsubscribeOwnOnACall?.();
+        this.unsubscribeOwnOnACall = undefined;
         // No broadcast join may land on a destroyed registry.
         this.broadcastSceneClosing = true;
         this.pendingBroadcastJoins.clear();

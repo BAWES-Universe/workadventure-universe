@@ -42,6 +42,11 @@ describe("Connect from a Brick's card in a chat (#2001)", () => {
         expect(steps.carryOn).toHaveBeenCalledWith({ app: "notion", name: "Notion" });
     });
 
+    it("carries on saying which card was tapped (#2004)", async () => {
+        await connectFromCard(offer({ state: "connected", connectionId: "c1", card: "txn-1" }), "b1", steps);
+        expect(steps.carryOn).toHaveBeenCalledWith({ app: "notion", name: "Notion", card: "txn-1" });
+    });
+
     it("says so, and only that, when the Brick was let use it but could not be told to carry on", async () => {
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
         vi.mocked(steps.carryOn).mockRejectedValue(new Error("not now"));

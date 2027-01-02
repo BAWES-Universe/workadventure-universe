@@ -23,6 +23,7 @@ import { invitesEnabledStore, ringStore } from "../../Chat/Stores/RingStore";
 import { isBotUser } from "../../Chat/UserProvider/ChatUserMapper";
 import { botIdFromChatId } from "../../Chat/Bots/BotChatStatus";
 import { visitingCaptionStore } from "../../Chat/Bricks/BrickVisitCaption";
+import { onACallCaption } from "../../Chat/Bricks/Call/OnACallCaption";
 import { botDmAccessCache } from "../../Chat/Bots/BotStatusStore";
 import { friendMenuAction } from "../../Chat/Components/UserList/FriendMenuAction";
 import { CardAnswers, CARD_ANSWER_KEPT_MS } from "../../Components/ActionsMenu/cardAnswers";
@@ -98,10 +99,11 @@ export class RemotePlayer extends Character implements ActivatableInterface {
      * The tags come with the world's user list, which may arrive just after the player, so this follows the list.
      */
     private watchVisiting(scene: GameScene): void {
-        if (!this.userUuid.startsWith("bot-")) return;
-        this.visitingUnsubscriber = visitingCaptionStore(scene.allUsersInWorldStore, LL, this.userUuid).subscribe(
-            (caption) => this.setCaption(caption)
-        );
+        // A person has one caption of their own: "On a call" while they are on a call with a Brick (#2004)
+        const caption = this.userUuid.startsWith("bot-")
+            ? visitingCaptionStore(scene.allUsersInWorldStore, LL, this.userUuid)
+            : onACallCaption(scene.allUsersInWorldStore, LL, this.userUuid);
+        this.visitingUnsubscriber = caption.subscribe((text) => this.setCaption(text));
     }
 
     public updatePosition(position: PositionMessage): void {

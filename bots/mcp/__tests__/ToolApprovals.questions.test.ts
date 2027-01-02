@@ -72,6 +72,14 @@ describe('question cards through ToolApprovals', () => {
         expect(s.orbit.supersede).toHaveBeenCalledTimes(1);
     });
 
+    it.each(['The second one', 'Yes.', 'لو سمحت البوب'])('closes a question card as answered out loud on "%s" said in a call, and no approval card (#2004)', async (words) => {
+        const s = setup();
+        await s.approvals.askQuestion({ botId: 'b1', roomId: '!dm', person, asked });
+        await s.approvals.onPersonMessage('b1', '!dm', person, words);
+        expect(s.field().answer).toEqual({ spoken: true });
+        expect(s.orbit.supersede).not.toHaveBeenCalled();
+    });
+
     it('answers a question out loud in a bubble', async () => {
         const s = setup();
         const bubble: Asker = { ...person, playerId: 4 };

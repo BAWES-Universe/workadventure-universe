@@ -570,6 +570,59 @@ describe("a maker's key or a provider that is not working", () => {
     });
 });
 
+describe('a reply that cannot be said, so a call ends (#2004)', () => {
+    const heard = (b: ReturnType<typeof bot>) => {
+        const stays = vi.fn();
+        b.calls.onStaysText = stays;
+        return stays;
+    };
+
+    it('is told when voice has been turned off mid-call', async () => {
+        const b = bot();
+        const stays = heard(b);
+        await b.connect();
+        b.state.active = { speaks: false, reason: 'off' };
+        await b.say(reply(1));
+        expect(b.says()).toEqual([]);
+        expect(stays).toHaveBeenCalledWith(SPACE);
+    });
+
+    it('is told when the allowance check fails', async () => {
+        const b = bot();
+        const stays = heard(b);
+        await b.connect();
+        b.orbit.checkVoiceAllowance.mockRejectedValue(new Error('down'));
+        await b.say(reply(1));
+        expect(b.says()).toEqual([]);
+        expect(stays).toHaveBeenCalledWith(SPACE);
+    });
+
+    it('is told when the voice settings cannot be read', async () => {
+        const b = bot();
+        const stays = heard(b);
+        await b.connect();
+        Object.defineProperty(b.state, 'active', {
+            get: () => {
+                throw new Error('down');
+            },
+        });
+        await b.say(reply(1));
+        expect(b.says()).toEqual([]);
+        expect(stays).toHaveBeenCalledWith(SPACE);
+    });
+
+    it('is not told for a reply that is said, or one refused by the allowance (that pauses voice, which ends a call itself)', async () => {
+        const b = bot();
+        const stays = heard(b);
+        await b.connect();
+        await b.say(reply(1));
+        b.state.fallback = { allowed: false, resetsAt: 'x' };
+        await b.say(reply(2));
+        expect(b.lines).toHaveLength(1);
+        expect(stays).not.toHaveBeenCalled();
+    });
+});
+
 describe('the gate', () => {
     it('asks nothing for a turn without a person and says yes', async () => {
         const orbit = { checkVoiceAllowance: vi.fn(), releaseVoiceReply: vi.fn() };

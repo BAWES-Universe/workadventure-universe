@@ -49,6 +49,7 @@ function rule(partial: Partial<BotRule> = {}): BotRule {
         person: null,
         chat: "default",
         dm: "default",
+        call: "default",
         summon: "default",
         manage: "default",
         change: "default",

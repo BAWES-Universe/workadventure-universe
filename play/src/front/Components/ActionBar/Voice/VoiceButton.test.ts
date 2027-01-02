@@ -57,7 +57,7 @@ vi.mock("../../../../i18n/i18n-svelte", async () => {
 });
 
 import type { SpaceInterface, SpaceUserExtended } from "../../../Space/SpaceInterface";
-import { trackVoiceSpace, voiceChoiceStore, watchBotAudio } from "../../../Chat/Bots/VoiceBots";
+import { silencedVoiceBotsStore, trackVoiceSpace, voiceChoiceStore, watchBotAudio } from "../../../Chat/Bots/VoiceBots";
 import VoiceButton from "./VoiceButton.svelte";
 
 const user = (spaceUserId: string, extra: object = {}) =>
@@ -71,12 +71,12 @@ const user = (spaceUserId: string, extra: object = {}) =>
     } as unknown as SpaceUserExtended);
 const nora = user("b1", { uuid: "bot-1", tags: ["bot", "voice-bot"], name: "Nora" });
 
-function fakeSpace() {
+function fakeSpace(name = "bubble-1") {
     const users = writable(new Map<string, SpaceUserExtended>([["me", user("me")]]));
     const statuses = new Subject<unknown>();
     const streams = new Subject<unknown>();
     const space = {
-        getName: () => "bubble-1",
+        getName: () => name,
         mySpaceUserId: "me",
         destroyed: false,
         usersStore: users,
@@ -110,6 +110,22 @@ const settle = async () => {
     });
     await tick();
 };
+
+describe("a bot's sound where the saved choice is not to hear bots", () => {
+    it.each([
+        ["is off in a bubble", "bubble-1", ["b1"]],
+        ["plays in a call we asked for (#2004)", "call__62_75_63", []],
+    ])("%s", async (_what, spaceName, silenced) => {
+        const t = fakeSpace(spaceName);
+        const stop = trackVoiceSpace(t.space);
+        t.join(nora);
+        voiceChoiceStore.choose("text_only");
+        await settle();
+        expect([...get(silencedVoiceBotsStore)]).toEqual(silenced);
+        stop();
+        voiceChoiceStore.choose("talk");
+    });
+});
 
 describe("the Voice button", () => {
     let component: VoiceButton | undefined;
@@ -214,6 +230,38 @@ describe("the Voice button", () => {
             await settle();
             expect(target.querySelector("[data-testid=voice-play-audio]")).toBeNull();
             expect(label()).toBe("Voice with Nora: talk and listen");
+        } finally {
+            unwatch();
+        }
+    });
+
+    it("in a call is there only while its sound is held back, whatever the saved choice, and the tap plays it (#2004)", async () => {
+        stop?.();
+        t = fakeSpace("call__62_75_63");
+        stop = trackVoiceSpace(t.space);
+        voiceChoiceStore.choose("text_only");
+        t.join(nora);
+        t.say("on");
+        await settle();
+        // Its choice and Stop do nothing in a call
+        expect(button().disabled).toBe(true);
+        const element = {
+            srcObject: {},
+            play: vi.fn().mockRejectedValue(Object.assign(new Error("blocked"), { name: "NotAllowedError" })),
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+        };
+        const unwatch = watchBotAudio("b1", element as unknown as HTMLMediaElement);
+        try {
+            await settle();
+            expect(label()).toBe("Voice with Nora: tap to hear");
+            element.play.mockClear();
+            element.play.mockResolvedValue(undefined);
+            button().click();
+            expect(element.play).toHaveBeenCalledTimes(1);
+            expect(target.querySelector("[data-testid=voice-menu]")).toBeNull();
+            await settle();
+            expect(button().disabled).toBe(true);
         } finally {
             unwatch();
         }

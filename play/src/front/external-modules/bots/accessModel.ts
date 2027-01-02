@@ -3,10 +3,11 @@
 
 export type RuleValue = "yes" | "no" | "default";
 /**
- * What a rule can say something about. `dm` is direct messages, from anywhere. `change` is having the bot make or edit
- * things with its tools, `deleteOrSend` is having it delete or send things (Orbit's two role permissions, #737).
+ * What a rule can say something about. `dm` is direct messages, from anywhere. `call` is talking to the bot out loud:
+ * no role gives it, so its Default is No. `change` is having the bot make or edit things with its tools, `deleteOrSend`
+ * is having it delete or send things (Orbit's two role permissions, #737).
  */
-export type RuleAction = "chat" | "dm" | "summon" | "manage" | "change" | "deleteOrSend";
+export type RuleAction = "chat" | "dm" | "call" | "summon" | "manage" | "change" | "deleteOrSend";
 
 export interface BotRule {
     id: string;
@@ -17,6 +18,7 @@ export interface BotRule {
     person: { name: string | null } | null;
     chat: RuleValue;
     dm: RuleValue;
+    call: RuleValue;
     summon: RuleValue;
     manage: RuleValue;
     change: RuleValue;
@@ -50,7 +52,15 @@ export interface BotPermissions {
 }
 
 /** In the order a row's screen shows them */
-export const SHOWN_ACTIONS: readonly RuleAction[] = ["chat", "dm", "summon", "change", "deleteOrSend", "manage"];
+export const SHOWN_ACTIONS: readonly RuleAction[] = [
+    "chat",
+    "dm",
+    "call",
+    "summon",
+    "change",
+    "deleteOrSend",
+    "manage",
+];
 
 /** Longest line Orbit keeps for people who may not chat with the bot */
 export const REFUSAL_REPLY_MAX = 500;
@@ -88,6 +98,7 @@ export function readRule(raw: unknown): BotRule | undefined {
         person: person ? { name: text(person.name) } : null,
         chat: value(rule.chat),
         dm: value(rule.dm),
+        call: value(rule.call),
         summon: value(rule.summon),
         manage: value(rule.manage),
         change: value(rule.change),
@@ -113,6 +124,7 @@ export function readPermissions(raw: unknown): BotPermissions {
                       defaults: {
                           chat: defaults.chat === true,
                           dm: defaults.dm === true,
+                          call: defaults.call === true,
                           summon: defaults.summon === true,
                           manage: defaults.manage === true,
                           change: defaults.change === true,
@@ -184,7 +196,7 @@ export function defaultFor(action: RuleAction, rule: BotRule, roles: readonly Bo
 export interface RuleSummaryText {
     blocked: string;
     follows: string;
-    /** "Chat nearby", "Direct messages", "Summon", "Manage this bot", "Change things", "Delete or send" */
+    /** "Chat nearby", "Direct messages", "Call", "Summon", "Manage this bot", "Change things", "Delete or send" */
     action: Record<RuleAction, string>;
     /** Puts what a row blocks after what it allows: "Chat nearby · Summon blocked" */
     allowsAndBlocks: (allows: string, blocks: string) => string;

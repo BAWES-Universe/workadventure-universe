@@ -76,12 +76,12 @@ describe('Call', () => {
         expect(response.status).toBe(200);
         expect(await response.json()).toEqual({ botId: 'b1', started: true, spaceName: 'call__abc' });
         expect(gate.check).toHaveBeenCalledWith('b1', 'call', { signedIn: true, identifier: 'uuid-1' }, 'Nora');
-        expect(botManager.startCall).toHaveBeenCalledWith('b1', 'uuid-1', undefined);
+        expect(botManager.startCall).toHaveBeenCalledWith('b1', 'uuid-1', undefined, 'uuid-1');
     });
 
     it('passes on the id the caller gave its call, and refuses one a space name cannot carry', async () => {
         await call({ playerUuid: 'uuid-1', callId: 'call-aaaa1111' });
-        expect(botManager.startCall).toHaveBeenCalledWith('b1', 'uuid-1', 'call-aaaa1111');
+        expect(botManager.startCall).toHaveBeenCalledWith('b1', 'uuid-1', 'call-aaaa1111', 'uuid-1');
         botManager.startCall.mockClear();
         expect((await call({ playerUuid: 'uuid-1', callId: 'x' })).status).toBe(400);
         expect((await call({ playerUuid: 'uuid-1', callId: 'a b/c#d-12345' })).status).toBe(400);

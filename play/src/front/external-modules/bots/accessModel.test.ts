@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+    NEW_ROW_VALUES,
     SHOWN_ACTIONS,
     defaultFor,
     errorLine,
@@ -22,6 +23,7 @@ const text: RuleSummaryText = {
     action: {
         chat: "Chat nearby",
         dm: "Direct messages",
+        call: "Call",
         summon: "Summon",
         manage: "Manage",
         change: "Change things",
@@ -40,6 +42,7 @@ function rule(partial: Partial<BotRule> = {}): BotRule {
         person: null,
         chat: "default",
         dm: "default",
+        call: "default",
         summon: "default",
         manage: "default",
         change: "default",
@@ -55,7 +58,15 @@ const roles: BotRole[] = [
         name: "Everyone",
         color: "",
         builtIn: true,
-        defaults: { chat: true, dm: false, summon: false, manage: false, change: false, deleteOrSend: false },
+        defaults: {
+            chat: true,
+            dm: false,
+            call: false,
+            summon: false,
+            manage: false,
+            change: false,
+            deleteOrSend: false,
+        },
     },
     {
         id: "role-member",
@@ -63,7 +74,7 @@ const roles: BotRole[] = [
         name: "Member",
         color: "",
         builtIn: true,
-        defaults: { chat: true, dm: true, summon: true, manage: false, change: true, deleteOrSend: false },
+        defaults: { chat: true, dm: true, call: false, summon: true, manage: false, change: true, deleteOrSend: false },
     },
     {
         id: "role-editor",
@@ -71,7 +82,7 @@ const roles: BotRole[] = [
         name: "Editor",
         color: "",
         builtIn: true,
-        defaults: { chat: true, dm: true, summon: true, manage: true, change: true, deleteOrSend: true },
+        defaults: { chat: true, dm: true, call: false, summon: true, manage: true, change: true, deleteOrSend: true },
     },
 ];
 
@@ -158,8 +169,17 @@ describe("rows", () => {
         expect(saysNothing(rule({ change: "no" }))).toBe(false);
     });
 
-    it("shows direct messages next to nearby chat", () => {
-        expect(SHOWN_ACTIONS).toEqual(["chat", "dm", "summon", "change", "deleteOrSend", "manage"]);
+    it("shows direct messages next to nearby chat, then Call, as drawn", () => {
+        expect(SHOWN_ACTIONS).toEqual(["chat", "dm", "call", "summon", "change", "deleteOrSend", "manage"]);
+    });
+
+    it("keeps a Call Yes: it is read, the row says something, and Default stays No for a new row", () => {
+        expect(readRule({ id: "r1", roleId: "x", call: "yes" })?.call).toBe("yes");
+        expect(readRule({ id: "r1", roleId: "x" })?.call).toBe("default");
+        expect(saysNothing(rule({ call: "yes" }))).toBe(false);
+        expect(ruleSummary(rule({ call: "yes" }), text)).toBe("Call");
+        expect(NEW_ROW_VALUES.call).toBeUndefined();
+        expect(defaultFor("call", rule({ roleId: "role-editor" }), roles)).toEqual({ allowed: false, from: null });
     });
 });
 

@@ -445,6 +445,16 @@ describe('a goal’s card that could not be shown, remembered for every bot serv
         }
     });
 
+    it('keeps no time for a goal’s card, so what carries on from it is taken as said (#2004)', async () => {
+        const outcomes: Array<Record<string, unknown>> = [];
+        const approvals = make(orbit, sent, undefined, RUN, () => true, { followUp: async (outcome) => void outcomes.push({ ...outcome }) });
+        await approvals.propose(input({ spoken: false }));
+        await approvals.handleTap('b1', ROOM, SARA, { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'approve' } as never });
+        await settle();
+        expect(outcomes).toHaveLength(1);
+        expect(outcomes[0]).not.toHaveProperty('askedAt');
+    });
+
     it('holds a shown card at once, so a tap made while the shared note is being cleared is not undone', async () => {
         const { store } = sharedStore();
         let release: () => void = () => undefined;

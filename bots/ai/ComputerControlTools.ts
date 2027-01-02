@@ -20,6 +20,7 @@ import { randomUUID } from 'node:crypto';
 import { v5 as uuidv5 } from 'uuid';
 import type { ComputerControlAnswer, ComputerControlAsk, ComputerControlJob, ComputerControlView, AdminApiService } from '../server/AdminApiService';
 import type { ConfirmationQueue } from './ComputerTools';
+import { SPOKEN_NOT_RUN_NOTE } from './SpokenTurn';
 import { CONTROL_REFUSALS, CONTROL_WORDS, lineOf, othersOf, quotedTitles, whichDated } from './ComputerControlWords';
 import { computerJobsNote, endedJobWords, endedNotLive, type ComputerJobsNow, type EndedJobNow } from './ComputerJobsNow';
 
@@ -347,8 +348,9 @@ export function askNamedBy(message: string, ask: Pick<ControlAsk, 'kind' | 'titl
 /**
  * A new message from the person (not a reply asked again): a question that was delivered now has its answer in this message, and only in this one, and only when this message is a clear
  * yes; any other message ends it. A question that was never delivered was never asked and goes; this turn's controls start clean, and a control that began on an older message is abandoned.
+ * A yes said out loud in a call (`spoken`, game #2004) answers nothing and ends nothing: the question stays for a typed one.
  */
-export function startControlTurn(state: ControlState | undefined, message?: string): void {
+export function startControlTurn(state: ControlState | undefined, message?: string, spoken = false): void {
     if (!state) return;
     state.turn += 1;
     state.said = typeof message === 'string' ? message : '';
@@ -356,7 +358,9 @@ export function startControlTurn(state: ControlState | undefined, message?: stri
     const answered = new Set<string>();
     // A yes that names another action ("yes, pause it") is no answer to a question about ending a job (a job whose own title says "pause" is not an action: see `namesAnotherAction`)
     const told = [...state.asks].filter(([, ask]) => ask.told && !ask.answerable);
-    if (isClearYes(message, told.flatMap(([, ask]) => ask.titles)) && !namesAnotherAction(message as string, told.map(([, ask]) => ask))) {
+    const clearYes = isClearYes(message, told.flatMap(([, ask]) => ask.titles));
+    const kept = new Set<string>(spoken && clearYes ? told.map(([key]) => key) : []);
+    if (!spoken && clearYes && !namesAnotherAction(message as string, told.map(([, ask]) => ask))) {
         // One question was asked: a yes answers it. Several were asked in one reply (cancel this job, cancel that one): a yes answers ONE of them, and only when it names that one alone; a
         // bare yes, or one that names more than one, answers none, and every question ends (they are asked again, so the person says which)
         if (told.length === 1) {
@@ -371,7 +375,7 @@ export function startControlTurn(state: ControlState | undefined, message?: stri
     }
     for (const [key, ask] of state.asks) {
         if (answered.has(key)) ask.answerable = true;
-        else state.asks.delete(key);
+        else if (!kept.has(key)) state.asks.delete(key);
     }
     state.calls.clear();
     state.resolved.clear();
@@ -387,6 +391,8 @@ export interface ComputerControlContext {
     state: ControlState;
     /** Where this reply's fixed lines go (the DM). Without it the model is given the line to say. */
     confirmations?: ConfirmationQueue;
+    /** The message was said out loud in a call (game #2004): it deletes nothing, so a job is never cancelled without the question. */
+    spoken?: boolean;
     /**
      * The message of the person this control was asked in: every control of it goes to Orbit under an id made from that message, so the same control sent again (the reply written
      * again, an answer that was lost, the whole event delivered again) is done once. Without it a control has a random id, as before: it is done once per request only.
@@ -691,6 +697,8 @@ async function control(name: string, args: Record<string, unknown>, context: Com
             const leftOut = ask?.answerable && ask.told ? ask.leftOut : undefined;
             // A job that has started (or is paused) is always named back first; one that never started used nothing and goes at once (the approved mock, pictures 13 and 14)
             if (hasStarted(job) && (!ask || !ask.told || !ask.answerable)) return askFirst(context, key, { kind: 'cancel', jobIds: [job.id], titles: [job.title] }, [lineOf(CONTROL_WORDS.askCancel, job.title)]);
+            // A job that never started goes with no question, so words said out loud do not end it: that takes a tap or a typed line, as other deletions do
+            if (context.spoken && !hasStarted(job)) return { done: false, success: false, note: SPOKEN_NOT_RUN_NOTE };
             context.state.asks.delete(key);
             // A job shown as never started goes without a question, but only if it still has not started when Orbit looks: it says `started` and cancels nothing otherwise
             let startedSince = false;

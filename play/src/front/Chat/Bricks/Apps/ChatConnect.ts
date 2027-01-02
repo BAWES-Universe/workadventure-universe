@@ -49,7 +49,7 @@ export interface ChatConnectSteps {
     /** Lets one of the person's Bricks use their App. */
     letBrickUse: (appId: string, brickId: string) => Promise<unknown>;
     /** Tells the Brick in this chat to carry on. */
-    carryOn: (app: { app: string; name: string }) => Promise<void>;
+    carryOn: (app: { app: string; name: string; card?: string }) => Promise<void>;
     /** Reads the person's Apps again for the pages that show them. Never throws. */
     refresh: () => Promise<void>;
 }
@@ -109,7 +109,7 @@ export async function connectFromCard(
     }
     await steps.refresh();
     try {
-        await steps.carryOn({ app: offer.app, name: offer.name });
+        await steps.carryOn({ app: offer.app, name: offer.name, ...(offer.card ? { card: offer.card } : {}) });
     } catch (error) {
         // The App is connected and the Brick may use it: only the carrying on is left, and the caller says so
         console.warn("Could not tell a Brick to carry on", error);

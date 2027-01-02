@@ -10,6 +10,8 @@ export const oneLineStreamableCollectionStore = derived(
     [streamableCollectionStore, highlightedEmbedScreen, playerMovedInTheLast10Seconds],
     ([$streamableCollectionStore, $highlightedEmbedScreen, $playerMovedInTheLast10Seconds]) => {
         return Array.from($streamableCollectionStore.values()).filter((videoBox) => {
+            // The bot on a call has no box: the call bar is all there is to see of it (game #2004)
+            if (videoBox.isCallPeer) return false;
             if ($highlightedEmbedScreen && !$playerMovedInTheLast10Seconds) {
                 return videoBox.uniqueId !== $highlightedEmbedScreen.uniqueId;
             }

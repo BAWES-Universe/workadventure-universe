@@ -478,6 +478,8 @@ export interface AppOffer {
     asked: boolean;
     /** A second choice when the kind of App has others: "Another calendar". Opens the Apps page searching for it. */
     other: { label: string; line: string; search: string } | null;
+    /** Which card this is, said back once its App is connected. Older messages carry none. */
+    card?: string;
 }
 
 const APP_ASK_MAX = 200;
@@ -492,7 +494,10 @@ export function readAppOffer(
     const offer = content[APP_OFFER_KEY];
     if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.text") return undefined;
     if (!offer || typeof offer !== "object") return undefined;
-    const { topic, app, name, connectKind, state, connectionId, ask, asked, other } = offer as Record<string, unknown>;
+    const { topic, app, name, connectKind, state, connectionId, ask, asked, other, card } = offer as Record<
+        string,
+        unknown
+    >;
     const read: AppOffer = {
         topic: text(topic, TOPIC_MAX),
         app: text(app, 80),
@@ -513,6 +518,7 @@ export function readAppOffer(
         };
         if (second.label && second.search) read.other = second;
     }
+    if (typeof card === "string" && card) read.card = text(card, 80);
     // A card that "lets it use" an App it does not name a connection for cannot do that: it signs in instead
     if (read.state === "connected" && !read.connectionId) read.state = "new";
     return read.topic && read.app && read.name ? read : undefined;

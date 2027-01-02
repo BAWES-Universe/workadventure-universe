@@ -35,6 +35,16 @@ describe("a Brick told to carry on after an App was connected from its card (#20
         });
     });
 
+    it("says which card was tapped, so the Brick carries on with that card's request (#2004)", async () => {
+        const { room, sendEvent } = roomSending();
+        await room.sendAppConnected({ app: "notion", name: "Notion", card: "txn-1" });
+        expect(sendEvent).toHaveBeenCalledWith("!brick:chat.example.com", "universe.app_connected", {
+            app: "notion",
+            name: "Notion",
+            card: "txn-1",
+        });
+    });
+
     it("tells the card when it could not be sent", async () => {
         const { room } = roomSending(vi.fn(() => Promise.reject(new Error("offline"))));
         await expect(room.sendAppConnected({ app: "notion", name: "Notion" })).rejects.toThrow("offline");
