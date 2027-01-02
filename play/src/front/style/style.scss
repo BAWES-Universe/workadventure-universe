@@ -2160,6 +2160,11 @@ button[data-testid="actionBarLogin"]:hover {
 }
 
 // The "Full · 3/3" or red "Locked" pill at the top of a room (AreaStatusLabel). It sits under the players' names.
+.door-label {
+    z-index: 0;
+    transform-origin: center bottom;
+}
+
 .area-status-label {
     z-index: 0;
     transform-origin: center top;

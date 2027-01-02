@@ -616,6 +616,41 @@
                         },
                         "areaName": {
                           "type": "string"
+                        },
+                        "door": {
+                          "type": "object",
+                          "properties": {
+                            "style": {
+                              "type": "string"
+                            },
+                            "color": {
+                              "type": "string"
+                            },
+                            "size": {
+                              "type": "string",
+                              "enum": [
+                                "s",
+                                "m",
+                                "l"
+                              ]
+                            },
+                            "turned": {
+                              "type": "boolean"
+                            },
+                            "image": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "back": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "style"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [

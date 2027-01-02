@@ -290,7 +290,16 @@ export class AreasPropertiesListener {
                 }
 
                 if (this.scene.landingAreas.every((area) => areaData.id !== area.id)) {
-                    this.handleExitPropertyOnEnter(url);
+                    const areas = property.door ? this.scene.getGameMapFrontWrapper().areasManager : undefined;
+                    if (areas && url !== "") {
+                        // A door opens first.
+                        areas
+                            .openDoor(areaData.id)
+                            .then(() => this.handleExitPropertyOnEnter(url))
+                            .catch((e) => console.error(e));
+                    } else {
+                        this.handleExitPropertyOnEnter(url);
+                    }
                 }
 
                 break;
@@ -406,6 +415,8 @@ export class AreasPropertiesListener {
             }
             case "exit": {
                 newProperty = newProperty as typeof oldProperty;
+                // A door takes people who walk into it: changing one does not move whoever stands there.
+                if (newProperty.door) break;
                 let url = `${newProperty.url}`;
                 if (newProperty.areaName && newProperty.areaName !== "") {
                     url = `${newProperty.url}#${newProperty.areaName}`;
@@ -1477,6 +1488,8 @@ export class AreasPropertiesListener {
     }
 
     private handleExitPropertyOnEnter(url: string): void {
+        // A door that has not been given a destination yet goes nowhere.
+        if (url === "") return;
         this.scene
             .onMapExit(Room.getRoomPathFromExitUrl(url, window.location.toString()))
             .catch((e) => console.error(e));

@@ -23,7 +23,9 @@ import type { sendUnaryData, ServerDuplexStream, ServerUnaryCall, ServerWritable
 import Debug from "debug";
 import type { Empty } from "@workadventure/messages/src/ts-proto-generated/google/protobuf/empty";
 import * as Sentry from "@sentry/node";
+import { asError } from "catch-unknown";
 import { socketManager } from "./Services/SocketManager";
+import { handleDoorBack } from "./Services/DoorBack";
 import { emitError, emitErrorOnAdminSocket, emitErrorOnRoomSocket } from "./Services/MessageHelpers";
 import type { User, UserSocket } from "./Model/User";
 import type { GameRoom } from "./Model/GameRoom";
@@ -656,6 +658,15 @@ const roomManager = {
         callback(null);
     },
     /** Dispatch an event to all users in the room */
+    handleDoorBack(call, callback) {
+        handleDoorBack(call.request, async (roomUrl) => socketManager.getWorlds().get(roomUrl))
+            .then((answer) => callback(null, answer))
+            .catch((error) => {
+                console.error(error);
+                Sentry.captureException(error);
+                callback(asError(error));
+            });
+    },
     dispatchEvent(call, callback) {
         socketManager
             .dispatchEvent(call.request.room, call.request.name, call.request.data, call.request.targetUserIds)
