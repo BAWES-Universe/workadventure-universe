@@ -81,7 +81,7 @@ export async function loadPersonal(): Promise<Personal> {
     const account = accountNow();
     return { ...(await ask<Personal>("me", {}, account)), account };
 }
-export const loadTeam = (teamId: string, account?: string) => ask<Team>("team", { teamId }, account);
+export const loadTeam = (teamId: string) => ask<Team>("team", { teamId });
 export const loadProfile = (userId: string) => ask<{ pins: Pin[] }>("profile", { userId });
 export const saveNote = (date: string, note: string, account?: string) =>
     ask<{ date: string; note: string }>("note", { date, note }, account);

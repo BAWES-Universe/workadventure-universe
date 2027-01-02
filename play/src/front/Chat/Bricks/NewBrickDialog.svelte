@@ -4,7 +4,6 @@
     import { fly } from "svelte/transition";
     import { closeModal } from "svelte-modals";
     import LL, { locale } from "../../../i18n/i18n-svelte";
-    import { openBrickTemplates } from "../../Artifacts/Discover/open";
     import WokaImage from "../../Components/Woka/WokaImage.svelte";
     import { botWokaCatalogStore, ensureBotWokaCatalog } from "../../external-modules/bots/stores/BotWokaCatalogStore";
     import { warningMessageStore } from "../../Stores/ErrorStore";
@@ -16,6 +15,7 @@
     import { newRequestKey } from "./Apps/AddApp";
     import { firstFreeLook, lookColour, newBricksLimitLine } from "./NewBrick";
     import { makeMyBrick, myBricksStore } from "./MyBricksStore";
+    import { openTemplateList } from "./Templates/OpenTemplates";
     import { IconCheck, IconChevronDown, IconChevronRight, IconTemplate, IconX } from "@wa-icons";
 
     /**
@@ -51,11 +51,6 @@
     function pick(next: string) {
         look = next;
         if (nameIsOurs && isBrickLook(next)) name = suggestedName(next);
-    }
-
-    function startFromTemplate() {
-        closeModal();
-        openBrickTemplates();
     }
 
     // One key for one request: a tap tried again after a dropped connection gives back the first Brick, never a second. A new
@@ -161,13 +156,7 @@
             <h2 id="new-brick-title" class="u-display nbd-title">{$LL.chat.brick.newBrick()}</h2>
 
             <!-- Someone else's Brick as the start (game #2008): its own look comes first, here only the way in -->
-            <button
-                type="button"
-                class="nbd-tpl"
-                data-testid="newBrickFromTemplate"
-                disabled={busy}
-                on:click={startFromTemplate}
-            >
+            <button type="button" class="nbd-tpl" data-testid="newBrickFromTemplate" on:click={openTemplateList}>
                 <IconTemplate font-size="20" /><span>{$LL.chat.brick.templates.start()}</span>
                 <IconChevronRight class="nbd-tpl-go" font-size="18" />
             </button>

@@ -20,8 +20,7 @@
     export let onKeep: (date: string, owner: string | undefined, draft: Draft | undefined) => void = () => {};
 
     type SaveState = "idle" | "saving" | "saved" | "failed";
-    let loadedNote = day.note ?? "";
-    let note = kept?.note ?? loadedNote;
+    let note = kept?.note ?? day.note ?? "";
     let noteState: SaveState = "idle";
     let pinState: SaveState = "idle";
     let editing: Item | undefined = kept?.editing;
@@ -36,19 +35,11 @@
         generation++;
         date = day.date;
         owner = account;
-        loadedNote = day.note ?? "";
-        note = loadedNote;
+        note = day.note ?? "";
         noteState = "idle";
         pinState = "idle";
         editing = undefined;
         explanation = "";
-    } else if (loadedNote !== (day.note ?? "")) {
-        // A fresh read of this date may replace the old text only while it is still untouched.
-        if (note === loadedNote && noteState !== "saving") {
-            note = day.note ?? "";
-            noteState = "idle";
-        }
-        loadedNote = day.note ?? "";
     }
     onDestroy(() => {
         generation++;

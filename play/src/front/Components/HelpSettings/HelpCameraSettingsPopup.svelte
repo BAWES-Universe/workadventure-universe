@@ -6,6 +6,7 @@
     import {
         cameraRetriedStore,
         clearCameraRefused,
+        clearMicrophoneRefused,
         resetCameraRetry,
         retryCameraAccess,
     } from "../../Stores/CameraRetryStore";
@@ -35,6 +36,8 @@
         popupStore.removePopup("cameraAccessDenied");
         resetCameraRetry();
         clearCameraRefused();
+        // Going on without them: nothing is asked for on the player's behalf later
+        clearMicrophoneRefused();
     }
 </script>
 

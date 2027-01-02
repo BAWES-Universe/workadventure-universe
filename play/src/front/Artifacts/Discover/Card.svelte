@@ -32,9 +32,10 @@
 
 <article data-testid="discoverCard" class="discover-card ph-no-capture" use:seen>
     <button type="button" class="open" data-testid="discoverOpen" on:click={() => onOpen(card)}>
-        <Cover title={card.title} {format} line={card.firstThing} />
+        <Cover item={card} {format} />
         <strong dir="auto">{card.title}</strong>
-        <span class="sr">{words[format]}{card.firstThing ? ". " + card.firstThing : ""}</span>
+        {#if card.line}<small class="summary" dir="auto">{card.line}</small>{/if}
+        <span class="sr">{words[format]}</span>
         {#if card.kind === "brick_template"}<small>{words.make}</small>{/if}
     </button>
     {#if credit}
@@ -88,6 +89,7 @@
         overflow: hidden;
         clip-path: inset(50%);
     }
+    .summary,
     strong {
         white-space: nowrap;
         overflow: hidden;

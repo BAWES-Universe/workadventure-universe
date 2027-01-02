@@ -6,14 +6,13 @@
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { getPage, getShelves, type DiscoverCard, type Shelf, type Format } from "./api";
     import { append, emptyPage, fresh, home, readPage, type Query } from "./model";
-    import type { DiscoverDestination } from "./open";
     import { openCard } from "./target";
     import Card from "./Card.svelte";
     import SavedTabs from "./Saved/SavedTabs.svelte";
     import { IconSearch, IconX } from "@wa-icons";
 
     export let visible: boolean;
-    export let focus: DiscoverDestination | undefined = undefined;
+    export let focus: { artifactId?: string; maker?: string } | undefined = undefined;
 
     let expanded = false;
     let view: HTMLElement;
@@ -42,14 +41,9 @@
     $: words = discoverWords($locale);
     let lang: "ar" | "en";
     $: lang = $locale.startsWith("ar") ? "ar" : "en";
-    // Apply a new destination before deriving the chip and heading from the query.
-    $: show(visible, focus);
     $: shelf = shelves.find((item) => item.id === query.shelf);
-    $: selectedFormat = query.shelf === "new" && formats.find(([format]) => format === query.format);
     $: heading = query.search
         ? words.results.replace("{query}", () => query.search)
-        : selectedFormat
-        ? words[selectedFormat[1]]
         : query.shelf === "picks"
         ? words.picks
         : shelf?.slug === "games"
@@ -58,6 +52,7 @@
             : undefined
         : shelf?.label[lang];
     $: newer = since && home(query) ? page.items.filter((card) => Date.parse(card.listedAt) > since) : [];
+    $: show(visible, focus);
 
     // Keep only the previous successful visit time in this tab. Do not label older items as new.
     function visit() {
@@ -99,7 +94,7 @@
         if (destination !== lastFocus) {
             lastFocus = destination;
             input = "";
-            query = { ...fresh(), artifactId: destination?.artifactId, format: destination?.format };
+            query = { ...fresh(), artifactId: destination?.artifactId };
             pages = 1;
             scroll = 0;
         } else if (wasVisible) return;
@@ -164,12 +159,8 @@
         else if (failedCard) void open(failedCard);
         else void read(!!page.next);
     }
-    function searchBase(): Query {
-        // From New Brick, entering or clearing a search keeps the chosen kind until All is selected.
-        return focus?.format && selectedFormat ? { ...fresh(), format: query.format } : fresh();
-    }
     function search() {
-        select({ ...searchBase(), search: input.trim() });
+        select({ ...fresh(), search: input.trim() });
     }
     function filter(format?: Format) {
         select({ ...query, format });
@@ -212,14 +203,12 @@
                 autocomplete="off"
                 bind:value={input}
             />
-            {#if input || query.search}<button
-                    type="button"
-                    aria-label={words.cancel}
-                    on:click={() => select(searchBase())}><IconX font-size="16" /></button
+            {#if input || query.search}<button type="button" aria-label={words.cancel} on:click={() => select(fresh())}
+                    ><IconX font-size="16" /></button
                 >{/if}
         </form>
         <div class="chips" role="group" aria-label={words.shelves}>
-            {#if query.search || selectedFormat}
+            {#if query.search}
                 <button type="button" aria-pressed={!query.format} on:click={() => filter()}>{words.all}</button>
                 {#each formats as choice (choice[0])}
                     <button type="button" aria-pressed={query.format === choice[0]} on:click={() => filter(choice[0])}
