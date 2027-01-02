@@ -676,9 +676,30 @@ describe("Discover from Share", () => {
         await show({}, { status: refused, start: "why", readFailsOnce: true });
         expect(byTestId("shareWhy")).toBeNull();
         expect(text()).toContain("Couldn’t get its status");
-        await press("shareWhyRetry");
+        const retry = byTestId("shareWhyRetry") as HTMLButtonElement;
+        retry.focus();
+        retry.click();
+        await tick();
+        // Reading again is seen, not a button that seems to do nothing
+        expect(byTestId("shareWhyLoading")).not.toBeNull();
         expect(byTestId("shareWhyRetry")).toBeNull();
+        await flush();
         expect(byTestId("shareWhy")).not.toBeNull();
+        const back = document.querySelector(".share-panel [data-back]") as HTMLElement;
+        expect(document.activeElement).toBe(back);
+        back.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await flush();
+        expect(byTestId("sharePanel")?.getAttribute("data-page")).toBe("main");
+    });
+
+    it("keeps the keyboard in the panel when reading again finds nothing left to explain", async () => {
+        await show({}, { status: { ...refused, state: "on_discover" }, start: "why", readFailsOnce: true });
+        const retry = byTestId("shareWhyRetry") as HTMLButtonElement;
+        retry.focus();
+        retry.click();
+        await flush();
+        expect(byTestId("sharePanel")?.getAttribute("data-page")).toBe("main");
+        expect(byTestId("sharePanel")?.contains(document.activeElement)).toBe(true);
     });
 
     it("keeps the keyboard in the panel once asked, so Escape still steps back", async () => {
