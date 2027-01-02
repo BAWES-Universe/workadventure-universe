@@ -13,6 +13,7 @@ import { waitForStoreValue } from "../Stores/Utils/waitForStoreValue";
 import type { NotificationWA } from "./Notification";
 import { findChatRoom } from "./findChatRoom";
 import { playsChatSound } from "./ChatSound";
+import { isQuietNow } from "./QuietHours";
 
 type SelectedRoomStore = {
     subscribe: (this: void, run: Subscriber<ChatRoom | undefined>) => Unsubscriber;
@@ -36,8 +37,9 @@ class NotificationManager {
         );
     }
 
-    public createNotification(notification: NotificationWA) {
-        if (document.hasFocus()) {
+    /** `atAskedTime`: a reminder set for now, which comes through quiet hours. */
+    public createNotification(notification: NotificationWA, atAskedTime = false) {
+        if (document.hasFocus() || (!atAskedTime && isQuietNow())) {
             return;
         }
 

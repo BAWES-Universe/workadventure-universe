@@ -22,6 +22,7 @@ import { localToInstant, sayMoment, sayNow, timeOfDayOf } from '../ai/BrickTime'
 import {
     CHANGE_TASK_TOOL,
     KEEP_WORKDAYS_TOOL,
+    SET_QUIET_HOURS_TOOL,
     MY_TASKS_TOOL,
     SET_BRIEFING_TOOL,
     SET_GOAL_TOOL,
@@ -133,8 +134,8 @@ describe('time, on the person’s own clock', () => {
 });
 
 describe('who has the reminder tools', () => {
-    it('are seven tools, with names nothing else answers to', () => {
-        const names = [SET_REMINDER_TOOL, SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL, MY_TASKS_TOOL, CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL];
+    it('are eight tools, with names nothing else answers to', () => {
+        const names = [SET_REMINDER_TOOL, SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL, MY_TASKS_TOOL, CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, SET_QUIET_HOURS_TOOL];
         expect(taskToolDefinitions().map((tool) => tool.function.name)).toEqual(names);
         expect(names.every(isTaskTool)).toBe(true);
         expect(isTaskTool('make_brick')).toBe(false);
@@ -623,6 +624,36 @@ describe('setting a briefing, a watch or a goal', () => {
             expect(await runTaskTool(name, args, context)).toHaveProperty('error');
         }
         expect(admin.setBrickItem).not.toHaveBeenCalled();
+    });
+});
+
+describe('quiet hours, asked for in chat', () => {
+    const night = { start: '23:30', end: '06:30', timeZone: 'Asia/Kuwait' };
+    const quiet = (over: Record<string, unknown> = {}) => {
+        const { admin, context } = setUp();
+        const setBrickQuietHours = vi.fn(async (..._args: unknown[]) => ({ ok: true as const, before: null, after: { ...night, days: [0, 1] }, ...over }));
+        Object.assign(admin, { setBrickQuietHours });
+        return { setBrickQuietHours, ask: async (args: Record<string, unknown>) => {
+            await taskSettingsFor(admin as never, BRICK, SARA, NOW);
+            return runTaskTool(SET_QUIET_HOURS_TOOL, args, context);
+        } };
+    };
+
+    it('sets the times and days, and turns them off', async () => {
+        const { setBrickQuietHours, ask } = quiet();
+        const result = await ask({ from: '23:30', to: '6:30', days: ['mon', 'sun'] });
+        expect(setBrickQuietHours).toHaveBeenCalledWith(BRICK, SARA, { set: { start: '23:30', end: '06:30', days: [0, 1] } });
+        expect(result).toMatchObject({ saved: true, now: { from: '23:30', to: '06:30', days: ['sun', 'mon'] }, before: 'off' });
+        await ask({ off: true });
+        expect(setBrickQuietHours).toHaveBeenLastCalledWith(BRICK, SARA, { off: true });
+    });
+
+    it('saves nothing it did not understand', async () => {
+        const { setBrickQuietHours, ask } = quiet();
+        for (const args of [{ from: '23:30' }, { from: '11pm', to: '6am' }, { from: '07:00', to: '07:00' }, { from: '22:00', to: '07:00', days: ['weekend'] }]) {
+            expect(await ask(args)).toHaveProperty('error');
+        }
+        expect(setBrickQuietHours).not.toHaveBeenCalled();
     });
 });
 

@@ -9,6 +9,8 @@ export interface QuietHours {
     start: string;
     end: string;
     timeZone: string;
+    /** The weekdays a quiet stretch starts on (0 is Sunday); every day when left out. */
+    days?: number[];
 }
 
 export interface PushSettings {
@@ -22,6 +24,8 @@ export interface PushSettings {
     previews: boolean;
     /** null = Off */
     quietHours: QuietHours | null;
+    /** The times and days kept while it is off. Only Orbit writes it. */
+    savedQuietHours?: QuietHours;
 }
 
 export interface PushDeviceView {
@@ -39,27 +43,29 @@ export interface PushOverview {
     devices: PushDeviceView[];
 }
 
-/** The quiet hours offered: the nights most people sleep through. */
-export const QUIET_HOURS_CHOICES: ReadonlyArray<{ start: string; end: string }> = [
-    { start: "22:00", end: "07:00" },
-    { start: "23:00", end: "07:00" },
-    { start: "00:00", end: "08:00" },
-];
+/** The night offered the first time quiet hours are turned on. */
+export const USUAL_NIGHT = { start: "22:00", end: "07:00" };
 
-/** "22:00-07:00", the value of a quiet hours choice, or "off". */
-export function quietHoursValue(quietHours: QuietHours | null): string {
-    return quietHours ? `${quietHours.start}-${quietHours.end}` : "off";
+/** What turning quiet hours on saves: the times and days kept from before, else a usual night, read on this device's clock. */
+export function quietHoursToTurnOn(saved: QuietHours | undefined, timeZone: string): QuietHours {
+    return { ...USUAL_NIGHT, ...saved, timeZone };
 }
 
-/** "10:00 PM – 7:00 AM" in the player's language. */
-export function quietHoursLabel(start: string, end: string, locale: string): string {
-    const format = (time: string) => {
-        const [hours, minutes] = time.split(":").map(Number);
-        return new Intl.DateTimeFormat(locale, { timeStyle: "short", timeZone: "UTC" }).format(
-            new Date(Date.UTC(2026, 0, 1, hours, minutes))
-        );
-    };
-    return `${format(start)} – ${format(end)}`;
+/**
+ * The days after a tap on one of them; left out when it is all seven. The last one stays: no day at all is what the
+ * switch is for.
+ */
+export function toggleQuietDay(days: number[] | undefined, day: number): number[] | undefined {
+    const current = days ?? [0, 1, 2, 3, 4, 5, 6];
+    const next = current.includes(day) ? current.filter((other) => other !== day) : [...current, day].sort();
+    if (next.length === 0) return current;
+    return next.length === 7 ? undefined : next;
+}
+
+/** A weekday (0 is Sunday) in the player's language: "S" or "Sunday". */
+export function weekdayName(day: number, locale: string, weekday: "narrow" | "long"): string {
+    // 2026-01-04 is a Sunday
+    return new Intl.DateTimeFormat(locale, { weekday, timeZone: "UTC" }).format(new Date(Date.UTC(2026, 0, 4 + day)));
 }
 
 /** "2 hours ago", "yesterday": when a device last got a notification. */

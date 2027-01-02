@@ -463,6 +463,50 @@
     }
 }
 
+/* Quiet hours: the two times, and the seven days as round buttons. */
+.u-set-time {
+    flex: none;
+    min-height: 44px;
+    margin: 0;
+    padding: 0 12px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.06);
+    color: #fff;
+    color-scheme: dark;
+    font: inherit;
+}
+.u-set-days {
+    display: flex;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 4px 0 8px;
+}
+.u-set-days .u-set-day {
+    width: 40px;
+    height: 40px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 9999px;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.7);
+    font: inherit;
+    font-size: 0.875rem;
+    justify-content: center;
+}
+.u-set-days .u-set-day[aria-pressed="true"] {
+    border-color: rgba(167, 139, 250, 0.8);
+    background: rgba(134, 41, 252, 0.45);
+    color: #fff;
+    font-weight: 700;
+}
+.u-set-days .u-set-day:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+}
+
 /* The options of a choice, picked like the status in the profile menu (u-menu-row, u-selected). */
 .u-set-options {
     display: flex;

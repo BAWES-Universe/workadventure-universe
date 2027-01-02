@@ -323,6 +323,14 @@ export interface ItemRefused {
 }
 export type ItemAnswer<T extends object> = ({ ok: true } & T) | ItemRefused;
 
+/** A person's quiet hours as Orbit keeps them; no days means every day. */
+export interface BrickQuietHours {
+    start: string;
+    end: string;
+    timeZone: string;
+    days?: number[];
+}
+
 /** A reminder, schedule, watch or goal as Orbit shows it (the fields a Brick reads). */
 export interface BrickItemView {
     id: string;
@@ -1795,6 +1803,15 @@ export class AdminApiService {
 
     keepBrickWorkdays(brickId: string, userId: string, days: number[]): Promise<ItemAnswer<{ workdays: number[] }>> {
         return this.itemCall('put', `api/bots/${encodeURIComponent(brickId)}/brick-items/settings`, { userId, days });
+    }
+
+    /** The owner's quiet hours, set or turned off from their own chat with this Brick. */
+    setBrickQuietHours(
+        brickId: string,
+        userId: string,
+        change: { off: true } | { set: { start: string; end: string; days?: number[]; timeZone?: string } }
+    ): Promise<ItemAnswer<{ before: BrickQuietHours | null; after: BrickQuietHours | null }>> {
+        return this.itemCall('post', `api/bots/${encodeURIComponent(brickId)}/quiet-hours`, { userId, ...change });
     }
 
     setBrickItem(brickId: string, item: Record<string, unknown>): Promise<ItemAnswer<{ item: BrickItemView }>> {

@@ -10,7 +10,7 @@ import { REPORT_TOOL } from './ReportTools';
 import { FORGET_MEMORY_TOOL } from './MemoryTools';
 import { COMPUTER_TOOL } from './ComputerTools';
 import { COMPUTER_JOBS_TOOL } from './ComputerControlTools';
-import { CHANGE_TASK_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL } from './BrickTasks';
+import { CHANGE_TASK_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_QUIET_HOURS_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL } from './BrickTasks';
 import { instantSlugOf, isInstantTool } from './InstantTools';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import { actionName, batchExtras, describeBatch, plainLabel, plainWords, readsAsWords, withoutProvider } from '../mcp/AppBatch';
@@ -144,6 +144,8 @@ const OWN_STEPS: Record<string, (args: Record<string, unknown>) => Omit<ToolStep
     [SET_BRIEFING_TOOL]: (args) => ({ doing: 'Setting a briefing', done: 'Set a briefing', detail: shown(args.text), group: 'set_briefing', kind: 'write' }),
     [SET_WATCH_TOOL]: (args) => ({ doing: 'Setting a watch', done: 'Set a watch', detail: shown(args.text), group: 'set_watch', kind: 'write' }),
     [SET_GOAL_TOOL]: (args) => ({ doing: 'Setting a goal', done: 'Set a goal', detail: shown(args.text), group: 'set_goal', kind: 'write' }),
+    // The person's own Settings changed at their ask, so it shows
+    [SET_QUIET_HOURS_TOOL]: (args) => ({ ...(args.off === true ? { doing: 'Turning quiet hours off', done: 'Turned quiet hours off' } : { doing: 'Setting quiet hours', done: 'Set quiet hours' }), group: 'set_quiet_hours', kind: 'write' }),
     [CHANGE_TASK_TOOL]: (args) => {
         const [doing, done] =
             args.action === 'snooze' ? ['Snoozing a reminder', 'Snoozed a reminder'] : args.action === 'run_now' ? ['Running it now', 'Ran it now'] : args.action === 'cancel' ? ['Stopping it', 'Stopped it'] : args.action === 'pause' ? ['Pausing it', 'Paused it'] : args.action === 'resume' ? ['Resuming it', 'Resumed it'] : args.action === 'close' ? ['Closing it', 'Closed it'] : args.action === 'keep_going' ? ['Keeping it going', 'Kept it going'] : ['Changing it', 'Changed it'];

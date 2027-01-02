@@ -1,22 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { lastNotifiedLabel, QUIET_HOURS_CHOICES, quietHoursLabel, quietHoursValue } from "../PushSettings";
+import { lastNotifiedLabel, quietHoursToTurnOn, toggleQuietDay, weekdayName } from "../PushSettings";
 
 describe("quiet hours", () => {
-    it("names a choice by its times, or off", () => {
-        expect(quietHoursValue(null)).toBe("off");
-        expect(quietHoursValue({ start: "22:00", end: "07:00", timeZone: "Asia/Kuwait" })).toBe("22:00-07:00");
+    it("turns on with what was kept, on this device's clock, else a usual night every day", () => {
+        expect(quietHoursToTurnOn(undefined, "Asia/Kuwait")).toEqual({
+            start: "22:00",
+            end: "07:00",
+            timeZone: "Asia/Kuwait",
+        });
+        const kept = { start: "23:30", end: "06:30", timeZone: "Europe/Paris", days: [0, 1] };
+        expect(quietHoursToTurnOn(kept, "Asia/Kuwait")).toEqual({ ...kept, timeZone: "Asia/Kuwait" });
     });
 
-    it("shows the times in the player's language", () => {
-        expect(quietHoursLabel("22:00", "07:00", "en-US")).toBe("10:00 PM – 7:00 AM");
-        expect(quietHoursLabel("00:00", "08:00", "fr-FR")).toBe("00:00 – 08:00");
+    it("takes days on and off, and never the last one", () => {
+        expect(toggleQuietDay(undefined, 5)).toEqual([0, 1, 2, 3, 4, 6]);
+        expect(toggleQuietDay([0, 1, 2, 3, 4, 6], 5)).toBeUndefined();
+        expect(toggleQuietDay([1], 1)).toEqual([1]);
     });
 
-    it("offers nights that end in the morning", () => {
-        for (const choice of QUIET_HOURS_CHOICES) {
-            expect(choice.start).toMatch(/^([01]\d|2[0-3]):[0-5]\d$/);
-            expect(choice.end).toMatch(/^0[6-9]:00$/);
-        }
+    it("names the days from Sunday in the player's language", () => {
+        expect([0, 1, 6].map((day) => weekdayName(day, "en-US", "long"))).toEqual(["Sunday", "Monday", "Saturday"]);
+        expect(weekdayName(0, "en-US", "narrow")).toBe("S");
     });
 });
 

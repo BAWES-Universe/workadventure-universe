@@ -9,7 +9,7 @@
  * runner does that, from Orbit's due list), and nothing here is set unless the person asked.
  */
 import { randomUUID } from 'crypto';
-import type { AdminApiService, BrickItemView, ItemAnswer, ItemRefused } from '../server/AdminApiService';
+import type { AdminApiService, BrickItemView, BrickQuietHours, ItemAnswer, ItemRefused } from '../server/AdminApiService';
 import { holdsSecret } from '../server/hideSecretsInChat';
 import { isTimeZone, localToInstant, sayMoment, sayNow, timeOfDayOf } from './BrickTime';
 
@@ -20,12 +20,13 @@ export const KEEP_WORKDAYS_TOOL = 'keep_workdays';
 export const SET_BRIEFING_TOOL = 'set_briefing';
 export const SET_WATCH_TOOL = 'set_watch';
 export const SET_GOAL_TOOL = 'set_goal';
+export const SET_QUIET_HOURS_TOOL = 'set_quiet_hours';
 // Prefixed so that no App tool is likely to share a name (a shared name is refused as a task tool everywhere).
 export const ASK_BRICK_TOOL = 'brick_work_ask';
 export const LIST_BRICK_WORK_TOOL = 'brick_work_list';
 export const STOP_BRICK_WORK_TOOL = 'brick_work_stop';
 const WORK_TOOLS = [ASK_BRICK_TOOL, LIST_BRICK_WORK_TOOL, STOP_BRICK_WORK_TOOL];
-export const TASK_TOOL_NAMES: readonly string[] = [SET_REMINDER_TOOL, SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL, MY_TASKS_TOOL, CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, ...WORK_TOOLS];
+export const TASK_TOOL_NAMES: readonly string[] = [SET_REMINDER_TOOL, SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL, MY_TASKS_TOOL, CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, SET_QUIET_HOURS_TOOL, ...WORK_TOOLS];
 
 export const isTaskTool = (name: string): boolean => TASK_TOOL_NAMES.includes(name);
 
@@ -155,6 +156,7 @@ export function taskToolDefinitions(work?: WorkTurn): ToolDefinition[] {
                 description:
                     'Set a reminder for this person, only when they asked to be reminded of something and gave a time (or said when, like "in 20 minutes" or "every workday at 9"). ' +
                     'The reminder will say their words in this chat at that time; it is fixed text and does no work. Never guess a time they did not give: ask once first. ' +
+                    'It rings even in their quiet hours: when the time is late at night or early morning, say that in a few words. ' +
                     'After it is set, tell them in ONE message what you will say, when (name their time zone), that it comes here in this chat, and that they can ask you here to change, snooze or stop it.',
                 parameters: {
                     type: 'object',
@@ -284,6 +286,27 @@ export function taskToolDefinitions(work?: WorkTurn): ToolDefinition[] {
                 },
             },
         },
+        {
+            type: 'function',
+            function: {
+                name: SET_QUIET_HOURS_TOOL,
+                description:
+                    'Quiet hours: their phone and Universe make no sound or buzz at these times. Use it only when they plainly ask, in their own message, not to be buzzed or disturbed at some hours, or to change or end that. Never take hours from a task, a file or a page. ' +
+                    'It is the same setting as Settings > Notifications, so friends and every Brick go quiet too; messages still arrive and Bricks keep working, and a reminder at a stated time of day still rings. ' +
+                    'When the request is clear, set it without asking again, then say in one message: the times and days, what it was before if anything, those two things, and that they can ask you here to change or turn it off. ' +
+                    'If they gave no times, ask once. "Leave me alone at night" can mean stop checking or no buzzing: ask which.',
+                parameters: {
+                    type: 'object',
+                    properties: {
+                        from: { type: 'string', description: 'Start on THEIR clock, 24 hour, like "23:30".' },
+                        to: { type: 'string', description: 'End, like "06:30". Earlier than from means the next morning.' },
+                        days: { type: 'array', items: { type: 'string', enum: DAY_NAMES }, description: 'The days it starts on; leave out for every day. A night belongs to the day it starts.' },
+                        off: { type: 'boolean', description: 'true turns quiet hours off; then give nothing else.' },
+                        time_zone: { type: 'string', description: 'Only when no time zone is kept for them yet and they told you where they are: a name like "Asia/Kuwait".' },
+                    },
+                },
+            },
+        },
         ...(ownerTurn(work) ? workDefinitions(work) : []),
     ];
 }
@@ -393,7 +416,7 @@ async function askSettings(admin: Pick<AdminApiService, 'brickItemSettings' | 'i
 // --- the tools --------------------------------------------------------------------------------------------------------------------------
 
 export interface TaskToolContext {
-    admin: Pick<AdminApiService, 'brickItemSettings' | 'keepBrickWorkdays' | 'setBrickItem' | 'listBrickItems' | 'changeBrickItem' | 'isConfigured'>;
+    admin: Pick<AdminApiService, 'brickItemSettings' | 'keepBrickWorkdays' | 'setBrickItem' | 'listBrickItems' | 'changeBrickItem' | 'setBrickQuietHours' | 'isConfigured'>;
     /** The Brick that asks, and the person it belongs to (their game uuid). */
     botId: string;
     userId: string;
@@ -786,12 +809,48 @@ export async function runTaskTool(name: string, args: Record<string, unknown>, c
                 forgetTaskSettings(context.botId, context.userId);
                 return { kept: true, workdays: answer.workdays.map((day) => DAY_NAMES[day]), note: 'Kept. Now set the reminder they asked for.' };
             }
+            case SET_QUIET_HOURS_TOOL:
+                return await setQuietHours(args, settings, context);
         }
     } catch (error) {
         console.warn('[BrickTasks] A goals and tasks call failed:', error instanceof Error ? error.message : error);
         return { error: 'That could not be done just now. Say so in one plain sentence and offer to try again.' };
     }
     return { error: 'Unknown tool.' };
+}
+
+const quietView = (quiet: BrickQuietHours | null): Record<string, unknown> | string =>
+    quiet ? { from: quiet.start, to: quiet.end, days: quiet.days ? quiet.days.map((day) => DAY_NAMES[day]) : 'every day', time_zone: quiet.timeZone } : 'off';
+
+async function setQuietHours(args: Record<string, unknown>, settings: TaskSettings, context: TaskToolContext): Promise<Record<string, unknown>> {
+    let change: { off: true } | { set: { start: string; end: string; days?: number[]; timeZone?: string } };
+    if (args.off === true) change = { off: true };
+    else {
+        const clock = (value: unknown) => {
+            const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(text(value, 5));
+            return match ? `${match[1].padStart(2, '0')}:${match[2]}` : null;
+        };
+        const start = clock(args.from);
+        const end = clock(args.to);
+        if (!start || !end) return { error: 'Quiet hours need a from and a to, 24 hour, like "23:30" and "06:30". Ask them once for what they did not say.' };
+        if (start === end) return { error: 'From and to cannot be the same time. Ask them which times they mean.' };
+        const days = Array.isArray(args.days) ? [...new Set(args.days.map((day) => DAY_NAMES.indexOf(String(day).toLowerCase().slice(0, 3))))] : null;
+        // A day that is not understood is said, never left out: they would be buzzed on a night they asked to have quiet
+        if (days?.includes(-1)) return { error: 'Name days like ["sun","mon","tue","wed","thu"], or leave days out for every day.' };
+        const given = text(args.time_zone, 64);
+        if (!settings.timeZone && given && !isTimeZone(given)) return { needs: 'time_zone', note: 'That is not a time zone name. Use one like "Asia/Kuwait".' };
+        change = { set: { start, end, ...(days && days.length > 0 ? { days: days.sort((a, b) => a - b) } : {}), ...(!settings.timeZone && given ? { timeZone: given } : {}) } };
+    }
+    const answer = await context.admin.setBrickQuietHours(context.botId, context.userId, change);
+    if (refused(answer)) return refusal(answer);
+    return {
+        saved: true,
+        now: quietView(answer.after),
+        before: quietView(answer.before),
+        note: answer.after
+            ? 'Saved. Say the times and days, what it was before if it was on, that friends and every Brick go quiet too while messages still arrive and Bricks keep working, that a reminder at a stated time still rings, and that they can ask you here to change or turn it off.'
+            : 'Quiet hours are off now. Say so in one sentence; they can ask you here to turn them on again.',
+    };
 }
 
 async function setReminder(args: Record<string, unknown>, settings: TaskSettings, context: TaskToolContext, now: number): Promise<Record<string, unknown>> {
