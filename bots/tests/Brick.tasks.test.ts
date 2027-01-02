@@ -472,11 +472,10 @@ describe('setting a briefing, a watch or a goal', () => {
         expect(admin.setBrickItem.mock.calls[1][1]).toMatchObject({ cadence: { type: 'daily', time: '06:00', days: [0, 1, 2, 3, 4, 5, 6] } });
     });
 
-    it('never guesses a briefing: no time, no repeat or a check every few hours sets nothing, and it is not made a reminder', async () => {
+    it('never guesses a briefing: no time or no repeat sets nothing, and it is not made a reminder', async () => {
         const { admin, context } = setUp();
         expect(await runTaskTool(SET_BRIEFING_TOOL, { text: 'my day', repeat: 'every_day' }, context)).toHaveProperty('error');
         expect(await runTaskTool(SET_BRIEFING_TOOL, { text: 'my day', when: '2026-11-15 07:30' }, context)).toHaveProperty('error');
-        expect(await runTaskTool(SET_BRIEFING_TOOL, { text: 'my day', repeat: 'every_hours', hours: 4 }, context)).toHaveProperty('error');
         expect(await runTaskTool(SET_BRIEFING_TOOL, { repeat: 'every_day', when: '2026-11-15 07:30' }, context)).toHaveProperty('error');
         expect(admin.setBrickItem).not.toHaveBeenCalled();
     });
@@ -956,5 +955,156 @@ describe('what the chat shows for them', () => {
         expect(describeStep({ id: '5', name: SET_WATCH_TOOL, arguments: { text: 'the flight' } })).toMatchObject({ done: 'Set a watch', detail: 'the flight' });
         expect(describeStep({ id: '6', name: SET_GOAL_TOOL, arguments: { text: 'my visa' } })).toMatchObject({ done: 'Set a goal', detail: 'my visa' });
         for (const name of [SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL]) expect(showsAsStep(name, false)).toBe(true);
+    });
+});
+
+describe('nothing asked for is dropped on the way', () => {
+    const watch = { text: 'the flight', speak_when: 'it drops' };
+
+    it.each([
+        ['a field no tool has', SET_REMINDER_TOOL, { text: 'x', in_minutes: 20, until: '2026-12-01' }, 'until'],
+        ['what the model says it could not express', SET_REMINDER_TOOL, { text: 'x', repeat: 'every_day', when: '2026-11-15 09:00', left_out: 'except Friday' }, 'except Friday'],
+        ['a repeat no tool has', SET_REMINDER_TOOL, { text: 'x', repeat: 'fortnightly', when: '2026-11-15 09:00' }, 'fortnightly'],
+        ['hours on a daily check', SET_WATCH_TOOL, { ...watch, repeat: 'every_day', when: '2026-11-15 09:00', hours: 2 }, 'hours'],
+        ['a wait that is not whole hours', SET_WATCH_TOOL, { ...watch, repeat: 'every_hours', hours: 1.5 }, 'whole number'],
+        ['a start time for every few hours', SET_WATCH_TOOL, { ...watch, repeat: 'every_hours', hours: 2, when: '2026-11-15 09:00' }, 'no single start time'],
+        ['minutes on something that repeats', SET_REMINDER_TOOL, { text: 'x', repeat: 'every_day', when: '2026-11-15 09:00', in_minutes: 30 }, 'in_minutes'],
+        ['a length for a snooze', CHANGE_TASK_TOOL, { id: 'item-1', action: 'snooze', in_minutes: 180 }, 'use change'],
+    ])('saves nothing for %s, and says which', async (_what, name, args, named) => {
+        const { admin, context } = setUp();
+        const result = await runTaskTool(name, args, context);
+        expect(result.error).toContain('Nothing was saved');
+        expect(result.error).toContain(named);
+        expect(admin.setBrickItem).not.toHaveBeenCalled();
+        expect(admin.changeBrickItem).not.toHaveBeenCalled();
+    });
+
+    it('takes the empty values a model fills unused fields with', async () => {
+        const { admin, context } = setUp();
+        const filled = { text: 'x', repeat: 'none', when: '', in_minutes: 20, hours: 0, time_zone: null, left_out: 'none', extra: '' };
+        expect(await runTaskTool(SET_REMINDER_TOOL, filled, context)).toMatchObject({ set: true });
+        await runTaskTool(CHANGE_TASK_TOOL, { id: 'item-1', action: 'snooze', repeat: 'none', in_minutes: 0, when: '' }, context);
+        expect(admin.changeBrickItem).toHaveBeenLastCalledWith(BRICK, 'item-1', { userId: SARA, action: 'snooze' });
+    });
+
+    it('says Orbit saved nothing when Orbit could not keep a part', async () => {
+        const { admin, context } = setUp();
+        admin.setBrickItem.mockResolvedValueOnce({ ok: false, status: 400, code: 'unknown_timing', error: 'x' } as never);
+        const result = await runTaskTool(SET_REMINDER_TOOL, { text: 'x', in_minutes: 20 }, context);
+        expect(result.error).toContain('Nothing was saved');
+    });
+
+    const hours = { type: 'every' as const, minutes: 120, from: '09:00', to: '18:00' };
+
+    it('reads the hours back, and keeps them when only how often changes', async () => {
+        const { admin, context } = setUp({ items: [item({ id: 'w', kind: 'watch', cadence: hours })] });
+        const { items } = (await runTaskTool(MY_TASKS_TOOL, {}, context)) as { items: Record<string, unknown>[] };
+        expect(items[0].repeats).toBe('every 2 hours from 09:00 to 18:00');
+        await runTaskTool(CHANGE_TASK_TOOL, { id: 'w', action: 'change', repeat: 'every_hours', hours: 3 }, context);
+        expect(admin.changeBrickItem).toHaveBeenLastCalledWith(BRICK, 'w', { userId: SARA, action: 'change', change: { cadence: { ...hours, minutes: 180 } } });
+    });
+
+    it('does not change how often and lose hours that a day-long wait cannot keep', async () => {
+        const { admin, context } = setUp({ items: [item({ id: 'w', kind: 'watch', cadence: hours })] });
+        const result = await runTaskTool(CHANGE_TASK_TOOL, { id: 'w', action: 'change', repeat: 'every_hours', hours: 24 }, context);
+        expect(result.error).toContain('shorter than a day');
+        expect(admin.changeBrickItem).not.toHaveBeenCalled();
+    });
+
+    it('keeps the chosen days when a time of day becomes every few hours', async () => {
+        const cadence = { type: 'daily' as const, time: '09:00', days: [0, 1, 2, 3, 4] };
+        const { admin, context } = setUp({ items: [item({ id: 'w', kind: 'watch', cadence })], settings: { calendar: true } });
+        await runTaskTool(CHANGE_TASK_TOOL, { id: 'w', action: 'change', repeat: 'every_hours', hours: 3 }, context);
+        expect(admin.changeBrickItem).toHaveBeenLastCalledWith(BRICK, 'w', {
+            userId: SARA,
+            action: 'change',
+            change: { cadence: { type: 'calendar', days: { weekdays: [0, 1, 2, 3, 4] }, times: { every: 180, from: '00:00', to: '23:59' } } },
+        });
+    });
+});
+
+describe('any timing, said once', () => {
+    const NINE = '2026-11-15 09:00';
+    const week = { weekdays: [0, 1, 2, 3, 4] };
+    const calendar = (days: object, times: object) => ({ type: 'calendar' as const, days, times });
+    const on = () => setUp({ settings: { calendar: true, limits: { runsPerDay: 24 } } });
+
+    it.each([
+        ['a chosen weekday', SET_REMINDER_TOOL, { text: 'x', repeat: 'weekly', days: ['thu'], when: NINE }, { type: 'daily', time: '09:00', days: [4] }],
+        ['several times on workdays', SET_BRIEFING_TOOL, { text: 'x', repeat: 'workdays', times: ['17:00', '09:00'] }, calendar(week, { at: ['09:00', '17:00'] })],
+        ['a day of the month', SET_REMINDER_TOOL, { text: 'x', repeat: 'monthly', month_days: ['1', 'last'], when: NINE }, calendar({ monthDays: [1, 'last'] }, { at: ['09:00'] })],
+        ['a date each year', SET_REMINDER_TOOL, { text: 'x', repeat: 'yearly', when: '2027-03-03 09:00' }, calendar({ date: '03-03' }, { at: ['09:00'] })],
+        ['a reminder every few hours', SET_REMINDER_TOOL, { text: 'x', repeat: 'every_hours', hours: 2, from: '09:00', to: '18:00', days: ['workdays'] }, calendar(week, { every: 120, from: '09:00', to: '18:00' })],
+        ['a check every few hours between set times', SET_WATCH_TOOL, { text: 'x', speak_when: 'y', repeat: 'every_hours', hours: 2, from: '09:00', to: '18:00' }, { type: 'every', minutes: 120, from: '09:00', to: '18:00' }],
+        ['a check not at weekends', SET_WATCH_TOOL, { text: 'x', speak_when: 'y', repeat: 'every_hours', hours: 2, days: ['sun', 'mon', 'tue', 'wed', 'thu'] }, calendar(week, { every: 120, from: '00:00', to: '23:59' })],
+    ])('sets %s', async (_what, name, args, cadence) => {
+        const { admin, context } = on();
+        expect(await runTaskTool(name, args, context)).toMatchObject({ set: true });
+        expect(admin.setBrickItem.mock.calls[0][1]).toMatchObject({ cadence });
+        expect(admin.keepBrickWorkdays).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['a reminder every few hours with no hours given', { text: 'x', repeat: 'every_hours', hours: 2 }, 'Between which hours'],
+        ['a week with no day', { text: 'x', repeat: 'weekly', when: NINE }, 'Which day of the week'],
+        ['a month with no day', { text: 'x', repeat: 'monthly', when: NINE }, 'Which day of the month'],
+        ['days on a one-off', { text: 'x', in_minutes: 20, days: ['mon'] }, '"days" goes with'],
+        ['two different times', { text: 'x', repeat: 'every_day', when: NINE, times: ['10:00'] }, '"when" names another'],
+    ])('asks about %s', async (_what, args, named) => {
+        const { admin, context } = on();
+        expect((await runTaskTool(SET_REMINDER_TOOL, args, context)).error).toContain(named);
+        expect(admin.setBrickItem).not.toHaveBeenCalled();
+    });
+
+    it('says it cannot keep what an older Orbit has no place for', async () => {
+        const { admin, context } = setUp();
+        const result = await runTaskTool(SET_REMINDER_TOOL, { text: 'x', repeat: 'monthly', month_days: ['1'], when: NINE }, context);
+        expect(result.error).toContain('cannot be kept yet');
+        expect(admin.setBrickItem).not.toHaveBeenCalled();
+    });
+
+    it('reads back the rule and the next times Orbit worked out, and says when a day has too many runs', async () => {
+        const { admin, context } = setUp({ settings: { calendar: true, limits: { runsPerDay: 6 } } });
+        const cadence = calendar(week, { every: 60, from: '09:00', to: '18:00' });
+        admin.setBrickItem.mockResolvedValueOnce({
+            ok: true,
+            item: item({ kind: 'watch', cadence: cadence as BrickItemView['cadence'], upcoming: ['2026-11-12T07:00:00.000Z', '2026-11-12T08:00:00.000Z'] }),
+        } as never);
+        const result = await runTaskTool(SET_WATCH_TOOL, { text: 'x', speak_when: 'y', repeat: 'every_hours', hours: 1, from: '09:00', to: '18:00', days: ['workdays'] }, context);
+        expect(result).toMatchObject({ repeats: 'on their workdays, every hour from 09:00 to 18:00', next_times: ['today, 10:00 AM', 'today, 11:00 AM'] });
+        expect(result.note).toContain('10 runs a day and at most 6');
+    });
+
+    const several = calendar(week, { at: ['09:00', '17:00'] }) as BrickItemView['cadence'];
+    const monthly = calendar({ monthDays: [1] }, { at: ['09:00'] }) as BrickItemView['cadence'];
+    const yearly = calendar({ date: '03-03' }, { at: ['09:00'] }) as BrickItemView['cadence'];
+
+    it.each([
+        ['the hours only', { type: 'every' as const, minutes: 120, from: '09:00', to: '18:00' }, { to: '20:00' }, { type: 'calendar', days: { weekdays: [0, 1, 2, 3, 4, 5, 6] }, times: { every: 120, from: '09:00', to: '20:00' } }],
+        ['the times only', several, { times: ['10:00', '18:00'] }, calendar(week, { at: ['10:00', '18:00'] })],
+        ['the days only', several, { days: ['mon'] }, calendar({ weekdays: [1] }, { at: ['09:00', '17:00'] })],
+        ['the time of a monthly one', monthly, { when: '2026-11-15 10:00' }, calendar({ monthDays: [1] }, { at: ['10:00'] })],
+        ['the time of a yearly one, keeping its date', yearly, { times: ['11:00'] }, calendar({ date: '03-03' }, { at: ['11:00'] })],
+    ])('changes %s and keeps the rest', async (_what, stored, change, cadence) => {
+        const kind = stored.type === 'every' ? 'reminder' : 'schedule';
+        const { admin, context } = setUp({ items: [item({ id: 'w', kind, cadence: stored })], settings: { calendar: true } });
+        await runTaskTool(CHANGE_TASK_TOOL, { id: 'w', action: 'change', ...change }, context);
+        expect(admin.changeBrickItem).toHaveBeenLastCalledWith(BRICK, 'w', { userId: SARA, action: 'change', change: { cadence } });
+    });
+
+    it('does not turn several times into one because one new time was said', async () => {
+        const { admin, context } = setUp({ items: [item({ id: 'w', kind: 'schedule', cadence: several })], settings: { calendar: true } });
+        const result = await runTaskTool(CHANGE_TASK_TOOL, { id: 'w', action: 'change', when: '2026-11-15 10:00' }, context);
+        expect(result.error).toContain('09:00, 17:00');
+        expect(admin.changeBrickItem).not.toHaveBeenCalled();
+    });
+
+    it('names what stays on the old workdays when they change, and moves nothing', async () => {
+        const { admin, context } = setUp({
+            items: [item({ id: 'a', words: 'Standup', cadence: { type: 'daily', time: '09:00', days: [0, 1, 2, 3, 4] } }), item({ id: 'b', words: 'Gym', cadence: { type: 'daily', time: '07:00', days: [6] } })],
+        });
+        const result = await runTaskTool(KEEP_WORKDAYS_TOOL, { days: ['mon', 'tue', 'wed', 'thu', 'fri'] }, context);
+        expect(result.still_on_old_days).toEqual([{ id: 'a', says: 'Standup' }]);
+        expect(admin.changeBrickItem).not.toHaveBeenCalled();
     });
 });
