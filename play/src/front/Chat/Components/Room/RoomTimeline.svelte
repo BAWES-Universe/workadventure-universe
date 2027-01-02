@@ -604,9 +604,7 @@
         (memberships) => memberships.filter(holdsTheChat).length
     );
     $: live =
-        matrixRoom && partnerBotId && $inChat === 2
-            ? observeReply(matrixRoom, partnerBotId)
-            : readable<LiveState>({});
+        matrixRoom && partnerBotId && $inChat === 2 ? observeReply(matrixRoom, partnerBotId) : readable<LiveState>({});
     // The steps line keeps its own Stop whenever the composer has none to press
     let composerShowsStop = false;
     $: composerStops.set(composerShowsStop && $live.stop ? $live.draft?.replyId : undefined);
