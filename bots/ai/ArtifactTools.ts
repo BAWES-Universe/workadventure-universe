@@ -1142,6 +1142,9 @@ function mediaLine(result: Record<string, unknown>): string {
     return `${carries}${done}${left}`;
 }
 
+/** What a save's result says about its card, so no reply tells them to pick between cards or versions (#1511). */
+const ONE_CARD = 'It shows in the chat as a card when your reply ends, one card with the newest version: do not speak of a version number or of a newest card.';
+
 /** What a new artifact is called when the bot says what it made: a Doc in this chat is not a markdown file they can download. */
 function madeAs(kind: unknown): string {
     switch (kind) {
@@ -1176,12 +1179,12 @@ export function formatArtifactResult(name: string, result: Record<string, unknow
     const note = typeof result.note === 'string' ? ` ${result.note}` : '';
     switch (name) {
         case MAKE_ARTIFACT_TOOL:
-            return `${name}: Made "${result.title}" (id ${result.id}), version ${result.version}.${mediaLine(result)} It is ${madeAs(result.kind)} in the chat as a card they can tap to open. Say in one short line what you made, as that. Do NOT paste its code, an address or the id.${note}`;
+            return `${name}: Made "${result.title}" (id ${result.id}), version ${result.version}.${mediaLine(result)} It is ${madeAs(result.kind)} in the chat. ${ONE_CARD} Say in one short line what you made, as that. Do NOT paste its code, an address or the id.${note}`;
         case CHANGE_ARTIFACT_TOOL:
             if (typeof result.copiedFrom === 'string') {
-                return `${name}: That artifact is another bot's, so it was left as it is and your change is in a new copy of your own: "${result.title}" (id ${result.id}), version ${result.version}. Use id ${result.id} for any further change; the original is unchanged.${mediaLine(result)} The copy is in the chat as a card. Say in one short line that you made your own copy with the change and left the original as it was. Do NOT paste its code, an address or the id.${note}`;
+                return `${name}: That artifact is another bot's, so it was left as it is and your change is in a new copy of your own: "${result.title}" (id ${result.id}), version ${result.version}. Use id ${result.id} for any further change; the original is unchanged.${mediaLine(result)} ${ONE_CARD} Say in one short line that you made your own copy with the change and left the original as it was. Do NOT paste its code, an address or the id.${note}`;
             }
-            return `${name}: Changed "${result.title}" (id ${result.id}); it is version ${result.version} now, and the older versions are kept.${mediaLine(result)} The new version is in the chat as a card. Say in one short line what changed. Do NOT paste its code, an address or the id.${note}`;
+            return `${name}: Changed "${result.title}" (id ${result.id}); it is version ${result.version} now, and the older versions are kept.${mediaLine(result)} ${ONE_CARD} Say in one short line what changed. Do NOT paste its code, an address or the id.${note}`;
         case READ_ARTIFACT_TOOL: {
             const state = result.draft === true ? 'not saved yet' : `version ${result.version}`;
             // Markers inside the file cannot close the block

@@ -184,7 +184,9 @@ describe('artifact tools in AIService', () => {
 
     it('answers a repeated make with what it did, not a second copy, when the turn is asked again', async () => {
         const memory: Record<string, unknown> = { userUuid: 'uuid-9', playerName: 'Alice', dmRoomId: '!dm:matrix.test', pendingArtifacts: [] };
-        const orbit = admin();
+        // Each make Orbit takes is a new artifact
+        let made = 0;
+        const orbit = admin({ makeArtifact: vi.fn(async () => ({ artifact: { ...summary, id: `art-${++made}` }, version: { number: 1, summary: null }, hidden: false })) });
         const ai = service(memory);
         const call = () => ai['executeToolCalls']([make], undefined, orbit as never, undefined, 'uuid-9', 'matrix-dm', 'bot1', -3);
         const [first] = await call();
@@ -406,5 +408,99 @@ describe('artifact tools in AIService', () => {
         expect(orbit.makeArtifact).not.toHaveBeenCalled();
         expect(orbit.readArtifact).not.toHaveBeenCalled();
         expect(orbit.listArtifactsInChat).not.toHaveBeenCalled();
+    });
+});
+
+describe('one card per artifact in one reply (#1511)', () => {
+    const change = (id: string, edit: string) => ({ id, name: 'change_artifact', arguments: JSON.stringify({ id: 'art-1', content: edit }) });
+
+    /** Orbit counting versions, as it does: each save of an artifact is the next one. */
+    function versioned() {
+        let version = 0;
+        const save = (id: string) => ({ artifact: { ...summary, id, version: ++version }, version: { number: version, summary: null }, hidden: false });
+        return admin({ makeArtifact: vi.fn(async () => save('art-1')), changeArtifact: vi.fn(async () => save('art-1')) });
+    }
+
+    /** A nearby reply whose tool rounds are `rounds`, read the way a behavior reads it: it stops at the done chunk. */
+    async function nearbyReply(ai: AIService, client: unknown, rounds: () => Promise<void>, atDone: () => void = () => undefined) {
+        vi.spyOn(ai, 'streamBotResponse').mockImplementation(async function* () {
+            await rounds();
+            yield { content: 'Ready.', done: false };
+            yield { content: '', done: true };
+        });
+        for await (const chunk of ai.generateBotResponseStream('bot1', 7, 'build it', '', 'none', 'bubble-1', '', client as never)) {
+            if (chunk.done) {
+                atDone();
+                break;
+            }
+        }
+    }
+
+    const run = (ai: AIService, client: unknown, orbit: unknown, calls: unknown[], present?: readonly string[]) =>
+        ai['executeToolCalls'](calls as never, client as never, orbit as never, undefined, 'uuid-1', 'bubble-1', 'bot1', 7, undefined, undefined, false, undefined, undefined, present);
+
+    it('sends one card, at the newest version, after the reply, for a make and two changes', async () => {
+        const client = botClient();
+        const orbit = versioned();
+        const ai = service({});
+        await nearbyReply(
+            ai,
+            client,
+            async () => {
+                await run(ai, client, orbit, [make]);
+                await run(ai, client, orbit, [change('c1', '<h1>two</h1>')]);
+                await run(ai, client, orbit, [change('c2', '<h1>three</h1>')]);
+                expect(client.sendChatMessage).not.toHaveBeenCalled();
+            },
+            () => expect(client.sendChatMessage).not.toHaveBeenCalled()
+        );
+        expect(client.sendChatMessage.mock.calls).toEqual([['bubble-1', '::artifact:art-1:3:app::Quests board', 7]]);
+    });
+
+    it('sends two cards for two artifacts, and the next reply sends its own', async () => {
+        const client = botClient();
+        let made = 0;
+        const orbit = admin({ makeArtifact: vi.fn(async () => ({ artifact: { ...summary, id: `art-${++made}` }, version: { number: 1, summary: null }, hidden: false })) });
+        const ai = service({});
+        const other = { id: 't2', name: 'make_artifact', arguments: JSON.stringify({ title: 'Other', kind: 'app', content: '<h1>y</h1>' }) };
+        await nearbyReply(ai, client, async () => void (await run(ai, client, orbit, [make, other])));
+        expect(client.sendChatMessage.mock.calls.map((call) => call[1])).toEqual(['::artifact:art-1:1:app::Quests board', '::artifact:art-2:1:app::Quests board']);
+        await nearbyReply(ai, client, async () => void (await run(ai, client, versioned(), [change('c1', '<h1>z</h1>')])));
+        expect(client.sendChatMessage).toHaveBeenCalledTimes(3);
+    });
+
+    it('sends the saved version when a later change is refused or the reply fails', async () => {
+        const client = botClient();
+        const ai = service({});
+        const orbit = admin({ changeArtifact: vi.fn(async () => Promise.reject(new Error('Orbit is down'))) });
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        await expect(
+            nearbyReply(ai, client, async () => {
+                await run(ai, client, orbit, [make]);
+                await run(ai, client, orbit, [change('c1', '<h1>two</h1>')]);
+                throw new Error('the provider broke off');
+            })
+        ).rejects.toThrow('the provider broke off');
+        expect(client.sendChatMessage.mock.calls.map((call) => call[1])).toEqual(['::artifact:art-1:1:app::Quests board']);
+    });
+
+    it('sends the card to the one who asked when someone walks up before the reply ends', async () => {
+        const client = { ...botClient(), othersWith: vi.fn(() => ['uuid-sara']) };
+        const ai = service({});
+        await nearbyReply(ai, client, async () => {
+            await run(ai, client, versioned(), [make], ['uuid-sara']);
+            client.othersWith.mockReturnValue(['uuid-sara', 'uuid-omar']);
+        });
+        expect(client.sendChatMessage.mock.calls).toEqual([['bubble-1', '::artifact:art-1:1:app::Quests board', 7]]);
+    });
+
+    it('keeps one card for a direct message, at the newest version', async () => {
+        const memory: Record<string, unknown> = { userUuid: 'uuid-9', playerName: 'Alice', dmRoomId: '!dm:matrix.test', pendingArtifacts: [] };
+        const orbit = versioned();
+        const ai = service(memory);
+        const call = (one: typeof make) => ai['executeToolCalls']([one], undefined, orbit as never, undefined, 'uuid-9', 'matrix-dm', 'bot1', -3);
+        await call(make);
+        await call(change('c1', '<h1>two</h1>'));
+        expect(memory.pendingArtifacts).toEqual([expect.objectContaining({ id: 'art-1', version: 2 })]);
     });
 });
