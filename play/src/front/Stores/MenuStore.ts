@@ -15,6 +15,7 @@ import MapSubMenu from "../Components/ActionBar/MenuIcons/MapSubMenu.svelte";
 import LoginMenuItem from "../Components/ActionBar/MenuIcons/LoginMenuItem.svelte";
 import OrbitMenuItem from "../Components/ActionBar/MenuIcons/OrbitMenuItem.svelte";
 import ExploreMenuItem from "../Components/ActionBar/MenuIcons/ExploreMenuItem.svelte";
+import DiscoverMenuItem from "../Components/ActionBar/MenuIcons/DiscoverMenuItem.svelte";
 import CustomActionBarButton from "../Components/ActionBar/MenuIcons/CustomActionBarButton.svelte";
 import { analyticsClient } from "../Administration/AnalyticsClient";
 import { userCanSendMessagesStore } from "./GameStore";
@@ -330,18 +331,19 @@ const orbitMenuItem: RightMenuItem<OrbitMenuItem> = {
     props: {},
 };
 
-// "Explore {Universe}" in its own pill between Tools and Orbit. When the bar runs out of room it moves into the menu
-// like the other items here. Phones show it in the zoom column instead (ExplorerMenu.svelte).
-/**
- * The desktop bar is short of room (#1734): Explore says "Explore" instead of "Explore {Universe}", so Tools can stay in
- * the bar. Set by ActionBar.svelte only while the full name would push a button into the menu.
- */
-export const exploreShortLabelStore = writable(false);
-
+// Rooms and Discover, each in its own pill between Tools and Orbit. When the bar runs out of room they move into the
+// menu like the other items here. Phones show them in the zoom column instead (ExplorerMenu.svelte).
 const exploreMenuItem: RightMenuItem<ExploreMenuItem> = {
     id: "explore",
     fallsInBurgerMenuStore: writable(false),
     component: ExploreMenuItem,
+    props: {},
+};
+
+const discoverMenuItem: RightMenuItem<DiscoverMenuItem> = {
+    id: "discover",
+    fallsInBurgerMenuStore: writable(false),
+    component: DiscoverMenuItem,
     props: {},
 };
 
@@ -396,6 +398,10 @@ export const rightActionBarMenuItems: Readable<RightMenuItem<SvelteComponentType
 
         if ($roomListActivated && !$mobileLayout) {
             menuItems.push(exploreMenuItem);
+        }
+        // Discover is there whether or not the room list is.
+        if (!$mobileLayout) {
+            menuItems.push(discoverMenuItem);
         }
 
         // Add Orbit button LAST (highest priority - stays visible on mobile)

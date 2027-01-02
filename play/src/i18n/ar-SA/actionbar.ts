@@ -195,6 +195,26 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         errorMoving: "تعذر الوصول إلى مكتبك الشخصي",
         errorUnclaiming: "تعذر تحرير مكتبك الشخصي",
     },
+    explore: {
+        button: "غرف {universe}",
+        buttonWithoutName: "الغرف",
+        desc: "كل غرف هذا الكون، عالمًا بعد عالم. اختر غرفة لتذهب إليها.",
+        title: "غرف {universe}",
+        titleWithoutName: "الغرف",
+        searchLabel: "ابحث في الغرف",
+        searchPlaceholder: "غرفة أو عالم أو وصف",
+        loading: "جارٍ تحميل الغرف…",
+        failed: "تعذّر تحميل الغرف.",
+        retry: "حاول مرة أخرى",
+        noRoomFound: "لا توجد غرفة تطابق بحثك.",
+        noRooms: "لا توجد غرف أخرى لاستكشافها بعد.",
+        youAreHere: "أنت هنا",
+        stars: "{count} {{نجوم|نجمة|نجمتان|نجوم|نجمة|نجمة}}",
+        visits: "الزيارات",
+        peak: "ساعة الذروة",
+        never: "—",
+        close: "إغلاق",
+    },
 };
 
 export default actionbar;

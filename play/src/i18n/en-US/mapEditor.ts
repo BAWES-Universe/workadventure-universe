@@ -1654,6 +1654,7 @@ const mapEditor: BaseTranslation = {
         newTab: "new tab",
     },
     explorer: {
+        map: "Map",
         title: "Look around the map",
         description:
             "Allow to explore the room. You be able to move around the room and interact with objects. 2 mode are available: 'Exploration' and 'Search'. The 'Search mode' mode will propose you to search or filter entities and areas in the room. The 'Exploration mode' mode will let you move freely in the room.",

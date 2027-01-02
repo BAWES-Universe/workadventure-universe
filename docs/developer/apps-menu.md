@@ -1,12 +1,12 @@
 # The Apps menu
 
-The Apps menu is the dropdown behind the grid button in the action bar, next to **Explore**. It holds apps that sit on
+The Apps menu is the dropdown behind the grid button in the action bar, next to **Rooms**. It holds apps that sit on
 top of the game: third-party integrations, tools a map brings with it, or apps we build ourselves.
 
 It is kept for customisation, but it only shows when it has something in it. Today nothing puts anything there, so
 players don't see the button until a map or a module adds an app.
 
-The room list used to live in this menu. It now has its own button, **Explore {Universe}**, which lists the rooms of
+The room list used to live in this menu. It now has its own button, **Rooms**, which lists the rooms of
 every world in the universe (see `play/src/front/Components/ActionBar/MenuIcons/ExploreMenuItem.svelte`).
 
 ## When the button shows

@@ -365,6 +365,7 @@ const mapEditor: BaseTranslation = {
         },
     },
     explorer: {
+        map: "Mapa",
         title: "Explorar a sala",
         description:
             "Permite explorar a sala. Você poderá se mover pela sala e interagir com objetos. 2 modos estão disponíveis: 'Exploração' e 'Pesquisa'. O modo 'Pesquisa' proporá que você pesquise ou filtre entidades e áreas na sala. O modo 'Exploração' permitirá que você se mova livremente na sala.",

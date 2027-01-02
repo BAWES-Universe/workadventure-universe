@@ -1,7 +1,7 @@
 import type en from "../en-US/discover";
 const discover: typeof en = {
     title: "Descubrir",
-    line: "Cosas hechas por la gente, revisadas antes de mostrarse",
+    line: "Cosas hechas por la gente",
     search: "Buscar juegos, apps y plantillas de Brick",
     results: "Resultados para «{query}»",
     shelves: "Estantes",
@@ -51,7 +51,9 @@ const discover: typeof en = {
     sent: "Denuncia enviada",
     cancel: "Cancelar",
     signIn: "Iniciar sesión",
-    empty: "Todavía no hay nada",
+    newHere: "Lo nuevo aparece aquí tras una revisión rápida.",
+    makeWithBrick: "Crea algo con tu Brick",
+    others: "Mira lo que han hecho otros",
     noResults: "Sin resultados",
     offline: "No se pudo conectar con Descubrir.",
     retry: "Reintentar",

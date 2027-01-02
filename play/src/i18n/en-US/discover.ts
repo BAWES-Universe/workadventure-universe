@@ -1,6 +1,6 @@
 const discover = {
     title: "Discover",
-    line: "Things people made, checked before they show",
+    line: "Things people made",
     search: "Search games, apps and Brick templates",
     results: "Results for “{query}”",
     shelves: "Shelves",
@@ -50,7 +50,9 @@ const discover = {
     sent: "Report sent",
     cancel: "Cancel",
     signIn: "Sign in",
-    empty: "Nothing listed yet",
+    newHere: "New things appear here after a quick check.",
+    makeWithBrick: "Make something with your Brick",
+    others: "See what others made",
     noResults: "No results",
     offline: "Couldn’t reach Discover.",
     retry: "Try again",

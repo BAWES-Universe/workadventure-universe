@@ -334,6 +334,7 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
     },
     explorer: {
+        map: "Kaart",
         title: "Verken de kamer",
         description:
             "Sta toe om de kamer te verkennen. Je kunt door de kamer bewegen en met objecten interageren. 2 modi zijn beschikbaar: 'Verkenning' en 'Zoeken'. De 'Zoekmodus' zal je voorstellen om entiteiten en gebieden in de kamer te zoeken of te filteren. De 'Verkenningsmodus' laat je vrij door de kamer bewegen.",

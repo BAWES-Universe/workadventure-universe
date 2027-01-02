@@ -7,7 +7,13 @@ vi.hoisted(() => {
 });
 vi.mock("../../Administration/AnalyticsClient", () => ({ analyticsClient: new Proxy({}, { get: () => () => {} }) }));
 
-import { adminDashboardActivatedStore, adminDashboardPendingStore, rightActionBarMenuItems } from "../MenuStore";
+import {
+    adminDashboardActivatedStore,
+    adminDashboardPendingStore,
+    rightActionBarMenuItems,
+    roomListActivated,
+    userIsConnected,
+} from "../MenuStore";
 
 const ids = () => get(rightActionBarMenuItems).map((item) => item.id);
 
@@ -29,5 +35,24 @@ describe("Orbit's place in the right-hand bar", () => {
     it("shows the Orbit button once Orbit is ready", () => {
         adminDashboardActivatedStore.set(true);
         expect(ids().at(-1)).toBe("orbit");
+    });
+});
+
+describe("Discover's place in the right-hand bar", () => {
+    afterEach(() => {
+        adminDashboardActivatedStore.set(false);
+        roomListActivated.set(true);
+    });
+
+    it("is beside Rooms, before Orbit, for guests too", () => {
+        userIsConnected.set(false);
+        adminDashboardActivatedStore.set(true);
+        expect(ids().slice(-3)).toEqual(["explore", "discover", "orbit"]);
+    });
+
+    it("stays where there is no room list", () => {
+        roomListActivated.set(false);
+        expect(ids()).not.toContain("explore");
+        expect(ids()).toContain("discover");
     });
 });

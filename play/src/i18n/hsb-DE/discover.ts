@@ -1,7 +1,7 @@
 import type en from "../en-US/discover";
 const discover: typeof en = {
     title: "Wotkryć",
-    line: "Wot ludźi wutworjene, do pokazanja přepruwowane",
+    line: "Wot ludźi wutworjene",
     search: "Hry, nałoženja a Brick-předłohi pytać",
     results: "Wuslědki za „{query}“",
     shelves: "Regale",
@@ -51,7 +51,9 @@ const discover: typeof en = {
     sent: "Zdźělenka pósłana",
     cancel: "Přetorhnyć",
     signIn: "Přizjewić",
-    empty: "Hišće ničo njeje nalistowane",
+    newHere: "Nowe wěcy so tu po krótkim přepruwowanju jewja.",
+    makeWithBrick: "Wutwor něšto ze swojim Brickom",
+    others: "Hlej, štož su druzy wutworili",
     noResults: "Žane wuslědki",
     offline: "Wotkryć njeje docpějomne.",
     retry: "Hišće raz spytać",

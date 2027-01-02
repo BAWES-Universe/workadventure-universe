@@ -1,7 +1,7 @@
 import type en from "../en-US/discover";
 const discover: typeof en = {
     title: "Ontdekken",
-    line: "Gemaakt door mensen, gecontroleerd voordat het verschijnt",
+    line: "Gemaakt door mensen",
     search: "Zoek spellen, apps en Brick-sjablonen",
     results: "Resultaten voor “{query}”",
     shelves: "Planken",
@@ -51,7 +51,9 @@ const discover: typeof en = {
     sent: "Melding verstuurd",
     cancel: "Annuleren",
     signIn: "Inloggen",
-    empty: "Nog niets vermeld",
+    newHere: "Nieuwe dingen verschijnen hier na een korte controle.",
+    makeWithBrick: "Maak iets met je Brick",
+    others: "Bekijk wat anderen maakten",
     noResults: "Geen resultaten",
     offline: "Ontdekken is niet bereikbaar.",
     retry: "Opnieuw proberen",

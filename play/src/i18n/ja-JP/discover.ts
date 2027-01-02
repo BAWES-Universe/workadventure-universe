@@ -1,7 +1,7 @@
 import type en from "../en-US/discover";
 const discover: typeof en = {
     title: "見つける",
-    line: "みんなの作品。確認してから表示します",
+    line: "みんなの作品",
     search: "ゲーム、アプリ、Brickテンプレートを検索",
     results: "「{query}」の検索結果",
     shelves: "棚",
@@ -51,7 +51,9 @@ const discover: typeof en = {
     sent: "報告を送信しました",
     cancel: "キャンセル",
     signIn: "サインイン",
-    empty: "まだ何もありません",
+    newHere: "新しい作品は簡単な確認のあと、ここに表示されます。",
+    makeWithBrick: "Brickと何か作る",
+    others: "ほかの人の作品を見る",
     noResults: "結果がありません",
     offline: "「見つける」に接続できませんでした。",
     retry: "再試行",

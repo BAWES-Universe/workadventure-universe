@@ -12,7 +12,7 @@
     import { displayName } from "./exploreText";
     import { IconChevronDown, IconPlanet, IconSearch, IconX } from "@wa-icons";
 
-    // "Explore {Universe}": every room the player may see in this universe, one row per world (theirs first), rooms
+    // "Rooms in {Universe}": every room the player may see in this universe, one row per world (theirs first), rooms
     // most visited first. Picking a room moves there in-game, like Orbit's Visit, without reloading the page.
 
     let search = "";

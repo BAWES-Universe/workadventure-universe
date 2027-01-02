@@ -1,8 +1,8 @@
 <script lang="ts">
     import { onDestroy, onMount } from "svelte";
-    import { get } from "svelte/store";
     import { locale } from "../../../i18n/i18n-svelte";
     import { wordsFor } from "../../../i18n/dailyPublishing";
+    import { discoverWords } from "../../../i18n/discover";
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { yourArtifactsList } from "../chatArtifactsList";
     import { accountNow, loadPersonal, type Draft, type Personal, type Pin } from "./api";
@@ -157,24 +157,19 @@
         chatError = false;
         try {
             const { openBrickChat } = await import("../../Chat/Bricks/BrickChat");
+            const { ownBrickId } = await import("../../Chat/Bricks/OwnBrick");
+            const brickId = await ownBrickId(signedIn, last?.makerName);
             if (!signedIn) {
-                const { GUEST_BRICK_ID } = await import("../../Chat/Bricks/GuestBrick");
-                await openBrickChat(GUEST_BRICK_ID);
+                await openBrickChat(brickId);
                 return;
             }
-            const { loadMyBricks, myBricksStore } = await import("../../Chat/Bricks/MyBricksStore");
-            if (!get(myBricksStore)) await loadMyBricks();
-            const bricks = get(myBricksStore)?.filter((brick) => brick.enabled);
-            const brick =
-                bricks?.find((b) => b.name === last?.makerName) ?? bricks?.find((b) => b.isDefault) ?? bricks?.[0];
-            if (!brick) throw new Error("No Brick");
             if (last) {
                 const { fetchArtifact } = await import("../ArtifactApi");
                 const { artifact } = await fetchArtifact(last.id, undefined);
                 if (!visible || artifact.id !== last?.id) return;
                 openProject({ artifactId: artifact.id, ...artifact });
             }
-            if (!(await openBrickChat(brick.id))) chatError = true;
+            if (!(await openBrickChat(brickId))) chatError = true;
         } catch {
             chatError = true;
         } finally {
@@ -271,6 +266,13 @@
                     >{/if}
             </div>
             {#if chatError}<p role="alert">{words.brickUnavailable}</p>{/if}
+            <!-- Nothing of their own yet: what others made is one tap away. -->
+            {#if !last && $$slots.discover}
+                <button type="button" class="see-others" data-testid="seeOthers" on:click={() => (tab = "discover")}>
+                    {discoverWords($locale).others}<span aria-hidden="true">{$locale.startsWith("ar") ? "‹" : "›"}</span
+                    >
+                </button>
+            {/if}
             {#if me}
                 <div class="recap">
                     <span
@@ -436,6 +438,15 @@
     .actions {
         margin-top: 12px;
         justify-content: flex-start;
+    }
+    .see-others {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+        min-height: 44px;
+        margin-top: 12px;
+        font-weight: 600;
     }
     .primary {
         background: linear-gradient(120deg, #802bec, #4156e7);
