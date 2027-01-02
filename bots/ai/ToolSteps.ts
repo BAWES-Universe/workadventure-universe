@@ -69,6 +69,8 @@ export interface ToolStepResult {
     noChange?: boolean;
     /** The reply was cut while it ran or before it could: how the line ends says whether that was the person's own Stop. */
     cancelled?: boolean;
+    /** Cut before it left: Stop has nothing to say about it. */
+    notSent?: boolean;
     /** What the step says once it has ended, when "Forgot" or "Read a page" would be untrue ("Didn't forget anything"). */
     done?: string;
     /** What the step counts with in the finished line, when not with the other calls of its tool. */
@@ -313,7 +315,7 @@ export function resultOf(id: string, result: unknown, name?: string): ToolStepRe
             const why = typeof r.error === 'string' ? r.error : typeof r.message === 'string' ? r.message : undefined;
             // A tool server call that may have run is not a failure; a cancelled turn stays as it was
             const unknown = r.outcome === 'uncertain' && r.cancelled !== true;
-            return { id, ok: false, ...(unknown ? { unknown } : {}), ...(r.cancelled === true ? { cancelled: true } : {}), note: noteOf(why) };
+            return { id, ok: false, ...(unknown ? { unknown } : {}), ...(r.cancelled === true ? { cancelled: true, ...(r.outcome === 'not_sent' ? { notSent: true } : {}) } : {}), note: noteOf(why) };
         }
     }
     return { id, ok: true };
@@ -392,6 +394,7 @@ export class ReplySteps {
             // Cut short is not how the call went: it stays unfinished until the line ends
             if (result.cancelled) {
                 step.cut = true;
+                if (result.notSent) step.unsent = { yes: true };
                 if (result.note) step.note = result.note;
                 if (result.shows?.length) step.shows = result.shows;
                 continue;

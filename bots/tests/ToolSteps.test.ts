@@ -239,6 +239,19 @@ describe('ToolSteps', () => {
         expect(field.steps[1]).toMatchObject({ state: 'failed', note: 'daily limit reached' });
     });
 
+    it('says a cut App action may have gone out only when it had left', () => {
+        const steps = new ReplySteps();
+        steps.start([
+            describeStep({ id: 'a', name: 'send_email' }, 'Send email', 'Mail'),
+            describeStep({ id: 'b', name: 'create_event' }, 'Create event', 'Calendar'),
+        ]);
+        steps.finish([
+            resultOf('a', { error: 'Tool call cancelled: send_email', outcome: 'uncertain', cancelled: true }),
+            resultOf('b', { error: 'Tool call cancelled: create_event', outcome: 'not_sent', cancelled: true }),
+        ]);
+        expect(steps.wentOut()).toEqual({ done: [], maybe: ['Send email'] });
+    });
+
     it('shows a call that may have run as no answer, not as a failure (#1692)', () => {
         const noAnswer = { error: 'No answer. May have finished', outcome: 'uncertain', hint: 'Do not call this tool again' };
         const notSent = { error: "Couldn't reach it. Nothing ran", outcome: 'not_sent', hint: 'Trying again is safe' };

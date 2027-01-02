@@ -8458,8 +8458,8 @@ ${toolsOffClosing()}`;
      * A provider's stream ended: the calls it said had begun that never came complete did not run, so their steps end as not done
      * (otherwise the reply's end would count them as done, since a running step's result is taken as used).
      */
-    private endUnfinished(openIds: Set<string>, cancelled?: boolean): Array<{ id: string; ok: false; note: string; cancelled?: true }> {
-        const ended = Array.from(openIds, (id) => ({ id, ok: false as const, note: 'Not run: the reply was cut off before it was ready', ...(cancelled ? { cancelled: true as const } : {}) }));
+    private endUnfinished(openIds: Set<string>, cancelled?: boolean): Array<{ id: string; ok: false; note: string; cancelled?: true; notSent?: true }> {
+        const ended = Array.from(openIds, (id) => ({ id, ok: false as const, note: 'Not run: the reply was cut off before it was ready', ...(cancelled ? { cancelled: true as const, notSent: true as const } : {}) }));
         openIds.clear();
         return ended;
     }
