@@ -178,6 +178,7 @@
     import { nearbyChatName } from "./Thread/nearbyTitle";
     import RoomMenu from "./RoomMenu/RoomMenu.svelte";
     import DirectChatTitle from "./DirectChat/DirectChatTitle.svelte";
+    import { holdsTheChat } from "./DirectChat/partnerStillInChat";
     import PartnerProfilePanel from "./DirectChat/PartnerProfilePanel.svelte";
     import RoomDetailsPanel from "./Details/RoomDetailsPanel.svelte";
     import NearbyDetailsPanel from "./Details/NearbyDetailsPanel.svelte";
@@ -597,8 +598,13 @@
             (replyId) => here.stopBotReply(replyId)
         );
     }
+    // Someone who left stays in the list (only their membership changes), so only those who still have the chat are counted
+    $: inChat = derived(
+        $members.map((member) => member.membership),
+        (memberships) => memberships.filter(holdsTheChat).length
+    );
     $: live =
-        matrixRoom && partnerBotId && $members.length === 2
+        matrixRoom && partnerBotId && $inChat === 2
             ? observeReply(matrixRoom, partnerBotId)
             : readable<LiveState>({});
     // The steps line keeps its own Stop whenever the composer has none to press

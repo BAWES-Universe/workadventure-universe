@@ -202,7 +202,7 @@ export interface RunningReply {
     close(): void;
 }
 
-function soon<T, O = T>(answer: Promise<T>, otherwise: O): Promise<T | O> {
+export function soon<T, O = T>(answer: Promise<T>, otherwise: O): Promise<T | O> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<O>((resolve) => {
         timer = setTimeout(() => resolve(otherwise), REPLY_STORE_WAIT_MS);
@@ -253,8 +253,8 @@ export class RunningReplies {
         };
     }
 
-    /** A Stop from the person. `elsewhere`: the reply is written by another server, which should be told. */
-    async stop(replyId: string, askerId: string): Promise<'here' | 'elsewhere' | 'nothing'> {
+    /** A Stop from the person. `elsewhere`: the reply is written by another server, which should be told. `unknown`: the store didn't say. */
+    async stop(replyId: string, askerId: string): Promise<'here' | 'elsewhere' | 'nothing' | 'unknown'> {
         const here = this.running.get(replyId);
         if (here) {
             // Its words are already final: there is nothing left to stop
@@ -271,7 +271,9 @@ export class RunningReplies {
             return 'here';
         }
         // A store that doesn't answer stops nothing that can be said: what waits behind the Stop must not wait on it
-        return (await soon(this.records.stop(replyId, askerId), 'already-finished')) === 'stopped' ? 'elsewhere' : 'nothing';
+        const ended = await soon(this.records.stop(replyId, askerId), 'unknown' as const);
+        if (ended === 'unknown') return 'unknown';
+        return ended === 'stopped' ? 'elsewhere' : 'nothing';
     }
 
     /** Another server marked this reply stopped and says so. */

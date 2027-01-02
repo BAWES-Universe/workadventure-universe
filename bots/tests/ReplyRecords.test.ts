@@ -152,7 +152,7 @@ describe('a Stop and the reply that finishes meanwhile', () => {
             const replies = new RunningReplies({ ...records, stop: () => new Promise<never>(() => undefined) });
             const stopped = replies.stop('another-servers-reply', OWNER.askerId);
             await vi.advanceTimersByTimeAsync(2_000);
-            await expect(stopped).resolves.toBe('nothing');
+            await expect(stopped).resolves.toBe('unknown');
         } finally {
             vi.useRealTimers();
         }

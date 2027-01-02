@@ -130,6 +130,14 @@ describe('Live direct answers', () => {
         turn.finish(false);
         expect(mine.map((packet) => packet.state).slice(-2)).toEqual(['final', 'clear']);
     });
+    it('clears a displaced reader of final words too: it can no longer be told the chat refused them', () => {
+        const { service, turn, next, mine } = chat();
+        next('Three ideas.');
+        turn.commit('Three ideas.');
+        service.listen('violet', 'cove', 'scout', () => true);
+        turn.finish(false);
+        expect(mine.map((packet) => packet.state).slice(-2)).toEqual(['final', 'clear']);
+    });
     it('clears a displaced reader even if the next tool reset has no saved event', () => {
         const { service, turn, next, mine, disconnect } = chat();
         next('First ');
@@ -186,6 +194,28 @@ describe('Live direct answers with several bot servers', () => {
         close();
         expect(writes.start('violet', 'cove', 'scout', 'reply-2', () => true)).toBeUndefined();
         expect(sent).toHaveLength(2);
+    });
+
+    it("closing a tab on one server keeps the one another server holds", () => {
+        vi.useFakeTimers();
+        const first = new LiveWords();
+        const second = new LiveWords();
+        const writes = new LiveWords();
+        first.relayThrough((message) => writes.heard(message));
+        second.relayThrough((message) => writes.heard(message));
+        writes.relayThrough(() => undefined);
+        const close = first.listen('violet', 'cove', 'scout', () => true);
+        second.listen('violet', 'cove', 'scout', () => true);
+        close();
+        expect(writes.start('violet', 'cove', 'scout', 'reply-1', () => true)).toBeDefined();
+    });
+
+    it('lets go of a tab its server stopped speaking of, with nothing else happening there', () => {
+        const { holds, writes } = servers();
+        holds.listen('violet', 'cove', 'scout', () => true);
+        vi.advanceTimersByTime(90_000);
+        expect((writes as unknown as { elsewhere: Map<string, unknown> }).elsewhere.size).toBe(0);
+        expect(vi.getTimerCount()).toBe(0);
     });
 
     it('sends nothing between servers where no tab is open', () => {
