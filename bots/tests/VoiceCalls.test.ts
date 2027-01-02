@@ -652,21 +652,23 @@ describe('VoiceCalls: what a person says to the bot', () => {
         await vi.waitFor(() => expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('new'));
     });
 
-    // M2: nobody else is here, so there is no side talk to tell apart and nothing leaves for the decision
-    it('sends a line from someone alone with the bot without asking for any decision', () => {
+    // The only player may have friends or family beside them who are not in the game: their line is checked as a group's is
+    it.each([
+        ['for the bot', { outcome: 'send', reason: 'addressed' } as const, 'final', 'new'],
+        ['for someone else', { outcome: 'clear', reason: 'not_addressed' } as const, 'cleared', 'unknown'],
+        ['unsure', { outcome: 'review', reason: 'uncertain' } as const, 'review', 'unknown'],
+        ['late', { outcome: 'review', reason: 'timeout' } as const, 'review', 'unknown'],
+        ['not checked (no check set up)', { outcome: 'review', reason: 'no_live_route' } as const, 'final', 'new'],
+    ])('checks a line from the only player: %s', (_, decision, state, receipt) => {
         const t = setup();
         t.calls.spaceUsers(SPACE, [t.person('room_7')]);
         t.calls.handlePrivateEvent(t.event('start', 'room_7'));
         const sessionId = (t.sent[0] as { sessionId: string }).sessionId;
-        t.calls.onAddressDecision = vi.fn();
-        t.calls.checkAddressed = vi.fn(() => no);
-        t.calls.replyFacts = vi.fn();
+        t.calls.checkAddressed = vi.fn(() => decision);
         t.fromWorker({ sessionId, participantId: 'room_7', epoch: 1, turnId: '1-1', ...final });
-        expect(t.calls.checkAddressed).not.toHaveBeenCalled();
-        expect(t.calls.replyFacts).not.toHaveBeenCalled();
-        expect(t.game.drafts.at(-1)).toEqual(['room_7', { turnId: '1-1', state: 'final', text: final.text }]);
-        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('new');
-        expect(t.calls.onAddressDecision).toHaveBeenCalledWith('alone');
+        expect(t.calls.checkAddressed).toHaveBeenCalledWith(expect.objectContaining({ line: final.text, people: 1 }), expect.any(AbortSignal));
+        expect(t.game.drafts.at(-1)?.[1]).toMatchObject({ state });
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe(receipt);
     });
 
     // M3: the preview stays in front of the person while the decision waits, and no words leave early
