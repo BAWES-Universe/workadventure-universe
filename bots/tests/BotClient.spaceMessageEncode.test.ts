@@ -54,6 +54,18 @@ describe('what the bot says on the map', () => {
         expect(all.at(-1)!.finalContent).toBe('The key [hidden] was revoked. Login code is [hidden] now');
     });
 
+    it('a stopped reply keeps only the words already shown, never what was still held back', async () => {
+        const { client, said } = await made();
+        // Stopped before the quote that ends the password: read whole, the half of it does not look like one yet
+        for (const piece of ['Here you go. ', 'The password is "Tiger-lily ', 'ninety ']) client.sendStreamMessage('space-1', 'r1', piece, false);
+        const shown = said().map((one) => one.token).join('');
+        expect(shown).not.toMatch(/Tiger|ninety/);
+        const kept = client.sendStreamMessage('space-1', 'r1', '', true, undefined, false, undefined, false, undefined, undefined, true);
+        expect(said().at(-1)!.finalContent).toBe(shown);
+        expect(kept).toBe(shown);
+        expect(JSON.stringify(said())).not.toMatch(/Tiger|ninety/);
+    });
+
     it('a reply for one person is cleaned, and a card is left as it is', async () => {
         const { client } = await made();
         const sendPrivateEvent = vi.fn(() => true);

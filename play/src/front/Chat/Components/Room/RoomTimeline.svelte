@@ -605,9 +605,22 @@
     );
     $: live =
         matrixRoom && partnerBotId && $inChat === 2 ? observeReply(matrixRoom, partnerBotId) : readable<LiveState>({});
+    // Nearby, the bot says when it is writing to this person, and Stop goes as their own line, marked with the reply.
+    $: nearbyReply = room instanceof ProximityChatRoom ? room.replyToStop : readable(undefined);
+    $: stopNearby = stopFor(room, $nearbyReply);
+    function stopFor(here: typeof room, replyId: string | undefined): (() => void) | undefined {
+        if (!replyId || !(here instanceof ProximityChatRoom)) return undefined;
+        return () => {
+            here.sendBotStop(get(LL).chat.botSteps.stop(), replyId).catch((error) => {
+                console.warn("Could not send Stop to the bot", error);
+            });
+        };
+    }
     // The steps line keeps its own Stop whenever the composer has none to press
     let composerShowsStop = false;
-    $: composerStops.set(composerShowsStop && $live.stop ? $live.draft?.replyId : undefined);
+    $: composerStops.set(
+        composerShowsStop ? $nearbyReply ?? ($live.stop ? $live.draft?.replyId : undefined) : undefined
+    );
     $: partnerMembership = partner?.membership ?? readable(undefined);
     $: botLeft = partnerBotId !== undefined && $partnerMembership === "leave";
     $: botAvailability = partnerBotId ? botStatusCache.store(partnerBotId) : readable(undefined);
@@ -2106,7 +2119,7 @@
                         {room}
                         partner={$directPartner}
                         inputHint={botPlaceholder}
-                        stopWriting={$live.stop}
+                        stopWriting={stopNearby ?? $live.stop}
                         onStopShown={(shown) => (composerShowsStop = shown)}
                         hasLiveWords={!!$live.draft?.body && $live.draft.state !== "stopped"}
                         allowVoiceNotes={pendingRoom

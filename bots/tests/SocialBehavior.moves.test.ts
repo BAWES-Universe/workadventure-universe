@@ -329,3 +329,14 @@ describe('SocialBehavior moves', () => {
         });
     });
 });
+
+describe('SocialBehavior old conversations', () => {
+    it('keeps one that is being replied to, so its Stop still reaches it', () => {
+        const behavior = new SocialBehavior(createConfig());
+        const conversations = (behavior as any).activeConversations;
+        conversations.set(1, { startTime: 0, isGenerating: true });
+        conversations.set(2, { startTime: 0, isGenerating: false });
+        (behavior as any).cleanupConversations((behavior as any).config, 300001);
+        expect([...conversations.keys()]).toEqual([1]);
+    });
+});

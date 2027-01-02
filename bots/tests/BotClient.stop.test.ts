@@ -344,14 +344,26 @@ describe('a person who TYPES while a voice bot answers them, with others in the 
 
     const finals = (t: ReturnType<typeof setup>) => t.streamed.mock.calls.filter((call) => call[3] === true).map((call) => String(call[4]));
 
-    it('still stops the answer on a typed "stop"', async () => {
+    it('still stops the answer on a typed "stop", with no call for the exact word', async () => {
+        const t = setup();
+        const { answering, release } = await midAnswer(t);
+
+        await t.receive(chatFrom(KHALID, 'stop'));
+        expect(t.ai.quickClassify).not.toHaveBeenCalled();
+        release();
+        await answering;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(finals(t).some((text) => text.includes('the rest of the plan'))).toBe(false);
+    });
+
+    it('still stops it on a typed wording the classifier reads as a cancel, and says what it said', async () => {
         const t = setup();
         const { answering, release } = await midAnswer(t);
         t.ai.quickClassify.mockResolvedValueOnce({ action: 'cancel', message: 'Okay, I stopped.' });
 
-        await t.receive(chatFrom(KHALID, 'stop'));
+        await t.receive(chatFrom(KHALID, 'leave it'));
         expect(t.ai.quickClassify).toHaveBeenCalledTimes(1);
-        expect(t.ai.quickClassify.mock.calls[0][2]).toBe('stop');
+        expect(t.ai.quickClassify.mock.calls[0][2]).toBe('leave it');
         release();
         await answering;
         await new Promise((resolve) => setTimeout(resolve, 50));

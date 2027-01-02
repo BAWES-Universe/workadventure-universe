@@ -50,8 +50,8 @@ class TestableBehavior extends BaseBehavior {
     testFlushMessageQueue(senderId: number): void {
         this.flushMessageQueue(senderId);
     }
-    testAbortCurrentStream(senderId: number, finalContent?: string): void {
-        this.abortCurrentStream(senderId, finalContent);
+    testAbortCurrentStream(senderId: number): string | undefined {
+        return this.abortCurrentStream(senderId);
     }
     testTrackActiveResponseId(senderId: number, responseId: string): void {
         this.trackActiveResponseId(senderId, responseId);
@@ -85,6 +85,7 @@ class TestableBehavior extends BaseBehavior {
 function createBotMock() {
     return {
         sendStreamMessage: vi.fn(),
+        sendWriting: vi.fn(),
         startTyping: vi.fn(),
         stopTyping: vi.fn(),
         getBotId: vi.fn(() => 'bot-1'),
@@ -126,7 +127,7 @@ describe('BaseBehavior interruption routing', () => {
         behavior.testStartGeneration(SENDER, SPACE);
         ai.quickClassify.mockResolvedValueOnce({ action: 'cancel', message: 'stopping now' });
 
-        const action = await behavior.testHandleInterruption(SENDER, 'stop', 'stop');
+        const action = await behavior.testHandleInterruption(SENDER, 'leave it', 'leave it');
 
         expect(action).toBe('cancelled');
         const state = behavior.getState(SENDER);
@@ -526,7 +527,7 @@ describe('BaseBehavior interruption routing', () => {
         behavior.testStartGeneration(SENDER, SPACE);
         behavior.testTrackActiveResponseId(SENDER, 'resp-123');
 
-        behavior.testAbortCurrentStream(SENDER, '');
+        behavior.testAbortCurrentStream(SENDER);
 
         const state = behavior.getState(SENDER);
         expect(state.abortController.signal.aborted).toBe(true);
@@ -539,13 +540,49 @@ describe('BaseBehavior interruption routing', () => {
         expect(phantom).toBeFalsy();
     });
 
+    it('the exact word on its own stops with no call; any other wording is read by the classifier (#315)', async () => {
+        for (const word of ['stop', 'Stop.', 'cancel', 'never mind']) {
+            behavior.testStartGeneration(SENDER, SPACE);
+            expect(await behavior.testHandleInterruption(SENDER, word, word)).toBe('cancelled');
+        }
+        expect(ai.quickClassify).not.toHaveBeenCalled();
+        for (const words of ['Stop using emojis', 'خلاص وقف', "don't stop"]) {
+            behavior.testStartGeneration(SENDER, SPACE);
+            ai.quickClassify.mockResolvedValueOnce({ action: 'queue', message: '' });
+            expect(await behavior.testHandleInterruption(SENDER, words, words)).toBe('queued');
+        }
+        expect(ai.quickClassify).toHaveBeenCalledTimes(3);
+    });
+
+    it.each(['cancel', 'update'] as const)('%s: the words already shown stay, marked stopped, and are remembered as said (#315)', async (action) => {
+        const memory = { addMessage: vi.fn(), lastPersonLine: vi.fn() };
+        (behavior as any).conversationMemory = memory;
+        bot.sendStreamMessage.mockImplementation((...args: any[]) => (args[10] ? 'Half of the answer' : undefined));
+        behavior.testStartGeneration(SENDER, SPACE);
+        behavior.testTrackActiveResponseId(SENDER, 'resp-1');
+        ai.quickClassify.mockResolvedValueOnce({ action, message: '' });
+
+        await behavior.testHandleInterruption(SENDER, 'hmm', 'hmm');
+
+        expect(bot.sendStreamMessage.mock.calls[0]).toEqual([SPACE, 'resp-1', '', true, undefined, false, undefined, false, undefined, undefined, true]);
+        expect(memory.addMessage).toHaveBeenCalledWith('bot-1', SENDER, 'Half of the answer', 'bot', SPACE);
+    });
+
+    it('says when a reply to someone begins and ends, for the Stop in their message box', () => {
+        behavior.testStartGeneration(SENDER, SPACE);
+        const { replyId } = behavior.getState(SENDER);
+        expect(bot.sendWriting).toHaveBeenLastCalledWith(SPACE, replyId, SENDER);
+        behavior.testFinishGeneration(SENDER, false);
+        expect(bot.sendWriting).toHaveBeenLastCalledWith(SPACE, replyId);
+    });
+
     it('abortCurrentStream: sends nothing before the reply has a bubble, and never touches the last one', () => {
         behavior.testStartGeneration(SENDER, SPACE);
         behavior.testTrackActiveResponseId(SENDER, 'resp-1');
         behavior.testStartGeneration(SENDER, SPACE);
         bot.sendStreamMessage.mockClear();
 
-        behavior.testAbortCurrentStream(SENDER, '');
+        behavior.testAbortCurrentStream(SENDER);
 
         expect(bot.sendStreamMessage).not.toHaveBeenCalled();
     });

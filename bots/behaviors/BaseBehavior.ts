@@ -2,7 +2,7 @@
  * BaseBehavior - Abstract base class for all bot behaviors
  */
 
-import { ALREADY_FINISHED_LINE, isBareStop } from '../server/SharedTurn';
+import { ALREADY_FINISHED_LINE, alreadyFinishedLine, isBareStop } from '../server/SharedTurn';
 import { BotClient } from '../client/BotClient';
 import { typedLanguages } from '../voice/NoteWords';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
@@ -1857,9 +1857,10 @@ export abstract class BaseBehavior {
         if (!state.changing) state.request = (state.request ?? 0) + 1;
         state.changing = false;
         state.replyId = crypto.randomUUID();
-        // This reply has no bubble yet: a Stop before it begins one must not touch the last reply's
+        // This reply has no bubble yet: a Stop before it begins one must not touch or mark the last reply's
         state.activeResponseId = undefined;
         state.abortController = new AbortController();
+        this.bot?.sendWriting?.(spaceName, state.replyId, senderId);
     }
 
     /**
@@ -2193,6 +2194,7 @@ export abstract class BaseBehavior {
 
         state.isGenerating = false;
         state.abortController = undefined;
+        if (state.replyId) this.bot?.sendWriting?.(state.spaceName, state.replyId);
 
         if (!aborted) {
             // Only an answer to the person opens their follow-up window; a greeting or arrival line (the bot speaking
@@ -2318,7 +2320,7 @@ export abstract class BaseBehavior {
     private cancelReply(senderId: number, generation: number, before?: number): void {
         const state = this.activeConversations.get(senderId);
         if (!state) return;
-        this.abortCurrentStream(senderId);
+        this.stopCurrentStream(senderId);
         // Pass expectedGen AND invalidate the aborted generation so the original stream's stale .finally() (carrying capturedGen ===
         // generation) is dropped by the guard instead of running the normal-completion path (drain answers + flush queue). Cancel is
         // the one path where generation would otherwise never advance.
@@ -2329,9 +2331,10 @@ export abstract class BaseBehavior {
     }
 
     /**
-     * Abort the current stream for a player.
+     * Abort the current stream for a player. The words already shown stay in their bubble, marked "Stopped" (#315).
+     * Returns those words, or nothing when none were shown.
      */
-    protected abortCurrentStream(senderId: number, finalContent?: string): void {
+    protected abortCurrentStream(senderId: number): string | undefined {
         const state = this.activeConversations.get(senderId);
         if (!state) return;
 
@@ -2341,8 +2344,17 @@ export abstract class BaseBehavior {
         // Finalize the bubble the in-flight stream writes into, so it doesn't stay half-written. Only that one: it goes to those the reply
         // went to, and a new id would have its readers decided afresh. With none begun there is nothing to finalize.
         if (this.bot && state.spaceName && state.activeResponseId) {
-            this.bot.sendStreamMessage(state.spaceName, state.activeResponseId, '', true, finalContent || '');
+            return this.bot.sendStreamMessage(state.spaceName, state.activeResponseId, '', true, undefined, false, undefined, false, undefined, undefined, true);
         }
+        return undefined;
+    }
+
+    /** The reply is given up by the person: what they were shown of it is remembered as what was said. */
+    private stopCurrentStream(senderId: number): void {
+        const shown = this.abortCurrentStream(senderId);
+        const spaceName = this.activeConversations.get(senderId)?.spaceName;
+        const botId = this.bot?.getBotId();
+        if (shown?.trim() && botId && spaceName) this.conversationMemory?.addMessage(botId, senderId, shown, 'bot', spaceName);
     }
 
     /**
@@ -2514,7 +2526,8 @@ export abstract class BaseBehavior {
 
         let result: { action: InterruptionAction; message: string };
         try {
-            result = await this.classifyInterruption(currentTask, originalMessage, senderId);
+            // The exact word on its own needs no call (#315, phase 2); every other message is read by the classifier
+            result = !url && isBareStop(originalMessage) ? { action: 'cancel', message: '' } : await this.classifyInterruption(currentTask, originalMessage, senderId);
         } catch {
             if (ConversationMemory.turnIsOver() || dropped()) return 'cancelled';
             // Nothing is being written any more, so nothing would ever take it out of line: it is answered now, unless an earlier line is still being checked
@@ -2531,7 +2544,7 @@ export abstract class BaseBehavior {
         // stopping "the reply" would blank one already read. So each outcome does what it means after a finished reply
         if (!currentState || !currentState.isGenerating) {
             if (result.action === 'cancel') {
-                if (currentState) this.sendStatusAck(currentState.spaceName, senderId, ALREADY_FINISHED_LINE);
+                if (currentState) this.sendStatusAck(currentState.spaceName, senderId, alreadyFinishedLine(originalMessage));
                 return 'cancelled';
             }
             if (result.action === 'answer' && result.message && currentState) {
@@ -2550,7 +2563,7 @@ export abstract class BaseBehavior {
         // A Stop meant for a reply that has finished since: they are told so, and the one being written now is left alone.
         // One only changed meanwhile is still the one they meant
         if (result.action === 'cancel' && currentState.request !== interruptedRequest) {
-            this.sendStatusAck(currentState.spaceName, senderId, ALREADY_FINISHED_LINE);
+            this.sendStatusAck(currentState.spaceName, senderId, alreadyFinishedLine(originalMessage));
             return 'cancelled';
         }
         if (currentState.generation !== interruptedGen && result.action !== 'cancel') {
@@ -2568,7 +2581,7 @@ export abstract class BaseBehavior {
                 return 'cancelled';
             }
             case 'update': {
-                this.abortCurrentStream(senderId);
+                this.stopCurrentStream(senderId);
                 // Same invalidation: even though startGeneration will bump the
                 // counter right after 'proceed' is returned, advancing it here
                 // closes the window where the aborted stream's stale .finally()
