@@ -2,6 +2,7 @@ import * as Sentry from "@sentry/node";
 import { cleanSentryRequest } from "../../libs/shared-utils/src/SentryRequest";
 import { withProviderFrames, withoutProviderWords } from "../utils/sanitizedError";
 import { withoutConsoleBreadcrumbs } from "../utils/sentryBreadcrumbs";
+import { isDeviceTurnRequest, withoutDeviceTurnRequest } from "../utils/sentryDeviceTurns";
 import { keepAllowlisted } from "../../libs/shared-utils/src/ReportFailure";
 import { logWithoutCredentials, reportWithoutCredentials } from "./sentryLogs";
 
@@ -42,15 +43,18 @@ if (SENTRY_DSN) {
             // A provider's error words can quote what was asked, so only its status is sent.
             // A fault reported with a fixed set of fields leaves with those only, whatever request it was raised inside
             beforeSend: (event) =>
-                keepAllowlisted(withoutProviderWords(cleanSentryRequest(reportWithoutCredentials(event)))),
-            beforeSendTransaction: (event) => withoutProviderWords(cleanSentryRequest(reportWithoutCredentials(event))),
+                keepAllowlisted(
+                    withoutProviderWords(cleanSentryRequest(reportWithoutCredentials(withoutDeviceTurnRequest(event))))
+                ),
+            beforeSendTransaction: (event) => withoutProviderWords(cleanSentryRequest(reportWithoutCredentials(withoutDeviceTurnRequest(event)))),
             beforeSendLog: (log) => {
                 const clean = logWithoutCredentials(log);
                 return clean && withProviderFrames(log, withoutProviderWords(cleanSentryRequest(clean)));
             },
             integrations: [
                 Sentry.consoleLoggingIntegration({ levels: ["warn", "error"] }),
-                Sentry.httpIntegration({ maxIncomingRequestBodySize: "none" }),
+                // A spoken turn's sound and ticket stay out (see sentryDeviceTurns)
+                Sentry.httpIntegration({ maxIncomingRequestBodySize: "none", ignoreIncomingRequests: isDeviceTurnRequest, ignoreIncomingRequestBody: isDeviceTurnRequest }),
             ],
         };
 

@@ -27,7 +27,7 @@ import {
 import { KnownMembership } from "matrix-js-sdk/lib/@types/membership";
 import type { Readable, Writable } from "svelte/store";
 import { derived, get, readable, writable } from "svelte/store";
-import type { MediaEventContent, MediaEventInfo } from "matrix-js-sdk/lib/@types/media";
+import type { EncryptedFile, MediaEventContent, MediaEventInfo } from "matrix-js-sdk/lib/@types/media";
 import { SearchableArrayStore } from "@workadventure/store-utils";
 import { CARD_PICTURES_EVENT } from "@workadventure/shared-utils/src/ReplyCards";
 import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
@@ -75,6 +75,7 @@ import {
     PartialForwardError,
 } from "../../Forward/forwardWire";
 import { fileFromAddress } from "../../../Artifacts/fileFromAddress";
+import { DOWNLOAD_MIME_TYPE } from "../../../Utils/InlineMimeType";
 import { NotSentOutbox } from "./NotSentOutbox";
 import { NotSentRows } from "./NotSentRows";
 import { MatrixChatMessage } from "./MatrixChatMessage";
@@ -84,6 +85,7 @@ import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { matrixSecurity } from "./MatrixSecurity";
 import { MatrixChatRoomMember } from "./MatrixChatRoomMember";
 import { isInvitationGoneError } from "./isInvitationGoneError";
+import { sealAttachment, senderPreview } from "./MatrixPreview";
 import { changingMatrixAvatarStore, holdMatrixMedia, type MatrixMediaHold } from "./MatrixMedia";
 import { lastMessageTimestamp } from "./lastMessageTimestamp";
 import { currentDeleteState, setDeleteState } from "./MatrixDeleteState";
@@ -1553,6 +1555,7 @@ export class MatrixChatRoom
                         file,
                         voice,
                         index === 0 && note !== "" ? note : undefined,
+                        true,
                         true
                     );
                     // Nobody is mentioned by words that were forwarded: no old push rule (a name, @room) runs on the plain copy
@@ -1642,12 +1645,16 @@ export class MatrixChatRoom
 
     /** Whether a note whose send failed is in the chat after all: the answer was lost, and sync has shown it since. */
     voiceNoteArrived(file: File): boolean {
-        const url = voiceNoteUploads.get(file)?.url;
+        const uploaded = voiceNoteUploads.get(file);
+        const url = uploaded?.file?.url ?? uploaded?.url;
         if (url === undefined) return false;
         return this.matrixRoom
             .getLiveTimeline()
             .getEvents()
-            .some((event) => !event.status && event.getContent().url === url);
+            .some((event) => {
+                const content = event.getContent();
+                return !event.status && (content.file?.url ?? content.url) === url;
+            });
     }
 
     private async postFile(file: File, voice?: VoiceNoteDetails, plain = false) {
@@ -1657,9 +1664,27 @@ export class MatrixChatRoom
         return this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content, txnId);
     }
 
+    /** In an encrypted chat the file is locked before it leaves the browser, and its name and type are not told to the chat server. */
+    private async uploadFile(file: File): Promise<Pick<MediaEventContent, "url" | "file">> {
+        const { client } = this.matrixRoom;
+        if (!this.matrixRoom.hasEncryptionStateEvent()) return { url: (await client.uploadContent(file)).content_uri };
+        const { encrypted, fields } = await sealAttachment(await file.arrayBuffer());
+        const { content_uri: url } = await client.uploadContent(new Blob([encrypted]), {
+            includeFilename: false,
+            type: "application/octet-stream",
+        });
+        return { file: { ...fields, url } as EncryptedFile };
+    }
+
     /** Uploads the file and builds the message that carries it. Rejects when the upload does. */
-    private async fileContent(file: File, voice?: VoiceNoteDetails, caption?: string, plain = false) {
-        const uploadResponse = await this.matrixRoom.client.uploadContent(file);
+    private async fileContent(
+        file: File,
+        voice?: VoiceNoteDetails,
+        caption?: string,
+        plain = false,
+        forwarded = false
+    ) {
+        const uploaded = await this.uploadFile(file);
         const content: Omit<MediaEventContent, "info"> & {
             info: Partial<MediaEventInfo>;
             formatted_body?: string;
@@ -1670,9 +1695,11 @@ export class MatrixChatRoom
             formatted_body: file.name,
             info: {
                 size: file.size,
+                // The chat server cannot tell what a locked file is, so the message says it (a generic type says nothing)
+                ...(uploaded.file && file.type && file.type !== DOWNLOAD_MIME_TYPE ? { mimetype: file.type } : {}),
             },
             msgtype: this.getMessageTypeFromFile(file),
-            url: uploadResponse.content_uri,
+            ...uploaded,
 
             // set more specifically later
         };
@@ -1698,6 +1725,14 @@ export class MatrixChatRoom
                 },
                 "org.matrix.msc3245.voice": {},
             });
+        }
+        if (!voice && !forwarded) {
+            const preview = await senderPreview(
+                this.matrixRoom,
+                file,
+                () => !!this.isEncrypted && !get(this.isEncrypted)
+            );
+            if (preview) Object.assign(content.info, preview);
         }
         if (!plain) this.applyReplyContentIfReplyTo(content);
         return content;
