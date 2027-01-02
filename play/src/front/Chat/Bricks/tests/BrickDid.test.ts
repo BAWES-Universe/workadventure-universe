@@ -82,17 +82,19 @@ describe("Everything Brick did (#2002)", () => {
         };
 
         it("says when it ran, then what came of it", () => {
-            expect(say({ result: "Sent you the briefing" })).toBe("Today, 7:31 AM · Sent you the briefing");
+            expect(say({ result: "Sent you the briefing" })).toBe("Today, 7:31 AM · Told you");
+            expect(say({ outcome: "quiet", result: "Long report" })).toBe("Today, 7:31 AM · Done");
+            expect(say({ outcome: "waiting", result: "More details" })).toBe(
+                "Today, 7:31 AM · Needed something from you"
+            );
             expect(say({ outcome: "spoke" })).toBe("Today, 7:31 AM · Told you");
             expect(say({ outcome: "quiet" })).toBe("Today, 7:31 AM · Nothing to report");
             expect(say({ outcome: "waiting" })).toBe("Today, 7:31 AM · Needed something from you");
             expect(say({ outcome: null })).toBe("Today, 7:31 AM · Nothing to report");
         });
 
-        it("says a failed run first, with why when Orbit says", () => {
-            expect(say({ state: "failed", error: "The site did not answer" })).toBe(
-                "Today, 7:31 AM · Didn't work: The site did not answer"
-            );
+        it("keeps a failure reason out of the summary", () => {
+            expect(say({ state: "failed", error: "The site did not answer" })).toBe("Today, 7:31 AM · Didn't work");
             expect(say({ state: "failed", error: null })).toBe("Today, 7:31 AM · Didn't work");
         });
 
@@ -100,7 +102,7 @@ describe("Everything Brick did (#2002)", () => {
             expect(say({ state: "claimed", finishedAt: null, outcome: null })).toBe("Today, 7:30 AM · Running now");
             expect(say({ state: "dropped", outcome: null })).toBe("Today, 7:31 AM · Skipped");
             expect(say({ state: "dropped", outcome: null, result: "Paused before it ran" })).toBe(
-                "Today, 7:31 AM · Paused before it ran"
+                "Today, 7:31 AM · Skipped"
             );
         });
     });
