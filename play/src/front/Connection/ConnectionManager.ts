@@ -48,6 +48,7 @@ import { forgetNotSentMessages } from "../Chat/Connection/Matrix/notSentStorage"
 import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
 import { gameTokenToJoinWith } from "../external-modules/admin-api/orbitAccessToken";
+import { claimSeenPages, forgetSeenPages } from "../Artifacts/seenPages";
 import { forgetDeviceLink, OptionalSignIn, pendingDeviceLink, takeDeviceLinkSignIn } from "../Url/deviceLink";
 import { axiosToPusher, axiosWithRetry } from "./AxiosUtils";
 import { Room } from "./Room";
@@ -241,6 +242,7 @@ class ConnectionManager {
         localUserStore.dropGuestTokenAside();
         // A chat a guest had with the Brick does not stay on the device for the next person
         localUserStore.dropGuestBrickChat();
+        forgetSeenPages();
         // A device's square scanned by this person is not opened for whoever signs in next
         forgetDeviceLink();
         forgetSentRequestBlocks(localUserStore.getLocalUser()?.uuid);
@@ -367,6 +369,7 @@ class ConnectionManager {
             this.authToken = data.authToken;
             localUserStore.saveUser(this.localUser);
             localUserStore.setAuthToken(this.authToken);
+            claimSeenPages(data.userUuid, localUserStore.isLogged());
             analyticsClient.loggedWithToken();
 
             const roomUrl = data.roomUrl;
@@ -582,6 +585,7 @@ class ConnectionManager {
         // linked to whoever used this browser before.
         this.analyticsUserId = null;
         analyticsClient.forgetPerson();
+        claimSeenPages(data.userUuid, false);
         if (!isBenchmark) {
             // In benchmark, we don't have a local storage.
             localUserStore.saveUser(this.localUser);
@@ -953,6 +957,7 @@ class ConnectionManager {
         this.analyticsUserId = response.userId ?? null;
         this.localUser = new LocalUser(userUuid, email, matrixUserId /*, isMatrixRegistered*/);
         localUserStore.saveUser(this.localUser);
+        claimSeenPages(userUuid, localUserStore.isLogged());
         this.authToken = authToken;
 
         if (matrixServerUrl) {

@@ -18,6 +18,7 @@
     } from "../../Artifacts/ArtifactApi";
     import { observeArtifactRender } from "../../Artifacts/artifactRender";
     import { artifactBadge } from "../../Artifacts/artifactBadge";
+    import type { ChangeTarget } from "../../Artifacts/askToChange";
     import { artifactCredit, brickCalled, personNameToShow } from "../../Artifacts/artifactCredit";
     import {
         ARTIFACT_LEFT,
@@ -33,6 +34,7 @@
     import { changesSince, publishStateOf, publishWhen } from "../../Artifacts/publishState";
     import { mayOfferSendTo } from "../../Artifacts/sendTo";
     import { openSendTo } from "../../Artifacts/sendToStore";
+    import { rememberSeenPage } from "../../Artifacts/seenPages";
     import { codeKindOfArtifact, codeLinesOf } from "../../FileViewer/codeHighlight";
     import DocumentText from "../../Artifacts/DocumentText.svelte";
     import TeamCopyBar from "../../Artifacts/Library/TeamCopyBar.svelte";
@@ -77,6 +79,7 @@
         IconLoader,
         IconRefresh,
         IconShare,
+        IconSparkles,
     } from "@wa-icons";
 
     export let actualCowebsite: ArtifactCoWebsite;
@@ -195,8 +198,6 @@
     let watching = false;
     /** Its owner took the page back while a visitor had it open. */
     let offByOwner = false;
-    /** The name the page's owner goes by, kept for the screen that says it is gone. */
-    let lastOwnerName = "";
     let copied: "no" | "yes" | "failed" = "no";
     let copiedTimer: ReturnType<typeof setTimeout> | undefined;
     /** Counts the copies asked for and the times what they said was dropped: only the answer to the last copy still wanted is told. */
@@ -368,7 +369,60 @@
         };
     });
 
+    // "Ask <bot> to change it" (live artifacts mock, 26 Oct): offered while this person may ask and the bot that made it
+    // is there, in the chat the artifact was opened from and has a card there for the version on show
+    let changeTarget: ChangeTarget | undefined;
+    let watchedChange = "";
+    let stopChangeWatch: (() => void) | undefined;
+    function followChangeTarget(may: boolean, version: number | undefined, maker: string) {
+        const chat = may && version !== undefined ? actualCowebsite.chat : undefined;
+        const key = chat ? `${chat.kind}:${chat.ref}:${version}:${maker}` : "";
+        if (key === watchedChange) return;
+        watchedChange = key;
+        stopChangeWatch?.();
+        stopChangeWatch = undefined;
+        changeTarget = undefined;
+        if (!chat || version === undefined) return;
+        // Loaded only when there is a chat to ask in: it reaches the chat and the game, which the window alone does not
+        import("../../Artifacts/askToChange")
+            .then(({ watchChangeTarget }) => {
+                if (destroyed || watchedChange !== key) return;
+                // An earlier load for this same key may have landed first
+                stopChangeWatch?.();
+                stopChangeWatch = watchChangeTarget(chat, { id, version, maker }, (target) => (changeTarget = target));
+            })
+            .catch((error) => console.error("Could not offer to ask for a change:", error));
+    }
+    $: followChangeTarget(phase === "ready" && opened?.you.change === true, opened?.version.number, makerName);
+    // The button names the bot that will really be asked
+    $: askedBot = changeTarget?.bot || makerName;
+    // Only over the latest page on show, and never over a list, a question or the payment line
+    $: showAskToChange =
+        phase === "ready" &&
+        opened?.you.change === true &&
+        isLatest &&
+        !previewing &&
+        !menuOpen &&
+        !shareOpen &&
+        !sheetOpen &&
+        !downloadOpen &&
+        !downloadNote &&
+        !confirm &&
+        !payView &&
+        !onLatestToast &&
+        !(leftFor && leftFor.opening === opening);
+
+    function askForChange() {
+        if (!changeTarget || !opened) return;
+        const target = changeTarget;
+        const about = { title, version: opened.version.number, maker: askedBot, kind };
+        import("../../Artifacts/askToChange")
+            .then(({ askToChange }) => askToChange(target, about))
+            .catch((error) => console.error("Could not open the chat to ask for a change:", error));
+    }
+
     onDestroy(() => {
+        stopChangeWatch?.();
         discovery.connect(false, { kind: "none" }, $locale);
         if (discoverTimer) clearInterval(discoverTimer);
         payments.destroy();
@@ -483,7 +537,6 @@
         }
     }
     $: ownerName = personNameToShow(opened?.artifact.owner?.name) ?? makerName;
-    $: if (ownerName) lastOwnerName = ownerName;
     // The row under the page's name says who made it and when: when its owner last edited it (a visitor: when it was published).
     $: visitorView = !!opened && !opened.you.owner && !opened.you.inChat;
     $: everPublished = unpublishedHere || (versions ?? []).some((version) => !!version.publishedAt);
@@ -642,6 +695,7 @@
         try {
             const answer = await fetchArtifact(id, actualCowebsite.chat, version, intent);
             if (destroyed || mine !== request) return false;
+            rememberSeenPage(id, answer.seen);
             opened = withNewerChoices(answer, choicesBefore);
             everOpened = true;
             if (intent === "window" && visible) {
@@ -713,6 +767,8 @@
                 lookAfterRenewal();
                 return false;
             }
+            // A fresh opening, by someone who was shown it before: Orbit says so only to them
+            offByOwner = failure === "gone" && saysUnpublished(error);
             phase = "failed";
             return false;
         }
@@ -1764,7 +1820,7 @@
         </div>
     {/if}
 
-    <div class="stage">
+    <div class="stage" class:asking={showAskToChange && !!changeTarget}>
         {#if phase === "opening" && !opened}
             <div class="state" role="status">
                 <IconLoader font-size="28" class="spin" />
@@ -1774,7 +1830,7 @@
             <div class="state" role="alert" data-testid="artifactOff">
                 <IconEyeOff font-size="34" />
                 <b>{$LL.chat.artifacts.offTitle()}</b>
-                <span>{$LL.chat.artifacts.offBody({ owner: lastOwnerName })}</span>
+                <span>{$LL.chat.artifacts.offBody()}</span>
             </div>
         {:else if denied}
             <div class="state" role="alert" data-testid="artifactFailed" data-failure={failure}>
@@ -2464,6 +2520,13 @@
         </div>
     {/if}
 
+    {#if showAskToChange && changeTarget && opened}
+        <button type="button" class="ask-change" data-testid="artifactAskToChange" on:click={askForChange}
+            ><IconSparkles font-size="18" />
+            <span>{$LL.chat.artifacts.askToChange({ maker: askedBot })}</span></button
+        >
+    {/if}
+
     {#if confirm && opened}
         <div class="scrim" role="presentation" on:click={() => (confirm = undefined)} />
         <!-- The dialog keeps Tab inside and closes on Esc, as a modal dialog should. -->
@@ -2856,6 +2919,41 @@
     }
     .download-menu {
         min-width: 240px;
+    }
+    /* A document scrolls past the button that floats over its foot */
+    .stage.asking :global(.document) {
+        padding-bottom: 80px;
+    }
+    .ask-change {
+        position: absolute;
+        bottom: max(16px, env(safe-area-inset-bottom));
+        left: 50%;
+        z-index: 3;
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        max-width: calc(100% - 24px);
+        min-height: 44px;
+        padding: 0 20px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 999px;
+        background: rgba(21, 18, 31, 0.94);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+        font: inherit;
+        font-size: 14px;
+        font-weight: 600;
+        color: #fff;
+        white-space: nowrap;
+        cursor: pointer;
+        transform: translateX(-50%);
+    }
+    .ask-change span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .ask-change:hover,
+    .ask-change:focus-visible {
+        background: #262236;
     }
     .download-note {
         position: absolute;

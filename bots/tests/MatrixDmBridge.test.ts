@@ -900,7 +900,8 @@ describe('MatrixDmBridge', () => {
         reply.content['m.relates_to'] = { 'm.in_reply_to': { event_id: '$card' } };
         await bridge.onEvent(reply);
         expect(client.getEvent).toHaveBeenCalledWith(BOT_USER, ROOM, '$card');
-        expect(deps.reply).toHaveBeenLastCalledWith(BOT, expect.anything(), 'make it bigger', [], expect.objectContaining({ pointedArtifactIds: [art] }));
+        // The card is named under their words too, so the bot knows which artifact "it" is
+        expect(deps.reply).toHaveBeenLastCalledWith(BOT, expect.anything(), `make it bigger\n(Replying to the card of the artifact "Clock", version 1, artifact id ${art}.)`, [], expect.objectContaining({ pointedArtifactIds: [art] }));
     });
 
     it('points at nothing when the replied-to event carrying an artifact was written by a person, not a bot', async () => {

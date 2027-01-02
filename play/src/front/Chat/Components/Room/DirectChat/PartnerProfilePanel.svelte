@@ -42,8 +42,11 @@
     import { openBrickChat } from "../../../Bricks/BrickChat";
     import { loadMyBricks, myBricksByChatId, myBricksStore } from "../../../Bricks/MyBricksStore";
     import { openBrickPage } from "../../../Bricks/Templates/OpenBrick";
+    import { canOpenOrbit, openOrbitPage } from "../../../../external-modules/admin-api/index";
+    import { getColorByString } from "../../../../Utils/ColorGenerator";
     import PartnerRoomBlock from "./PartnerRoomBlock.svelte";
     import { partnerNowIn, sameRoom, visitPerson } from "./PartnerNowIn";
+    import { partnerPlaces, worldInitials } from "./PartnerPlaces";
     import type { DirectPartner } from "./DirectPartnerStore";
     import { isInUniverse } from "./PartnerPlace";
     import { partnerStillInChat } from "./partnerStillInChat";
@@ -132,6 +135,14 @@
     $: personRoom = partnerNowIn(partnerUuid, () => botApiService.getLiveView(), window.location.origin);
     $: placeNow = $botRoom ?? $personRoom;
     $: currentRoomUrl = $gameSceneStore?.roomUrl;
+    // What they own and belong to, and the worlds you're both in (Orbit answers only what you may see)
+    $: places = partnerPlaces(partnerUuid, (uuid) => botApiService.getPersonPlaces(uuid));
+    $: placesLine = [
+        $places?.universes ? $LL.chat.directChat.profile.ownsUniverses({ count: $places.universes }) : undefined,
+        $places?.worlds ? $LL.chat.directChat.profile.memberOfWorlds({ count: $places.worlds }) : undefined,
+    ]
+        .filter(Boolean)
+        .join(" · ");
     // Away from their room Visit already takes you to them, so Walk to would say the same thing twice.
     $: walkTo = partner.actions.walkTo && !(placeNow && !sameRoom(currentRoomUrl, placeNow.url));
     function visitRoom() {
@@ -310,6 +321,9 @@
                         <span class="truncate">{status.label}</span>
                     </div>
                 {/if}
+                {#if placesLine}
+                    <div class="max-w-full text-xs text-white/45" data-testid="partnerPlacesLine">{placesLine}</div>
+                {/if}
             </div>
         {/if}
 
@@ -438,6 +452,40 @@
                 <span class="partner-switch" class:partner-switch-on={$areNotificationsMuted} aria-hidden="true" />
             </button>
         </div>
+
+        {#if $places?.shared.length}
+            <div class="flex flex-col gap-1.5" data-testid="partnerWorldsInCommon">
+                <h3 class="partner-heading">{$LL.chat.directChat.profile.worldsInCommon()}</h3>
+                <div class="partner-group">
+                    {#each $places.shared as world (world.id)}
+                        <button
+                            type="button"
+                            class="u-menu-row !m-0"
+                            data-testid="partnerWorld"
+                            disabled={!canOpenOrbit()}
+                            on:click={() => openOrbitPage(`/admin/worlds/${encodeURIComponent(world.id)}`)}
+                        >
+                            <span
+                                class="partner-world-tile"
+                                style:background-color={getColorByString(world.name)}
+                                aria-hidden="true">{worldInitials(world.name)}</span
+                            >
+                            <span class="flex min-w-0 flex-1 flex-col">
+                                <span class="truncate">{world.name}</span>
+                                <span class="partner-hint truncate"
+                                    >{$LL.chat.directChat.profile.bothMembers({ universe: world.universe })}</span
+                                >
+                            </span>
+                            {#if direction === "rtl"}
+                                <IconChevronLeft font-size="18" />
+                            {:else}
+                                <IconChevronRight font-size="18" />
+                            {/if}
+                        </button>
+                    {/each}
+                </div>
+            </div>
+        {/if}
 
         <div class="partner-group">
             {#if friendAction?.danger}
@@ -602,6 +650,27 @@
         border-radius: 14px;
         background: rgba(255, 255, 255, 0.05);
         border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .partner-heading {
+        margin: 0;
+        padding-inline: 0.125rem;
+        font-size: 0.7rem;
+        font-weight: 600;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: #b8a6ff;
+    }
+    .partner-world-tile {
+        flex: none;
+        display: grid;
+        place-items: center;
+        width: 30px;
+        height: 30px;
+        border-radius: 9px;
+        font-size: 0.72rem;
+        font-weight: 800;
+        color: #fff;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
     }
     .partner-hint {
         font-size: 0.72rem;
