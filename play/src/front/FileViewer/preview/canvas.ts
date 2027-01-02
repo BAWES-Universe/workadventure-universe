@@ -62,9 +62,13 @@ export async function thumbImage(blob: Blob) {
     return imageOf(ctx.canvas);
 }
 
-export function textPage(text: string, code = false, font = "sans-serif") {
-    const ctx = sheet(code ? "#181528" : "#fff");
-    ctx.fillStyle = code ? "#dfccff" : "#221d31";
+/** Words a person or a Brick typed (notes, plain text) are drawn on the chat's own dark, not on paper. */
+export const NOTE_PAPER = "#211d30";
+export const NOTE_INK = "#efebfa";
+
+export function textPage(text: string, code = false, font = "sans-serif", note = false) {
+    const ctx = sheet(code ? "#181528" : note ? NOTE_PAPER : "#fff");
+    ctx.fillStyle = code ? "#dfccff" : note ? NOTE_INK : "#221d31";
     ctx.font = "30px " + (code ? "monospace" : font);
     let y = 55;
     for (const raw of text.slice(0, 1800).split(/\r?\n/)) {
