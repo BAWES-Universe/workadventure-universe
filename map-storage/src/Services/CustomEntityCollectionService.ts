@@ -7,6 +7,7 @@ import {
     EntityRawPrefab,
     entityUploadSupportedFormatForMapStorage,
     mapCustomEntityDirectionToDirection,
+    sameImageSize,
 } from "@workadventure/map-editor";
 import type {
     DeleteCustomEntityMessage,
@@ -81,6 +82,11 @@ export class CustomEntityCollectionService {
             .collection;
     }
 
+    /** Every picture of every upload of the world, for the list of them. */
+    public listPictures(): Promise<EntityRawPrefab[]> {
+        return this.getEntities();
+    }
+
     /** One upload's picture as saved, or undefined when there is none with this id. */
     public async getEntity(id: string): Promise<EntityRawPrefab | undefined> {
         return (await this.getEntities()).find((entity) => entity.id === id);
@@ -149,6 +155,39 @@ export class CustomEntityCollectionService {
             };
             return true;
         });
+    }
+
+    /**
+     * Puts a new picture of the same size in the place of one picture of an upload. It is saved under its own new name,
+     * so no cache keeps showing the old one; the old file goes once the collection no longer names it.
+     */
+    public async replacePicture(id: string, file: Uint8Array, imagePath: string): Promise<void> {
+        const picture = await this.getEntity(id);
+        if (!picture) {
+            throw new Error(`There is no object ${id}`);
+        }
+        const fileName = path.parse(imagePath).base;
+        if (fileName !== imagePath || (await this.isTaken("", imagePath))) {
+            throw new Error(`The file name ${imagePath} cannot be used`);
+        }
+        const before = await fileSystem.readFileAsBytes(this.getEntityToUploadVirtualPath(picture.imagePath));
+        if (!sameImageSize(before, file)) {
+            throw new Error("The new picture does not have the same size");
+        }
+        await fileSystem.writeByteArrayAsFile(this.getEntityToUploadVirtualPath(imagePath), file);
+        await this.updateCollection((customEntityCollection) => {
+            const entity = customEntityCollection.collection.find((each) => each.id === id);
+            if (!entity) {
+                throw new Error(`There is no object ${id}`);
+            }
+            entity.imagePath = imagePath;
+            return true;
+        });
+        try {
+            await fileSystem.deleteFiles(this.getEntityToUploadVirtualPath(picture.imagePath));
+        } catch (e) {
+            console.error(`[${new Date().toISOString()}] Could not remove the old file of ${id}`, e);
+        }
     }
 
     public async deleteEntity(deleteCustomEntityMessage: DeleteCustomEntityMessage) {

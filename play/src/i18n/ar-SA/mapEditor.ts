@@ -443,6 +443,9 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         showMyLocation: "إظهار موقعي", // Show my location
     },
     edit: {
+        hidePanel: "إخفاء هذه اللوحة",
+        areas: { back: "رجوع" },
+        objects: { addYourOwn: "أضف من ملفاتك" },
         properties: {
             livekitRoomProperty: { title: "غرفة اجتماعات" },
             silent: { title: "منطقة هادئة" },
@@ -458,6 +461,34 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
             focusable: { title: "تركيز الكاميرا" },
             highlight: { title: "إبراز المنطقة" },
             matrixRoomPropertyData: { title: "غرفة محادثة" },
+        },
+        upload: {
+            deleteThisRoom: "هذه الغرفة",
+        },
+        uploads: {
+            title: "ملفاتك المرفوعة",
+            manage: "إدارة",
+            subtitle: "غيّرها دون وضعها على الخريطة",
+            search: "ابحث في المرفوعات",
+            none: "لا توجد نتائج",
+            places: "المواضع: {places} · الغرف: {rooms}",
+            notPlaced: "لم توضع بعد",
+            editorsNote: "يرى محررو الخريطة هنا مرفوعات الجميع، مع اسم من أضاف كلًا منها.",
+            replace: "استبدال الصورة",
+            now: "الحالية",
+            new: "الجديدة",
+            choose: "اختيار",
+            sameSize: "بالحجم نفسه، فتناسب كل المواضع",
+            otherSize: "اختر صورة بالحجم نفسه: {width} × {height}",
+            changesIn: "ستتغير في هذه المواضع ({count}):",
+            stays: "يبقى اسمها ومواضعها والمربعات الحمراء كما هي.",
+            keepOld: "إبقاء القديمة",
+            confirm: "استبدال",
+            replacing: "جارٍ الاستبدال…",
+            replaced: "تم استبدال الصورة.",
+            undo: "تراجع",
+            failed: "تعذّر استبدالها. حاول مرة أخرى.",
+            notAllowed: "توجد نسخة في مكان لا يمكنك تعديله، لذا يستطيع محررو الخريطة فقط استبدالها.",
         },
         bots: {
             page: {

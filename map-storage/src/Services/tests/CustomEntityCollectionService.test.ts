@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 const files = new Map<string, string>();
+// The bytes of the pictures that were written, for the ones read back
+const pictures = new Map<string, Uint8Array>();
 const tick = () =>
     new Promise<void>((resolve) => {
         setTimeout(resolve, 5);
@@ -18,8 +20,10 @@ vi.mock("../../fileSystem", () => ({
             await tick();
             files.set(p, content);
         },
-        writeByteArrayAsFile: (p: string) => {
+        readFileAsBytes: (p: string) => Promise.resolve(pictures.get(p) ?? new Uint8Array()),
+        writeByteArrayAsFile: (p: string, content: Uint8Array) => {
             files.set(p, "bytes");
+            pictures.set(p, content);
             return Promise.resolve();
         },
         deleteFiles: (p: string) => {
@@ -132,5 +136,44 @@ describe("CustomEntityCollectionService", () => {
         // A file already saved with no picture pointing at it
         files.set("host/universe/world/assets/entities/orphan.png", "bytes");
         expect(await service.isTaken("new", "orphan.png")).toBe(true);
+    });
+
+    it("replaces a picture with one of the same size, under a new name, and drops the old file", async () => {
+        files.clear();
+        pictures.clear();
+        const png = (width: number, height: number) => {
+            const bytes = new Uint8Array(32);
+            bytes.set([0x89, 0x50, 0x4e, 0x47]);
+            new DataView(bytes.buffer).setUint32(16, width);
+            new DataView(bytes.buffer).setUint32(20, height);
+            return bytes;
+        };
+        const folder = "host/universe/world/assets/entities";
+        files.set(
+            COLLECTION_FILE,
+            JSON.stringify({
+                version: "1.0",
+                collectionName: "custom entities",
+                tags: [],
+                collection: [{ ...prefab("lamp"), depthOffset: 3 }, prefab("sign")],
+            })
+        );
+        files.set(`${folder}/lamp.png`, "bytes");
+        pictures.set(`${folder}/lamp.png`, png(64, 96));
+        const service = new CustomEntityCollectionService("host", "universe/world");
+
+        await expect(service.replacePicture("lamp", png(64, 64), "new.png")).rejects.toThrow("same size");
+        await expect(service.replacePicture("lamp", png(64, 96), "sign.png")).rejects.toThrow("cannot be used");
+        await expect(service.replacePicture("lamp", png(64, 96), "../new.png")).rejects.toThrow("cannot be used");
+        await expect(service.replacePicture("missing", png(64, 96), "new.png")).rejects.toThrow("no object");
+        expect(files.has(`${folder}/lamp.png`)).toBe(true);
+        expect(files.has(`${folder}/new.png`)).toBe(false);
+
+        await service.replacePicture("lamp", png(64, 96), "new.png");
+
+        expect(files.has(`${folder}/new.png`)).toBe(true);
+        expect(files.has(`${folder}/lamp.png`)).toBe(false);
+        // Everything else about the object stays
+        expect(collection()[0]).toEqual({ ...prefab("lamp"), depthOffset: 3, imagePath: "new.png" });
     });
 });

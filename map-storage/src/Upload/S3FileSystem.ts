@@ -572,6 +572,14 @@ export class S3FileSystem implements FileSystemInterface {
         return confirmed;
     }
 
+    async readFileAsBytes(virtualPath: string): Promise<Uint8Array> {
+        const file = await this.s3.getObject({ Bucket: this.bucketName, Key: virtualPath });
+        if (!file.Body) {
+            throw new Error("Missing body");
+        }
+        return file.Body.transformToByteArray();
+    }
+
     async readFileAsString(virtualPath: string, version?: FileVersion, readOnly?: boolean): Promise<string> {
         try {
             const file = await this.s3.getObject({ Bucket: this.bucketName, Key: virtualPath });

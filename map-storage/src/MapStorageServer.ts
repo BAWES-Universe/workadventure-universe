@@ -30,6 +30,7 @@ import type {
     PingMessage,
     UpdateMapToNewestWithKeyMessage,
     UploadCopiesAnswer,
+    ReplaceCustomEntityPictureMessage,
     UploadCopiesWithKeyMessage,
 } from "@workadventure/messages";
 import type { Empty } from "@workadventure/messages/src/ts-proto-generated/google/protobuf/empty";
@@ -39,7 +40,7 @@ import { DeleteCustomEntityMapStorageCommand } from "./Commands/Entity/DeleteCus
 import { ModifyCustomEntityMapStorageCommand } from "./Commands/Entity/ModifyCustomEntityMapStorageCommand";
 import { UploadEntityMapStorageCommand } from "./Commands/Entity/UploadEntityMapStorageCommand";
 import { CustomEntityCollectionService } from "./Services/CustomEntityCollectionService";
-import { countCopiesByRoom, hasCopyOutsideUserRights } from "./Services/CustomEntityCopies";
+import { countCopiesByRoom, hasCopyOutsideUserRights, listWorldMapKeys } from "./Services/CustomEntityCopies";
 import { deleteUploadEverywhere } from "./Services/UploadDeletion";
 import { uploadDeletionNotifier } from "./Services/UploadDeletionNotifier";
 import { entitiesManager } from "./EntitiesManager";
@@ -70,6 +71,7 @@ const COMMANDS_ACCESSIBLE_WITHOUT_CAN_EDIT = new Set<string>([
     "uploadEntityMessage",
     "modifyCustomEntityMessage",
     "deleteCustomEntityMessage",
+    "replaceCustomEntityPictureMessage",
 ]);
 
 /**
@@ -77,7 +79,7 @@ const COMMANDS_ACCESSIBLE_WITHOUT_CAN_EDIT = new Set<string>([
  * Path format: /domain/universe/world/room/map.wam or /universe/world/room/map.wam
  * @throws Error if path format is invalid
  */
-function extractUniverseWorldPath(pathname: string): string {
+export function extractUniverseWorldPath(pathname: string): string {
     // Path format: /domain/universe/world/room/map.wam or /universe/world/room/map.wam
     const pathParts = pathname.split("/").filter((p) => p);
 
@@ -98,7 +100,7 @@ function extractUniverseWorldPath(pathname: string): string {
 }
 
 /** The address of a map of the world, from its path inside the world and the address of another map of it. */
-function wamUrlInWorld(sameWorldMapUrl: URL, universeWorldPath: string, pathInWorld: string): string {
+export function wamUrlInWorld(sameWorldMapUrl: URL, universeWorldPath: string, pathInWorld: string): string {
     const worldStart = sameWorldMapUrl.href.indexOf(`/${universeWorldPath}/`);
     // A room's file name can hold spaces and other characters a web address writes differently: the address is built
     // the way the web address parser writes it, so it matches the address the room is known by.
@@ -163,6 +165,32 @@ async function verifyRecoverySnapshot(key: string, expected: string | Buffer): P
     if (!accepted.has(expected) || (editor && !accepted.has(digest(editor)))) {
         throw new Error("WAM changed during recovery");
     }
+}
+
+/**
+ * The other rooms of the world, as paths inside it, after keeping the new picture's command for the ones in memory, so
+ * that someone who joins right now still gets it.
+ */
+async function otherRoomsOfWorld(
+    mapKey: string,
+    universeWorldPath: string,
+    commandId: string,
+    replaceCustomEntityPictureMessage: ReplaceCustomEntityPictureMessage
+): Promise<string[]> {
+    const { mapKeys } = await listWorldMapKeys(mapKey, universeWorldPath);
+    for (const key of mapsManager.getLoadedMaps()) {
+        if (key === mapKey || !mapKeys.has(key)) continue;
+        mapsManager.addCommandToQueue(key, {
+            id: commandId,
+            editMapMessage: {
+                message: {
+                    $case: "replaceCustomEntityPictureMessage",
+                    replaceCustomEntityPictureMessage,
+                },
+            },
+        });
+    }
+    return [...mapKeys.entries()].filter(([key]) => key !== mapKey).map(([, pathInWorld]) => pathInWorld);
 }
 
 const mapStorageServer: MapStorageServer = {
@@ -297,9 +325,11 @@ const mapStorageServer: MapStorageServer = {
                 return;
             }
 
+            // A new picture changes every room of the world too, so it takes its turn with whole deletes
             const wholeUploadDelete =
-                editMapCommandMessage.editMapMessage.message.$case === "deleteCustomEntityMessage" &&
-                editMapCommandMessage.editMapMessage.message.deleteCustomEntityMessage.wholeUpload;
+                editMapCommandMessage.editMapMessage.message.$case === "replaceCustomEntityPictureMessage" ||
+                (editMapCommandMessage.editMapMessage.message.$case === "deleteCustomEntityMessage" &&
+                    editMapCommandMessage.editMapMessage.message.deleteCustomEntityMessage.wholeUpload);
             const editionLocks = editionLocksFor(wholeUploadDelete, `${mapUrl.hostname}/${universeWorldPath}`);
             await editionLocks.waitForLock(mapKey, async () => {
                 const editMapCommandMessage = call.request.editMapCommandMessage;
@@ -653,6 +683,36 @@ const mapStorageServer: MapStorageServer = {
                                 universeWorldPath
                             )
                         );
+                        break;
+                    }
+                    case "replaceCustomEntityPictureMessage": {
+                        const message = editMapMessage.replaceCustomEntityPictureMessage;
+                        const uploads = new CustomEntityCollectionService(mapUrl.hostname, universeWorldPath);
+                        const pictureIds = (await uploads.getUploadPictures(message.id)).map((picture) => picture.id);
+                        // It changes every placed copy, in every room: the same rule as deleting the upload.
+                        if (
+                            !(await mayDeleteUpload(
+                                { mapKey, universeWorldPath, uploads, id: message.id, pictureIds },
+                                { uuid: userUUID, tags: connectedUserTags, canEdit: userCanEdit }
+                            ))
+                        ) {
+                            throw new Error(
+                                `User ${userUUID} is not allowed to replace the object ${message.id} on map ${mapUrl}`
+                            );
+                        }
+                        await uploads.replacePicture(message.id, message.file, message.imagePath);
+                        // Everyone fetches the new picture by its name; the bytes are not sent around.
+                        message.file = new Uint8Array(0);
+                        const otherRooms = await otherRoomsOfWorld(mapKey, universeWorldPath, commandId, message);
+                        uploadDeletionNotifier
+                            .tell(
+                                otherRooms.map((room) => wamUrlInWorld(mapUrl, universeWorldPath, room)),
+                                editMapCommandMessage
+                            )
+                            .catch((err: unknown) => {
+                                console.error(`[${new Date().toISOString()}]`, err);
+                                Sentry.captureException(err);
+                            });
                         break;
                     }
                     case "updateWAMSettingsMessage": {

@@ -21,6 +21,7 @@ export * from "./Constants/CustomEntityCollectionConstants";
 export * from "./FunctionalTypes/Result";
 export * from "./WAMSettingsUtils";
 export * from "./Constants/EntityUploadSupportedFormats";
+export * from "./ImageSize";
 export * from "./Constants/FileUploadSupportedFormats";
 export * from "./Permissions/EntityPermissions";
 export * from "./Permissions/AreaPermissions";

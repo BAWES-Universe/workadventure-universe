@@ -11,15 +11,21 @@ vi.hoisted(() => {
     process.env.AUTHENTICATION_TOKEN = "test";
 });
 
-const { executeCommand, executeEntityCommand, getOrLoadGameMap, deleteUploadEverywhere, tellBackServers } = vi.hoisted(
-    () => ({
-        executeCommand: vi.fn(),
-        executeEntityCommand: vi.fn(),
-        getOrLoadGameMap: vi.fn(),
-        deleteUploadEverywhere: vi.fn(),
-        tellBackServers: vi.fn(),
-    })
-);
+const {
+    executeCommand,
+    executeEntityCommand,
+    getOrLoadGameMap,
+    deleteUploadEverywhere,
+    tellBackServers,
+    replacePicture,
+} = vi.hoisted(() => ({
+    executeCommand: vi.fn(),
+    executeEntityCommand: vi.fn(),
+    getOrLoadGameMap: vi.fn(),
+    deleteUploadEverywhere: vi.fn(),
+    tellBackServers: vi.fn(),
+    replacePicture: vi.fn(),
+}));
 
 vi.mock("../MapsManager", () => ({
     mapsManager: {
@@ -28,6 +34,7 @@ vi.mock("../MapsManager", () => ({
         readGameMap: getOrLoadGameMap,
         addCommandToQueue: vi.fn(),
         rememberWamUrl: vi.fn(),
+        getLoadedMaps: () => [],
     },
 }));
 // Deleting everywhere is tested on its own (UploadDeletion.test.ts): here only who may ask for it.
@@ -43,6 +50,7 @@ const { uploads } = vi.hoisted(() => ({
 }));
 vi.mock("../Services/CustomEntityCollectionService", () => ({
     CustomEntityCollectionService: class {
+        replacePicture = replacePicture;
         getEntity(id: string) {
             return Promise.resolve(uploads.get(id));
         }
@@ -152,6 +160,7 @@ describe("MapStorageServer edit rights", () => {
         vi.clearAllMocks();
         uploads.clear();
         getOrLoadGameMap.mockResolvedValue(makeGameMap());
+        tellBackServers.mockResolvedValue(undefined);
     });
 
     describe("deleteEntityMessage", () => {
@@ -372,6 +381,31 @@ describe("MapStorageServer edit rights", () => {
             expect(await send(rename("lamp"), owner)).toBe("modifyCustomEntityMessage");
             expect(await send(rename("lamp"), player)).toBe("errorCommandMessage");
             expect(await send(rename("lamp"), editor)).toBe("modifyCustomEntityMessage");
+        });
+
+        const replace = (id: string): EditMessage => ({
+            $case: "replaceCustomEntityPictureMessage",
+            replaceCustomEntityPictureMessage: { id, file: new Uint8Array([1]), imagePath: "new.png" },
+        });
+
+        it("replaces a picture for whoever may delete it, and sends no bytes around", async () => {
+            uploads.set("lamp", { ownerId: "owner" });
+            expect(await send(replace("lamp"), player)).toBe("errorCommandMessage");
+            expect(replacePicture).not.toHaveBeenCalled();
+
+            const answer = await sendAndGetMessage(replace("lamp"), owner);
+            expect(replacePicture).toHaveBeenCalledWith("lamp", new Uint8Array([1]), "new.png");
+            expect(
+                answer?.$case === "replaceCustomEntityPictureMessage" &&
+                    answer.replaceCustomEntityPictureMessage.file.length
+            ).toBe(0);
+        });
+
+        it("leaves the picture of an upload with a copy where its uploader can't edit to the editors", async () => {
+            uploads.set("sign", { ownerId: "owner" });
+            expect(await send(replace("sign"), owner)).toBe("errorCommandMessage");
+            expect(replacePicture).not.toHaveBeenCalled();
+            expect(await send(replace("sign"), editor)).toBe("replaceCustomEntityPictureMessage");
         });
 
         it("lets the uploader delete their upload while every copy is at their desk", async () => {

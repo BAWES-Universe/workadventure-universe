@@ -207,6 +207,7 @@ message EditMapMessage {
     DeleteCustomEntityMessage deleteCustomEntityMessage = 11;
     ModifiyWAMMetadataMessage modifiyWAMMetadataMessage = 12;
     UploadFileMessage uploadFileMessage = 13;
+    ReplaceCustomEntityPictureMessage replaceCustomEntityPictureMessage = 14;
   }
 }
 
@@ -348,6 +349,15 @@ message ModifyCustomEntityMessage {
   repeated string tags = 3;
   optional google.protobuf.Value collisionGrid = 4;
   optional int32 depthOffset = 5;
+}
+
+// A new picture of the same size for one picture of an upload. Its name, blocking and every placed copy stay.
+message ReplaceCustomEntityPictureMessage {
+  string id = 1;
+  // Empty in what map-storage sends on.
+  bytes file = 2;
+  // The new picture's file name, unused so far: a new name, so nobody keeps seeing the old picture from a cache.
+  string imagePath = 3;
 }
 
 message DeleteCustomEntityMessage {

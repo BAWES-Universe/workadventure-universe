@@ -195,6 +195,21 @@ export class EntitiesCollectionsManager {
         });
     }
 
+    /** A new picture for one picture of an upload: a new object, so everything that shows it redraws. */
+    public replacePicture(id: string, imagePath: string): void {
+        this.currentCollection.collection = this.currentCollection.collection.map((prefab) =>
+            prefab.id === id ? { ...prefab, imagePath } : prefab
+        );
+        this.entitiesPrefabsStore.update((currentEntitiesPrefabs) =>
+            currentEntitiesPrefabs.map((prefab) => (prefab.id === id ? { ...prefab, imagePath } : prefab))
+        );
+        this.entitiesPrefabsMapPromise = this.entitiesPrefabsMapPromise.then((prefabs) => {
+            const prefab = prefabs.get(id);
+            if (prefab) prefabs.set(id, { ...prefab, imagePath });
+            return prefabs;
+        });
+    }
+
     public deleteCustomEntity(id: string): void {
         this.entitiesPrefabsStore.update((currentEntitiesPrefabs) => {
             return currentEntitiesPrefabs.filter((entityPrefab) => entityPrefab.id !== id);

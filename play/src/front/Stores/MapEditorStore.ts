@@ -3,6 +3,7 @@ import { writable, derived } from "svelte/store";
 import type {
     DeleteCustomEntityMessage,
     ModifyCustomEntityMessage,
+    ReplaceCustomEntityPictureMessage,
     UploadEntityMessage,
 } from "@workadventure/messages";
 import type { AreaPreview } from "../Phaser/Components/MapEditor/AreaPreview";
@@ -65,6 +66,9 @@ export const mapEditorEntityModeStore = writable<MapEditorEntityToolMode>("ADD")
 export const mapEditorEntityUploadEventStore = writable<UploadEntityMessage | undefined>(undefined);
 export const mapEditorModifyCustomEntityEventStore = writable<ModifyCustomEntityMessage | undefined>(undefined);
 export const mapEditorDeleteCustomEntityEventStore = writable<DeleteCustomEntityMessage | undefined>(undefined);
+export const mapEditorReplaceCustomEntityPictureEventStore = writable<ReplaceCustomEntityPictureMessage | undefined>(
+    undefined
+);
 
 export const mapEditorEntityFileDroppedStore = writable<boolean>(false);
 
