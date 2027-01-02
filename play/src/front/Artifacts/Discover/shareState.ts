@@ -34,6 +34,8 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
     let locale = "";
     // Asked to be listed while nothing was published: asked for once the publish is confirmed
     let wanted = false;
+    // That wish is being asked for right now, out of sight
+    let away = false;
     function patch(changes: Partial<Model>) {
         current = { ...current, ...changes };
         set(current);
@@ -90,8 +92,8 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
         if (key === tag) return;
         key = tag;
         generation++;
+        // A wish to be listed outlives this: looking at another window does not take the tap back
         publication = ownerVisible ? next : undefined;
-        if (!ownerVisible) wanted = false;
         reading = false;
         current = empty();
         set(current);
@@ -99,7 +101,8 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
     }
     function turnOnWhenReady() {
         const status = current.status;
-        if (!wanted || !status || !publication || current.pending || !canTurnOn(publication, true, false)) return;
+        if (!wanted || away || !status || !publication || current.pending || !canTurnOn(publication, true, false))
+            return;
         wanted = false;
         // Already asked for: the publish itself starts the check
         if (!status.on) void save({ on: true });
@@ -108,6 +111,27 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
     function turnOnNext() {
         wanted = true;
         turnOnWhenReady();
+    }
+    /**
+     * The publish it waited for went out while the page was not on show: asked for now, as no status is read until it is back.
+     * Not confirmed: the wish stays, so it is asked again on return, where a refusal is said.
+     */
+    function publishedAway(): Promise<void> {
+        if (!wanted || publication || away) return Promise.resolve();
+        away = true;
+        return api()
+            .then((client) => client.setDiscover(id, { on: true }))
+            .then(
+                (result) => {
+                    away = false;
+                    wanted = false;
+                    const receipt = acknowledged(result);
+                    if (receipt) void success(id, receipt.listed).catch(() => undefined);
+                },
+                () => {
+                    away = false;
+                }
+            );
     }
     /** The publish it waited for did not happen: nothing is listed later on its own. */
     function forget() {
@@ -176,6 +200,6 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
             if (call === generation) patch({ pending: undefined });
         }
     }
-    return { subscribe, connect, read, save, turnOff, shelves, turnOnNext, forget };
+    return { subscribe, connect, read, save, turnOff, shelves, turnOnNext, publishedAway, forget };
 }
 export type ShareState = ReturnType<typeof discoverShare>;
