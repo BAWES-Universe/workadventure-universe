@@ -195,7 +195,7 @@ import { fileJobEntry, fileJobVerdict } from '../mcp/ComputerFileCard';
 import { callKeyApp, loadKeyAppList } from '../mcp/KeyApps';
 import { ASK_FOR_KEY_TOOL, PAYMENT_TOOL, isKeyTool, keyAppsNote, keyToolDefinitions, runKeyTool } from './KeyTools';
 import { OFFER_APP_TOOL, appToolDefinitions, appsNote, isAppTool, offerableApps, runAppTool, type AppsForBrick } from './AppTools';
-import { REPORT_TOOL, type ReportTurn, type StepSources, newReportTurn, noteWhatRan, reportToolDefinition, runReportTool } from './ReportTools';
+import { REPORT_TOOL, type ReportTurn, type StepSources, newReportTurn, noteWhatRan, replyUse, reportToolDefinition, runReportTool } from './ReportTools';
 import {
     InstantOffers,
     endInstantTask,
@@ -2718,6 +2718,8 @@ export class AIService {
                 // so the AI always knows about pending items at turn start.
 
                 firstCallStartTime = Date.now();
+                // How long until the model's first word or call, for a note about this reply
+                let firstWordMs: number | undefined;
 
                 for await (const chunk of this.meteredStream(
                     ledger,
@@ -2737,6 +2739,7 @@ export class AIService {
                         streamCompleted = false;
                         break;
                     }
+                    if (firstWordMs === undefined && (chunk.content || chunk.toolCalls?.length)) firstWordMs = Date.now() - startTime;
                     // Collect tool calls first (before yielding content)
                     // Tool calls may be streamed with partial arguments, so we need to accumulate them by ID
                     if (chunk.toolCalls && chunk.toolCalls.length > 0) {
@@ -3049,7 +3052,18 @@ export class AIService {
                         const reviewedApps = new Set<string>();
                         // Notes to the Universe team in this reply: the steps it ran (what they were and how they ended, never what they gave back),
                         // and the chat's message it answers, which with what a note is about is the note's reference (sent again, the same note)
-                        const reportTurn: ReportTurn = newReportTurn(channel === 'dm' && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId)?.dmEventId : undefined);
+                        const reportMemory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+                        const reportTurn: ReportTurn = newReportTurn(
+                            channel === 'dm' ? reportMemory?.dmEventId : undefined,
+                            reportMemory?.userUuid ? `${botId}|${channel}|${reportMemory.userUuid}` : undefined,
+                            isRetry
+                        );
+                        reportTurn.startedAt = startTime;
+                        reportTurn.firstMs = firstWordMs;
+                        reportTurn.ownKey = (resolved as { source?: string }).source === 'own-key';
+                        // The kind of model only, and only on the owner's own key: its name is not sent for a note
+                        const aiType = config.type;
+                        if (config.ownKey && (aiType === 'openai' || aiType === 'anthropic' || aiType === 'lmstudio')) reportTurn.ai = { type: aiType, custom: config.ownKey.addressTyped };
                         // What the model said, and its reasoning, in the call that asked for this round's tools
                         let roundContent = firstCallContent || '';
                         let roundReasoning = chunk.reasoning;
@@ -3097,6 +3111,11 @@ export class AIService {
                                     parentSpan?.setAttribute('bot.write_cut_off', `${cutOffWrites.join(', ')}: ${problem}`);
                                 }
                             }
+                            reportTurn.model = config.model ?? undefined;
+                            const cutUse = followUpIterations === 1 ? chunk.metadata : lastFollowUpDoneChunk?.metadata;
+                            // Who set the limit is said only while the limit used is the one Orbit served
+                            const limitSetBy = config.maxTokens === config.limits?.replyTokens ? config.limits?.replyBy : undefined;
+                            reportTurn.cutReply = replyCutOff ? replyUse(cutUse?.completionTokens, config.maxTokens, cutUse?.reasoningTokens, limitSetBy) : undefined;
                             const toolResults = await this.executeToolCalls(pendingToolCalls, botClient, adminApiService || this.adminApiService, toolServerMap, playerUuid, spaceName, botId, playerId, abortSignal, toolTimeoutSeconds ?? botClient?.getFullConfig()?.toolTimeoutSeconds, replyCutOff, (resolved as { source?: string }).source, turnMedia, present, !!taskSettings, forOthers, options?.onlyForThem === true, reviewedApps, channel, (resolved as { vision?: ResolvedVision }).vision, reportTurn, {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
@@ -5902,7 +5921,12 @@ ${toolsOffClosing()}`;
             ...(where.turn ? { turn: where.turn } : {}),
             // The line under the answer, with what was sent and the key to take it back
             notes: (memory.pendingBricks ??= []),
-            context: { ownKey: where.source === 'own-key', ...(release ? { gameVersion: release.slice(0, 40) } : {}) },
+            context: {
+                ownKey: where.source === 'own-key',
+                ...(release ? { gameVersion: release.slice(0, 40) } : {}),
+                // Only a plain model id: Orbit refuses anything else, and keeps it on an owner's own key only when Universe runs that model
+                ...(where.turn?.model && /^[A-Za-z0-9._:/@+-]{1,255}$/.test(where.turn.model) ? { model: where.turn.model } : {}),
+            },
         });
     }
 
@@ -7125,7 +7149,18 @@ ${toolsOffClosing()}`;
         // Each step this round ran (never a note itself), kept for a note later in this round or this reply
         const recorded = Promise.all(toolPromises.filter((_, index) => validToolCalls[index].name !== REPORT_TOOL))
             .then((results) => {
-                if (reportTurn && reportSources) noteWhatRan(reportTurn, results.map((ran) => (ranOn.has(ran.id) ? { ...ran, ranOn: ranOn.get(ran.id) } : ran)), reportSources);
+                if (!reportTurn || !reportSources) return;
+                // What each call was asked with tells a retry from another job (kept hashed, never sent); arguments nobody can read tell nothing
+                const askedWith = new Map(validToolCalls.map((call) => [call.id, call.arguments]));
+                const argsOf = (id: string): unknown => {
+                    const raw: unknown = askedWith.get(id);
+                    try {
+                        return typeof raw === 'string' ? this.safeParseToolArgs(raw) : raw;
+                    } catch {
+                        return undefined;
+                    }
+                };
+                noteWhatRan(reportTurn, results.map((ran) => ({ ...ran, args: argsOf(ran.id), ...(ranOn.has(ran.id) ? { ranOn: ranOn.get(ran.id) } : {}) })), reportSources);
             })
             .finally(othersRecorded);
 

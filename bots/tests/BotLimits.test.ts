@@ -18,6 +18,11 @@ describe('a bot limits from Orbit (Orbit #666)', () => {
         expect(readBotLimits({ artifactSaveSeconds: 0, readChars: 0, replyTokens: 0, waitSeconds: 0 })).toEqual(BOT_LIMIT_DEFAULTS);
     });
 
+    it('takes who set the longest reply, and nothing else in its place', () => {
+        expect(readBotLimits({ replyBy: 'brick' }).replyBy).toBe('brick');
+        expect(readBotLimits({ replyBy: 'someone' }).replyBy).toBeUndefined();
+    });
+
     it('keeps the recommended value for anything missing or broken', () => {
         expect(readBotLimits(null)).toEqual(BOT_LIMIT_DEFAULTS);
         expect(readBotLimits({ steps: -1, messages: Number.NaN, readChars: '9' })).toEqual(BOT_LIMIT_DEFAULTS);

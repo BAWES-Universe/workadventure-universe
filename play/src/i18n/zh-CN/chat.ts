@@ -224,6 +224,9 @@ const chat: DeepPartial<Translation["chat"]> = {
                 working: "处理中",
                 fixed: "已标记为修复",
                 not_a_problem: "已关闭 · 按预期运行",
+                not_working: "已关闭 · 目前暂不处理",
+                no_longer: "已关闭 · 不再收到反馈",
+                built: "已实现",
             },
             frequency: {
                 recurring: "已被多次报告",

@@ -18,6 +18,12 @@ export function reasonsFor(operation: string, failure: string): string[] {
   if (tool === 'use_computer' && failure === 'failed') return ['start_failed', 'stale_job', 'start_unknown', 'start_expired'];
   if (tool === 'app' && failure === 'failed') return ['app_failed', 'app_http_400', 'app_rate_limited'];
   if (tool === 'read_page' && failure === 'failed') return ['page_read_failed'];
+  // A page or a file cut off at the reply's length limit has its own reason, so it is its own case
+  // A page whose save nobody confirmed is its own case too: it needs checking
+  const unconfirmed = tool === 'make_artifact' || tool === 'change_artifact' ? [tool + '_unconfirmed'] : [];
+  if (tool === 'make_file' && failure === 'failed') return ['make_file_failed', 'make_file_cut_off'];
+  if (unconfirmed.length && failure === 'failed') return [tool + '_failed', tool + '_cut_off', ...unconfirmed];
+  if (unconfirmed.length && failure === 'timed_out') return [tool + '_timed_out', ...unconfirmed];
   return [tool + '_' + failure];
 }
 

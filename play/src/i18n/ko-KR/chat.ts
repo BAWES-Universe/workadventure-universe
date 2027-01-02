@@ -715,6 +715,9 @@ const chat: DeepPartial<Translation["chat"]> = {
                 working: "처리 중",
                 fixed: "수정됨으로 표시",
                 not_a_problem: "종료 · 의도대로 동작해요",
+                not_working: "종료 · 지금은 작업하지 않아요",
+                no_longer: "종료 · 더 이상 신고되지 않아요",
+                built: "만들었어요",
             },
             frequency: {
                 recurring: "두 번 이상 신고됨",

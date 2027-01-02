@@ -82,7 +82,8 @@ describe("the person's words and what became of a note", () => {
             state: "taken_back",
             words: "",
         });
-        expect(fetchMock.mock.calls[0][0]).toBe(`${ORBIT}/api/me/brick-reports/status`);
+        // `states=2`: this game has a line for every state Orbit can now answer
+        expect(fetchMock.mock.calls[0][0]).toBe(`${ORBIT}/api/me/brick-reports/status?states=2`);
         expect(fetchMock.mock.calls[0][1]?.credentials).toBe("omit");
         fetchMock.mockResolvedValueOnce(answer({ error: "Internal server error" }, 500));
         expect(await api.brickReportStatus("note-1", "key-1234567890abcdef")).toBeNull();

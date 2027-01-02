@@ -105,7 +105,8 @@ describe('AdminApiService artifacts', () => {
         post.mockRejectedValueOnce(axiosFailure(undefined));
         for (let i = 0; i < 2; i++) {
             const error = await service.makeArtifact(call, { title: 'T', kind: 'app', content: 'SECRET PAGE TEXT' }).catch((e) => e);
-            expect(error).toMatchObject({ code: 'orbit_unavailable' });
+            // No settling answer: the save may or may not have been kept
+            expect(error).toMatchObject({ code: 'orbit_unavailable', unconfirmed: true });
         }
         expect(Sentry.captureException).toHaveBeenCalledTimes(2);
         for (const [reported] of vi.mocked(Sentry.captureException).mock.calls) {
@@ -114,13 +115,31 @@ describe('AdminApiService artifacts', () => {
         }
     });
 
+    it('a request that timed out (408) is not proof that nothing was kept, with or without a body that says why', async () => {
+        post.mockRejectedValueOnce(axiosFailure(408, { error: 'request_timeout', message: 'Timed out.' }));
+        post.mockRejectedValueOnce(axiosFailure(408));
+        await expect(service.makeArtifact(call, { title: 'T', kind: 'app', content: 'x' })).rejects.toMatchObject({ code: 'request_timeout', unconfirmed: true });
+        await expect(service.makeArtifact(call, { title: 'T', kind: 'app', content: 'x' })).rejects.toMatchObject({ code: 'orbit_unavailable', unconfirmed: true });
+    });
+
+    it('a save that never left is not in doubt: no connection, no name found, or no address to send to', async () => {
+        const save = (with_ = service) => with_.makeArtifact(call, { title: 'T', kind: 'app', content: 'x' });
+        for (const [code, unconfirmed] of [['ECONNREFUSED', false], ['ENOTFOUND', false], ['EAI_AGAIN', false], ['ECONNRESET', true], ['ECONNABORTED', true]] as const) {
+            post.mockRejectedValueOnce(Object.assign(axiosFailure(undefined), { code }));
+            await expect(save()).rejects.toMatchObject({ code: 'orbit_unavailable', unconfirmed });
+        }
+        post.mockClear();
+        await expect(save(new AdminApiService('no address', 'admin-token'))).rejects.toMatchObject({ code: 'orbit_unavailable', unconfirmed: false });
+        expect(post).not.toHaveBeenCalled();
+    });
+
     it('keeps the line about storage that is not set up', async () => {
         post.mockRejectedValue(axiosFailure(503, { error: 'storage_not_configured', message: 'Artifact storage is not set up on this Orbit.' }));
         await expect(service.makeArtifact(call, { title: 'T', kind: 'app', content: 'x' })).rejects.toMatchObject({ code: 'storage_not_configured' });
     });
 
     it('does not call Orbit without its address or the service token', async () => {
-        await expect(new AdminApiService('', '').makeArtifact(call, { title: 'T', kind: 'app', content: 'x' })).rejects.toMatchObject({ code: 'orbit_unavailable' });
+        await expect(new AdminApiService('', '').makeArtifact(call, { title: 'T', kind: 'app', content: 'x' })).rejects.toMatchObject({ code: 'orbit_unavailable', unconfirmed: false });
         vi.stubEnv('BOT_SERVICE_TOKEN', '');
         await expect(service.listArtifactsInChat(call)).rejects.toMatchObject({ code: 'orbit_unavailable' });
         expect(post).not.toHaveBeenCalled();

@@ -158,6 +158,12 @@ function randomPageLoadId(): string {
     return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
+/** Where a report stands, as Orbit says it to the person who sent it: one line each in the report's sheet. */
+const REPORT_STATUSES = ["new", "working", "fixed", "not_a_problem", "not_working", "no_longer", "built"] as const;
+type ReportStatus = (typeof REPORT_STATUSES)[number];
+const isReportStatus = (status: unknown): status is ReportStatus =>
+    (REPORT_STATUSES as readonly unknown[]).includes(status);
+
 export class BotApiService {
     private accessToken: string | null = null;
     /** The game's token this service signs in with; renewed in place when its OIDC access token runs out. */
@@ -824,7 +830,7 @@ export class BotApiService {
         receipt?: {
             symptom?: "stale_job" | "start_failed" | "start_unknown" | "start_expired";
             reference: string;
-            status: "new" | "working" | "fixed" | "not_a_problem";
+            status: ReportStatus;
             frequency: "recorded" | "recurring";
         };
     } | null> {
@@ -840,7 +846,7 @@ export class BotApiService {
             data.state === "live" &&
             typeof reference === "string" &&
             /^RC-[A-F0-9]{8}$/.test(reference) &&
-            (status === "new" || status === "working" || status === "fixed" || status === "not_a_problem") &&
+            isReportStatus(status) &&
             (frequency === "recorded" || frequency === "recurring")
         ) {
             const reason =
@@ -866,7 +872,9 @@ export class BotApiService {
         try {
             // The answer's body is read within the deadline too: headers that come with a body that never ends still fail in time
             return await this.withDeadline("Orbit did not answer in time", BRICK_WRITE_TIMEOUT_MS, async (signal) => {
-                const response = await fetch(`${adminUrl}/api/me/brick-reports/${route}`, {
+                // `states=2`: this game has a line for every state below. An older Orbit ignores it
+                const query = route === "status" ? "?states=2" : "";
+                const response = await fetch(`${adminUrl}/api/me/brick-reports/${route}${query}`, {
                     method: "POST",
                     // The language the game is shown in, so a later word about this report comes in it
                     headers: {

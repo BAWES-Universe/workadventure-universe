@@ -91,6 +91,8 @@ export interface BotLimits {
     zipFileBytes?: number;
     /** Orbit keeps files in bot chats: it served their limits, so it has the routes the file tools use. */
     files?: boolean;
+    /** Who set the longest reply, for a note about a reply it cut off; absent from an older Orbit. */
+    replyBy?: 'universe' | 'key' | 'brick';
 }
 
 /** The recommended limits, the same as Orbit's (lib/bot-limit-values.ts there). */
@@ -135,6 +137,7 @@ export function readBotLimits(raw: unknown): BotLimits {
         const value = given[key];
         if (typeof value === 'number' && Number.isFinite(value) && value > 0) out[key] = value;
     }
+    if (given.replyBy === 'universe' || given.replyBy === 'key' || given.replyBy === 'brick') out.replyBy = given.replyBy;
     // An Orbit that keeps files in bot chats serves their limits; an older one doesn't, and the file tools stay out
     if (typeof given.findResults === 'number') out.files = true;
     return out;

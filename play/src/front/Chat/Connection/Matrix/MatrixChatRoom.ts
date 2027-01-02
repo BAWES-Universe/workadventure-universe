@@ -231,6 +231,7 @@ export class MatrixChatRoom
     private handleRoomRedactionCancelled = this.onRoomRedactionCancelled.bind(this);
     private handleStateEvent = this.onRoomStateEvent.bind(this);
     private handleNewMember = this.onRoomNewMember.bind(this);
+    private handleCurrentStateUpdated = this.onRoomCurrentStateUpdated.bind(this);
     private handleMyMembership = this.onRoomMyMembership.bind(this);
 
     constructor(
@@ -289,13 +290,18 @@ export class MatrixChatRoom
         this.timelineWindow = new TimelineWindow(matrixRoom.client, matrixRoom.getLiveTimeline().getTimelineSet());
         this.isEncrypted = writable(matrixRoom.hasEncryptionStateEvent());
 
-        this.typingMembers = derived(
-            get(this.members).map((member) => member.isTypingInformation),
-            (membersInformation) => {
-                return membersInformation.filter(
-                    (member) => member !== null && member.id !== this.matrixRoom.client.getUserId()
-                ) as memberTypingInformation[];
-            }
+        // Follows the list of members: one who joins after the room was built (a new chat's bot) types here too.
+        this.typingMembers = derived<typeof this.members, memberTypingInformation[]>(
+            this.members,
+            (members, set) =>
+                derived(
+                    members.map((member) => member.isTypingInformation),
+                    (membersInformation) =>
+                        membersInformation.filter(
+                            (member) => member !== null && member.id !== this.matrixRoom.client.getUserId()
+                        ) as memberTypingInformation[]
+                ).subscribe(set),
+            []
         );
         this.isRoomFolder = matrixRoom.isSpaceRoom();
         this.inMemoryEventsContent = new Map<EventId, MatrixEvent>();
@@ -532,6 +538,7 @@ export class MatrixChatRoom
         this.matrixRoom.on(RoomStateEvent.Events, this.handleStateEvent);
         this.matrixRoom.on(RoomEvent.MyMembership, this.handleMyMembership);
         this.matrixRoom.on(RoomStateEvent.NewMember, this.handleNewMember);
+        this.matrixRoom.on(RoomEvent.CurrentStateUpdated, this.handleCurrentStateUpdated);
     }
 
     protected onRoomMyMembership(room: Room) {
@@ -541,6 +548,14 @@ export class MatrixChatRoom
     private onRoomNewMember(event: MatrixEvent, state: RoomState, member: RoomMember) {
         this.members.update((members) => [...members, new MatrixChatRoomMember(member, this.matrixRoom.client)]);
     }
+    /** The room moved to a new state (after a gap in the sync): its members are new objects to listen to. */
+    private onRoomCurrentStateUpdated() {
+        for (const member of get(this.members)) {
+            const current = this.matrixRoom.getMember(member.id);
+            if (current) member.follow(current);
+        }
+    }
+
     private currentPictureMxc(): string | undefined {
         return (
             this.matrixRoom.getMxcAvatarUrl() ??
@@ -1809,6 +1824,7 @@ export class MatrixChatRoom
         this.matrixRoom.off(RoomStateEvent.Events, this.handleStateEvent);
         this.matrixRoom.off(RoomEvent.MyMembership, this.handleMyMembership);
         this.matrixRoom.off(RoomStateEvent.NewMember, this.handleNewMember);
+        this.matrixRoom.off(RoomEvent.CurrentStateUpdated, this.handleCurrentStateUpdated);
         clearTimeout(this.pinsEchoTimeout);
         // Files held for a gallery that never came whole are let go too
         this.mediaGroups?.dispose();

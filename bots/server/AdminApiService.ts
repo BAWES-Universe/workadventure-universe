@@ -196,7 +196,17 @@ export interface BrickReportSend {
     retried: boolean;
     effect: 'stopped' | 'slowed' | 'idea';
     draftWords?: string;
-    context?: { model?: string; ownKey?: boolean; gameVersion?: string; tools?: string[] };
+    context?: {
+        model?: string;
+        ownKey?: boolean;
+        gameVersion?: string;
+        /** Counts of a reply cut off at its length limit, and who set the limit. */
+        reply?: { used: number; limit?: number; thinking?: number; by?: 'universe' | 'key' | 'brick' };
+        /** On the owner's own key: the kind of model, never its name. */
+        ai?: { type: 'openai' | 'anthropic' | 'lmstudio'; custom: boolean };
+        /** Times, the failed call's status and the Brick's own tools that ran before. */
+        run?: { ms?: number; firstMs?: number; http?: number; before?: string[]; workedLater?: boolean; unconfirmed?: boolean };
+    };
 }
 
 /** The note as Orbit kept it: what the chat shows under "What was sent". */
@@ -211,7 +221,9 @@ export class ArtifactCallError extends Error {
     constructor(
         public readonly code: string,
         public readonly status: number,
-        message: string
+        message: string,
+        /** The call went out and no answer settles it: a save may or may not have been kept. */
+        public readonly unconfirmed = false
     ) {
         super(message);
         this.name = 'ArtifactCallError';
@@ -224,6 +236,8 @@ export class ArtifactCallError extends Error {
  */
 const ARTIFACT_TIMEOUT_MS = 30_000;
 const BOT_FILE_TIMEOUT_MS = 15_000;
+/** How a request fails when nothing of it was sent: no address to build, no name found, no connection made. */
+const NEVER_SENT: ReadonlySet<string> = new Set(['ERR_INVALID_URL', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN']);
 
 /** A file to add to the bot's list (Orbit's POST /api/bot-files, #1508). */
 export interface BotFileAdd {
@@ -1674,7 +1688,8 @@ export class AdminApiService {
     }
 
     async reportWork(body: object): Promise<import('./ReportDelivery').ReportWork> {
-        const response = await this.brickCall<import('./ReportDelivery').ReportWork>('post', 'api/bricks/reports/work', body);
+        // `states=2`: this game can say a fix has no version (a setting). An older Orbit ignores it
+        const response = await this.brickCall<import('./ReportDelivery').ReportWork>('post', 'api/bricks/reports/work', body, { states: '2' });
         const { action } = body as { action?: unknown };
         // An acknowledgement counts only when Orbit says so: a 200 from something in between (a page, say) must not clear the records
         if ((action === 'event' || action === 'notice') && (response.data as { ok?: unknown } | undefined)?.ok !== true) {
@@ -3625,14 +3640,17 @@ export class AdminApiService {
             const status = axios.isAxiosError(error) ? error.response?.status : undefined;
             const data = axios.isAxiosError(error) ? error.response?.data : undefined;
             if (status && status < 500 && data && typeof data.error === 'string') {
-                throw new ArtifactCallError(data.error, status, typeof data.message === 'string' ? data.message : data.error);
+                // A request that timed out (408) may still have been kept, whatever its body says
+                throw new ArtifactCallError(data.error, status, typeof data.message === 'string' ? data.message : data.error, status === 408);
             }
             if (status === 503 && data?.error === 'storage_not_configured') {
                 throw new ArtifactCallError('storage_not_configured', 503, 'Artifact storage is not set up.');
             }
             // Only where it broke: the request holds the person's file
             Sentry.captureException(new Error(`Artifact call ${path} failed (${status ?? 'no answer'})`), { tags: { area: 'bot-artifacts' } });
-            throw new ArtifactCallError('orbit_unavailable', status ?? 503, 'Orbit could not be reached.');
+            // Nothing left this server: no address to send to, or no connection made. Then nothing can have been saved
+            const neverSent = !status && NEVER_SENT.has((error as { code?: string }).code ?? '');
+            throw new ArtifactCallError('orbit_unavailable', status ?? 503, 'Orbit could not be reached.', !neverSent && (!status || status === 408 || status >= 500));
         }
     }
 

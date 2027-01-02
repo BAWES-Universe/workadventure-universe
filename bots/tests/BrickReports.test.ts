@@ -4,6 +4,7 @@
  * asked with the bot server's own token, and in a direct message the note rides on the words of the answer so the game shows "Sent to the
  * Universe team" under it with what was sent and Take it back.
  */
+import { randomUUID } from 'crypto';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
 
@@ -11,6 +12,9 @@ vi.mock('axios', () => ({
     default: { get: vi.fn(), post: vi.fn(), request: vi.fn(), isAxiosError: (error: any) => !!error?.isAxiosError },
     isAxiosError: (error: any) => !!error?.isAxiosError,
 }));
+import { fixNoticeWords } from '../server/ReportDelivery';
+import { reasonsFor } from '../ai/ReportCodes';
+
 vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 vi.mock('../mcp/MCPConnector', () => ({ MCPConnector: { clearCache: vi.fn() } }));
 vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
@@ -26,7 +30,7 @@ vi.mock('../services/CardPictures', () => ({
 
 import { AdminApiService, type OfferableApp } from '../server/AdminApiService';
 import { BRICK_REPORTS_KEY, MatrixDmBridge, SOMEONE_JOINED_REVIEW_LINE } from '../matrix/MatrixDmBridge';
-import { REPORT_TOOL, aboutAnApp, failureOf, isReportTool, newReportTurn, noteWhatRan, reportSentText, reportToolDefinition, runReportTool, type ReportToolContext } from '../ai/ReportTools';
+import { REPORT_TOOL, aboutAnApp, failureOf, isReportTool, newReportTurn, noteWhatRan, replyUse, reportSentText, reportToolDefinition, runReportTool, type ReportToolContext } from '../ai/ReportTools';
 import type { BrickNote, ReportSentNote } from '../ai/BrickTools';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 import { buildReplyBlocks } from '../../libs/shared-utils/src/ReplyCards';
@@ -56,8 +60,8 @@ function ranTurn(eventId = '$event-1') {
     const turn = newReportTurn(eventId);
     const sources = { apps: new Map([['Blue_Plover_binder_open', { connectionId: CONNECTION }]]), offered: new Set(['read_page', 'Blue_Plover_binder_open']) };
     noteWhatRan(turn, [{ name: 'read_page', result: { error: 'The page did not open' } }], sources);
-    noteWhatRan(turn, [{ name: 'Blue_Plover_binder_open', result: { success: false, error: 'Unauthorized: sign in again' } }], sources);
-    noteWhatRan(turn, [{ name: 'Blue_Plover_binder_open', result: { success: false, error: 'Unauthorized: sign in again' } }], sources);
+    noteWhatRan(turn, [{ name: 'Blue_Plover_binder_open', args: { binder: 'kites' }, result: { success: false, error: 'Unauthorized: sign in again' } }], sources);
+    noteWhatRan(turn, [{ name: 'Blue_Plover_binder_open', args: { binder: 'kites' }, result: { success: false, error: 'Unauthorized: sign in again' } }], sources);
     return turn;
 }
 
@@ -213,6 +217,238 @@ describe('The send_to_universe_team tool', () => {
         const ctx = context();
         await runReportTool({ kind: 'problem', area: 'chat', effect: 'slowed', title: phrase, tried: phrase, stopped: phrase, idea: phrase, step: phrase }, ctx);
         expect(JSON.stringify(sentOf(ctx))).not.toContain('Sam');
+    });
+
+    describe('what failed earlier in the chat (a note sent a reply later, or after the automatic second try)', () => {
+        const sources = { apps: new Map(), offered: new Set(['make_artifact', 'use_computer']) };
+        const menu = { title: 'Menu', kind: 'page', content: '<h1>Menu</h1>' };
+        const failed = (chat: string, result: unknown = { error: 'cut', cutOff: true }, args: unknown = menu) => {
+            const turn = newReportTurn('$first', chat);
+            noteWhatRan(turn, [{ name: 'make_artifact', args, result }], sources);
+            return turn;
+        };
+        const later = async (chat: string, over: Record<string, unknown> = {}, again = false) => {
+            const ctx = context({ turn: newReportTurn('$later', chat, again) });
+            await runReportTool({ kind: 'problem', area: 'pages', effect: 'stopped', ...over }, ctx);
+            return sentOf(ctx);
+        };
+
+        it('a cut-off page has its own reason, and a later note still names it', async () => {
+            const turn = failed('brick|dm|a');
+            expect(turn.steps[0]).toMatchObject({ operation: 'make_artifact', failure: 'failed', code: 'make_artifact_cut_off' });
+            expect(await later('brick|dm|a')).toMatchObject({ operation: 'make_artifact', failure: 'failed', code: 'make_artifact_cut_off', retried: false });
+            expect(await later('brick|dm|a', {}, true)).toMatchObject({ code: 'make_artifact_cut_off', retried: true });
+        });
+
+        it('a page whose save nobody confirmed has its own reason, however it failed', () => {
+            for (const [error, failure] of [['Universe did not confirm it', 'failed'], ['Universe did not answer in time', 'timed_out']] as const) {
+                const turn = failed('brick|dm|unsure', { error, unconfirmed: true });
+                expect(turn.steps[0]).toMatchObject({ operation: 'make_artifact', failure, code: 'make_artifact_unconfirmed', run: { unconfirmed: true } });
+                expect(reasonsFor('make_artifact', failure)).toContain('make_artifact_unconfirmed');
+            }
+        });
+
+        it('a cut-off write carries how the reply was used, now and a reply later; other steps carry none', async () => {
+            const turn = newReportTurn('$first', 'brick|dm|use');
+            turn.cutReply = replyUse(8192, 8192, 5900);
+            noteWhatRan(turn, [{ name: 'make_artifact', result: { error: 'cut', cutOff: true } }, { name: 'use_computer', result: { error: 'x' } }], sources);
+            expect(turn.steps[0].reply).toEqual({ used: 8192, limit: 8192, thinking: 5900 });
+            expect(turn.steps[1].reply).toBeUndefined();
+            expect((await later('brick|dm|use', { area: 'pages' })).context).toBeDefined();
+            const ctx = context({ turn, context: { ownKey: false } });
+            await runReportTool({ kind: 'problem', area: 'pages', effect: 'stopped', step: 'make_artifact' }, ctx);
+            expect(sentOf(ctx).context).toEqual({ ownKey: false, reply: { used: 8192, limit: 8192, thinking: 5900 } });
+            // A provider that does not say how much was thinking: no number is made up
+            expect(replyUse(900, 1024, undefined)).toEqual({ used: 900, limit: 1024 });
+            expect(replyUse(undefined, 1024, 10)).toBeUndefined();
+        });
+
+        it('carries the times, the status, the steps before and the kind of model, and never says an unknown save worked afterwards', async () => {
+            vi.spyOn(Date, 'now').mockReturnValue(100_000);
+            const turn = newReportTurn('$first', 'brick|dm|run');
+            turn.startedAt = 59_000;
+            turn.firstMs = 900;
+            turn.ai = { type: 'openai', custom: true };
+            noteWhatRan(turn, [{ name: 'use_computer', result: { started: true } }], sources);
+            noteWhatRan(turn, [{ name: 'make_artifact', args: menu, result: { error: 'Orbit could not be reached.', status: 503, unconfirmed: true } }], sources);
+            const ctx = context({ turn, context: { ownKey: true } });
+            await runReportTool({ kind: 'problem', area: 'pages', effect: 'stopped', step: 'make_artifact' }, ctx);
+            expect(sentOf(ctx).context).toEqual({ ownKey: true, ai: { type: 'openai', custom: true }, run: { ms: 41_000, firstMs: 900, http: 503, before: ['use_computer'], unconfirmed: true } });
+            noteWhatRan(turn, [{ name: 'make_artifact', args: menu, result: { success: true } }], sources);
+            const after = context({ turn, context: { ownKey: true } });
+            await runReportTool({ kind: 'problem', area: 'pages', effect: 'slowed' }, after);
+            expect(sentOf(after).context).toMatchObject({ run: { http: 503, unconfirmed: true } });
+            expect((sentOf(after).context as { run: { workedLater?: boolean } }).run.workedLater).toBeUndefined();
+        });
+
+        it('says who set the reply limit only with the limit itself', () => {
+            expect(replyUse(900, 1024, undefined, 'brick')).toEqual({ used: 900, limit: 1024, by: 'brick' });
+            expect(replyUse(900, undefined, undefined, 'brick')).toEqual({ used: 900 });
+        });
+
+        it('a note a reply later says the step worked since', async () => {
+            failed('brick|dm|since');
+            const turn = newReportTurn('$retry', 'brick|dm|since', true);
+            // The same page, built again shorter in the second try of the same request
+            noteWhatRan(turn, [{ name: 'make_artifact', args: { ...menu, content: '<h1>M</h1>' }, result: { success: true } }], sources);
+            const ctx = context({ turn });
+            await runReportTool({ kind: 'problem', area: 'pages', effect: 'slowed' }, ctx);
+            expect(sentOf(ctx)).toMatchObject({ code: 'make_artifact_cut_off', context: { run: { workedLater: true } } });
+        });
+
+        it('a call that only waits for the person’s OK did nothing: the failure stays, and nothing says it worked since', async () => {
+            const waiting = { status: 'waiting_for_ok', message: 'A card asking for the person’s OK was shown in this chat. Nothing was done yet.' };
+            const turn = failed('brick|dm|wait');
+            noteWhatRan(turn, [{ name: 'make_artifact', args: menu, result: waiting }], sources);
+            const now = context({ turn });
+            await runReportTool({ kind: 'problem', area: 'pages', effect: 'stopped', step: 'make_artifact' }, now);
+            expect(sentOf(now)).toMatchObject({ code: 'make_artifact_cut_off', retried: false });
+            expect((sentOf(now).context as { run?: { workedLater?: boolean } } | undefined)?.run?.workedLater).toBeUndefined();
+            // A reply later, where all that ran is the wait
+            const next = newReportTurn('$next', 'brick|dm|wait', true);
+            noteWhatRan(next, [{ name: 'make_artifact', args: menu, result: waiting }], sources);
+            const ctx = context({ turn: next });
+            await runReportTool({ kind: 'problem', area: 'pages', effect: 'stopped' }, ctx);
+            expect(sentOf(ctx)).toMatchObject({ operation: 'make_artifact', code: 'make_artifact_cut_off' });
+        });
+
+        it('a failure still open comes before one the second try has since done', async () => {
+            failed('brick|dm|two', { error: 'Too large. Nothing was saved.' }, { ...menu, title: 'Prices' });
+            failed('brick|dm|two');
+            noteWhatRan(newReportTurn('$retry', 'brick|dm|two', true), [{ name: 'make_artifact', args: menu, result: { saved: true } }], sources);
+            const sent = await later('brick|dm|two');
+            expect(sent).toMatchObject({ code: 'make_artifact_failed' });
+            expect((sent.context as { run?: { workedLater?: boolean } } | undefined)?.run?.workedLater).toBeUndefined();
+        });
+
+        it('times a failed step to when it ended, not to when the slowest call beside it did', () => {
+            vi.spyOn(Date, 'now').mockReturnValue(100_000);
+            const turn = newReportTurn('$first', 'brick|dm|ended');
+            turn.startedAt = 59_000;
+            noteWhatRan(turn, [{ name: 'make_artifact', args: menu, result: { error: 'x' }, endedAt: 60_000 }], sources);
+            expect(turn.steps[0].run).toMatchObject({ ms: 1_000 });
+        });
+
+        it('carries the model the step failed on, not the one the note is sent from, and none where the first was never known', async () => {
+            const on = (chat: string, model: string | undefined, ownKey: boolean | undefined) => {
+                const turn = newReportTurn('$first', chat);
+                if (model !== undefined) turn.model = model;
+                if (ownKey !== undefined) turn.ownKey = ownKey;
+                noteWhatRan(turn, [{ name: 'make_artifact', args: menu, result: { error: 'cut', cutOff: true } }], sources);
+                return turn;
+            };
+            const noteFrom = async (turn: ReturnType<typeof newReportTurn>, model: string, ownKey: boolean) => {
+                const ctx = context({ turn, context: { ownKey, model, gameVersion: 'v1.44.3' } });
+                await runReportTool({ kind: 'problem', area: 'pages', effect: 'stopped' }, ctx);
+                return sentOf(ctx).context;
+            };
+            // Failed on A, reported from a reply on B and on the owner's key
+            on('brick|dm|models', 'maker/model-a', false);
+            expect(await noteFrom(newReportTurn('$later', 'brick|dm|models'), 'maker/model-b', true)).toMatchObject({ model: 'maker/model-a', ownKey: false, gameVersion: 'v1.44.3' });
+            // Never known for the failure: nothing is said, neither the model nor whose key
+            on('brick|dm|unknown', undefined, undefined);
+            const unknown = await noteFrom(newReportTurn('$later', 'brick|dm|unknown'), 'maker/model-b', false);
+            expect(unknown).not.toHaveProperty('model');
+            expect(unknown).not.toHaveProperty('ownKey');
+            // The same reply: what it ran on is what it says
+            expect(await noteFrom(on('brick|dm|same-reply', 'maker/model-a', false), 'maker/model-a', false)).toMatchObject({ model: 'maker/model-a', ownKey: false });
+        });
+
+        it('is never pinned on another part of Universe, another person, or a note that is no problem', async () => {
+            failed('brick|dm|b');
+            expect(await later('brick|dm|b', { area: 'computer' })).toMatchObject({ operation: 'none' });
+            expect(await later('brick|dm|someone-else')).toMatchObject({ operation: 'none' });
+            expect(await later('brick|dm|b', { kind: 'idea', effect: 'idea' })).toMatchObject({ operation: 'none' });
+        });
+
+        it('ends when the same work is done in a new reply, not in the second try, and after half an hour', async () => {
+            failed('brick|dm|c');
+            noteWhatRan(newReportTurn('$retry', 'brick|dm|c', true), [{ name: 'make_artifact', args: menu, result: { saved: true } }], sources);
+            // Still there for a note about it, but no longer shown as open
+            expect(await later('brick|dm|c')).toMatchObject({ code: 'make_artifact_cut_off', context: { run: { workedLater: true } } });
+            noteWhatRan(newReportTurn('$next', 'brick|dm|c'), [{ name: 'make_artifact', args: menu, result: { saved: true } }], sources);
+            expect(await later('brick|dm|c')).toMatchObject({ operation: 'none' });
+            failed('brick|dm|d');
+            vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31 * 60 * 1000);
+            expect(await later('brick|dm|d')).toMatchObject({ operation: 'none' });
+        });
+    });
+
+    describe('another job of the same tool is not this one done after all (review of game #2542)', () => {
+        const sources = { apps: new Map(), offered: new Set(['make_artifact', 'change_artifact']) };
+        const pageA = { title: 'Page A', kind: 'page', content: 'secret words of A' };
+        const pageB = { title: 'Page B', kind: 'page', content: 'secret words of B' };
+        const unsaved = { error: 'Universe did not confirm it', unconfirmed: true };
+        const refused = { error: 'Too large. Nothing was saved.' };
+        const saved = { success: true };
+        const report = async (turn: ReturnType<typeof newReportTurn>, over: Record<string, unknown> = {}) => {
+            const ctx = context({ turn, context: { ownKey: false } });
+            await runReportTool({ kind: 'problem', area: 'pages', effect: 'stopped', ...over }, ctx);
+            return sentOf(ctx) as { code?: string; retried: boolean; context?: { run?: { workedLater?: boolean; unconfirmed?: boolean } } };
+        };
+
+        it('page B saving leaves page A unconfirmed, whether or not the note names the step, and nothing of either page is sent', async () => {
+            for (const over of [{}, { step: 'make_artifact' }]) {
+                const turn = newReportTurn('$ab', 'brick|dm|ab');
+                noteWhatRan(turn, [{ name: 'make_artifact', args: pageA, result: unsaved }], sources);
+                noteWhatRan(turn, [{ name: 'make_artifact', args: pageB, result: saved }], sources);
+                const sent = await report(turn, over);
+                expect(sent).toMatchObject({ code: 'make_artifact_unconfirmed', retried: false, context: { run: { unconfirmed: true } } });
+                expect(sent.context?.run?.workedLater).toBeUndefined();
+                expect(JSON.stringify(sent)).not.toMatch(/secret words|Page A|Page B|"work"|"thing"/);
+            }
+        });
+
+        it('a save nobody confirmed stays unknown: another page of the same title, or the very same ask, has no receipt for it', async () => {
+            for (const [chat, args] of [['brick|dm|title', { ...pageA, content: 'another page' }], ['brick|dm|same', pageA]] as const) {
+                const first = newReportTurn('$one', chat);
+                noteWhatRan(first, [{ name: 'make_artifact', args: pageA, result: unsaved }], sources);
+                noteWhatRan(first, [{ name: 'make_artifact', args, result: saved }], sources);
+                const now = await report(first);
+                expect(now).toMatchObject({ code: 'make_artifact_unconfirmed' });
+                expect(now.context?.run?.workedLater).toBeUndefined();
+                // A later reply's success, or a failure of the same ask that is then done, leaves it remembered
+                noteWhatRan(newReportTurn('$two', chat), [{ name: 'make_artifact', args, result: refused }], sources);
+                noteWhatRan(newReportTurn('$three', chat), [{ name: 'make_artifact', args, result: saved }], sources);
+                const after = await report(newReportTurn('$four', chat));
+                expect(after).toMatchObject({ code: 'make_artifact_unconfirmed' });
+                expect(after.context?.run?.workedLater).toBeUndefined();
+            }
+        });
+
+        it('a retry of a save that surely failed records that it worked, and the open one is the one reported when another recovered', async () => {
+            const turn = newReportTurn('$retry', 'brick|dm|retry');
+            noteWhatRan(turn, [{ name: 'make_artifact', args: pageA, result: refused }], sources);
+            noteWhatRan(turn, [{ name: 'make_artifact', args: { ...pageA, content: 'shorter' }, result: saved }], sources);
+            expect((await report(turn)).context?.run?.workedLater).toBe(true);
+            // A second page fails and is never saved: it is the open one, whatever recovered around it
+            noteWhatRan(turn, [{ name: 'change_artifact', args: { id: 'b', edits: [] }, result: { error: 'no' } }], sources);
+            noteWhatRan(turn, [{ name: 'make_artifact', args: pageB, result: { error: 'no' } }], sources);
+            noteWhatRan(turn, [{ name: 'make_artifact', args: pageB, result: saved }], sources);
+            expect(await report(turn)).toMatchObject({ code: 'change_artifact_failed', retried: false });
+        });
+
+        it("a later reply's other work does not erase what is still unknown", async () => {
+            const first = newReportTurn('$one', 'brick|dm|keep');
+            noteWhatRan(first, [{ name: 'make_artifact', args: pageA, result: unsaved }], sources);
+            noteWhatRan(newReportTurn('$two', 'brick|dm|keep'), [{ name: 'make_artifact', args: pageB, result: saved }], sources);
+            const after = await report(newReportTurn('$three', 'brick|dm|keep'));
+            expect(after).toMatchObject({ code: 'make_artifact_unconfirmed' });
+            expect(after.context?.run?.workedLater).toBeUndefined();
+            // A second failure that is later done leaves the first still remembered
+            noteWhatRan(newReportTurn('$four', 'brick|dm|keep'), [{ name: 'make_artifact', args: pageB, result: { error: 'no' } }], sources);
+            noteWhatRan(newReportTurn('$five', 'brick|dm|keep'), [{ name: 'make_artifact', args: pageB, result: saved }], sources);
+            expect(await report(newReportTurn('$six', 'brick|dm|keep'))).toMatchObject({ code: 'make_artifact_unconfirmed' });
+        });
+
+        it('with arguments nobody could read, nothing is taken as the same job', async () => {
+            const turn = newReportTurn('$none', 'brick|dm|none');
+            noteWhatRan(turn, [{ name: 'make_artifact', result: unsaved }], sources);
+            noteWhatRan(turn, [{ name: 'make_artifact', result: saved }], sources);
+            const sent = await report(turn);
+            expect(sent).toMatchObject({ code: 'make_artifact_unconfirmed', retried: false });
+            expect(sent.context?.run?.workedLater).toBeUndefined();
+        });
     });
 
     it('with no step, how it failed comes from the kind', async () => {
@@ -470,7 +706,35 @@ describe('The send_to_universe_team tool', () => {
         expect(ctx.admin.sendBrickReport).toHaveBeenCalledTimes(2);
     });
 
-    it('tried again only when the same tool failed earlier in the reply, not when it ran twice on different things', async () => {
+    it('a later go at the same work counts as tried again, on the failed step it is about', async () => {
+        const sources = { apps: new Map(), offered: new Set(['read_page']) };
+        const page = { url: 'https://example.test/a' };
+        const turn = newReportTurn('$event-1');
+        noteWhatRan(turn, [{ name: 'read_page', args: page, result: { error: 'The page did not open' } }], sources);
+        noteWhatRan(turn, [{ name: 'read_page', args: page, result: { text: 'the page' } }], sources);
+        const ctx = context({ turn, context: { ownKey: false } });
+        await runReportTool({ ...args, step: 'read_page' }, ctx);
+        expect(sentOf(ctx)).toMatchObject({ retried: true, context: { run: { workedLater: true } } });
+    });
+
+    it('the same ask on another connection of an App is not that job done', async () => {
+        const [one, two] = [randomUUID(), randomUUID()];
+        const sources = { apps: new Map([['sheet_add', { connectionId: one }]]), offered: new Set<string>() };
+        const row = { row: 'kites' };
+        const turn = newReportTurn('$event-1', 'brick|dm|connections');
+        noteWhatRan(turn, [{ name: 'sheet_add', args: row, result: { success: false, error: 'No' }, ranOn: one }], sources);
+        noteWhatRan(turn, [{ name: 'sheet_add', args: row, result: { success: true }, ranOn: two }], sources);
+        const ctx = context({ turn, context: { ownKey: false } });
+        await runReportTool({ ...args, area: 'apps', step: 'sheet_add' }, ctx);
+        expect(sentOf(ctx)).toMatchObject({ appConnectionId: one, retried: false });
+        expect((sentOf(ctx).context as { run?: { workedLater?: boolean } } | undefined)?.run?.workedLater).toBeUndefined();
+        // And it is still remembered for a note a reply later
+        const later = context({ turn: newReportTurn('$later', 'brick|dm|connections') });
+        await runReportTool({ kind: 'problem', area: 'apps', effect: 'stopped' }, later);
+        expect(sentOf(later)).toMatchObject({ operation: 'app', appConnectionId: one });
+    });
+
+    it('tried again only when the same work failed earlier in the reply, not when the tool ran on different things', async () => {
         const sources = { apps: new Map(), offered: new Set(['read_page']) };
         const twoPages = newReportTurn('$event-1');
         noteWhatRan(twoPages, [{ name: 'read_page', result: { text: 'first page' } }], sources);
@@ -479,8 +743,9 @@ describe('The send_to_universe_team tool', () => {
         await runReportTool(args, once);
         expect(sentOf(once)).toMatchObject({ operation: 'read_page', failure: 'failed', retried: false });
         const failedTwice = newReportTurn('$event-1');
-        noteWhatRan(failedTwice, [{ name: 'read_page', result: { error: 'The page did not open' } }], sources);
-        noteWhatRan(failedTwice, [{ name: 'read_page', result: { error: 'The page did not open' } }], sources);
+        const page = { url: 'https://example.test/a' };
+        noteWhatRan(failedTwice, [{ name: 'read_page', args: page, result: { error: 'The page did not open' } }], sources);
+        noteWhatRan(failedTwice, [{ name: 'read_page', args: page, result: { error: 'The page did not open' } }], sources);
         const again = context({ turn: failedTwice });
         await runReportTool(args, again);
         expect(sentOf(again)).toMatchObject({ retried: true });
@@ -973,4 +1238,9 @@ describe('A reply made from a file review\'s notes', () => {
         await bridge.onEvent(message('Hi'));
         expect(JSON.stringify([...client.sendMessage.mock.calls, ...client.sendText.mock.calls])).toContain('Hello!');
     });
+});
+
+it('a fix by a setting names no version', () => {
+    expect(fixNoticeWords({ lang: 'en', title: { en: 'Opening a file', ar: 'فتح ملف' } })).toBe('A problem you reported is fixed.');
+    expect(fixNoticeWords({ idea: true })).toBe('Your suggestion is now available.\nأصبح اقتراحك متاحًا.');
 });
