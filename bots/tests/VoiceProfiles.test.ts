@@ -170,6 +170,7 @@ describe('each bot opens its bubble with its own settings', () => {
             sessionId: expect.any(String),
             bubbleId: SPACE,
             botId: 'alice',
+            judges: true,
             recognition: { adapter: 'soniox', model: 'stt-v1', key: KEYS.ears, language: 'ar-KW' },
             speech: { adapter: 'elevenlabs', model: 'tts-v1', voiceId: 'voice-1', key: KEYS.voiceA, language: 'ar-KW' },
             expression: 'expressive',
@@ -179,6 +180,7 @@ describe('each bot opens its bubble with its own settings', () => {
             sessionId: expect.any(String),
             bubbleId: SPACE,
             botId: 'bruno',
+            judges: true,
             // A language that follows the person is left out, and a provider's address and region go with it
             recognition: { adapter: 'deepgram', model: 'stt-v2', key: KEYS.owner, endpoint: 'https://stt.example.test', region: 'eu' },
             speech: { adapter: 'cartesia', model: 'tts-v9', voiceId: 'voice-7', key: KEYS.voiceB },
@@ -749,7 +751,7 @@ describe('without Orbit', () => {
             sender: { spaceUserId: 'room_7', uuid: 'u', tags: [], name: 'p' },
             spaceEvent: { event: { $case: 'webRtcStartMessage', webRtcStartMessage: { userId: 'room_7', initiator: false } } },
         } as never);
-        expect(sent[0]).toEqual({ type: 'session.open', sessionId: expect.any(String), bubbleId: SPACE, botId: 'plain' });
+        expect(sent[0]).toEqual({ type: 'session.open', sessionId: expect.any(String), bubbleId: SPACE, botId: 'plain', judges: true });
         expect(calls.beforeSpeaking).toBeUndefined();
     });
 });

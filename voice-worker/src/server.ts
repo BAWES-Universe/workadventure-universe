@@ -641,6 +641,7 @@ class BridgeConnection {
                     speech: msg.speech,
                     expression: msg.expression,
                     turnSeconds: msg.turnSeconds,
+                    judges: msg.judges,
                 });
                 this.sessions.set(msg.sessionId, session);
                 this.worker.counters.inc('sessions_opened');
@@ -680,6 +681,9 @@ class BridgeConnection {
                 break;
             case 'bot.say':
                 session.say(msg.segmentId, msg.text, msg.maxMs, msg.lang, msg.onlyFor);
+                break;
+            case 'playback.verdict':
+                session.verdict(msg.turnId, msg.verdict === 'stop');
                 break;
             case 'bot.retract':
                 session.retract(msg.segmentId);

@@ -3284,6 +3284,9 @@ export class BotClient {
         // Voice paused for someone (the allowance, or a key that isn't working): the one fixed line, in the chat the reply is in
         this.voice.onPaused = (spaceName) => this.sendChatMessage(spaceName, pausedLine(this.config.name));
         this.speech = new BotSpeech(this.voice, voiceReplyLimits());
+        this.voice.replyBusy = (spaceName) => this.speech?.busy(spaceName) ?? false;
+        this.voice.onGoAhead = (spaceName) => this.speech?.goAhead(spaceName) ?? false;
+        this.voice.onKeepGoing = (spaceName, segmentId, rest) => this.speech?.sayRest(spaceName, segmentId, rest) ?? false;
         // With others in the bubble, a spoken turn is the bot's only when it was said to the bot (#1220)
         // Previewing a name, and even checking a final, must not reopen a closed window. The accepted chat line can.
         this.voice.hears = (spaceName, personId, text, asOf) => this.attention.attention(spaceName, this.personNumber(personId), text, true, asOf) !== 'ignored';
@@ -3298,6 +3301,7 @@ export class BotClient {
             this.attention.personLeft(spaceName, player);
             this.lastSpoken.delete(`${spaceName}|${player}`);
             this.readers.personLeft(spaceName, player);
+            this.speech?.personLeft(spaceName, personId);
         };
         const transportTimeoutMs = voiceOrbitSettings().timeoutMs;
         this.voice.checkAddressed = (input, signal) => adminApiService.checkAddressed(input, signal, transportTimeoutMs);

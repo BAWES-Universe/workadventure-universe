@@ -12,7 +12,9 @@ const LONG = 'This is a long answer that goes on for quite a while so there is p
 
 async function bubble(options: { maxReplySeconds?: number; people?: string[] } = {}) {
     const ears = new FakeEars(['over you']);
-    const r = await startRig({ recognizer: ears.factory, maxReplySeconds: options.maxReplySeconds });
+    // A bot server that does not judge who a line is for (an older one): speech stops the voice in the worker. With one that
+    // does, see heldReply.test.ts
+    const r = await startRig({ recognizer: ears.factory, maxReplySeconds: options.maxReplySeconds, judges: false });
     rigs.push(r);
     const ids = options.people ?? ['alice'];
     r.calls.spaceUsers(r.game.spaceName, ids.map((id) => ({ spaceUserId: id, uuid: `uuid-${id}`, tags: [], name: id }) as never));

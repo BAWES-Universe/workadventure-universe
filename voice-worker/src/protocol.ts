@@ -27,9 +27,12 @@ export type PlaybackReason = 'completed' | 'voice_stop' | 'retract' | 'mode' | '
  * What this worker can do beyond the first version of the bridge, named in `session.start`. A bot server relies on one
  * only after it has seen its name: an older worker ignores the fields it does not know.
  *   say.onlyFor: `bot.say` may name the one person a reply is for, and its audio reaches nobody else (game #1993).
+ *   playback.verdict: speech over the bot only holds its voice for a bot server that said it judges (`session.open`),
+ *     which then says of each line whether the reply stops or goes on.
  */
 export const SAY_ONLY_FOR = 'say.onlyFor';
-export const FEATURES: readonly string[] = [SAY_ONLY_FOR];
+export const PLAYBACK_VERDICT = 'playback.verdict';
+export const FEATURES: readonly string[] = [SAY_ONLY_FOR, PLAYBACK_VERDICT];
 
 /** How much feeling the voice puts in. Handed to the speech connector, which maps it to what its provider offers. */
 export type Expression = 'restrained' | 'natural' | 'expressive';
@@ -60,7 +63,7 @@ interface Base {
  * `recognition`, `speech`, `expression`: which providers this bubble hears and speaks with. Without them the worker's built-in test engine is used.
  * `turnSeconds`: the longest stretch of one person's speech taken in this bubble (#1669); without it the worker's `VOICE_MAX_UTTERANCE_SECONDS` applies.
  */
-export interface SessionOpen extends Base { type: 'session.open'; bubbleId: string; botId: string; recognition?: RecognitionConfig; speech?: SpeechConfig; expression?: Expression; turnSeconds?: number }
+export interface SessionOpen extends Base { type: 'session.open'; bubbleId: string; botId: string; judges?: boolean; recognition?: RecognitionConfig; speech?: SpeechConfig; expression?: Expression; turnSeconds?: number }
 export interface LaneOpen extends Base { type: 'lane.open'; participantId: string; epoch: number; mode?: Mode; languages?: string[] }
 export interface LaneSignalIn extends Base { type: 'lane.signal'; participantId: string; epoch: number; signal: Signal }
 export interface LaneClose extends Base { type: 'lane.close'; participantId: string; epoch: number; reason?: LeaveReason }
@@ -76,6 +79,8 @@ export interface ModeSet extends Base { type: 'mode.set'; mode: Mode; participan
  */
 export interface BotSay extends Base { type: 'bot.say'; segmentId: string; text: string; committed: true; lang?: string; maxMs?: number; onlyFor?: string }
 export interface BotRetract extends Base { type: 'bot.retract'; segmentId: string }
+/** Whether the line a stretch of speech made was for the bot: the reply held for it stops, or goes on. */
+export interface PlaybackVerdict extends Base { type: 'playback.verdict'; turnId: string; verdict: 'stop' | 'go_on' }
 export interface VoiceStop extends Base { type: 'voice.stop'; reason: 'allowance_ended' | 'other' }
 export interface SessionEnd extends Base { type: 'session.end' }
 /** The bubble moved to LiveKit: join its room with the bot's own scoped token. */
@@ -134,7 +139,7 @@ export interface ProviderOk extends Base { type: 'provider.ok'; part: ProviderPa
 export interface ProviderFailed extends Base { type: 'provider.failed'; part: ProviderPart; adapter: string; status?: number; rejected?: true }
 export interface ErrorMsg extends Base { type: 'error'; code: string; message: string; participantId?: string; epoch?: number }
 
-export type BotToWorker = SessionOpen | LaneOpen | LaneSignalIn | LaneClose | ModeSet | BotSay | BotRetract | VoiceStop | SessionEnd | RoomJoin | RoomLeave | RoomPeople | RecognitionLanguages | RecognitionTerms;
+export type BotToWorker = SessionOpen | LaneOpen | LaneSignalIn | LaneClose | ModeSet | BotSay | BotRetract | PlaybackVerdict | VoiceStop | SessionEnd | RoomJoin | RoomLeave | RoomPeople | RecognitionLanguages | RecognitionTerms;
 export type WorkerToBot =
     | SessionStart | ParticipantJoin | ParticipantLeave | LaneSignalOut | PlaybackProgress | EngineStatus | ModeAck | RoomState | UserSpeechStarted | UserPartial | UserRetracted | UserTurn | ProviderOk | ProviderFailed | ErrorMsg;
 

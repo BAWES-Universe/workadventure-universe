@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Counters } from '../src/counters.ts';
 import { FakeEars, type FakeUtterance } from '../src/recognizer.ts';
-import { Recognition } from '../src/recognition.ts';
+import { type Interruptions, Recognition } from '../src/recognition.ts';
 import type { WorkerToBot } from '../src/protocol.ts';
 import type { OutgoingMessage } from '../src/session.ts';
 import { checkMessage } from '../src/validate.ts';
@@ -22,7 +22,7 @@ interface Rig {
     partials(): string[];
 }
 
-function rig(script: (string | FakeUtterance)[], options: { maxUtteranceMs?: number; pauseMs?: number; idleMs?: number; onFinal?: (timing: { participantId: string; hearMs: number }) => void } = {}): Rig {
+function rig(script: (string | FakeUtterance)[], options: { maxUtteranceMs?: number; pauseMs?: number; idleMs?: number; onFinal?: (timing: { participantId: string; hearMs: number }) => void; interruptions?: Interruptions } = {}): Rig {
     const sent: OutgoingMessage[] = [];
     const tapped: number[] = [];
     const ears = new FakeEars(script);
@@ -31,6 +31,7 @@ function rig(script: (string | FakeUtterance)[], options: { maxUtteranceMs?: num
         maxUtteranceMs: options.maxUtteranceMs ?? 180000,
         pauseMs: options.pauseMs ?? 400,
         idleMs: options.idleMs,
+        interruptions: options.interruptions,
         counters: new Counters(),
         send: (message) => {
             sent.push(message);
@@ -246,6 +247,30 @@ describe('words that did not come through are only offered back', () => {
         r.speak(700);
         r.pause(400);
         expect(r.turns().map((t) => t.outcome)).toEqual(['lost', 'final']);
+    });
+
+    it.each([
+        ['the recognizer gives up', {}, [{ text: 'one two three', failAfterWords: 1 }], 400],
+        ['the limit is reached', { maxUtteranceMs: 500 }, ['one two three'], 600],
+    ])('is not quiet while they go on talking after %s', async (_name, options, script, first) => {
+        const r = rig(script, options);
+        r.speak(first);
+        expect(r.turns()).toHaveLength(1);
+        await sleep(80);
+        r.speak(100);
+        expect(r.recognition.quietMs()).toBeLessThan(50);
+        // Once they stop, quiet counts on
+        await sleep(80);
+        r.pause(400);
+        expect(r.recognition.quietMs()).toBeGreaterThanOrEqual(70);
+    });
+
+    it('a steady noise that was never taken as speech does not break the quiet, also past the limit', () => {
+        // The interruption control never calls it speech
+        const r = rig(['one'], { maxUtteranceMs: 500, interruptions: { owns: () => true, loud: () => true, words: () => {}, missing: () => {}, ended: () => {} } });
+        r.speak(900);
+        expect(r.turns()).toHaveLength(1);
+        expect(r.recognition.quietMs()).toBe(Infinity);
     });
 
     it('does not trust words from audio with a hole in it', () => {

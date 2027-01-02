@@ -46,7 +46,7 @@ afterEach(async () => {
 describe('a reply for one person alone, over peer-to-peer connections', () => {
     it('is said by a worker that names what it can do, with the person on the message', async () => {
         const { r, people, finished } = await bubble(['alice']);
-        expect(r.fromWorker.find((m) => m.type === 'session.start')).toMatchObject({ features: ['say.onlyFor'] });
+        expect(r.fromWorker.find((m) => m.type === 'session.start')).toMatchObject({ features: ['say.onlyFor', 'playback.verdict'] });
         expect(r.calls.keepsToOne(r.game.spaceName)).toBe(true);
 
         expect(r.calls.say(r.game.spaceName, 'one-1', SHORT, undefined, 'alice')).toBe(true);

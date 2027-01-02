@@ -83,7 +83,11 @@ export interface RecognitionOptions {
      * A person is speaking (not just a sound): called once per stretch, as soon as it is clear. Local, no recognizer
      * involved. `stopVoice` is false only when the interruption control says the bot's voice is not to be stopped for it.
      */
-    onSpeaking?(participantId: string, stopVoice: boolean): void;
+    onSpeaking?(participantId: string, stopVoice: boolean, turnId: string): void;
+    /** A stretch ended with nothing that will ever be a line: lost, or cleared. */
+    onUnsent?(turnId: string): void;
+    /** A person's path ended: they are no longer heard on it. */
+    onGone?(participantId: string): void;
     /** The interruption control, only for a bot in the owner rollout. Absent: loud enough is speaking, at once (today). */
     interruptions?: Interruptions;
     /** No audio at all this long while someone is speaking counts as a pause too (a sender that sends nothing while silent). Default: the pause. */
@@ -136,6 +140,8 @@ interface Person {
     open: Set<Turn>;
     /** After a limit or a failure: nothing is taken until they pause, so one long breath is not cut into many. */
     waitForPause: boolean;
+    /** What is waited out had been taken as speech, so while it goes on nobody is quiet. */
+    waitingOnSpeech: boolean;
     quietMs: number;
     preroll: Int16Array[];
     prerollMs: number;
@@ -155,6 +161,13 @@ export class Recognition {
     private readonly idleMs: number;
     private seq = 0;
     private disposed = false;
+    /** When speech was last heard from anyone. */
+    private heardAt = -Infinity;
+
+    /** How long since anyone's speech was last heard. A sound not (yet) taken as speech does not count. */
+    quietMs(): number {
+        return performance.now() - this.heardAt;
+    }
 
     constructor(private readonly options: RecognitionOptions) {
         this.pauseMs = options.pauseMs ?? DEFAULT_PAUSE_MS;
@@ -181,7 +194,7 @@ export class Recognition {
             person.epoch = frame.epoch;
         }
         if (!person) {
-            person = { epoch: frame.epoch, open: new Set(), waitForPause: false, quietMs: 0, preroll: [], prerollMs: 0 };
+            person = { epoch: frame.epoch, open: new Set(), waitForPause: false, waitingOnSpeech: false, quietMs: 0, preroll: [], prerollMs: 0 };
             this.people.set(frame.participantId, person);
         }
         const ms = frame.pcm16k.length / 16;
@@ -189,6 +202,7 @@ export class Recognition {
 
         if (person.waitForPause) {
             person.quietMs = voiced ? 0 : person.quietMs + ms;
+            if (voiced && person.waitingOnSpeech) this.heardAt = performance.now();
             if (person.quietMs >= this.pauseMs) person.waitForPause = false;
             return;
         }
@@ -204,6 +218,7 @@ export class Recognition {
 
         turn.lastAt = performance.now();
         if (voiced) turn.lastVoicedAt = turn.lastAt;
+        if (voiced && turn.speaking) this.heardAt = turn.lastAt;
         turn.audioMs += ms;
         turn.gapMs += frame.droppedMs;
         if (frame.droppedMs > 0 && turn.waiting) this.options.interruptions?.missing(turn.id, frame.droppedMs);
@@ -219,7 +234,8 @@ export class Recognition {
                 turn.speaking = true;
                 turn.waiting = false;
                 this.announce(turn, participantId, epoch);
-                this.options.onSpeaking?.(participantId, stopVoice);
+                this.heardAt = Math.max(this.heardAt, turn.lastVoicedAt);
+                this.options.onSpeaking?.(participantId, stopVoice, turn.id);
             };
             const control = this.options.interruptions;
             if (control?.loud({ participantId, epoch, turnId: turn.id, heard: turn.text, everWords: turn.everText, missingMs: turn.gapMs }, go)) {
@@ -235,6 +251,7 @@ export class Recognition {
             c.inc('speech_cap_hit');
             this.finishAs(person, turn, frame.participantId, 'lost', 'cap', turn.text, 'capped');
             person.waitForPause = true;
+            person.waitingOnSpeech = turn.speaking;
             person.quietMs = 0;
         } else if (turn.quietMs >= (turn.recognizer.pauseMs ?? this.pauseMs)) {
             this.pause(person, turn);
@@ -353,6 +370,7 @@ export class Recognition {
                 // Still talking: the rest is not taken as a new stretch until they pause
                 if (stillTalking) {
                     person.waitForPause = true;
+                    person.waitingOnSpeech = turn.speaking;
                     person.quietMs = 0;
                 }
             },
@@ -396,7 +414,10 @@ export class Recognition {
         turn.recognizer.close();
         // Nothing to keep is nothing to offer back
         const kind = turn.rejected || (outcome === 'lost' && !text) ? 'cleared' : outcome;
-        if (kind === 'cleared') this.options.counters.inc('speech_clear_' + (turn.rejected ?? reason ?? 'empty'));
+        if (kind === 'cleared') {
+            this.options.counters.inc('speech_clear_' + (turn.rejected ?? reason ?? 'empty'));
+            this.options.onUnsent?.(turn.id);
+        }
         this.options.counters.inc(`speech_${kind}`);
         this.options.send({
             type: 'user.turn',
@@ -408,6 +429,7 @@ export class Recognition {
             ...(kind === 'lost' ? { reason } : {}),
             audioMs: Math.round(turn.audioMs),
         });
+        if (kind === 'lost') this.options.onUnsent?.(turn.id);
         if (kind === 'final') this.options.onFinal?.({ participantId, hearMs: Math.max(0, Math.round(performance.now() - turn.lastVoicedAt)) });
     }
 
@@ -423,6 +445,7 @@ export class Recognition {
     interrupt(participantId: string, epoch: number, outcome: 'lost' | 'cleared', reason: LostReason = 'path'): void {
         const person = this.people.get(participantId);
         if (!person || person.epoch !== epoch) return;
+        this.options.onGone?.(participantId);
         this.end(person, outcome, reason, participantId);
         this.people.delete(participantId);
     }

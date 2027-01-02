@@ -24,10 +24,12 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { PrivateEventPusherToFront, SpaceUser } from '@workadventure/messages';
-import { SAY_ONLY_FOR } from './protocol';
+import { PLAYBACK_VERDICT, SAY_ONLY_FOR } from './protocol';
 import { VoiceLanguages } from './VoiceLanguages';
 import type { FromWorker, LeaveReason, ListenInfo, ListenReason, ProviderPart, ToWorker, VoiceDraft, VoiceMode, VoiceSignal, VoiceStatus } from './protocol';
 import { standaloneStop, type AddressDecision, type AddressInput } from './AddressedSpeech';
+import { isGoAhead, isKeepGoing, isSmallTalk, isStopLine } from './LineWords';
+import { PlayedWords } from './PlayedWords';
 import type { SpeechTurn, TurnDecision } from './BotSpeech';
 import type { RepliesLeft, TurnGate } from './VoiceAllowance';
 import type { VoiceLink } from './VoiceLink';
@@ -131,6 +133,8 @@ interface Bubble {
      * session started. Not known until then, and nothing for one person alone is said meanwhile.
      */
     keepsToOne?: boolean;
+    /** Whether this session's worker holds a reply until told what the line over it was for (`playback.verdict`). */
+    holds?: boolean;
 }
 
 /** The bot's LiveKit participant in a bubble, as the worker holds it. */
@@ -296,7 +300,19 @@ export class VoiceCalls {
     private readonly joined = new Map<string, number>();
     /** Who is speaking to the bot right now in each bubble, and when someone last started. */
     private readonly talking = new Map<string, Set<string>>();
-    private readonly lastSpeechAt = new Map<string, number>();
+    /** When speech was last heard in each space, whoever it was for (performance.now time). */
+    private readonly heardAt = new Map<string, number>();
+    /** When a line last went to the bot, a stop included (performance.now time). */
+    private readonly lineAt = new Map<string, number>();
+    /** When something was last asked of the bot: a line that went to it and was not only a stop, or a typed one (Date time). */
+    private readonly askedAt = new Map<string, number>();
+    private readonly played = new PlayedWords();
+    /** Whether a reply is being said in this space, or one waits to be. */
+    replyBusy: (spaceName: string) => boolean = () => false;
+    /** "Go ahead": says the reply that waits for quiet. False when none does. */
+    onGoAhead?: (spaceName: string) => boolean;
+    /** "Keep going": says the rest of the reply that was stopped. False when it can't. */
+    onKeepGoing?: (spaceName: string, segmentId: string, rest: string) => boolean;
     /**
      * Whether what someone just said is for this bot. With several people in the bubble it is only what is said to the
      * bot (its name, a summon, or the follow-up right after an answer); without this every turn is the bot's to hear.
@@ -576,6 +592,7 @@ export class VoiceCalls {
         if (!speaker) return;
         return (text) => {
             if (this.roster.get(spaceName)?.get(personId) !== speaker) return;
+            this.askedAt.set(spaceName, Date.now());
             this.updateLanguages(spaceName, personId, (person) => person.learn(text));
         };
     }
@@ -1042,7 +1059,10 @@ export class VoiceCalls {
         for (const key of this.sentModes.keys()) if (key.startsWith(`${spaceName}\n`)) this.sentModes.delete(key);
         for (const key of [...this.declined, ...this.listenRequests.keys(), ...this.listenReasons.keys()]) if (key.startsWith(`${spaceName}\n`)) this.endListening(key);
         this.talking.delete(spaceName);
-        this.lastSpeechAt.delete(spaceName);
+        this.heardAt.delete(spaceName);
+        this.lineAt.delete(spaceName);
+        this.askedAt.delete(spaceName);
+        this.played.forget(spaceName);
     }
 
     // ---- LiveKit ----
@@ -1251,7 +1271,7 @@ export class VoiceCalls {
     }
 
     private openMessage(bubble: Bubble, settings: object = {}): boolean {
-        return this.link.send({ type: 'session.open', sessionId: bubble.sessionId, bubbleId: bubble.spaceName.slice(0, MAX_ID_CHARS), botId: this.botId.slice(0, MAX_ID_CHARS), ...settings });
+        return this.link.send({ type: 'session.open', sessionId: bubble.sessionId, bubbleId: bubble.spaceName.slice(0, MAX_ID_CHARS), botId: this.botId.slice(0, MAX_ID_CHARS), judges: true, ...settings });
     }
 
     /**
@@ -1433,7 +1453,10 @@ export class VoiceCalls {
         } else if (message.type === 'session.start') {
             // What this session's worker can do: from here on a reply for one person alone can be said, to them only
             const bubble = [...this.bubbles.values()].find((b) => b.sessionId === message.sessionId);
-            if (bubble) bubble.keepsToOne = message.features?.includes(SAY_ONLY_FOR) === true;
+            if (bubble) {
+                bubble.keepsToOne = message.features?.includes(SAY_ONLY_FOR) === true;
+                bubble.holds = message.features?.includes(PLAYBACK_VERDICT) === true;
+            }
         } else if (message.type === 'user.speech_started' || message.type === 'user.partial' || message.type === 'user.retracted' || message.type === 'user.turn') {
             this.handleSpeech(message);
         } else if (message.type === 'playback.progress') {
@@ -1475,6 +1498,7 @@ export class VoiceCalls {
         const bubble = [...this.bubbles.values()].find((b) => b.sessionId === message.sessionId);
         if (!bubble) return;
         if (this.askSegments.has(message.segmentId)) return this.askPlayback(message);
+        this.played.progress(message.segmentId, message.playedMs, message.totalMs, message.finished, message.reason);
         if (message.playedMs > 0) this.onHeard?.(bubble.spaceName, message.segmentId);
         if (!message.finished) return;
         this.onPlayed?.(bubble.spaceName, message.segmentId);
@@ -1513,6 +1537,7 @@ export class VoiceCalls {
         const to = message.participantId;
         const key = callKey(spaceName, to);
         if (message.epoch <= (this.retiredThrough.get(key) ?? -1)) {
+            if (message.type === 'user.turn') this.verdict(message, false);
             this.stats.staleFromWorker++;
             return;
         }
@@ -1531,7 +1556,8 @@ export class VoiceCalls {
         const group = this.groupGate && this.inGroup(spaceName);
         if (!this.takesMic(spaceName, to)) {
             if (message.type === 'user.turn') {
-                this.talking.get(spaceName)?.delete(to);
+                this.verdict(message, false);
+                this.speechOver(spaceName, to);
                 if (this.live.get(key)?.turnId === message.turnId) this.live.delete(key);
                 if (current && group && message.text) this.onGroupDrop?.('mic_not_taken');
                 this.draft(spaceName, to, { turnId: message.turnId, state: 'cleared', text: '' });
@@ -1562,11 +1588,11 @@ export class VoiceCalls {
                 if (this.turnStarts.size <= MAX_SPOKEN) break;
                 this.turnStarts.delete(oldest);
             }
-            this.lastSpeechAt.set(spaceName, performance.now());
+            this.heardAt.set(spaceName, performance.now());
             this.talkingIn(spaceName).add(to);
             if (group) this.onSpoke?.(spaceName, to);
         } else if (message.type === 'user.turn') {
-            this.talking.get(spaceName)?.delete(to);
+            this.speechOver(spaceName, to);
         }
         const preview = this.live.get(key)?.turnId === message.turnId;
         if (message.type === 'user.turn' && preview) this.live.delete(key);
@@ -1586,11 +1612,22 @@ export class VoiceCalls {
                 this.draft(spaceName, to, { turnId: message.turnId, state: 'live', text: message.text });
             }
         } else if (message.outcome === 'cleared' || !message.text) {
+            // Nothing will ever be sent of it: a reply held for it goes on
+            this.verdict(message, false);
             // Sound in a group with no words the bot can use is not for it either: it counts against the daily listening (#1859)
             if (current && this.inGroup(spaceName)) this.listening?.add(message.audioMs);
             this.draft(spaceName, to, { turnId: message.turnId, state: 'cleared', text: '' });
+        } else if (message.outcome === 'final' && current && !overtaken && this.played.echo(spaceName, message.text, this.turnStarts.get(id))) {
+            // The bot's own voice, heard back: nobody's line, and never a stop
+            if (this.inGroup(spaceName)) this.listening?.add(message.audioMs);
+            this.setAside(spaceName, message);
         } else if (message.outcome === 'final' && current && !overtaken && this.takeAnswer(spaceName, message, preview)) {
             // A yes or no to a line that waits: read before the check of who a line is for, which would take "yes, Sam" as a new request
+        } else if (message.outcome === 'final' && current && !overtaken && this.takeWords(spaceName, message)) {
+            // A line read by its words: "go ahead", "keep going", or a small word while the bot has the floor
+        } else if (current && this.stops(spaceName, message) && this.hears && !this.hears(spaceName, to, message.text)) {
+            // A stop is taken with or without the name; without it, it is not a line for the bot to answer
+            this.notAddressed(spaceName, message, current && this.inGroup(spaceName));
         } else if (this.hears && !this.hears(spaceName, to, message.text)) {
             this.notAddressed(spaceName, message, current && this.inGroup(spaceName));
         } else if (message.outcome === 'final' && current && !overtaken) {
@@ -1598,10 +1635,72 @@ export class VoiceCalls {
             void this.decide(check, message, message.text, preview);
         } else {
             // Lost, finished on a path that has since been replaced, or overtaken by a later turn: offered back, never sent
+            this.verdict(message, false);
             this.stats.staleFromWorker += message.outcome === 'final' ? 1 : 0;
             this.remember(spaceName, to, message.turnId, message.text);
             this.draft(spaceName, to, { turnId: message.turnId, state: 'lost', text: message.text, reason: message.outcome === 'final' ? 'path' : message.reason });
         }
+    }
+
+    /** Tells a worker that holds replies whether this line was for the bot: what it held for it stops, or goes on. */
+    private verdict(turn: { sessionId: string; turnId: string }, stop: boolean): void {
+        const { sessionId, turnId } = turn;
+        if (![...this.bubbles.values()].some((bubble) => bubble.sessionId === sessionId && bubble.holds)) return;
+        this.post({ type: 'playback.verdict', sessionId, turnId, verdict: stop ? 'stop' : 'go_on' });
+    }
+
+    private speechOver(spaceName: string, personId: string): void {
+        if (this.talking.get(spaceName)?.delete(personId)) this.heardAt.set(spaceName, performance.now());
+    }
+
+    /** A line went to the bot: a reply that waits is dropped for it. One that is only a stop asks nothing of the bot. */
+    private lineToBot(spaceName: string, text: string): void {
+        this.lineAt.set(spaceName, performance.now());
+        if (!isStopLine(this.botName, text)) this.askedAt.set(spaceName, Date.now());
+    }
+
+    /** A stop said as the whole line stops the reply at once, before anything is asked about it. True when it is one. */
+    private stops(spaceName: string, message: Extract<FromWorker, { type: 'user.turn' }>): boolean {
+        if (message.outcome !== 'final' || !isStopLine(this.botName, message.text!)) return false;
+        this.verdict(message, true);
+        this.lineAt.set(spaceName, performance.now());
+        return true;
+    }
+
+    /** A line that goes nowhere: not sent, and a reply held for it goes on. */
+    private setAside(spaceName: string, message: FinishedSpeech): void {
+        this.verdict(message, false);
+        this.draft(spaceName, message.participantId, { turnId: message.turnId, state: 'cleared', text: '' });
+    }
+
+    /**
+     * "Go ahead", "keep going" and the small words, each as the whole line. Never while something waits for approval: the
+     * line is then handled like any other, and none of these approves anything.
+     */
+    private takeWords(spaceName: string, message: FinishedSpeech): boolean {
+        const to = message.participantId;
+        const text = message.text!;
+        if (this.actionAskStands(spaceName, to)) return false;
+        if (isGoAhead(this.botName, text) && this.onGoAhead?.(spaceName)) {
+            this.setAside(spaceName, message);
+            return true;
+        }
+        if (isKeepGoing(this.botName, text)) {
+            const kept = this.played.rest(spaceName, this.askedAt.get(spaceName) ?? 0);
+            // While it is still being said, or held, "go on" is only that
+            if ((kept && this.onKeepGoing?.(spaceName, kept.segmentId, kept.rest)) || this.replyBusy(spaceName)) {
+                this.setAside(spaceName, message);
+                return true;
+            }
+        }
+        // After the bot asked something, "yeah" may be its answer
+        if (isSmallTalk(text) && this.replyBusy(spaceName) && !this.replyFacts?.(spaceName, to).askedQuestion && !this.played.asks(spaceName)) {
+            // Said in a group, it counts against the daily listening like other talk that is not for the bot (#1859)
+            if (this.inGroup(spaceName)) this.listening?.add(message.audioMs);
+            this.setAside(spaceName, message);
+            return true;
+        }
+        return false;
     }
 
     private startCheck(spaceName: string, message: FinishedSpeech, text: string): SpeechCheck {
@@ -1646,7 +1745,7 @@ export class VoiceCalls {
             }
             this.listening?.add(message.audioMs);
         }
-        this.draft(spaceName, personId, { turnId: message.turnId, state: 'cleared', text: '' });
+        this.setAside(spaceName, message);
     }
 
     private currentSpeech(check: SpeechCheck): boolean {
@@ -1664,6 +1763,7 @@ export class VoiceCalls {
         this.endCheck(id, check);
         check.abort.abort();
         this.onAddressDecision?.('cancelled');
+        this.verdict(check, false);
         this.draft(spaceName, participantId, { turnId, state: 'cleared', text: '' });
     }
 
@@ -1827,6 +1927,11 @@ export class VoiceCalls {
         }
         const startedAt = this.turnStarts.get(spokenKey(spaceName, to, message.turnId)) ?? Date.now();
         const consume = () => {
+            this.setAside(spaceName, message);
+            return true;
+        };
+        // A yes that sends a line is for the bot: the reply stops for it (see sendReview)
+        const taken = () => {
             this.draft(spaceName, to, { turnId: message.turnId, state: 'cleared', text: '' });
             return true;
         };
@@ -1850,8 +1955,8 @@ export class VoiceCalls {
             }
             this.onAddressDecision?.('answered_yes');
             this.answeredByVoice.set(key, Date.now());
-            const sent = this.sendReview(target, 'voice');
-            if (!named.rest) return consume();
+            const sent = this.sendReview(target, 'voice', message);
+            if (!named.rest) return taken();
             const rest = { ...message, text: named.rest };
             void this.decide(this.startCheck(spaceName, rest, named.rest), rest, named.rest, preview, { after: sent, said: text });
             return true;
@@ -1872,12 +1977,11 @@ export class VoiceCalls {
             return consume();
         }
         // After other talk a plain yes may be a friend's: the line stays, for the name or a tap
-        if (!this.otherTalkSince(spaceName, asked.reviewId, Date.now() - OTHER_TALK_MS)) {
-            this.onAddressDecision?.('answered_yes');
-            this.answeredByVoice.set(key, Date.now());
-            void this.sendReview(review, 'voice');
-        }
-        return consume();
+        if (this.otherTalkSince(spaceName, asked.reviewId, Date.now() - OTHER_TALK_MS)) return consume();
+        this.onAddressDecision?.('answered_yes');
+        this.answeredByVoice.set(key, Date.now());
+        void this.sendReview(review, 'voice', message);
+        return taken();
     }
 
     private discardReview(id: string, review: SpeechReview): void {
@@ -2049,6 +2153,7 @@ export class VoiceCalls {
             if (this.checking.get(id) !== check) return;
             this.endCheck(id, check);
             this.onAddressDecision?.('access_denied');
+            this.verdict(check, false);
             this.draft(spaceName, to, { turnId, state: 'cleared', text: '' });
         };
         try {
@@ -2147,6 +2252,8 @@ export class VoiceCalls {
                     secondsSinceReply: facts?.secondsSinceReply ?? null,
                 };
                 this.reviews.set(id, review);
+                // Not sent unless they say yes: meanwhile a reply held for it goes on
+                this.verdict(check, false);
                 this.noteOtherTalk(spaceName, id);
                 if (this.reviews.size > MAX_SPOKEN) {
                     const oldest = this.reviews.keys().next().value;
@@ -2164,6 +2271,8 @@ export class VoiceCalls {
                 this.listenReasons.delete(key);
                 this.retell(spaceName, to);
             }
+            this.verdict(check, true);
+            this.lineToBot(spaceName, text);
             this.remember(spaceName, to, turnId, text, !!yes, check.heardAt);
             this.draft(spaceName, to, { turnId, state: 'final', text });
         } catch {
@@ -2190,10 +2299,12 @@ export class VoiceCalls {
     }
 
     /** Posts a line that waited, after access is checked again. `by`: they said yes out loud, so their game has not been tapped. */
-    private async sendReview(review: SpeechReview, by?: 'voice'): Promise<void> {
+    private async sendReview(review: SpeechReview, by?: 'voice', answer?: FinishedSpeech): Promise<void> {
         const { spaceName, participantId: to, turnId } = review;
         const id = spokenKey(spaceName, to, turnId);
         review.confirming = true;
+        // They chose to send it, so it no longer expires. The access check has its own time limit, and every way out drops it.
+        clearTimeout(review.timer);
         clearTimeout(review.askTimer);
         const key = callKey(spaceName, to);
         if (this.asked.get(key)?.reviewId === id) this.endAsk(key);
@@ -2203,12 +2314,20 @@ export class VoiceCalls {
         } catch {
             // Access unavailable: keep this line private.
         }
-        if (this.reviews.get(id) !== review) return;
+        if (this.reviews.get(id) !== review) {
+            if (answer) this.verdict(answer, false);
+            return;
+        }
         this.dropReview(id);
         if (!allowed || !this.currentSpeech(review)) {
+            if (answer) this.verdict(answer, false);
             this.draft(spaceName, to, { turnId, state: 'cleared', text: '' });
             return;
         }
+        // The line goes to the bot now, so what is being said over it stops: the one it was heard over, or the yes was
+        this.verdict(review, true);
+        if (answer) this.verdict(answer, true);
+        this.lineToBot(spaceName, review.text);
         this.remember(spaceName, to, turnId, review.text, true);
         this.draft(spaceName, to, { turnId, state: 'confirmed', text: '', ...(by ? { reason: by } : {}) });
     }
@@ -2388,7 +2507,10 @@ export class VoiceCalls {
         if (onlyFor !== undefined && !this.keepsToOne(spaceName) && !this.mayShare(spaceName, onlyFor)) return false;
         const to = onlyFor !== undefined && bubble.keepsToOne ? { onlyFor } : {};
         const sent = this.post({ type: 'bot.say', sessionId: bubble.sessionId, segmentId, text, committed: true, ...(maxMs ? { maxMs } : {}), ...to });
-        if (sent) this.stats.spoken++;
+        if (sent) {
+            this.stats.spoken++;
+            this.played.said(spaceName, segmentId, text);
+        }
         return sent;
     }
 
@@ -2429,9 +2551,15 @@ export class VoiceCalls {
         return (this.talking.get(spaceName)?.size ?? 0) > 0;
     }
 
-    /** When someone last started speaking to the bot in this bubble (performance.now time), or 0. */
+    /** When a line last went to the bot in this bubble (performance.now time), or 0. */
     lastSpokenToAt(spaceName: string): number {
-        return this.lastSpeechAt.get(spaceName) ?? 0;
+        return this.lineAt.get(spaceName) ?? 0;
+    }
+
+    /** How long since anyone was heard here: 0 while someone speaks, or a finished line is still being judged. */
+    quietMs(spaceName: string): number {
+        if (this.someoneSpeaking(spaceName) || [...this.checking.values()].some((check) => check.spaceName === spaceName)) return 0;
+        return performance.now() - (this.heardAt.get(spaceName) ?? -Infinity);
     }
 
     private talkingIn(spaceName: string): Set<string> {
@@ -2616,7 +2744,10 @@ export class VoiceCalls {
         this.live.clear();
         this.joined.clear();
         this.talking.clear();
-        this.lastSpeechAt.clear();
+        this.heardAt.clear();
+        this.lineAt.clear();
+        this.askedAt.clear();
+        this.played.forget();
         this.modes.clear();
         this.retiredThrough.clear();
         this.roomReturns.clear();

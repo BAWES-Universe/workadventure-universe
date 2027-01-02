@@ -144,6 +144,11 @@ export class YieldControl implements Interruptions {
         this.options.counters.inc(`yield_${name}`, by);
     }
 
+    /** Whether the voice is paused here, with its sound not yet judged. */
+    get deciding(): boolean {
+        return this.episode?.phase === 'paused';
+    }
+
     owns(): boolean {
         return !this.closed && this.options.speaker.playingId !== undefined;
     }

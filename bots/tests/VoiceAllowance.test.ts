@@ -410,16 +410,36 @@ describe('a reply that was counted and then never spoken', () => {
         expect(released(b)).toEqual([]);
     });
 
-    it('is given back when the person talked over it while Orbit was being asked', async () => {
+    it('is counted once when the rest of it is said after "keep going", and stays counted', async () => {
         const b = bot();
         await b.connect();
+        await b.say(reply(1), 'One thing. Then another.');
+        b.workerSays({ type: 'playback.progress', segmentId: 's1', playedMs: 900, totalMs: 1800, finished: true, interrupted: true, reason: 'barge_in' });
+        expect(b.speech.sayRest(SPACE, 's1', 'Then another.')).toBe(true);
+        await flush();
+        expect(b.says()).toEqual(['One thing. Then another.', 'Then another.']);
+        // Asked under the same id, which Orbit counts once
+        expect(b.orbit.checkVoiceAllowance.mock.calls.map(([, input]) => input.turnId)).toEqual([reply(1), reply(1)]);
+        b.workerSays({ type: 'playback.progress', segmentId: 's2', playedMs: 0, totalMs: 0, finished: true, interrupted: true, reason: 'lane_loss' });
+        await flush();
+        expect(released(b)).toEqual([]);
+    });
+
+    it('is given back once when people talk over it for too long after Orbit was asked', async () => {
+        const b = bot();
+        await b.connect();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
         b.orbit.checkVoiceAllowance.mockImplementationOnce(async () => {
             b.workerSays({ type: 'user.speech_started' });
             return { allowed: true };
         });
-        await b.say(reply(1));
+        b.speech.final(SPACE, reply(1), 'Hello.');
+        await vi.advanceTimersByTimeAsync(19_000);
+        expect(released(b)).toEqual([]);
+        await vi.advanceTimersByTimeAsync(2_000);
         expect(b.says()).toEqual([]);
         expect(released(b)).toEqual([['sam', reply(1)]]);
+        vi.useRealTimers();
     });
 
     it('is given back when its voice waits for the audio to come back and nobody comes', async () => {

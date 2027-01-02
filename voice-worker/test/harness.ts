@@ -226,7 +226,7 @@ function observerFromEnv(): SpeechObserverSettings | undefined {
 }
 
 export async function startRig(
-    options: { secret?: string; maxLanes?: number; input?: InputSink; recognizer?: RecognizerFactory; maxUtteranceSeconds?: number; maxReplySeconds?: number; speechObserver?: SpeechObserverSettings | false; yieldBots?: WorkerOptions['yieldBots']; spaceName?: string } = {}
+    options: { secret?: string; maxLanes?: number; input?: InputSink; recognizer?: RecognizerFactory; maxUtteranceSeconds?: number; maxReplySeconds?: number; speechObserver?: SpeechObserverSettings | false; yieldBots?: WorkerOptions['yieldBots']; spaceName?: string; judges?: boolean } = {}
 ): Promise<Rig> {
     // false: without it even in a run of the whole suite with it on (the test that compares with and without)
     const speechObserver = options.speechObserver === false ? undefined : (options.speechObserver ?? observerFromEnv());
@@ -301,6 +301,8 @@ export async function startRig(
             });
             const send = link.send.bind(link);
             link.send = (message: ToWorker) => {
+                // `judges: false`: a bot server from before it judged who a line was for
+                if (options.judges === false && message.type === 'session.open') delete message.judges;
                 toWorker.push(message);
                 const problem = checkMessage('fromBot', JSON.parse(JSON.stringify(message)));
                 if (problem) violations.push(`to worker: ${problem}`);

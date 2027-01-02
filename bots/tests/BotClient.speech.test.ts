@@ -52,6 +52,7 @@ function setup(botId: string, voiceEnabled: boolean) {
         getPersonForAccess: vi.fn().mockReturnValue({ signedIn: true, identifier: 'khalid@example.test' }),
         isPersonKnown: vi.fn().mockReturnValue(true),
         onPlayerLeft: vi.fn(),
+        onSpaceUserLeft: vi.fn(),
         onSpaceUserJoined: vi.fn().mockResolvedValue(undefined),
     };
     const send = vi.fn();
@@ -209,24 +210,24 @@ describe('speaking over the bot', () => {
         expect(streamed(t.send)).toEqual([]);
     });
 
-    it('does not talk over a person who is speaking, and does not say a reply that was begun before they started', async () => {
+    it('waits for a person who is speaking to be quiet, and is not put off by a sound that was no line', async () => {
         const t = await voiceBot();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
         t.worker({ type: 'participant.join' });
         t.worker({ type: 'user.speech_started', turnId: '1-1' });
         t.bot.sendStreamMessage(SPACE, 'bot-voice-1-player-3-aaa', '', true, 'Welcome!');
         expect(says()).toEqual([]);
         t.worker({ type: 'user.turn', turnId: '1-1', outcome: 'cleared', audioMs: 400 });
+        await vi.advanceTimersByTimeAsync(800);
+        expect(says().map((s) => s.text)).toEqual(['Welcome!']);
 
         t.bot.sendStreamMessage(SPACE, 'bot-voice-1-player-3-bbb', 'Working ', false);
         t.worker({ type: 'user.speech_started', turnId: '1-2' });
         t.worker({ type: 'user.turn', turnId: '1-2', outcome: 'cleared', audioMs: 400 });
         t.bot.sendStreamMessage(SPACE, 'bot-voice-1-player-3-bbb', '', true, 'Working on it.');
-        expect(says()).toEqual([]);
-
-        // Their next turn is answered in voice as usual
-        t.bot.sendStreamMessage(SPACE, 'bot-voice-1-player-3-ccc', 'Sure', false);
-        t.bot.sendStreamMessage(SPACE, 'bot-voice-1-player-3-ccc', '', true, 'Sure.');
-        expect(says().map((s) => s.text)).toEqual(['Sure.']);
+        await vi.advanceTimersByTimeAsync(800);
+        expect(says().map((s) => s.text)).toEqual(['Welcome!', 'Working on it.']);
+        vi.useRealTimers();
     });
 });
 
@@ -420,5 +421,35 @@ describe('a reply for one person alone is said to that person and nobody else (#
             expect(toWorker('bot.say')).toEqual([]);
             expect(notes(t.send)).toEqual([[REPLY, 'unsaid', 'room_3']]);
         });
+    });
+});
+
+describe('a stopped reply is forgotten when its person leaves', () => {
+    it.each([
+        ['stays', false],
+        ['has left', true],
+    ])('the rest of it, when they %s', async (_name, leaves) => {
+        const t = await voiceBot();
+        t.worker({ type: 'participant.join' });
+        t.bot.sendStreamMessage(SPACE, 'bot-voice-1-player-3-aaa', '', true, 'One thing first. Then the other thing.');
+        t.worker({ type: 'playback.progress', segmentId: 's1', playedMs: 840, totalMs: 3000, finished: true, interrupted: true, reason: 'barge_in' });
+        if (leaves) await t.receive({ $case: 'removeSpaceUserMessage', removeSpaceUserMessage: { spaceName: SPACE, spaceUserId: 'room_3' } });
+        const speech = (t.bot as unknown as { speech: { sayRest: (space: string, segment: string, rest: string) => boolean } }).speech;
+        expect(speech.sayRest(SPACE, 's1', 'Then the other thing.')).toBe(!leaves);
+    });
+
+    it('is not said when they leave while it is being asked about', async () => {
+        const t = await voiceBot();
+        t.worker({ type: 'participant.join' });
+        t.bot.sendStreamMessage(SPACE, 'bot-voice-1-player-3-aaa', '', true, 'One thing first. Then the other thing.');
+        t.worker({ type: 'playback.progress', segmentId: 's1', playedMs: 840, totalMs: 3000, finished: true, interrupted: true, reason: 'barge_in' });
+        const internals = t.bot as unknown as { voice: object; speech: { sayRest: (space: string, segment: string, rest: string) => boolean } };
+        let allow!: () => void;
+        Object.assign(internals.voice, { beforeSpeaking: () => new Promise((resolve) => (allow = () => resolve({ action: 'speak' }))) });
+        expect(internals.speech.sayRest(SPACE, 's1', 'Then the other thing.')).toBe(true);
+        await t.receive({ $case: 'removeSpaceUserMessage', removeSpaceUserMessage: { spaceName: SPACE, spaceUserId: 'room_3' } });
+        allow();
+        await Promise.resolve();
+        expect(says()).toHaveLength(1);
     });
 });
