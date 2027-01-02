@@ -122,6 +122,17 @@ describe('AdminApiService artifacts', () => {
         await expect(service.makeArtifact(call, { title: 'T', kind: 'app', content: 'x' })).rejects.toMatchObject({ code: 'orbit_unavailable', unconfirmed: true });
     });
 
+    it('a save that never left is not in doubt: no connection, no name found, or no address to send to', async () => {
+        const save = (with_ = service) => with_.makeArtifact(call, { title: 'T', kind: 'app', content: 'x' });
+        for (const [code, unconfirmed] of [['ECONNREFUSED', false], ['ENOTFOUND', false], ['EAI_AGAIN', false], ['ECONNRESET', true], ['ECONNABORTED', true]] as const) {
+            post.mockRejectedValueOnce(Object.assign(axiosFailure(undefined), { code }));
+            await expect(save()).rejects.toMatchObject({ code: 'orbit_unavailable', unconfirmed });
+        }
+        post.mockClear();
+        await expect(save(new AdminApiService('no address', 'admin-token'))).rejects.toMatchObject({ code: 'orbit_unavailable', unconfirmed: false });
+        expect(post).not.toHaveBeenCalled();
+    });
+
     it('keeps the line about storage that is not set up', async () => {
         post.mockRejectedValue(axiosFailure(503, { error: 'storage_not_configured', message: 'Artifact storage is not set up on this Orbit.' }));
         await expect(service.makeArtifact(call, { title: 'T', kind: 'app', content: 'x' })).rejects.toMatchObject({ code: 'storage_not_configured' });

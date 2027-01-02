@@ -154,6 +154,8 @@ export interface ReportStep {
     run?: StepRun;
     /** On the owner's own key: the kind of model, never its name. */
     ai?: AiKind;
+    /** The call only put a card in the chat and waits for the person's OK: nothing ran, so it neither failed nor did anything. */
+    waiting?: boolean;
     /** Which piece of work the call was, only to tell a retry from another job. */
     work?: Work;
     /** Nobody knows whether this call did its work. */
@@ -198,7 +200,7 @@ function sameWork(one: ReportStep, other: ReportStep, oneRequest: boolean): bool
  * for another's, so a later success, even of the same title or the very same ask, is its own work and says nothing about that one.
  */
 const workedAfter = (steps: ReportStep[], step: ReportStep, oneRequest = true): boolean =>
-    !step.unknown && steps.slice(steps.indexOf(step) + 1).some((other) => other.failure === null && sameWork(step, other, oneRequest));
+    !step.unknown && steps.slice(steps.indexOf(step) + 1).some((other) => other.failure === null && !other.waiting && sameWork(step, other, oneRequest));
 
 /** A call's own answer that says nobody can tell whether it did its work. */
 function outcomeUnknown(result: unknown): boolean {
@@ -313,7 +315,7 @@ function keepFailure(turn: ReportTurn, step: ReportStep): void {
         earlier.delete(turn.chat);
         earlier.set(turn.chat, [...others, { step, retried, at: Date.now(), replyRef: turn.replyRef }].slice(-EARLIER_STEPS));
         if (earlier.size > EARLIER_CHATS) earlier.delete(earlier.keys().next().value as string);
-    } else if (!step.failure) {
+    } else if (!step.failure && !step.waiting) {
         const did = (one: Earlier) => !one.step.unknown && sameWork(one.step, step, sameRequest(turn, one));
         // The second try's own note is about what failed in the first: it stays, marked as done, and a new reply's success drops it
         const left = turn.again ? kept.map((one) => (did(one) ? { ...one, done: true } : one)) : kept.filter((one) => !did(one));
@@ -453,6 +455,7 @@ export function noteWhatRan(
             : computer.unknown === true || computer.unconfirmed === true ? 'start_unknown'
             : computer.reason === 'expired' ? 'start_expired' : undefined;
         const step: ReportStep = { name, operation, ...(appConnectionId ? { appConnectionId } : {}), ...(apps ? { apps } : {}), ...(code ? { code, failure: unconfirmed && failureOf(result) === 'timed_out' ? ('timed_out' as const) : ('failed' as const) } : { failure: failureOf(result) }), ...(cutOff && turn.cutReply ? { reply: turn.cutReply } : {}) };
+        if (!!result && typeof result === 'object' && (result as Record<string, unknown>).status === 'waiting_for_ok') step.waiting = true;
         const work = workOf(name, args);
         if (work) step.work = work;
         if (step.failure && outcomeUnknown(result)) step.unknown = true;
@@ -487,7 +490,7 @@ function stepOf(turn: ReportTurn | undefined, kind: Kind, named: unknown, area: 
         last(of, (step) => !!step.failure);
     if (typeof named === 'string' && named) {
         const called = steps.filter((step) => step.name === named);
-        if (called.length) return (kind === 'problem' ? failedOf(called) : undefined) ?? called[called.length - 1];
+        if (called.length) return (kind === 'problem' ? failedOf(called) : undefined) ?? last(called, (step) => !step.waiting) ?? called[called.length - 1];
     }
     return kind === 'problem' ? failedOf(steps.filter((step) => couldBeAbout(step, area))) : undefined;
 }
@@ -633,7 +636,7 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
     const retried = before
         ? before.retried || !!context.turn?.again
         : // A failure of the same work before it, or any go at it afterwards
-          !!step && steps.some((other, at) => other !== step && (other.failure !== null || at > steps.indexOf(step)) && sameWork(other, step, true));
+          !!step && steps.some((other, at) => other !== step && !other.waiting && (other.failure !== null || at > steps.indexOf(step)) && sameWork(other, step, true));
     const draftWords = typeof args.words === 'string' && args.words.trim() ? fitWords(hideSecrets(args.words).trim()) : undefined;
     const replyRef = context.turn?.replyRef ?? `reply:${randomUUID()}`;
     // Every App is "app" to Orbit, so which App it was (its connection; the Apps a batch's parts ran on; its tool for one with none) keeps

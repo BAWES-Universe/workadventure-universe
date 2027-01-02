@@ -296,6 +296,22 @@ describe('The send_to_universe_team tool', () => {
             expect(sentOf(ctx)).toMatchObject({ code: 'make_artifact_cut_off', context: { run: { workedLater: true } } });
         });
 
+        it('a call that only waits for the person’s OK did nothing: the failure stays, and nothing says it worked since', async () => {
+            const waiting = { status: 'waiting_for_ok', message: 'A card asking for the person’s OK was shown in this chat. Nothing was done yet.' };
+            const turn = failed('brick|dm|wait');
+            noteWhatRan(turn, [{ name: 'make_artifact', args: menu, result: waiting }], sources);
+            const now = context({ turn });
+            await runReportTool({ kind: 'problem', area: 'pages', effect: 'stopped', step: 'make_artifact' }, now);
+            expect(sentOf(now)).toMatchObject({ code: 'make_artifact_cut_off', retried: false });
+            expect((sentOf(now).context as { run?: { workedLater?: boolean } } | undefined)?.run?.workedLater).toBeUndefined();
+            // A reply later, where all that ran is the wait
+            const next = newReportTurn('$next', 'brick|dm|wait', true);
+            noteWhatRan(next, [{ name: 'make_artifact', args: menu, result: waiting }], sources);
+            const ctx = context({ turn: next });
+            await runReportTool({ kind: 'problem', area: 'pages', effect: 'stopped' }, ctx);
+            expect(sentOf(ctx)).toMatchObject({ operation: 'make_artifact', code: 'make_artifact_cut_off' });
+        });
+
         it('a failure still open comes before one the second try has since done', async () => {
             failed('brick|dm|two', { error: 'Too large. Nothing was saved.' }, { ...menu, title: 'Prices' });
             failed('brick|dm|two');

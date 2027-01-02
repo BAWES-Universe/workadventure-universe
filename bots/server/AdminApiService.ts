@@ -236,6 +236,8 @@ export class ArtifactCallError extends Error {
  */
 const ARTIFACT_TIMEOUT_MS = 30_000;
 const BOT_FILE_TIMEOUT_MS = 15_000;
+/** How a request fails when nothing of it was sent: no address to build, no name found, no connection made. */
+const NEVER_SENT: ReadonlySet<string> = new Set(['ERR_INVALID_URL', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN']);
 
 /** A file to add to the bot's list (Orbit's POST /api/bot-files, #1508). */
 export interface BotFileAdd {
@@ -3646,7 +3648,9 @@ export class AdminApiService {
             }
             // Only where it broke: the request holds the person's file
             Sentry.captureException(new Error(`Artifact call ${path} failed (${status ?? 'no answer'})`), { tags: { area: 'bot-artifacts' } });
-            throw new ArtifactCallError('orbit_unavailable', status ?? 503, 'Orbit could not be reached.', !status || status === 408 || status >= 500);
+            // Nothing left this server: no address to send to, or no connection made. Then nothing can have been saved
+            const neverSent = !status && NEVER_SENT.has((error as { code?: string }).code ?? '');
+            throw new ArtifactCallError('orbit_unavailable', status ?? 503, 'Orbit could not be reached.', !neverSent && (!status || status === 408 || status >= 500));
         }
     }
 
