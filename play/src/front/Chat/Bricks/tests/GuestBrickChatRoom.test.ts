@@ -115,6 +115,31 @@ describe("a guest's chat with the Brick for guests (#1997)", () => {
         expect(device.saved).toContain("and again");
     });
 
+    it("goes on keeping a chat begun blind when the read right after its first save fails", async () => {
+        let failures = 1;
+        let failAfterSave = true;
+        const device = { saved: null as string | null };
+        const { room, settle } = setup({
+            readSaved: () => {
+                if (failures > 0) {
+                    failures -= 1;
+                    throw new DOMException("The operation is insecure.", "SecurityError");
+                }
+                return device.saved;
+            },
+            save: (raw) => {
+                device.saved = raw;
+                if (failAfterSave) failures = 1;
+                failAfterSave = false;
+            },
+        });
+        room.sendMessage("hello");
+        await settle();
+        room.sendMessage("and again");
+        await settle();
+        expect(device.saved).toContain("and again");
+    });
+
     it("tells what is kept outside it whether the chat is still the same one", async () => {
         let guest = GUEST;
         const { room, device, settle } = setup({ guestId: () => guest });

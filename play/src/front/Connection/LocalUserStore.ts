@@ -174,6 +174,8 @@ function forget(key: string): void {
 class LocalUserStore {
     private jwt: JwtAuthToken | undefined;
     private name: string | undefined;
+    /** The saved name may be another account's, and that could not be checked. */
+    private nameSetAside = false;
 
     saveUser(localUser: LocalUser) {
         localStorage.setItem("localUser", JSON.stringify(localUser));
@@ -246,6 +248,12 @@ class LocalUserStore {
      */
     dropOtherAccountsName(userUuid: string): boolean {
         const owner = recall(playerNameIsAccountsKey);
+        // Whose the name held is cannot be told, so it is not used this time; nothing is written over
+        this.nameSetAside = unread.has(playerNameIsAccountsKey);
+        if (this.nameSetAside) {
+            this.name = undefined;
+            return true;
+        }
         // "true" is a name marked when no user was saved yet: nothing says whose it is.
         if (owner === null || owner === "true" || owner === userUuid) return false;
         this.restoreGuestName();
@@ -256,6 +264,7 @@ class LocalUserStore {
         if (this.name) {
             return this.name;
         }
+        if (this.nameSetAside) return null;
         const value = recall(playerNameKey) || "";
         return isUserNameValid(value) ? value : null;
     }
@@ -441,6 +450,8 @@ class LocalUserStore {
         try {
             const record = this.parseInstallCard(recall(installCardKey));
             if (record !== undefined) return record;
+            // Not read is not absent: what is there is not to be written over
+            if (unread.has(installCardKey)) return undefined;
             // The card used to show once, ever (a flag): that last showing counts as now, so it waits the gap.
             if (recall(installCardSeenKey) !== "true") return undefined;
             const migrated: InstallCardRecord = { lastShownAt: Date.now(), closeStreak: 0, lastClosed: false };

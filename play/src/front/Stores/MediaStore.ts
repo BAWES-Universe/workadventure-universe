@@ -983,15 +983,20 @@ export const rawLocalStreamStore = derived<[typeof mediaStreamConstraintsStore],
                             // microphone. With no stream yet, audio only is tried as it always was.
                             const refused = e instanceof Error && e.name === "NotAllowedError";
                             const mayAsk = !refused || !currentStream || (await microphoneAlreadyAllowed());
+                            // One that is working stays as it is when the browser does not say
+                            const working = currentStream
+                                ?.getAudioTracks()
+                                .some((track) => track.readyState === "live");
                             // Let's try without video constraints
                             //if (constraints.video !== false) {
                             asFallback(() => {
-                                requestedCameraState.disableWebcam();
+                                // Not over a camera choice made while the browser was being asked
+                                if (cameraStillWaits()) requestedCameraState.disableWebcam();
                                 if (!microphoneStillWaits()) return;
                                 // With a stream already there, that alone never asks for the microphone. Not asked
                                 // for, it shows as off, until the player turns it on
                                 if (mayAsk) requestedMicrophoneState.askForMicrophoneAgain();
-                                else requestedMicrophoneState.setForNewRequest(false);
+                                else if (!working) requestedMicrophoneState.setForNewRequest(false);
                             });
                         } else if (!constraints.video && !constraints.audio) {
                             console.error("Error. getUserMedia called with no audio and no video.");

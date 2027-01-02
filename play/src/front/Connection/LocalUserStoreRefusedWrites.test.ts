@@ -10,6 +10,7 @@ vi.hoisted(() => {
     (window as unknown as { env: Record<string, unknown> }).env = {
         PUSHER_URL: "http://pusher.example.com",
         PUBLIC_MAP_STORAGE_URL: "http://map-storage.example.com",
+        MAX_USERNAME_LENGTH: 25,
     };
 });
 
@@ -220,6 +221,25 @@ describe("a saved list that could not be read just now", () => {
         denyOneRead();
         expect(localUserStore.restoreGuestCharacterTextures()).toBe(false);
         expect(localStorage.getItem("characterTextures")).toBe(JSON.stringify(["own"]));
+    });
+
+    it("does not write the install record anew over one it could not read", () => {
+        localStorage.setItem("installCard", "the record");
+        localStorage.setItem("installCardSeen", "true");
+        denyOneRead();
+        expect(localUserStore.readInstallCard()).toBeUndefined();
+        expect(localStorage.getItem("installCard")).toBe("the record");
+    });
+
+    it("does not use a name when it cannot tell whose it is, and leaves it saved", () => {
+        localStorage.setItem("playerName", "test");
+        localStorage.setItem("playerNameIsAccounts", "one-account");
+        denyOneRead();
+        expect(localUserStore.dropOtherAccountsName("another-account")).toBe(true);
+        expect(localUserStore.getName()).toBeNull();
+        expect(localStorage.getItem("playerName")).toBe("test");
+        expect(localUserStore.dropOtherAccountsName("one-account")).toBe(false);
+        expect(localUserStore.getName()).toBe("test");
     });
 
     it("keeps the folders left open", () => {

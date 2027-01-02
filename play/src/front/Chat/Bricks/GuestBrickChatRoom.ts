@@ -126,6 +126,8 @@ export class GuestBrickChatRoom implements ChatRoom {
     private couldNotRead = false;
     /** The chat begun while it could not be read: it never takes the place of one kept there. */
     private blindStartedAt: number | undefined;
+    /** What was last given to the device to keep, so that it is known for this chat's own even if never read back. */
+    private lastGiven: string | undefined;
     /** Which asking of what the Brick takes is the latest: an older answer never overwrites a newer one. */
     private takesAsked = 0;
     /** The note of this line is being heard now: "Listening…" in its bubble. */
@@ -273,10 +275,11 @@ export class GuestBrickChatRoom implements ChatRoom {
         if (held === undefined) return;
         if (this.savedStartedAt === chat.startedAt) {
             if (held === null) return;
-        } else if (held !== null && this.blindStartedAt === chat.startedAt) {
+        } else if (held !== null && held !== this.lastGiven && this.blindStartedAt === chat.startedAt) {
             return;
         }
-        this.deps.save(serializeGuestChat(chat));
+        this.lastGiven = serializeGuestChat(chat);
+        this.deps.save(this.lastGiven);
         // Not written (the device is full or refuses): it is not "written before", so the next line tries again
         if (typeof this.kept() !== "string") return;
         this.savedStartedAt = chat.startedAt;

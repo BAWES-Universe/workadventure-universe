@@ -679,6 +679,51 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
         Reflect.deleteProperty(navigator, "permissions");
     });
 
+    it("keeps a camera turned on again while the browser was asked about the microphone", async () => {
+        let answer: ((permission: { state: string }) => void) | undefined;
+        Object.defineProperty(navigator, "permissions", {
+            configurable: true,
+            value: { query: () => new Promise((resolve) => (answer = resolve)) },
+        });
+        const { media, wait, fail, unsubscribe } = await cameraAndMicrophoneTogether();
+        await fail(refusal());
+        media.requestedCameraState.disableWebcam();
+        await wait();
+        media.requestedCameraState.enableWebcam();
+        await wait();
+        answer?.({ state: "prompt" });
+        await wait();
+
+        expect(get(media.requestedCameraState)).toBe(true);
+        unsubscribe();
+        Reflect.deleteProperty(navigator, "permissions");
+    });
+
+    it("keeps a working microphone when the camera added to it is refused and the browser does not say", async () => {
+        const { media, wait, fail, microphones, unsubscribe } = await cameraAndMicrophoneTogether();
+        devices.hold = false;
+        devices.waiting.shift()?.succeed();
+        await wait();
+        expect(microphones()).toBe(1);
+
+        // Both picked anew: one request for the two, while the microphone in use goes on
+        devices.listed = ["headset"];
+        devices.hold = true;
+        media.batchGetUserMediaStore.startBatch();
+        media.requestedCameraDeviceIdStore.set("webcam");
+        media.requestedMicrophoneDeviceIdStore.set("headset");
+        media.batchGetUserMediaStore.commitChanges();
+        await wait();
+        expect(devices.requests.at(-1)).toBe("audiovideo");
+        await fail(refusal());
+        await wait();
+
+        expect(microphones()).toBe(1);
+        expect(get(media.requestedMicrophoneState)).toBe(true);
+        expect(get(media.requestedCameraState)).toBe(false);
+        unsubscribe();
+    });
+
     it("keeps the camera asked for with a microphone that is no longer there", async () => {
         const { media, fail, unsubscribe } = await cameraAndMicrophoneTogether(undefined, "unplugged-microphone");
         await fail(cameraGone());
