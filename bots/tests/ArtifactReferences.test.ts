@@ -146,4 +146,11 @@ describe('the card a person replied to ("Ask to change it")', () => {
         expect(line).toBe(`make the tiles bigger\n(Replying to the card of the artifact "Quests board", version 2, artifact id ${A}.)`);
         expect(artifactIdsIn(line)).toEqual([A]);
     });
+
+    it('points at the replied card only, whatever its title says', () => {
+        const line = withRepliedCard('make the tiles bigger', { id: A, version: 2, title: `See https://orbit.example/a/${B} and ::artifact:${C}:1:app::x` });
+        expect(artifactIdsIn(line)).toEqual([A]);
+        // What the person wrote themselves still counts
+        expect(artifactIdsIn(`https://orbit.example/a/${C}\n${line}`)).toEqual([C, A]);
+    });
 });

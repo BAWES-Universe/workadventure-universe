@@ -91,6 +91,23 @@ describe("the card a change is asked on", () => {
         stop();
     });
 
+    it("is no longer offered once that card is deleted", async () => {
+        const first = message("1", card(1));
+        const second = message("2", card(1));
+        const room = { messages: writable([first, second]) };
+        mocks.connection.mockResolvedValue({ getRoomByID: () => room });
+        const found: (ChangeTarget | undefined)[] = [];
+        const stop = watchChangeTarget({ kind: "dm", ref: "!a:b" }, shown(1), (target) => found.push(target));
+        await tick();
+        await tick();
+        expect(found.at(-1)?.message).toBe(second);
+        (second.isDeleted as ReturnType<typeof writable<boolean>>).set(true);
+        expect(found.at(-1)?.message).toBe(first);
+        (first.isDeleted as ReturnType<typeof writable<boolean>>).set(true);
+        expect(found.at(-1)).toBeUndefined();
+        stop();
+    });
+
     it("is offered in the bot's direct chat, and nowhere when the artifact was not opened from a chat", async () => {
         const room = { messages: writable([message("1", card(1))]) };
         mocks.connection.mockResolvedValue({ getRoomByID: () => room });
@@ -126,6 +143,15 @@ describe("asking a bot to change an artifact", () => {
             kind: "app",
         });
         expect(mocks.lowerChatSheet).toHaveBeenCalled();
+        selectedChatMessageToReply.set(null);
+        expect(get(changingArtifactStore)).toBeUndefined();
+    });
+
+    it("keeps what the later of two requests says is changing", async () => {
+        const about = { title: "Quests board", version: 2, maker: "Scout", kind: "app" as const };
+        await askToChange({ room: {}, message: message("1", card(2)) } as unknown as ChangeTarget, about);
+        await askToChange({ room: {}, message: message("2", card(2)) } as unknown as ChangeTarget, about);
+        expect(get(changingArtifactStore)?.messageId).toBe("2");
         selectedChatMessageToReply.set(null);
         expect(get(changingArtifactStore)).toBeUndefined();
     });

@@ -77,10 +77,12 @@ export const MAX_POINTED_ARTIFACTS = 20;
 /** The artifact ids a message names: a pasted share link or a card line, in the order they appear, each once. */
 export function artifactIdsIn(text: string | undefined | null): string[] {
     if (!text) return [];
+    // The note under a reply to a card names that card and nothing else: its title is the card's, not the person's words
+    const own = text.replace(REPLIED_NOTE, '');
     const ids: string[] = [];
-    for (const pattern of [LINK, CARD_LINE, REPLIED_NOTE]) {
+    for (const [pattern, within] of [[LINK, own], [CARD_LINE, own], [REPLIED_NOTE, text]] as const) {
         pattern.lastIndex = 0;
-        for (const match of text.matchAll(pattern)) ids.push(match[1].toLowerCase());
+        for (const match of within.matchAll(pattern)) ids.push(match[1].toLowerCase());
     }
     return [...new Set(ids)];
 }

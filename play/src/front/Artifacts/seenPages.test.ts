@@ -1,5 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claimSeenPages, forgetSeenPages, rememberSeenPage, seenProofOf } from "./seenPages";
+
+// The tests share one page: this stands for the next page load after one of them signed out
+beforeEach(() => claimSeenPages("uuid-next", false));
 
 describe("pages this browser was shown by their link", () => {
     afterEach(() => localStorage.clear());
@@ -126,5 +129,18 @@ describe("pages open since before a change of person", () => {
         localStorage.setItem("universe.seenPagesChangedAt", String(performance.timeOrigin + offset));
         rememberSeenPage("a", "proof");
         expect(seenProofOf("a")).toBe(kept);
+    });
+});
+
+describe("an answer that lands after sign-out", () => {
+    afterEach(() => localStorage.clear());
+
+    it("adds nothing until someone is playing again", () => {
+        forgetSeenPages();
+        rememberSeenPage("a", "proof");
+        expect(seenProofOf("a")).toBeUndefined();
+        claimSeenPages("uuid-guest", false);
+        rememberSeenPage("a", "proof");
+        expect(seenProofOf("a")).toBe("proof");
     });
 });
