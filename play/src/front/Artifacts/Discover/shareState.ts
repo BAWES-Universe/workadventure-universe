@@ -15,6 +15,8 @@ type Model = {
     pending?: "on" | "off" | "shelf" | "review";
 };
 const empty = (): Model => ({ shelves: [] });
+/** Yeses asked out of sight that have no answer yet, by page: a window opened again on the page waits for them too. */
+const onTheWay = new Map<string, Promise<void>>();
 
 async function notify(id: string, listed: boolean) {
     const [{ showSharingResult }, { openDiscover }] = await Promise.all([
@@ -34,8 +36,6 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
     let locale = "";
     // Asked to be listed while nothing was published: asked for once the publish is confirmed
     let wanted = false;
-    // That wish is being asked for right now, out of sight
-    let away = false;
     function patch(changes: Partial<Model>) {
         current = { ...current, ...changes };
         set(current);
@@ -97,12 +97,21 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
         reading = false;
         current = empty();
         set(current);
-        if (publication) void read();
+        if (!publication) return;
+        void read();
+        // What is read now may be from before a yes that is still on its way was answered: read again then
+        void onTheWay.get(id)?.then(refresh);
+    }
+    function refresh() {
+        if (!publication || current.pending) return;
+        generation++;
+        reading = false;
+        void read();
     }
     function turnOnWhenReady() {
         const status = current.status;
-        if (!wanted || away || !status || !publication || current.pending || !canTurnOn(publication, true, false))
-            return;
+        if (!wanted || onTheWay.has(id) || !status || !publication || current.pending) return;
+        if (!canTurnOn(publication, true, false)) return;
         wanted = false;
         // Already asked for: the publish itself starts the check
         if (!status.on) void save({ on: true });
@@ -117,21 +126,23 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
      * Not confirmed: the wish stays, so it is asked again on return, where a refusal is said.
      */
     function publishedAway(): Promise<void> {
-        if (!wanted || publication || away) return Promise.resolve();
-        away = true;
-        return api()
+        if (!wanted || publication || onTheWay.has(id)) return Promise.resolve();
+        const asking = api()
             .then((client) => client.setDiscover(id, { on: true }))
             .then(
                 (result) => {
-                    away = false;
+                    // Said only while it is still wanted: it may have been taken back meanwhile
+                    const receipt = wanted ? acknowledged(result) : undefined;
                     wanted = false;
-                    const receipt = acknowledged(result);
                     if (receipt) void success(id, receipt.listed).catch(() => undefined);
                 },
-                () => {
-                    away = false;
-                }
-            );
+                () => undefined
+            )
+            .then(() => {
+                onTheWay.delete(id);
+            });
+        onTheWay.set(id, asking);
+        return asking;
     }
     /** The publish it waited for did not happen: nothing is listed later on its own. */
     function forget() {
@@ -179,9 +190,17 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
      * be on, and would list the page at a later publish without being asked.
      */
     async function turnOff(): Promise<boolean> {
+        // A yes asked out of sight is answered first, so that this off is the last word. What was read before proves nothing
+        const asked = onTheWay.get(id);
+        if (asked) {
+            wanted = false;
+            await asked;
+        }
+        const known = asked ? undefined : current.status;
+        if (known?.on === false && current.pending !== "on") return true;
         if (current.pending) return false;
-        if (current.status) {
-            if (current.status.on) await save({ on: false });
+        if (known) {
+            if (known.on) await save({ on: false });
             return current.status?.on === false;
         }
         wanted = false;
