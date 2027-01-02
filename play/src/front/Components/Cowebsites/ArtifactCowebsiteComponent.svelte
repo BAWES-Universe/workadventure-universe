@@ -1495,7 +1495,7 @@
         discovery.forget();
         // Turned off too, so that publishing again later does not list it without being asked. Not confirmed off: nothing
         // else is taken back, and it is said that it did not stop
-        if (ownerStatus?.on !== false && !(await discovery.turnOff())) {
+        if (!(await discovery.turnOff())) {
             unpublishFailed = true;
             return false;
         }
