@@ -32,6 +32,7 @@ vi.mock("../../Notification/Push/PushDevice", () => ({ forgetThisDeviceOnSignOut
 
 import { connectionManager } from "../ConnectionManager";
 import { localUserStore } from "../LocalUserStore";
+import { rememberSeenPage, seenProofOf } from "../../Artifacts/seenPages";
 
 // A signed-in player's game token: three parts, the middle one a JSON payload carrying an access token
 const gameToken = `header.${window.btoa(JSON.stringify({ identifier: "uuid-me", accessToken: "access" }))}.signature`;
@@ -272,5 +273,23 @@ describe("signing in from a Sign in button as a guest", () => {
 
         await openTheGame();
         expect(mocks.me.mock.calls[1][1].params.guestToken).toBe(guestToken);
+    });
+});
+
+describe("the opened pages on this device", () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        localStorage.clear();
+    });
+
+    it("stay with the account and go when another one is signed in", async () => {
+        mocks.me.mockResolvedValue(meAnswer("Khalid"));
+        await openTheGame();
+        rememberSeenPage("a", "proof");
+        await openTheGame();
+        expect(seenProofOf("a")).toBe("proof");
+        mocks.me.mockResolvedValue({ data: { ...meAnswer("Nova").data, userUuid: "uuid-someone-else" } });
+        await openTheGame();
+        expect(seenProofOf("a")).toBeUndefined();
     });
 });
