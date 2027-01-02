@@ -182,6 +182,48 @@ describe("Discover in the artifact window", () => {
         expect(cards()).toHaveLength(0);
     });
 
+    it("brings a maker to their own card, first and marked Yours, with the way back to Share", async () => {
+        page.mockImplementation(({ shelf }) => ({
+            items: shelf === "picks" ? [{ ...template }] : [{ ...template }, { ...quiz }],
+            next: null,
+        }));
+        view = new GalleryWindow({ target: list, props: { visible: true } });
+        openDiscover("quiz", undefined, true);
+        await arrived(quiz.title);
+        // The home view, not one card alone, with their card first and only once
+        expect(detail).toHaveBeenCalledWith({ kind: "artifact", subjectId: "quiz" });
+        expect(Array.from(cards(), (card) => card.querySelector("strong")?.textContent)).toEqual([
+            quiz.title,
+            template.title,
+        ]);
+        expect(cards()[0].querySelector('[data-testid="discoverYours"]')?.textContent).toBe("Yours");
+        expect(cards()[1].querySelector('[data-testid="discoverYours"]')).toBeNull();
+        expect(find('[data-testid="discoverBackToShare"]').textContent?.trim()).toBe("Back to Share");
+    });
+
+    it("does not keep the maker's card on screen when the home view is read again and fails", async () => {
+        view = new GalleryWindow({ target: list, props: { visible: true } });
+        openDiscover("quiz", undefined, true);
+        await arrived(quiz.title);
+        await search("quiz");
+        page.mockRejectedValue(new Error("unavailable"));
+        await search("");
+        await arrived(words.offline);
+        expect(list.querySelector('[data-testid="discoverYours"]')).toBeNull();
+        expect(cards()).toHaveLength(0);
+    });
+
+    it("reads as it always does when the maker's card is not listed any more", async () => {
+        detail.mockImplementation(() => {
+            throw new Error("gone");
+        });
+        view = new GalleryWindow({ target: list, props: { visible: true } });
+        openDiscover("quiz", undefined, true);
+        await arrived(quiz.title);
+        expect(list.querySelector('[data-testid="discoverYours"]')).toBeNull();
+        expect(list.querySelector('[role="alert"]')).toBeNull();
+    });
+
     it("labels only new listings since the previous visit and leaves the full New shelf available", async () => {
         const yesterday = Date.now() - 86400000;
         sessionStorage.setItem("discover:lastVisit:member", String(yesterday));

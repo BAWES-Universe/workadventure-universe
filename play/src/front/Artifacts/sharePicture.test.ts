@@ -55,7 +55,8 @@ describe("Share's versioned picture", () => {
     });
     it("has every card ask again after a save, also when Share was closed before the answer", async () => {
         mount();
-        await vi.waitFor(() => expect(button('[data-testid="editPictureLine"]')).toBeTruthy());
+        await vi.waitFor(() => expect(button(".change")).toBeTruthy());
+        await tap(".change");
         await tap('[data-testid="editPictureLine"]');
         let answer: (value: unknown) => void = () => undefined;
         api.save.mockReturnValue(
@@ -99,9 +100,10 @@ describe("Share's versioned picture", () => {
     it("counts combined characters, shows the counter at 60, refuses 81 and can clear the line", async () => {
         expect(characters("👩‍🚀مُ")).toBe(2);
         mount();
-        await vi.waitFor(() => expect(button(".line")).toBeTruthy());
-        await tap(".line");
-        const field = target.querySelector("input")!;
+        await vi.waitFor(() => expect(button(".change")).toBeTruthy());
+        await tap(".change");
+        await tap('[data-testid="editPictureLine"]');
+        const field = target.querySelector<HTMLInputElement>('input[type="text"]')!;
         const type = async (text: string) => {
             field.value = text;
             field.dispatchEvent(new Event("input"));
@@ -114,6 +116,30 @@ describe("Share's versioned picture", () => {
         await type("");
         await tap('[type="submit"]');
         expect(api.save).toHaveBeenCalledWith("id", 2, undefined, { line: null }, "en");
+    });
+    it("keeps a description still being typed when the picture's Done closes the picker", async () => {
+        mount();
+        await vi.waitFor(() => expect(button(".change")).toBeTruthy());
+        await tap(".change");
+        await tap('[data-testid="editPictureLine"]');
+        const field = target.querySelector<HTMLInputElement>('input[type="text"]')!;
+        const type = async (text: string) => {
+            field.value = text;
+            field.dispatchEvent(new Event("input"));
+            await tick();
+        };
+        await type("a".repeat(81));
+        expect(button('[data-testid="savePicture"]').disabled).toBe(true);
+        await type("  Land on every island.  ");
+        await tap('[data-testid="savePicture"]');
+        expect(api.save).toHaveBeenCalledWith(
+            "id",
+            2,
+            undefined,
+            { choice: "auto", line: "Land on every island." },
+            "en"
+        );
+        await vi.waitFor(() => expect(button('[data-testid="savePicture"]')).toBeNull());
     });
     it("honours an older answer and offers no editing against old Orbit", async () => {
         api.read.mockResolvedValueOnce({ picture: response.pictures.card, createdAt: "today" });

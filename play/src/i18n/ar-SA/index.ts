@@ -29,6 +29,7 @@ import locate from "./locate";
 import dailyPublishing from "./dailyPublishing";
 import discover from "./discover";
 import discoverShare from "./discoverShare";
+import sharePanel from "./sharePanel";
 import savedGallery from "./savedGallery";
 import slides from "./slides";
 
@@ -36,6 +37,7 @@ const ar_SA = merge(en_US, {
     savedGallery,
     slides,
     discoverShare,
+    sharePanel,
     discover,
     dailyPublishing,
     area,

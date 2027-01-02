@@ -26,7 +26,30 @@ vi.mock("../../Artifacts/ArtifactApi", () => {
         fetchArtifactVersions: api.fetchArtifactVersions,
         restoreArtifactVersion: vi.fn(),
         shareArtifact: api.shareArtifact,
+        // One tap on "Anyone with the link" publishes too: it stays on its way here
+        publishArtifact: vi.fn(
+            () =>
+                new Promise<never>(() => {
+                    // Never answers
+                })
+        ),
         payOnArtifact: vi.fn(),
+    };
+});
+// Nothing about Discover is read or saved here
+vi.mock("../../Artifacts/Discover/shareState", async () => {
+    const { readable } = await import("svelte/store");
+    return {
+        discoverShare: () => ({
+            ...readable({ status: undefined, shelves: [] }),
+            connect: vi.fn(),
+            read: vi.fn(),
+            save: vi.fn(),
+            turnOff: vi.fn(() => Promise.resolve(true)),
+            shelves: vi.fn(),
+            turnOnNext: vi.fn(),
+            forget: vi.fn(),
+        }),
     };
 });
 vi.mock("../EmbedScreens/OpenHereItemIcon.svelte", async () => ({
@@ -140,6 +163,8 @@ describe("whose page it is, in the artifact window (game #1816)", () => {
         const { target, view } = await open({ openScope: "chat", published: null });
         await share(target);
         api.shareArtifact.mockResolvedValue(artifact({ published: null }));
+        byId(target, "shareAccess")?.click();
+        await settle();
         byId(target, "artifactOpenLink")?.click();
         await settle();
         expect(api.shareArtifact).toHaveBeenCalledWith("d1", { openScope: "link" }, undefined);

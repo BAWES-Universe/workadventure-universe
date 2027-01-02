@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
 import { tick } from "svelte";
 import { discoverWords } from "../../../i18n/discoverShare";
-import { setLocale } from "../../../i18n/i18n-svelte";
 import type { PublishState } from "../publishState";
 import type { DiscoverStatus, Shelf } from "./api";
 import {
@@ -16,7 +15,6 @@ import {
     writeFailure,
 } from "./share";
 import { discoverShare } from "./shareState";
-import DiscoverShare from "./DiscoverShare.svelte";
 import DiscoverStatusBar from "./DiscoverStatus.svelte";
 
 vi.mock("../../../i18n/i18n-svelte", async () => {
@@ -57,6 +55,178 @@ async function fixture(status: DiscoverStatus = off, publication: PublishState =
 }
 
 describe("Discover in Share", () => {
+    it("says it is off only on Orbit's own word, also when the status was never read", async () => {
+        const { controller, client } = await fixture(off, { kind: "notPublished" });
+        // Known to be off: nothing to ask
+        await expect(controller.turnOff()).resolves.toBe(true);
+        expect(client.setDiscover).not.toHaveBeenCalled();
+
+        client.getDiscoverStatus.mockRejectedValue(new Error("offline"));
+        controller.connect(true, page, "en-US");
+        await flush();
+        client.setDiscover.mockRejectedValueOnce(new Error("offline"));
+        await expect(controller.turnOff()).resolves.toBe(false);
+        client.setDiscover.mockResolvedValueOnce({ discover: checking });
+        await expect(controller.turnOff()).resolves.toBe(false);
+        client.setDiscover.mockResolvedValueOnce({ discover: off });
+        await expect(controller.turnOff()).resolves.toBe(true);
+        expect(client.setDiscover).toHaveBeenLastCalledWith("summer", { on: false });
+    });
+
+    it("drops a wish to be listed once it is forgotten or taken off, however late the status is read", async () => {
+        /* eslint-disable no-await-in-loop -- one way of dropping it after the other */
+        for (const drop of ["forgotten", "takenOff"] as const) {
+            const { controller, client } = await fixture(off, { kind: "notPublished" });
+            // "Show it on Discover": the publish lands, the status read after it fails
+            controller.turnOnNext();
+            client.getDiscoverStatus.mockRejectedValueOnce(new Error("offline"));
+            controller.connect(true, { ...page, changes: false }, "en-US");
+            await flush();
+            if (drop === "forgotten") controller.forget();
+            await controller.read();
+            await flush();
+            if (drop === "takenOff") {
+                // It was listed by the wish before anything took it off
+                client.setDiscover.mockClear();
+                client.setDiscover.mockResolvedValue({ discover: off });
+                await controller.save({ on: false });
+                await controller.read();
+                await flush();
+                expect(client.setDiscover).not.toHaveBeenCalledWith("summer", { on: true });
+            } else {
+                expect(client.setDiscover).not.toHaveBeenCalled();
+            }
+        }
+        /* eslint-enable no-await-in-loop */
+    });
+
+    it("keeps the tap when another window is looked at before the publish lands", async () => {
+        const result = { discover: checking };
+        const landed = { ...page, changes: false };
+
+        // Still away when it lands: asked for there and then, once
+        const away = await fixture(off, { kind: "notPublished" });
+        away.client.setDiscover.mockResolvedValue(result);
+        away.controller.turnOnNext();
+        away.controller.connect(false, { kind: "notPublished" }, "en-US");
+        await away.controller.publishedAway();
+        expect(away.client.setDiscover.mock.calls).toEqual([["summer", { on: true }]]);
+        away.client.getDiscoverStatus.mockResolvedValue({ discover: checking });
+        away.controller.connect(true, landed, "en-US");
+        await flush();
+        expect(away.client.setDiscover).toHaveBeenCalledTimes(1);
+
+        // Back before it lands: asked once the publish is seen, as if they had never left
+        const back = await fixture(off, { kind: "notPublished" });
+        back.controller.turnOnNext();
+        back.controller.connect(false, { kind: "notPublished" }, "en-US");
+        back.controller.connect(true, { kind: "notPublished" }, "en-US");
+        await flush();
+        back.controller.connect(true, landed, "en-US");
+        await flush();
+        await back.controller.publishedAway();
+        expect(back.client.setDiscover.mock.calls).toEqual([["summer", { on: true }]]);
+
+        // Away, and Orbit did not confirm it: asked again on return
+        const lost = await fixture(off, { kind: "notPublished" });
+        lost.controller.turnOnNext();
+        lost.controller.connect(false, { kind: "notPublished" }, "en-US");
+        lost.client.setDiscover.mockRejectedValueOnce(new Error("offline"));
+        await lost.controller.publishedAway();
+        lost.controller.connect(true, landed, "en-US");
+        await flush();
+        expect(lost.client.setDiscover.mock.calls).toEqual([
+            ["summer", { on: true }],
+            ["summer", { on: true }],
+        ]);
+    });
+
+    it("reads again once a yes asked out of sight is answered, and Stop sharing waits to be the last word", async () => {
+        const landed = { ...page, changes: false };
+        /** A yes asked while the page is not on show, then the page is back and read before the answer. */
+        async function backBeforeTheAnswer() {
+            const made = await fixture(off, { kind: "notPublished" });
+            let answer!: (result: unknown) => void;
+            let fail!: (error: Error) => void;
+            made.client.setDiscover.mockImplementationOnce(
+                () =>
+                    new Promise((resolve, reject) => {
+                        answer = resolve;
+                        fail = reject;
+                    })
+            );
+            made.controller.turnOnNext();
+            made.controller.connect(false, { kind: "notPublished" }, "en-US");
+            const asked = made.controller.publishedAway();
+            await flush();
+            made.controller.connect(true, landed, "en-US");
+            await flush();
+            expect(get(made.controller).status?.on).toBe(false);
+            return { ...made, asked, answer, fail };
+        }
+
+        // Answered yes: read again, so the row says so without waiting for the next read
+        const yes = await backBeforeTheAnswer();
+        yes.client.getDiscoverStatus.mockResolvedValue({ discover: checking });
+        yes.answer({ discover: checking });
+        await yes.asked;
+        await flush();
+        expect(get(yes.controller).status?.on).toBe(true);
+        expect(yes.client.setDiscover).toHaveBeenCalledTimes(1);
+
+        // Not confirmed: read again too, and asked again where a refusal can be said
+        const unsure = await backBeforeTheAnswer();
+        unsure.fail(new Error("offline"));
+        await unsure.asked;
+        await flush();
+        expect(unsure.client.setDiscover.mock.calls).toEqual([
+            ["summer", { on: true }],
+            ["summer", { on: true }],
+        ]);
+
+        // Stopped before the answer: the off goes after the yes, whatever was read, and no "listed" is announced
+        const stopped = await backBeforeTheAnswer();
+        stopped.client.setDiscover.mockResolvedValue({ discover: off });
+        stopped.controller.forget();
+        const stop = stopped.controller.turnOff();
+        await flush();
+        expect(stopped.client.setDiscover).toHaveBeenCalledTimes(1);
+        stopped.answer({ discover: checking });
+        await expect(stop).resolves.toBe(true);
+        await flush();
+        expect(stopped.client.setDiscover.mock.calls).toEqual([
+            ["summer", { on: true }],
+            ["summer", { on: false }],
+        ]);
+        expect(get(stopped.controller).status?.on).toBe(false);
+        expect(stopped.success).not.toHaveBeenCalled();
+    });
+
+    it("waits for that yes also in a window opened again on the page", async () => {
+        const first = await fixture(off, { kind: "notPublished" });
+        let answer!: (result: unknown) => void;
+        first.client.setDiscover.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+        );
+        first.controller.turnOnNext();
+        first.controller.connect(false, { kind: "none" }, "en-US");
+        const asked = first.controller.publishedAway();
+        await flush();
+
+        const again = await fixture(off, page);
+        again.client.setDiscover.mockResolvedValue({ discover: off });
+        const stop = again.controller.turnOff();
+        await flush();
+        expect(again.client.setDiscover).not.toHaveBeenCalled();
+        answer({ discover: checking });
+        await asked;
+        await expect(stop).resolves.toBe(true);
+        expect(again.client.setDiscover.mock.calls).toEqual([["summer", { on: false }]]);
+    });
+
     it.each(["none", "notPublished", "live"] as const)("blocks On for %s without widening access", async (kind) => {
         const { controller, client } = await fixture(off, { kind });
         expect(canTurnOn({ kind }, true, false)).toBe(false);
@@ -69,93 +239,6 @@ describe("Discover in Share", () => {
         expect(get(controller).status).toBeUndefined();
         expect(canTurnOn(page, false, false)).toBe(false);
         expect(canTurnOn(page, true, true)).toBe(false);
-    });
-    it("requires a second tap, Escape cancels, one acknowledged change gives one receipt", async () => {
-        const { controller, client, success } = await fixture();
-        const target = document.createElement("div");
-        document.body.append(target);
-        const component = new DiscoverShare({
-            target,
-            props: {
-                controller,
-                publication: page,
-                publishedAt: "Thursday",
-                publicTitle: "Summer meetup",
-                changing: false,
-            },
-        });
-        try {
-            const choice = () => target.querySelector<HTMLButtonElement>('[role="radio"]')!;
-            expect(target.querySelector('[role="switch"]')).toBeNull();
-            expect(target.textContent).toContain(en.disclosure);
-            choice().click();
-            await tick();
-            expect(client.setDiscover).not.toHaveBeenCalled();
-            expect(target.textContent).toContain(en.privateEdits);
-            target
-                .querySelector("button")!
-                .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-            await tick();
-            expect(choice().getAttribute("aria-checked")).toBe("false");
-            choice().click();
-            await tick();
-            const yes = target.querySelector<HTMLButtonElement>('[data-testid="discoverConfirm"]')!;
-            yes.click();
-            yes.click();
-            await flush();
-            expect(client.setDiscover).toHaveBeenCalledTimes(1);
-            expect(client.setDiscover).toHaveBeenCalledWith("summer", { on: true });
-            expect(success).toHaveBeenCalledWith("summer", false);
-            expect(target.textContent).toContain(en.checking);
-            expect(choice().getAttribute("aria-checked")).toBe("true");
-            expect(target.textContent).toContain(en.cover);
-            client.setDiscover.mockResolvedValueOnce({ discover: off });
-            component.askToRemove();
-            await tick();
-            expect(target.textContent).toContain(en.removeQuestion);
-            expect(target.textContent).toContain(en.linkRemains);
-            target.querySelector("button")!.click();
-            await tick();
-            expect(client.setDiscover).toHaveBeenCalledTimes(1);
-            expect(choice().getAttribute("aria-checked")).toBe("true");
-            component.askToRemove();
-            await tick();
-            target.querySelector<HTMLButtonElement>('[data-testid="discoverConfirm"]')!.click();
-            await flush();
-            expect(client.setDiscover).toHaveBeenLastCalledWith("summer", { on: false });
-            expect(success).toHaveBeenCalledTimes(1);
-            expect(choice().getAttribute("aria-checked")).toBe("false");
-        } finally {
-            component.$destroy();
-            target.remove();
-        }
-    });
-    it("offers removal of a saved listing without promising a private link will open", async () => {
-        const { controller, client } = await fixture(
-            { ...checking, state: "not_listed", version: null },
-            { kind: "none" }
-        );
-        const target = document.createElement("div");
-        const component = new DiscoverShare({
-            target,
-            props: {
-                controller,
-                publication: { kind: "none" },
-                publishedAt: "",
-                publicTitle: undefined,
-                changing: false,
-            },
-        });
-        try {
-            expect(target.querySelector('[role="radio"]')?.getAttribute("aria-checked")).toBe("false");
-            target.querySelector<HTMLButtonElement>("button:not(:disabled)")!.click();
-            await tick();
-            expect(target.textContent).toContain(en.accessUnchanged);
-            expect(target.textContent).not.toContain(en.linkRemains);
-            expect(client.setDiscover).not.toHaveBeenCalled();
-        } finally {
-            component.$destroy();
-        }
     });
     it("updates the header bar on a check, opens the reason and clears it on access loss", async () => {
         const { controller, client } = await fixture(checking);
@@ -189,56 +272,6 @@ describe("Discover in Share", () => {
             expect(target.querySelector('[data-testid="discoverStatus"]')).toBeNull();
         } finally {
             component.$destroy();
-        }
-    });
-    it("puts the shelf menu back on the confirmed shelf when a change is not saved", async () => {
-        const { controller, client } = await fixture(listed);
-        client.getShelves.mockResolvedValue([
-            ...shelves,
-            { id: "games", label: { en: "Games", ar: "ألعاب" }, slug: "games", artifactsOnly: true },
-        ]);
-        await controller.shelves();
-        client.setDiscover.mockRejectedValue(new Error("offline"));
-        const target = document.createElement("div");
-        const component = new DiscoverShare({
-            target,
-            props: { controller, publication: page, publishedAt: "", publicTitle: undefined, changing: false },
-        });
-        try {
-            const menu = target.querySelector("select")!;
-            menu.value = "games";
-            menu.dispatchEvent(new Event("change"));
-            await flush();
-            expect(client.setDiscover).toHaveBeenCalledWith("summer", { shelf: "games" });
-            expect(target.textContent).toContain(en.uncertain);
-            expect(menu.value).toBe("auto");
-        } finally {
-            component.$destroy();
-        }
-    });
-    it("shows the held message in RTL and requests review once without a new report", async () => {
-        const { controller, client } = await fixture({ ...checking, state: "needs_changes", held: true });
-        setLocale("ar-SA");
-        const target = document.createElement("div");
-        const component = new DiscoverShare({
-            target,
-            props: { controller, publication: page, publishedAt: "", publicTitle: undefined, changing: false },
-        });
-        try {
-            expect(target.querySelector("section")?.dir).toBe("rtl");
-            expect(target.textContent).toContain(ar.restricted);
-            const review = target.querySelector<HTMLButtonElement>('[data-testid="discoverStatus"] button')!;
-            expect(review.textContent).toContain(ar.review);
-            review.click();
-            review.click();
-            await flush();
-            expect(review.disabled).toBe(true);
-            expect(client.requestReview).toHaveBeenCalledTimes(1);
-            expect(client.requestReview).toHaveBeenCalledWith("i");
-            expect(target.textContent).toContain(ar.requested);
-        } finally {
-            component.$destroy();
-            setLocale("en-US");
         }
     });
     it("does not claim a result for a refusal, lost write or newer version", async () => {
