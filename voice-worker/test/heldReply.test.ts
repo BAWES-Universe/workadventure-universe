@@ -229,6 +229,19 @@ describe('the speaker, going on from the phrase it was in', () => {
         }
     }, 30_000);
 
+    it('everything that ends a reply today ends a held one too', async () => {
+        for (const [end, reason] of [
+            [(speaker: Speaker) => speaker.retract('s1'), 'retract'],
+            [(speaker: Speaker) => speaker.stopAll('voice_stop'), 'voice_stop'],
+        ] as const) {
+            const t = speaking(60, gap(20));
+            const at = await t.holdAt(30);
+            end(t.speaker);
+            expect(await t.end()).toMatchObject({ interrupted: true, reason });
+            expect(t.path.frames.length).toBe(at);
+        }
+    });
+
     it("the speech company's stream still works after a hold longer than its timeout", async () => {
         const t = speaking(60, [], { speechTimeoutMs: 300, chunkMs: 100 });
         await t.holdAt(5, 900);
