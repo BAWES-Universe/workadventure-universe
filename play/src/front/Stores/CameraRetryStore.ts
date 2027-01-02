@@ -19,6 +19,22 @@ export function markCameraRefused(): void {
     cameraRefused = true;
 }
 
+// The same refusal switched the microphone off too, so "Try again" asks for it along with the camera
+let microphoneRefused = false;
+
+export function markMicrophoneRefused(): void {
+    microphoneRefused = true;
+}
+
+/** The microphone works again, or the player has since set it themselves. */
+export function clearMicrophoneRefused(): void {
+    microphoneRefused = false;
+}
+
+export function microphoneWasRefused(): boolean {
+    return microphoneRefused;
+}
+
 /** The camera works again, or the player chose to go on without it: a later microphone refusal is not the camera's. */
 export function clearCameraRefused(): void {
     cameraRefused = false;

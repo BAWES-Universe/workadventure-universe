@@ -833,6 +833,30 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
     });
 
     it.each([
+        { after: "nothing else", went: false, asked: "audiovideo" },
+        { after: "the microphone button, off again", went: true, asked: "video" },
+    ])("asks with Try again for what the refusal switched off, after $after", async ({ went, asked }) => {
+        const { media, wait, fail, done } = await comingIn({ camera: "prompt", microphone: "prompt" });
+        const { retryCameraAccess } = await import("./CameraRetryStore");
+        await fail(refusal());
+        if (went) {
+            media.requestedMicrophoneState.enableMicrophone();
+            await wait();
+            media.requestedMicrophoneState.disableMicrophone();
+            await wait();
+        }
+        devices.requests.length = 0;
+        retryCameraAccess();
+        await wait();
+        await wait();
+
+        expect(devices.requests).toEqual([asked]);
+        expect(get(media.requestedMicrophoneState)).toBe(!went);
+        expect(get(media.requestedCameraState)).toBe(true);
+        done();
+    });
+
+    it.each([
         {
             how: "only the camera is blocked",
             permissions: { camera: "denied", microphone: "prompt" },

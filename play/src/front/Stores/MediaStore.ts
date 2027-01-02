@@ -33,7 +33,15 @@ import { privacyShutdownStore } from "./PrivacyShutdownStore";
 import { inExternalServiceStore, myCameraStore, myMicrophoneStore, proximityMeetingStore } from "./MyMediaStore";
 import { userMovingStore } from "./GameStore";
 import { hideHelpCameraSettings } from "./HelpSettingsStore";
-import { cameraWasRefused, clearCameraRefused, markCameraRefused, setCameraRetryHandler } from "./CameraRetryStore";
+import {
+    cameraWasRefused,
+    clearCameraRefused,
+    clearMicrophoneRefused,
+    markCameraRefused,
+    markMicrophoneRefused,
+    microphoneWasRefused,
+    setCameraRetryHandler,
+} from "./CameraRetryStore";
 import { isLiveStreamingStore } from "./IsStreamingStore";
 import { videoStreamElementsStore } from "./PeerStore";
 import { bubbleMatesStore } from "./CurrentPlayerGroupStore";
@@ -94,10 +102,12 @@ function createRequestedMicrophoneState() {
     return {
         subscribe,
         enableMicrophone: () => {
+            clearMicrophoneRefused();
             set(true);
             remember(() => localUserStore.setRequestedMicrophoneState(true));
         },
         disableMicrophone: () => {
+            clearMicrophoneRefused();
             set(false);
             remember(() => localUserStore.setRequestedMicrophoneState(false));
         },
@@ -162,7 +172,20 @@ setCameraRetryHandler(() => {
     const plan = retryPlanFor({
         cameraRefused: cameraWasRefused(),
         microphoneRequested: get(requestedMicrophoneState),
+        microphoneRefused: microphoneWasRefused(),
     });
+    if (plan.camera && plan.microphone) {
+        // Both were switched off by one refusal: back on in one change, so that the browser asks one question
+        requestedCameraState.disableWebcam();
+        batchGetUserMediaStore.startBatch();
+        try {
+            requestedCameraState.enableWebcam();
+            requestedMicrophoneState.enableMicrophone();
+        } finally {
+            batchGetUserMediaStore.commitChanges();
+        }
+        return;
+    }
     if (plan.camera) {
         requestedCameraState.disableWebcam();
         requestedCameraState.enableWebcam();
@@ -949,7 +972,10 @@ export const rawLocalStreamStore = derived<[typeof mediaStreamConstraintsStore],
                         } finally {
                             batchGetUserMediaStore.commitChanges();
                         }
-                        if (constraints.audio) microphoneFailure = undefined;
+                        if (constraints.audio) {
+                            microphoneFailure = undefined;
+                            clearMicrophoneRefused();
+                        }
                         hideHelpCameraSettings();
                         return stream;
                     } catch (e) {
@@ -1008,6 +1034,7 @@ export const rawLocalStreamStore = derived<[typeof mediaStreamConstraintsStore],
                                 try {
                                     if (!mayAsk && !working && microphoneStillWaits()) {
                                         requestedMicrophoneState.setForNewRequest(false);
+                                        markMicrophoneRefused();
                                     }
                                     // Not over a camera choice made while the browser was being asked
                                     if (cameraStillWaits()) requestedCameraState.disableWebcam();
