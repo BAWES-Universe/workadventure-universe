@@ -266,6 +266,24 @@ describe('a turn spoken on a linked device', () => {
         expect(await run(h, h.ticket({ turnId: 'dev:d1:s1:two' }))).toMatchObject({ state: 'done' });
     });
 
+    it('says nothing about a turn that was sent again when the earlier try ends late', async () => {
+        const h = harness({ limits: { deadlineMs: 30 } });
+        h.ports.noReply = vi.fn();
+        const first = gate<TalkAnswer>();
+        const second = gate<TalkAnswer>();
+        h.talk.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise);
+        const { turnId } = redeemed();
+        expect(await run(h)).toMatchObject({ state: 'failed', reason: 'failed' });
+        const again = h.ticket();
+        expect(await h.turns.submit(again, read())).toEqual({ ok: true });
+        await vi.waitFor(() => expect(h.talk).toHaveBeenCalledTimes(2));
+        first.release({ failed: true });
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(h.ports.noReply).not.toHaveBeenCalled();
+        second.release({ failed: true });
+        await vi.waitFor(() => expect(h.ports.noReply).toHaveBeenCalledExactlyOnceWith(BOT, turnId));
+    });
+
     it.each<[string, TalkAnswer]>([
         ['gave up', { failed: true }],
         ['answered all the same', { text: 'Done.' }],

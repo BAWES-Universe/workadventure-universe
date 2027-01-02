@@ -57,7 +57,9 @@ describe('the report of what a model call used', () => {
     it.each([
         ['Orbit refusing the report', 400, { error: 'botId and providerId are required' }, 'refused'],
         ['Orbit not knowing the provider', 404, { error: 'Provider not found' }, 'refused'],
+        ['Orbit turning a work report down', 400, { error: 'Invalid work report' }, 'refused'],
         ['a proxy with no Orbit behind it', 404, '404 page not found', false],
+        ['something in between answering in its own words', 404, { error: 'upstream route unavailable' }, false],
         ['a token turned down', 401, { error: 'Unauthorized' }, false],
         ['Orbit not having saved it', 503, { error: 'Could not save usage' }, false],
     ])('says whether sending again could help: %s', async (_case, status, data, answer) => {

@@ -362,6 +362,8 @@ export interface BotAccessAnswer {
 
 /** Orbit failing a direct message's access check is reported to Sentry at most this often, not once per message. */
 const DM_ACCESS_REPORT_EVERY_MS = 60_000;
+/** What Orbit answers to a usage report it will never take (`POST /api/bots/ai-usage`). */
+const USAGE_REFUSALS = new Set<unknown>(['botId and providerId are required', 'Provider not found', 'Invalid work report']);
 let lastDmAccessReportAt = 0;
 
 /** What a Brick that cannot answer people where it visits or lives says to them (#2005): its owner's own key is not lent to this place. */
@@ -3929,9 +3931,9 @@ export class AdminApiService {
                 console.error('[AdminApiService] Error message:', error.message);
             }
             // Said to the caller: work one Brick does for another goes no further on a call Orbit has not counted. Orbit's own
-            // 400 or 404 is an answer that sending again can't change. The same number from a proxy, with Orbit away, is not
+            // refusals are answers that sending again can't change. Any other 400 or 404 may be from something between, with Orbit away
             const status = error.response?.status;
-            if ((status === 400 || status === 404) && typeof error.response?.data?.error === 'string') return 'refused';
+            if ((status === 400 || status === 404) && USAGE_REFUSALS.has(error.response?.data?.error)) return 'refused';
             return false;
         }
     }

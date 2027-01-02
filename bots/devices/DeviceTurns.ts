@@ -119,6 +119,8 @@ export type Submitted = { ok: true } | { ok: false; status: number; reason: Turn
 
 export class DeviceTurns {
     private readonly turns = new Map<string, Turn>();
+    /** The newest try of each turn whose work has not ended yet. */
+    private readonly latest = new Map<string, Turn>();
     /** Which turn each ticket seen opens. A ticket is kept only as its digest. */
     private readonly byTicket = new Map<string, Turn>();
     /** Recordings being read now. */
@@ -257,6 +259,7 @@ export class DeviceTurns {
             changedAt: this.now(),
         };
         this.turns.set(redeemed.turnId, turn);
+        this.latest.set(redeemed.turnId, turn);
         this.byTicket.set(digest, turn);
         const taken = turn;
         const held = redeemed;
@@ -271,7 +274,12 @@ export class DeviceTurns {
             deadline.unref?.();
         });
         // Whatever happens to it, a heard turn no reply was asked for stops counting as one on its way
-        const work = this.run(taken, held, bytes).finally(() => this.ports.noReply?.(held.botId, held.turnId));
+        // Sent again, a turn is a new try under the same id: a try it replaced has nothing left to say about it
+        const work = this.run(taken, held, bytes).finally(() => {
+            if (this.latest.get(held.turnId) !== taken) return;
+            this.latest.delete(held.turnId);
+            this.ports.noReply?.(held.botId, held.turnId);
+        });
         this.working.add(work);
         const forget = () => void this.working.delete(work);
         void work.then(forget, forget);

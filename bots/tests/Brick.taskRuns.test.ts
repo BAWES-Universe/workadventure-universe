@@ -806,6 +806,38 @@ describe('each model call of a run is on the books, one row each, under the runâ
         }
     });
 
+    const workReports = async (answers: Array<boolean | 'refused'>) => {
+        const { ai } = service([[{ content: '', done: false, toolCalls: [{ id: 'r', name: 'read_web_page', arguments: '{}' }] }, done(50)]]);
+        const sent: any[] = [];
+        const trackAIUsage = vi.fn(async (report: unknown) => {
+            sent.push(report);
+            return answers[Math.min(sent.length, answers.length) - 1];
+        });
+        delete (ai as unknown as { trackUsage?: unknown }).trackUsage;
+        Object.assign(ai, { adminApiService: { trackAIUsage } });
+        vi.useFakeTimers();
+        try {
+            const run = ai.runBrickTask({ ...base, maxSteps: 1, usage: { ...base.usage, runId: 'work:run-1' }, permit: async () => true, runTool: async () => '{"ok":true}' });
+            await vi.advanceTimersByTimeAsync(20 * 60_000);
+            return { sent, ended: (await run).ended };
+        } finally {
+            vi.useRealTimers();
+        }
+    };
+
+    it('sends a report of work for another Brick again under the id it had', async () => {
+        const { sent } = await workReports([false, false, true]);
+        expect(sent).toHaveLength(3);
+        expect(new Set(sent.map((report) => report.reportId)).size).toBe(1);
+        expect(sent[0].reportId).toEqual(expect.any(String));
+    });
+
+    it('sends a report of work for another Brick once when the answer cannot change, and goes no further', async () => {
+        const { sent, ended } = await workReports(['refused']);
+        expect(sent).toHaveLength(1);
+        expect(ended).toBe('uncounted');
+    });
+
     it('asks to let a model call in only before a model call when the caller asks something else before a tool', async () => {
         const { ai } = service([[{ content: '', done: false, toolCalls: [{ id: 'f', name: 'finish_check', arguments: '{}' }] }, done(50)]]);
         let asked = 0;

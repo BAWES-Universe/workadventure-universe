@@ -381,7 +381,9 @@ function sentOnlyTo(options: TurnOptions | undefined, playerId: number | undefin
 /** `unasked`: the model was never asked, so nothing was bought. */
 export type TalkAnswer = { text: string } | { replyLimit: ReplyLimitReached } | { failed: true; unasked?: true };
 
-type UsageTalker = { channel: 'dm' | 'nearby' | 'task'; userId?: string; isGuest?: boolean; greeting?: boolean; runId?: string; eventId?: string; imageRead?: boolean; replyId?: string };
+type UsageTalker = { channel: 'dm' | 'nearby' | 'task'; userId?: string; isGuest?: boolean; greeting?: boolean; runId?: string; eventId?: string; imageRead?: boolean; replyId?: string;
+    /** Given by a caller that sends a report again itself: every try is the same report. */
+    reportId?: string };
 
 /**
  * Whose look at an image Universe AI's vision takes (G7): the bot and the person who sent or opened it. The look is reported as that person's
@@ -4346,7 +4348,7 @@ ${toolsOffClosing()}`;
         metadata: AIUsageMetadata,
         turn: TurnCost | null,
         talker?: UsageTalker
-    ): Promise<boolean> {
+    ): Promise<boolean | 'refused'> {
         // The report takes the reply's held place over, once Orbit has it. A failed try leaves it: the reply may be written again,
         // and the end of the turn gives it back
         const replyId = talker?.replyId && !metadata.error ? talker.replyId : undefined;
@@ -4396,10 +4398,9 @@ ${toolsOffClosing()}`;
             const send = () => this.adminApiService.trackAIUsage(report);
 
             // Work one Brick does for another is sent again its own way (countWorkCall), never both
-            let counted: boolean;
+            let counted: boolean | 'refused';
             if (talker?.runId?.startsWith('work:')) {
-                const answer = await send();
-                counted = answer !== false && answer !== 'refused';
+                counted = await send();
             } else {
                 counted = await this.usageReports.send(send, (saved) => {
                     if (!replyId) return;
@@ -4408,7 +4409,7 @@ ${toolsOffClosing()}`;
                 });
             }
 
-            if (counted && (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true')) {
+            if (counted === true && (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true')) {
                 console.log(`[AIService] Usage tracked successfully for ${providerId}`);
             }
             return counted;
@@ -4428,23 +4429,30 @@ ${toolsOffClosing()}`;
      * A call one Brick made for another has to be counted before it makes the next one. Orbit keeps the same report sent twice as one
      * call, so it is sent again. False when it still could not be: no further model call is made, and the report goes on being sent later.
      */
-    private async countWorkCall(send: () => Promise<boolean>): Promise<boolean> {
+    private async countWorkCall(send: () => Promise<boolean | 'refused'>): Promise<boolean> {
         const wait = (ms: number) =>
             new Promise<void>((resolve) => {
                 const timer = setTimeout(resolve, ms);
                 timer.unref?.();
             });
+        const notCounted = () => console.error('[AIService] A call made for another Brick could not be counted');
+        // 'refused' is Orbit's last word: sending it again can't change it
+        let answer = await send();
         for (const ms of WORK_USAGE_AGAIN_MS) {
-            if ((await send()) !== false) return true;
+            if (answer !== false) break;
             await wait(ms);
+            answer = await send();
         }
-        if ((await send()) !== false) return true;
+        if (answer === 'refused') notCounted();
+        if (answer !== false) return answer === true;
         void (async () => {
             for (const ms of WORK_USAGE_LATE_MS) {
                 await wait(ms);
-                if ((await send()) !== false) return;
+                const late = await send();
+                if (late === true) return;
+                if (late === 'refused') break;
             }
-            console.error('[AIService] A call made for another Brick could not be counted');
+            notCounted();
         })();
         return false;
     }
@@ -5783,6 +5791,8 @@ ${toolsOffClosing()}`;
             // The call's own row, whether it worked or not: a call that was made was paid for, and one that never started adds a zero
             const summary = ledger.summary();
             const latency = Date.now() - startedAt;
+            // Work for another Brick is reported again from here (countWorkCall): one id for the call, however often it is sent
+            const reportId = opts.usage.runId.startsWith('work:') ? randomUUID() : undefined;
             const report = () => this.trackUsage(
                 opts.botId,
                 config.providerId,
@@ -5795,7 +5805,7 @@ ${toolsOffClosing()}`;
                     error: errored,
                 },
                 summary,
-                { channel: 'task', runId: opts.usage.runId, eventId: `${opts.usage.attempt}.${round}`, ...(opts.usage.userId ? { userId: opts.usage.userId } : {}) }
+                { channel: 'task', runId: opts.usage.runId, eventId: `${opts.usage.attempt}.${round}`, ...(opts.usage.userId ? { userId: opts.usage.userId } : {}), ...(reportId ? { reportId } : {}) }
             );
             // Only work one Brick does for another goes no further uncounted. A goal's or task's waits for one try, and its report goes on being sent by itself
             let uncounted = false;
