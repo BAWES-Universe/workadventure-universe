@@ -100,6 +100,47 @@ describe("Discover in Share", () => {
         /* eslint-enable no-await-in-loop */
     });
 
+    it("keeps the tap when another window is looked at before the publish lands", async () => {
+        const result = { discover: checking };
+        const landed = { ...page, changes: false };
+
+        // Still away when it lands: asked for there and then, once
+        const away = await fixture(off, { kind: "notPublished" });
+        away.client.setDiscover.mockResolvedValue(result);
+        away.controller.turnOnNext();
+        away.controller.connect(false, { kind: "notPublished" }, "en-US");
+        await away.controller.publishedAway();
+        expect(away.client.setDiscover.mock.calls).toEqual([["summer", { on: true }]]);
+        away.client.getDiscoverStatus.mockResolvedValue({ discover: checking });
+        away.controller.connect(true, landed, "en-US");
+        await flush();
+        expect(away.client.setDiscover).toHaveBeenCalledTimes(1);
+
+        // Back before it lands: asked once the publish is seen, as if they had never left
+        const back = await fixture(off, { kind: "notPublished" });
+        back.controller.turnOnNext();
+        back.controller.connect(false, { kind: "notPublished" }, "en-US");
+        back.controller.connect(true, { kind: "notPublished" }, "en-US");
+        await flush();
+        back.controller.connect(true, landed, "en-US");
+        await flush();
+        await back.controller.publishedAway();
+        expect(back.client.setDiscover.mock.calls).toEqual([["summer", { on: true }]]);
+
+        // Away, and Orbit did not confirm it: asked again on return
+        const lost = await fixture(off, { kind: "notPublished" });
+        lost.controller.turnOnNext();
+        lost.controller.connect(false, { kind: "notPublished" }, "en-US");
+        lost.client.setDiscover.mockRejectedValueOnce(new Error("offline"));
+        await lost.controller.publishedAway();
+        lost.controller.connect(true, landed, "en-US");
+        await flush();
+        expect(lost.client.setDiscover.mock.calls).toEqual([
+            ["summer", { on: true }],
+            ["summer", { on: true }],
+        ]);
+    });
+
     it.each(["none", "notPublished", "live"] as const)("blocks On for %s without widening access", async (kind) => {
         const { controller, client } = await fixture(off, { kind });
         expect(canTurnOn({ kind }, true, false)).toBe(false);

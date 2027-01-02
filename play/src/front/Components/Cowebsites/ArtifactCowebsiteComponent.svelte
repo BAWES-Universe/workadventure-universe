@@ -1497,6 +1497,7 @@
         if (publishState.kind === "published") return;
         // Nothing went out, so nothing is listed later by itself
         if (!(await publishByLink())) discovery.forget();
+        else await discovery.publishedAway();
     }
 
     /** "Stop sharing": it leaves Discover, the link stops, and it is kept as asked. */
