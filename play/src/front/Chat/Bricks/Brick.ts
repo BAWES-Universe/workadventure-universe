@@ -455,40 +455,6 @@ export function readNewJobOffer(
     return { title, ...(fields.ask === true ? { ask: true as const } : {}), ...(running ? { running } : {}) };
 }
 
-/** On the one message a maker's Brick sends about a page Discover turned down: which page, and why. */
-export const DISCOVER_NOTICE_KEY = "universe.discover_notice";
-
-const DISCOVER_REASONS = [
-    "policy_scam",
-    "policy_hate",
-    "policy_violence",
-    "policy_sexual",
-    "policy",
-    "secret_found",
-] as const;
-
-export interface DiscoverNotice {
-    artifact: string;
-    reason: (typeof DISCOVER_REASONS)[number];
-    title: string;
-}
-
-/** The page a Brick's "isn't on Discover" message is about; undefined for anyone else's message or one not understood. */
-export function readDiscoverNotice(
-    sender: string | null | undefined,
-    content: Record<string, unknown>
-): DiscoverNotice | undefined {
-    const notice = content[DISCOVER_NOTICE_KEY];
-    if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.text") return undefined;
-    if (!notice || typeof notice !== "object") return undefined;
-    const fields = notice as Record<string, unknown>;
-    const reason = DISCOVER_REASONS.find((one) => one === fields.reason);
-    const title = text(fields.title, JOB_TITLE_MAX);
-    const artifact = typeof fields.artifact === "string" ? fields.artifact : "";
-    if (!reason || !title || !/^[\w-]{1,64}$/.test(artifact)) return undefined;
-    return { artifact, reason, title };
-}
-
 /** A Brick's offer to connect an App (game #2001), on its own message after an answer: "Connect your calendar?". */
 export const APP_OFFER_KEY = "universe.app_offer";
 /** What the game sends the room once the person connected an App from that card: the Brick carries on with what they asked. */

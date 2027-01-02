@@ -175,9 +175,6 @@ export interface FeltChange {
     wounds: EmotionalWound[];
 }
 
-/** What one reply's turn keeps for itself: the id its place is held under, and whether its line was said aloud. */
-export type ReplyTurn = { replyId?: string; saidAloud?: boolean };
-
 export interface BotPlayerMemory {
     // UUID matching fields (for persistence across sessions)
     userUuid: string; // REQUIRED - WorkAdventure UUID
@@ -225,8 +222,6 @@ export interface BotPlayerMemory {
     pendingWork?: string;
     /** When that message was written (its `origin_server_ts`). Runtime only. */
     dmEventTs?: number;
-    /** This direct message is a voice note that already waited for room: its limit card comes at once. */
-    dmCardAtOnce?: boolean;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
     /** Writes the card of a saved change to how much it says down as owed, and gives the id it is sent under. Runtime only. */
@@ -240,8 +235,6 @@ export interface BotPlayerMemory {
     newJobAskedLine?: string;
     /** The reply cards (`show_cards`) this turn made: they go out with the reply as its `universe.blocks` field. Runtime only. */
     pendingCards?: import('../ai/ReplyCards').PendingCards;
-    /** The reply being made to this person's newest message: the id its place in their limits is held under. Runtime only. */
-    replyTurn?: ReplyTurn;
     /** The web addresses (by `linkKey`) this turn's own web lookups (page reading, a search) showed the Brick: a card's picture is looked for only at one of them. Runtime only. */
     linksSeen?: Set<string>;
     /**

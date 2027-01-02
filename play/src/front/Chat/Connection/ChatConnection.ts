@@ -4,8 +4,10 @@ import type { MapStore } from "@workadventure/store-utils";
 import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import type { AnswersCard } from "@workadventure/shared-utils/src/AnswerSetting";
-import type { AppOffer, BrickOffer, DiscoverNotice, GuestChatLine, MadeBrick } from "../Bricks/Brick";
+import type { BrickTellCard } from "../Bots/BrickTellCard";
+import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
+import type { BotHeld } from "../Bots/BotHeld";
 import type { BrickWorkNote } from "../Bricks/BrickWork";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
 import type { BotRoomLink } from "../Bots/BotRoomLink";
@@ -236,8 +238,12 @@ export interface ChatMessage {
     botStatusAt?: number;
     /** Set when a bot's reply names the room it lives in: a card under the message takes you there. */
     roomLink?: BotRoomLink;
+    /** The buttons under something a Brick tells its owner. */
+    tellCard?: BrickTellCard;
     /** Set when a bot did not answer because the person reached a reply limit (#1159): drawn as the fixed card. */
     replyLimit?: BotReplyLimit;
+    /** Set when a Brick says a goal or task of the person's waits for usage: drawn as its short card. */
+    held?: BotHeld;
     /** Set when the owner's own AI key refused a Brick's reply (or three in a row): drawn as the plain-reason card with a way out. */
     keyRefused?: BotKeyRefused;
     /** Set when a bot says a tool's sign-in expired and this person manages it (#1819): drawn as a card pinned above the message box. */
@@ -267,6 +273,8 @@ export interface ChatMessage {
     answeredNearby?: boolean;
     /** Set on a Brick's fixed "what I can do" answer (#1995): while it is the newest message, its ideas show above the message box. */
     brickIdeas?: boolean;
+    /** The words of a Brick's reply the person stopped: a "Stopped" mark under them. */
+    stopped?: boolean;
     /** The Bricks a Brick made while writing this answer (#1996): each is one tap from its chat, under the answer. */
     brickMade?: MadeBrick[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"): "Sent to the Universe team" under it. */
@@ -302,8 +310,6 @@ export interface ChatMessage {
      * card above the message box with one button, "Start a new job". Nothing was started.
      */
     newJobOffer?: { title: string; ask?: true; running?: string };
-    /** Set on a Brick's one message about a page Discover turned down: its words are drawn in the reader's language, with its buttons. */
-    discoverNotice?: DiscoverNotice;
     /** Set when a bot's direct message is a card that waits for one answer (#1657): pinned above the message box while
      * it waits, then drawn in the chat as it ended. The bot server edits the same notice. */
     ask?: Readable<BotAsk | undefined>;

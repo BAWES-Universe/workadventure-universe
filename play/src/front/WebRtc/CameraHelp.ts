@@ -20,13 +20,18 @@ export function cameraHelpKindFor(env: InstallEnvironment): CameraHelpKind {
 }
 
 /**
- * What "Try again" asks the browser for. A camera the browser refused is asked for again. A camera the player had off
- * stays off when only the microphone was refused: only the microphone is asked for again.
+ * What "Try again" asks the browser for. A camera the browser refused is asked for again, and with it a microphone that
+ * the same refusal switched off. A camera the player had off stays off when only the microphone was refused: only the
+ * microphone is asked for again.
  */
-export function retryPlanFor(state: { cameraRefused: boolean; microphoneRequested: boolean }): {
+export function retryPlanFor(state: {
+    cameraRefused: boolean;
+    microphoneRequested: boolean;
+    microphoneRefused?: boolean;
+}): {
     camera: boolean;
     microphone: boolean;
 } {
-    if (state.cameraRefused) return { camera: true, microphone: false };
+    if (state.cameraRefused) return { camera: true, microphone: state.microphoneRefused === true };
     return { camera: false, microphone: state.microphoneRequested };
 }

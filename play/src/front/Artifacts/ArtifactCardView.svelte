@@ -13,7 +13,6 @@
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "./artifactChatContext";
     import { refreshLinkedArtifactCard } from "./artifactLinkCard";
     import { openArtifactFromCard } from "./openArtifact";
-    import { newestCards, picturesForgotten, sawCard } from "./cardVersions";
     import Cover from "./Discover/Cover.svelte";
     import { whenLabel } from "./whenLabel";
 
@@ -55,12 +54,8 @@
     }
 
     let updatedAt: string | undefined;
-    let newer = false;
-    $: sawCard(shownCard.id, shownCard.version);
-    // Orbit calls only the latest version new. A later card on screen says so sooner than asking again would.
-    $: isNewest = shownCard.version >= ($newestCards.get(shownCard.id) ?? 0);
     $: linkMaker = shownCard.maker ?? makerName;
-    $: preview = { subjectId: shownCard.id, version: shownCard.version, asked: $picturesForgotten };
+    $: preview = { subjectId: shownCard.id, version: shownCard.version };
     $: kind = shownCard.kind;
     $: kindName = artifactKindName(kind, $LL);
     $: KindIcon =
@@ -70,7 +65,6 @@
         fromLink && linkMaker ? { maker: linkMaker, owner: shownCard.owner, yours: shownCard.yours } : undefined,
         updatedAt,
         shownCard.version,
-        newer && isNewest,
         $LL
     );
 
@@ -79,12 +73,10 @@
         linked: ArtifactMakers | undefined,
         updatedAt: string | undefined,
         version: number,
-        newer: boolean,
         texts: typeof $LL
     ): string {
         const words = texts.chat.artifacts;
         if (linked) return words.cardBy({ kind, by: artifactCredit(linked, words) });
-        if (newer) return words.cardNotPublished();
         const when = updatedAt ? whenLabel(updatedAt) : "";
         if (!updatedAt || !when) return words.cardVersion({ kind, version });
         if (Date.now() - Date.parse(updatedAt) < 2 * 60_000) return words.cardUpdatedNow({ kind });
@@ -107,15 +99,7 @@
 </script>
 
 <div class="artifact-card" class:open={isOpen} class:mine>
-    <Cover
-        item={preview}
-        format={kind ?? "page"}
-        chatCard
-        {blocked}
-        chat={chatOf?.()}
-        bind:date={updatedAt}
-        bind:newer
-    />
+    <Cover item={preview} format={kind ?? "page"} chatCard {blocked} chat={chatOf?.()} bind:date={updatedAt} />
     <!-- Its hit area covers the whole card, the picture too -->
     <button
         type="button"
@@ -206,10 +190,6 @@
         overflow: hidden;
         overflow-wrap: anywhere;
         text-align: start;
-    }
-    /* A title in another script stays on the reading side, with its line */
-    :global([dir="rtl"]) .name {
-        text-align: right;
     }
     .sub {
         display: flex;

@@ -64,7 +64,7 @@ export interface NoteHearingService {
      */
     canHear(botId: string): Promise<boolean>;
     /** Tells hearing what a bot's reply would run on (the bot server's AI service knows). */
-    useReplySource(source: ReplySourceOf, waitSeconds?: (botId: string) => number): void;
+    useReplySource(source: ReplySourceOf): void;
     /** Keeps deleting what the hearing provider still holds, until it confirms. */
     startCleaning(): void;
     readonly limits: NoteLimits;
@@ -137,7 +137,6 @@ export function buildNoteHearing(admin: AdminApiService, env: NodeJS.ProcessEnv 
 
     // Now: every bot hears, apart from talking live, reserved at Orbit before anything is paid (NoteTurns)
     let replySource: ReplySourceOf = async () => null;
-    let replyWait: ((botId: string) => number) | undefined;
     let longest: { at: number; value: number | undefined } | undefined;
     const turns = new NoteTurns({
         orbit: admin,
@@ -188,9 +187,7 @@ export function buildNoteHearing(admin: AdminApiService, env: NodeJS.ProcessEnv 
             } catch {
                 source = undefined;
             }
-            // Read after the source: asking for that is what brings the bot's limits
-            const waitSeconds = replyWait?.(botId);
-            const who: NoteSender = { userId: sender.userId, ...(sender.isGuest !== undefined ? { isGuest: sender.isGuest } : {}), ...(source ? { source } : {}), ...(waitSeconds !== undefined ? { waitSeconds } : {}) };
+            const who: NoteSender = { userId: sender.userId, ...(sender.isGuest !== undefined ? { isGuest: sender.isGuest } : {}), ...(source ? { source } : {}) };
             return turns.hear(botId, messageId, clip, who, onStart);
         },
         canHear: async (botId) => {
@@ -198,9 +195,8 @@ export function buildNoteHearing(admin: AdminApiService, env: NodeJS.ProcessEnv 
             if (which === 'before') return before.canHear(botId);
             return which === 'now' && turns.canHear(botId);
         },
-        useReplySource: (source, waitSeconds) => {
+        useReplySource: (source) => {
             replySource = source;
-            replyWait = waitSeconds;
         },
         startCleaning: () => turns.startCleaning(),
         guest: turns,
