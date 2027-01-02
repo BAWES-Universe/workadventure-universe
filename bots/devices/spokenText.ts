@@ -97,8 +97,11 @@ export interface Spoken {
     more: boolean;
 }
 
-/** The first one or two sentences of an answer. Two only when both fit on the board. */
-export function spokenFrom(answer: string): Spoken {
+/**
+ * The first one or two sentences of an answer. Two only when both fit on the board. `voiced`: what the voice took of them,
+ * when its own limit cut them shorter: the words that were cut are then to be read.
+ */
+export function spokenFrom(answer: string, voiced?: string): Spoken {
     const plain = plainWords(answer);
     const sentences = plain
         .split(/(?<=[.!?؟…])\s+|(?<=[。！？])|\n+/u)
@@ -107,7 +110,7 @@ export function spokenFrom(answer: string): Spoken {
     const [first = '', second] = sentences;
     const both = second ? `${first} ${second}` : first;
     const chosen = Array.from(both).length <= CAPTION_MAX ? both : first;
-    const said = cutAtWord(chosen, SPOKEN_MAX);
+    const said = voiced ?? cutAtWord(chosen, SPOKEN_MAX);
     const caption = cutAtWord(said, CAPTION_MAX);
     // What is said is the start of the sentences put together, but for the ellipsis of a cut one
     const after = sentences

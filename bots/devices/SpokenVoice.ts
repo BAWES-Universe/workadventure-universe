@@ -32,6 +32,8 @@ export interface SpeakInput {
     signal?: AbortSignal;
     /** Asked right before the provider is: false once the turn may not be worked on any more. */
     stillOn?: () => Promise<boolean>;
+    /** Told the words as the provider is given them: the voice's own limit can cut them shorter than `text`. */
+    sending?: (text: string) => void;
 }
 
 /** Orbit's side of one turn's sound. */
@@ -171,6 +173,7 @@ export class SpokenVoice {
             }
 
             asked = true;
+            input.sending?.(text);
             const heard = await this.ports.preview(
                 {
                     speech: chosen.speech,

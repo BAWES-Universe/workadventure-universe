@@ -471,15 +471,18 @@ export class DeviceTurns {
     private async answer(turn: Turn, held: RedeemedTurn, text: string): Promise<void> {
         if (!(await this.goOn(turn))) return;
         const spoken = spokenFrom(text);
+        let voiced = spoken.said;
         const sound = spoken.said
-            ? await this.ports.speak({ botId: held.botId, userId: held.person.uuid, turnId: held.turnId, text: spoken.said, defaultVoice: held.defaultVoice, signal: turn.stop.signal, stillOn: () => this.goOn(turn) })
+            ? await this.ports.speak({ botId: held.botId, userId: held.person.uuid, turnId: held.turnId, text: spoken.said, defaultVoice: held.defaultVoice, signal: turn.stop.signal, stillOn: () => this.goOn(turn), sending: (words) => (voiced = words) })
             : null;
         if (turn.stop.signal.aborted) return;
         if (sound) this.keepSound(turn, sound);
         const lang = boardLanguage(spoken.said);
+        // `words` is what is heard: where the voice took less, what it left out is read instead. The caption stays as it was
+        const read = sound && voiced !== spoken.said ? spokenFrom(text, voiced) : spoken;
         this.set(turn, {
             state: 'done',
-            answer: { caption: spoken.caption, more: spoken.more, ...(spoken.said ? { words: spoken.said } : {}), ...(spoken.rest ? { rest: spoken.rest } : {}), ...(lang ? { lang } : {}) },
+            answer: { caption: spoken.caption, more: read.more, ...(read.said ? { words: read.said } : {}), ...(read.rest ? { rest: read.rest } : {}), ...(lang ? { lang } : {}) },
             ...(turn.sound ? { sound: { bytes: turn.sound.byteLength, sha256: digestOf(turn.sound) } } : {}),
         });
     }

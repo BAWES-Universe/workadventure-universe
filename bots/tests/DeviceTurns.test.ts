@@ -7,6 +7,7 @@ import { createServer, type Server } from 'node:http';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_LIMITS, DeviceTurns, maxBytesFor, type DeviceTurnsLimits, type DeviceTurnsPorts, type RedeemedTurn, type TurnView } from '../devices/DeviceTurns';
+import type { SpeakInput } from '../devices/SpokenVoice';
 import { PassThrough } from 'node:stream';
 import type { TalkAnswer } from '../ai/AIService';
 import { createDeviceTurnRoutes, readUpTo } from '../devices/deviceRoutes';
@@ -52,7 +53,7 @@ function harness(over: { transcript?: string; answer?: TalkAnswer; heard?: Spoke
         roomToSpeakIn: vi.fn(async () => ({ ok: true as const, roomId: ROOM })),
         deliverSpokenReply: vi.fn(async () => undefined),
     };
-    const speak = vi.fn(async (): Promise<Buffer | null> => MP3);
+    const speak = vi.fn(async (_input?: SpeakInput): Promise<Buffer | null> => MP3);
     const live = vi.fn(async (): Promise<boolean | null> => true);
     const replySource = vi.fn(async (): Promise<'universe-ai' | 'provider' | 'own-key' | null> => 'universe-ai');
     const ports: DeviceTurnsPorts = {
@@ -122,6 +123,16 @@ describe('a turn spoken on a linked device', () => {
         expect(h.notes.answered).toHaveBeenCalledExactlyOnceWith('note-1', 1, ANSWER);
         expect(h.speak).toHaveBeenCalledWith(expect.objectContaining({ text: 'It is noon. Have a good day.', userId: 'uuid-sara' }));
         expect(h.logs.join('\n')).not.toContain('Kuwait');
+    });
+
+    it('shows as said only what the voice took, and the cut words with the rest', async () => {
+        const h = harness();
+        h.speak.mockImplementation(async (input) => {
+            input?.sending?.('It is noon. Have…');
+            return MP3;
+        });
+        const view = await run(h);
+        expect(view.answer).toMatchObject({ words: 'It is noon. Have…', rest: 'a good day. Anything else?', caption: 'It is noon. Have a good day.', more: false });
     });
 
     it.each(['كم الساعة في الكويت؟', 'what time is it in Kuwait?', 'قولي لي the time in Kuwait'])('passes "%s" to the model unchanged', async (words) => {
