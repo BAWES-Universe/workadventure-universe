@@ -347,6 +347,46 @@ describe('messages that wait', () => {
     });
 });
 
+describe('what waits behind a reply', () => {
+    const edit = (id: string, body: string) => ({ 'm.new_content': { msgtype: 'm.text', body }, 'm.relates_to': { rel_type: 'm.replace', event_id: id } });
+
+    it('a quick answer not yet said is dropped when its question is edited or deleted: the edit is answered, the deleted one is not', async () => {
+        const c = await chat(() => ({ action: 'answer', message: 'Four.' }));
+        const first = await c.begin();
+        const edited = await c.say('what is 2+2?');
+        const deleted = await c.say('and 3+1?');
+        await vi.waitFor(() => expect(c.classified).toHaveBeenCalledTimes(2));
+        await c.say('* what is 3+3?', edit(edited, 'what is 3+3?'));
+        await c.put({ type: 'm.room.redaction', room_id: ROOM, sender: ALICE, event_id: '$gone', content: { redacts: deleted } });
+        first.finish();
+        await c.started(2);
+        expect(c.writing[1].text).toBe('what is 3+3?');
+        c.writing[1].finish('Six.');
+        await c.lines('Six.');
+        await c.quiet();
+        expect(c.sent).not.toContain('Four.');
+        expect(c.writing).toHaveLength(2);
+    });
+
+    it('answers a reply to a message on its own, and says when several messages were joined into one request', async () => {
+        const c = await chat(() => ({ action: 'queue', message: '' }));
+        const first = await c.begin();
+        await c.say('and a score');
+        await c.say('and a title');
+        await c.say('make this one shorter', { 'm.relates_to': { 'm.in_reply_to': { event_id: '$card' } } });
+        await vi.waitFor(() => expect(c.classified).toHaveBeenCalledTimes(3));
+        first.finish();
+        await c.started(2);
+        expect(c.writing[1].text).toBe('and a score\nand a title');
+        expect(c.deps.reply.mock.calls[1][4].joined).toBe(true);
+        c.writing[1].finish();
+        await c.started(3);
+        expect(c.writing[2].text).toBe('make this one shorter');
+        expect(c.deps.reply.mock.calls[2][4].joined).toBeUndefined();
+        c.writing[2].finish();
+    });
+});
+
 describe('many messages during one reply', () => {
     it('are each read by the classifier, and "stop" still stops', async () => {
         const t = await chat(() => ({ action: 'answer', message: 'yes' }));
@@ -526,5 +566,21 @@ describe('when the message reaches another bot server', () => {
         first.finish();
         await other.quiet();
         expect(other.writing).toHaveLength(0);
+    });
+
+    it("claims neither a stop nor a finish when the store doesn't answer the Stop: the message gets its turn", async () => {
+        const records = createMemoryReplyRecords();
+        const writer = await chat(() => ({ action: 'queue', message: '' }), records);
+        const silent: ReplyRecords = { ...records, stop: () => new Promise<never>(() => undefined) };
+        const other = await chat(() => ({ action: 'cancel', message: 'Stopped.' }), silent);
+        const first = await writer.begin();
+
+        await other.say('leave it');
+        await vi.waitFor(() => expect(other.writing).toHaveLength(1), { timeout: 4_000 });
+        expect(other.writing[0].text).toBe('leave it');
+        expect(other.sent).toEqual([]);
+        expect(first.signal.aborted).toBe(false);
+        other.writing[0].finish();
+        first.finish();
     });
 });

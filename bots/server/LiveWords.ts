@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import type { ServerResponse } from 'http';
 import type { LiveWordsMessage } from '@workadventure/messages';
 import { batchAppend, batchFlush, createBatchState } from '../ai/StreamBatcher';
@@ -12,14 +13,17 @@ export const LIVE_ID = 'universe.live_reply';
 export const STOPPED_KEY = 'universe.stopped';
 
 /** What one bot server tells the others: that a tab is open here (or no longer), or a piece of a reply for a tab open there. */
-export type LiveRelayed = { to: string; open?: boolean; packet?: LiveWordsMessage };
+export type LiveRelayed = { to: string; open?: boolean; from?: string; packet?: LiveWordsMessage };
 /** A tab another server holds is forgotten when it stops saying so (it says so on every heartbeat). */
 const ELSEWHERE_MS = 45_000;
 
 export class LiveWords {
     private readonly readers = new Map<string, { reader: Reader; writing?: string }>();
-    /** Chats whose tab is open on another bot server, and when that server last said so. */
-    private readonly elsewhere = new Map<string, number>();
+    /** Chats whose tab is open on another bot server: which servers hold one, and when each last said so. */
+    private readonly elsewhere = new Map<string, Map<string, number>>();
+    private sweeping?: ReturnType<typeof setInterval>;
+    /** Which server is speaking: its own, so closing a tab here never forgets one that is open elsewhere. */
+    private readonly self = randomUUID();
     private relay?: (message: LiveRelayed) => void;
 
     /** With several bot servers, a chat's tab may be open on another one than its reply is written on: this is how they tell each other. */
@@ -28,7 +32,7 @@ export class LiveWords {
     }
 
     /** What another server said. */
-    heard({ to, open, packet }: LiveRelayed): void {
+    heard({ to, open, from = '', packet }: LiveRelayed): void {
         if (typeof to !== 'string') return;
         if (packet) {
             const subscription = this.readers.get(to);
@@ -38,13 +42,44 @@ export class LiveWords {
             } catch {
                 // Losing a reader never stops generation or affects the saved message.
             }
-        } else if (open) this.elsewhere.set(to, Date.now());
-        else this.elsewhere.delete(to);
+        } else if (open) this.remember(to, from);
+        else this.forget(to, from);
+    }
+
+    private remember(to: string, from: string): void {
+        let holders = this.elsewhere.get(to);
+        if (!holders) this.elsewhere.set(to, (holders = new Map()));
+        holders.set(from, Date.now());
+        // A server that dies, or whose goodbye is lost, never says it closed: what it held is let go on a timer
+        if (!this.sweeping) {
+            this.sweeping = setInterval(() => this.sweep(), ELSEWHERE_MS);
+            this.sweeping.unref?.();
+        }
+    }
+
+    private forget(to: string, from: string): void {
+        const holders = this.elsewhere.get(to);
+        holders?.delete(from);
+        if (holders && holders.size === 0) this.elsewhere.delete(to);
+    }
+
+    private sweep(): void {
+        for (const [to, holders] of this.elsewhere) {
+            for (const [from, at] of holders) if (Date.now() - at >= ELSEWHERE_MS) this.forget(to, from);
+        }
+        if (this.elsewhere.size > 0) return;
+        clearInterval(this.sweeping);
+        this.sweeping = undefined;
+    }
+
+    private heldElsewhere(key: string): boolean {
+        return [...(this.elsewhere.get(key)?.values() ?? [])].some((at) => Date.now() - at < ELSEWHERE_MS);
     }
 
     private give(key: string, subscription: { reader: Reader; writing?: string }, packet: LiveWordsMessage): boolean {
         if (this.readers.get(key) !== subscription || !subscription.reader(packet)) return false;
-        if (packet.state === 'writing') subscription.writing = packet.replyId;
+        // Only a clear takes a preview down: final or stopped words still come down if the chat then refuses the saved ones
+        if (packet.state !== 'clear') subscription.writing = packet.replyId;
         else if (subscription.writing === packet.replyId) delete subscription.writing;
         return true;
     }
@@ -63,11 +98,11 @@ export class LiveWords {
         }
         const subscription = { reader };
         this.readers.set(key, subscription);
-        this.relay?.({ to: key, open: true });
+        this.relay?.({ to: key, open: true, from: this.self });
         return () => {
             if (this.readers.get(key) !== subscription) return;
             this.readers.delete(key);
-            this.relay?.({ to: key, open: false });
+            this.relay?.({ to: key, open: false, from: this.self });
         };
     }
 
@@ -78,7 +113,7 @@ export class LiveWords {
     start(person: string, room: string, brick: string, replyId: string, stillAlone: () => boolean): LiveAnswer | undefined {
         const key = address(person, room, brick);
         const subscription = this.readers.get(key);
-        const relay = Date.now() - (this.elsewhere.get(key) ?? -ELSEWHERE_MS) < ELSEWHERE_MS ? this.relay : undefined;
+        const relay = this.heldElsewhere(key) ? this.relay : undefined;
         if (!person || !room || !brick || (!subscription && !relay) || !stillAlone()) return;
         const send: Reader = subscription
             ? (packet) => this.give(key, subscription, packet)
@@ -119,7 +154,7 @@ export class LiveWords {
             void valid()
                 .then((ok) => {
                     if (!ok || !write(': connected\n\n')) response.end();
-                    else this.relay?.({ to: address(person, room, brick), open: true });
+                    else this.relay?.({ to: address(person, room, brick), open: true, from: this.self });
                 })
                 .catch(() => response.end())
                 .finally(() => {
