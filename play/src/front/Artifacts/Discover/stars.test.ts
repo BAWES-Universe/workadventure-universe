@@ -4,6 +4,7 @@ import { discoverWords } from "../../../i18n/discover";
 import { browseRoutes } from "../../../common/Discover";
 import type { DiscoverCard } from "./api";
 import { counted } from "./count";
+import { starChanged } from "./model";
 import Discover from "./Discover.svelte";
 import OpenBar from "./OpenBar.svelte";
 import MakerStats from "./Saved/MakerStats.svelte";
@@ -166,6 +167,17 @@ describe("Stars and popular rows", () => {
         one('[data-testid="discoverPublicNote"] button').click();
         await until(() => expect(target.textContent).not.toContain(words.publicStar));
         expect(sent("discover/star").at(-1)).toMatchObject({ starred: false, public: false });
+    });
+
+    it("drops the bar's failure once the star goes through somewhere else", async () => {
+        answers["discover/star"] = () => ({ starred: false });
+        view = new OpenBar({ target, props: { id: "open", version: 3 } });
+        await until(() => expect(all('[data-testid="discoverOpenStar"]')).toHaveLength(1));
+        one('[data-testid="discoverOpenStar"]').click();
+        await until(() => expect(all('[role="alert"]')).toHaveLength(1));
+        starChanged("artifact", "open", { starred: true, starCounted: true, stars: 8 });
+        await until(() => expect(all('[role="alert"]')).toHaveLength(0));
+        expect(one('[data-testid="discoverOpenStar"]').getAttribute("aria-pressed")).toBe("true");
     });
 
     it("shows a private star from before as not given, and Undo leaves it private again", async () => {

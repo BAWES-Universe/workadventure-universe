@@ -95,18 +95,21 @@
     async function setPublicStar(next: boolean, count: boolean, undo = false) {
         if (starring || !listed) return;
         starring = true;
-        const was = listed.starred;
+        // The preview can be read again while this is on its way: the answer still belongs to this listing
+        const asked = listed;
+        const was = asked.starred;
         try {
             const { setStar } = await import("../../../Artifacts/Discover/api");
             const { applyStar, starChanged } = await import("../../../Artifacts/Discover/model");
-            const result = await setStar(listed, next, count);
+            const result = await setStar(asked, next, count);
             if (result.starred !== next) throw new Error("Refused");
+            starChanged(asked.kind, asked.subjectId, result);
+            templateStarChanged();
+            if (listed?.subjectId !== asked.subjectId) return;
             applyStar(listed, result);
             listed = listed;
             starred = !!result.starCounted;
             note = result.starCounted && !undo ? { private: was } : undefined;
-            starChanged(listed.kind, listed.subjectId, result);
-            templateStarChanged();
         } catch {
             warningMessageStore.addWarningMessage(t.starFailed());
         } finally {

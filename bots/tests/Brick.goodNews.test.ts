@@ -36,6 +36,12 @@ describe('good news from Orbit', () => {
         expect(goodNewsOf(news({ news: 'people', count: 25, copies: 25 }))).toEqual(news({ news: 'people', count: 25, copies: 25 }));
     });
 
+    it('counts a long title in whole characters', () => {
+        const short = '🎵'.repeat(41);
+        expect(goodNewsText(news({ title: short }))).toBe(`"${short}" just got its first star.`);
+        expect(goodNewsText(news({ title: '🎵'.repeat(81) }))).toBe(`"${'🎵'.repeat(79)}…" just got its first star.`);
+    });
+
     it('is said in the approved words, with no name and no time, in the language of the title', () => {
         expect(goodNewsText(news())).toBe('"Moon Maze" just got its first star.');
         expect(goodNewsText(news({ news: 'people', count: 25 }))).toBe('"Moon Maze" just reached 25 people.');

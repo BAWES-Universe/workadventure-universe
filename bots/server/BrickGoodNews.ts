@@ -72,7 +72,9 @@ function dayOf(since: string, locale: string, timeZone: string | undefined): str
 /** The words, in Arabic for work with an Arabic title and English otherwise. Nobody is named and no time is given. */
 export function goodNewsText(news: Pick<GoodNews, 'news' | 'title' | 'count' | 'copies' | 'since' | 'timeZone'>): string {
     const flat = news.title.replace(/\s+/g, ' ').trim();
-    const title = flat.length > TITLE_MAX ? `${Array.from(flat).slice(0, TITLE_MAX - 1).join('')}…` : flat;
+    // Counted and cut as whole characters, so a title of emoji is not cut early
+    const letters = Array.from(flat);
+    const title = letters.length > TITLE_MAX ? `${letters.slice(0, TITLE_MAX - 1).join('')}…` : flat;
     if (detectLanguage(title) === 'ar') {
         const number = (value: number | undefined) => new Intl.NumberFormat('ar-u-nu-arab').format(value ?? 0);
         const since = news.since ? ` منذ ${dayOf(news.since, 'ar-u-ca-gregory-nu-arab', news.timeZone)}` : '';

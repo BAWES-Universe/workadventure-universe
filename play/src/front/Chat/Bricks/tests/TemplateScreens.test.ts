@@ -6,6 +6,8 @@ const game = vi.hoisted(() => ({
     getTemplatePreview: vi.fn<(id: string) => Promise<unknown>>(),
     useTemplate: vi.fn<(id: string, name?: string) => Promise<unknown>>(),
     starTemplate: vi.fn<(id: string, on: boolean) => Promise<unknown>>(),
+    getListedTemplate: vi.fn<(id: string) => Promise<unknown>>(),
+    setStar: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
     getMakerTemplate: vi.fn<(id: string) => Promise<unknown>>(),
     lookAtTemplate: vi.fn<(id: string, choices: unknown) => Promise<unknown>>(),
     shareTemplate: vi.fn<(id: string, body: unknown) => Promise<unknown>>(),
@@ -42,6 +44,10 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
         takeTemplateUpdate: game.takeTemplateUpdate,
     },
 }));
+vi.mock("../../../Artifacts/Discover/api", () => ({
+    getListedTemplate: game.getListedTemplate,
+    setStar: game.setStar,
+}));
 vi.mock("../MyBricksStore", () => ({ makeMyBrickFromTemplate: game.makeFromTemplate }));
 vi.mock("../BrickChat", () => ({ openBrickChat: game.openBrickChat }));
 vi.mock("../Templates/OpenBrick", () => ({ openBrickPage: game.openBrickPage }));
@@ -62,6 +68,7 @@ import TemplateSheet from "../Templates/TemplateSheet.svelte";
 import TemplateUpdateSheet from "../Templates/TemplateUpdateSheet.svelte";
 import { NO_CHOICES, type TemplateUpdate } from "../Templates/Template";
 import { setTemplateStar } from "../Templates/Templates";
+import { onStar } from "../../../Artifacts/Discover/model";
 
 const card = (id: string, name: string, maker: string, over: Record<string, unknown> = {}) => ({
     id,
@@ -169,6 +176,8 @@ describe("Brick templates, the game half (#2008)", () => {
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
         game.openBrickChat.mockResolvedValue(undefined);
         game.starTemplate.mockResolvedValue({ starred: true });
+        // Not on Discover unless a test says so
+        game.getListedTemplate.mockRejectedValue(new Error("not listed"));
         target = document.createElement("div");
         document.body.appendChild(target);
     });
@@ -373,6 +382,33 @@ describe("Brick templates, the game half (#2008)", () => {
             game.starTemplate.mockRejectedValue(new Error("offline"));
             await click("templateStar");
             expect(game.warn).toHaveBeenCalled();
+        });
+
+        it("tells the other screens about a star answered after the preview was read again", async () => {
+            const listed = { kind: "brick_template", subjectId: "t1", version: 2, starred: false, starCounted: false };
+            game.getTemplatePreview.mockResolvedValue({ template: template() });
+            game.getListedTemplate.mockResolvedValueOnce({ item: listed }).mockReturnValue(new Promise(() => {}));
+            let answer: (value: unknown) => void = () => undefined;
+            game.setStar.mockReturnValue(
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+            );
+            game.useTemplate.mockRejectedValue(Object.assign(new Error("changed"), { code: "changed" }));
+            game.makeFromTemplate.mockRejectedValue(Object.assign(new Error("changed"), { code: "changed" }));
+            const heard = vi.fn();
+            const stop = onStar(heard);
+            await open();
+            await click("templateStar");
+            expect(game.setStar).toHaveBeenCalledTimes(1);
+            await click("templateCreate");
+            expect(game.getTemplatePreview).toHaveBeenCalledTimes(2);
+            game.warn.mockClear();
+            answer({ starred: true, starCounted: true, stars: 6 });
+            await settle();
+            stop();
+            expect(heard).toHaveBeenCalledWith("brick_template", "t1", expect.objectContaining({ starred: true }));
+            expect(game.warn).not.toHaveBeenCalled();
         });
 
         it("says when the template is gone, and offers Try again when it could not be read", async () => {

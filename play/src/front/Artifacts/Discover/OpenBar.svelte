@@ -59,6 +59,8 @@
             if (!card || card.kind !== kind || card.subjectId !== subjectId) return;
             applyStar(card, star);
             card = card;
+            // The star went through somewhere else on the screen: an earlier failure here is old
+            failed = false;
             if (!star.starred) quiet();
         })
     );
