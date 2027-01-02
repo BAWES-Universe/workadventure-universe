@@ -4,6 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { newJobCard, rememberNewJobCard } from '../ai/ComputerRequest';
+import { PaidFenceError } from '../matrix/MatrixEventInbox';
 import { BotClient } from '../client/BotClient';
 import { BotManager } from '../server/BotManager';
 import { AvailabilityStatus } from '@workadventure/messages';
@@ -411,7 +412,17 @@ describe('a question asked out loud before an action', () => {
         const offer = { title: 'Find flights', ask: true };
         const t = asking({ newJobAgain: offer });
         t.reply.mockResolvedValue(null);
-        expect(await t.speak()).toEqual({ text: '', media: [], failed: true, newJob: offer });
+        expect(await t.speak()).toEqual({ text: '', media: [], failed: true, newJob: offer, newJobAlone: true });
+        t.reply.mockRejectedValue(new Error('no memory'));
+        expect(await t.speak()).toEqual({ text: '', media: [], failed: true, newJob: offer, newJobAlone: true });
+        t.reply.mockResolvedValue({ text: '', media: [], artifacts: [] });
+        expect(await t.speak()).toMatchObject({ newJob: offer, newJobAlone: true });
+    });
+
+    it('passes on a paid-work fence that was not confirmed, card or no card', async () => {
+        const t = asking({ newJobAgain: { title: 'Find flights', ask: true } });
+        t.reply.mockRejectedValue(new PaidFenceError('not confirmed'));
+        await expect(t.speak()).rejects.toThrow('not confirmed');
     });
 
     it.each([

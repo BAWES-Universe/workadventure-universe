@@ -3371,8 +3371,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (!reply) console.warn(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}: no AI service here`);
                 else if (!reply.failed) console.warn(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}: the answer was empty`);
                 await couldNotAnswer(config, reply?.keyFailure);
-                // The card their spoken line left to a tap is theirs whatever became of the answer to that line
-                if (reply?.newJob && !this.saysNothing(botId) && this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) await sendNewJob(reply.newJob);
+                // The card their spoken line left to a tap is theirs whatever became of the answer to that line. Only that one:
+                // an answer that says nothing of its own accord takes no card with it, and may be tried again
+                if (reply?.newJobAlone && reply.newJob && !this.saysNothing(botId) && this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) await sendNewJob(reply.newJob);
                 // An empty answer does not take the manager's Reconnect card (or the GitHub card) with it
                 if (reply && !reply.failed) {
                     await sendSignIn();
@@ -3541,7 +3542,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             // The button to start a job afresh that Orbit would not carry on (finding 6), after the answer like the one above. The words are already under the answer, so the card
             // carries only its title: the game draws the button from that
-            if (reply.newJob && reply.text && alone()) await sendNewJob(reply.newJob);
+            if (reply.newJob && (reply.text || reply.newJobAlone) && alone()) await sendNewJob(reply.newJob);
             // The offer to connect an App (game #2001), after the answer like the one above. Asked once, right before it is sent.
             const appOffer = reply.text ? reply.bricks?.find((note) => note.kind === 'app') : undefined;
             const appTopic = appOffer && appOffer.kind === 'app' && reply.claimApp && alone() ? await reply.claimApp() : null;

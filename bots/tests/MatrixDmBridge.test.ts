@@ -5683,9 +5683,16 @@ describe('MatrixDmBridge a reply made from a file review\'s notes, and a third p
 
     it('still sends a new job card whose answer failed, after saying it could not answer', async () => {
         await bridge.onEvent(invite());
-        deps.reply.mockResolvedValueOnce({ text: '', media: [], failed: true, newJob: { title: 'Find flights', ask: true } });
+        deps.reply.mockResolvedValueOnce({ text: '', media: [], failed: true, newJob: { title: 'Find flights', ask: true }, newJobAlone: true });
         await bridge.onEvent(message('go'));
         expect(sentWith('universe.computer_new_job_offer')).toHaveLength(1);
+    });
+
+    it('sends no new job card with an answer that says nothing of its own accord', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValueOnce({ text: '', media: [], newJob: { title: 'Find flights', ask: true } });
+        await bridge.onEvent(message('go'));
+        expect(sentWith('universe.computer_new_job_offer')).toHaveLength(0);
     });
 
     it('tells the approvals of a new job card that says a yes starts it, with the edit that takes that off', async () => {

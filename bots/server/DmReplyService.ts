@@ -235,6 +235,8 @@ export interface DmReply {
     newJobSending?: () => void;
     /** Called once the “Start a new job?” card (`newJob.ask`) reached the chat: only then does a typed yes accept it. */
     newJobDelivered?: () => void;
+    /** `newJob` is owed whatever became of the answer to this spoken line: it goes to the chat even with no words of its own. */
+    newJobAlone?: boolean;
     /** Kept in the history INSTEAD of the reply's own words when a held-back reply was replaced by a fixed line (`keep` is then not called). Confirms nothing the held-back reply named. */
     keepWarning?: (words: string, eventId?: string) => void;
     /** Puts a file in `media` on the person's list of files (#1508). Call it once it reached them. */

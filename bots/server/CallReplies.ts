@@ -1,3 +1,4 @@
+import { PaidFenceError } from '../matrix/MatrixEventInbox';
 import type { AskField } from '../mcp/ApprovalCard';
 import { ASK_KEY } from '../mcp/ApprovalCard';
 import type { CardSurface, ToolApprovals } from '../mcp/ToolApprovals';
@@ -117,17 +118,26 @@ export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRo
             // The mic mark says the words were said, so it goes only once that is known
             if (turn && (await within(answer.readItAll ? turn.say(answer.text, answer.mood, true) : turn.say(answer.text, answer.mood), SAID_WAIT_MS))) answer.spokenInCall = true;
         };
+        // No answer came: the card still goes to the chat, after the line that says so
+        const cardOnly = (newJob: NonNullable<DmReply['newJob']>): DmReply => ({ text: '', media: [], failed: true, newJob, newJobAlone: true });
         try {
             const answer: DmReply | null = askedAgain ?? await reply(botId, person, text, attachments, { ...hooks, ...carried, onMoreWords: () => turn?.moreWords(), sayAnswer: say });
             if (answer) await say(answer);
             if (offeredAgain) {
-                // No answer came: the card still goes to the chat, after the line that says so
-                if (!answer) return { text: '', media: [], failed: true, newJob: offeredAgain };
-                if (!answer.newJob) answer.newJob = offeredAgain;
+                if (!answer) return cardOnly(offeredAgain);
+                if (!answer.text) {
+                    // With no words of its own the offered card is the one that goes, whatever the answer holds
+                    Object.assign(answer, { newJob: offeredAgain, newJobAlone: true, newJobSending: undefined, newJobDelivered: undefined });
+                } else if (!answer.newJob) answer.newJob = offeredAgain;
                 // The answer's own card for the same job is that offer again: it keeps the key the first card starts under
                 else if (answer.newJob.title === offeredAgain.title) answer.newJobSending = undefined;
             }
             return answer;
+        } catch (error) {
+            // A paid-work fence that was not confirmed puts the line back as it was: that error goes on as it is
+            if (!offeredAgain || error instanceof PaidFenceError) throw error;
+            console.error(`[CallReplies] Bot ${botId} could not answer a spoken line:`, error instanceof Error ? error.message : error);
+            return cardOnly(offeredAgain);
         } finally {
             turn?.done();
         }
