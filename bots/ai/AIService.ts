@@ -221,6 +221,7 @@ import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL,
 import { linkOfStore } from '../services/ChatFiles';
 import { addTurnMedia, startTurnMedia, turnMediaNotice, type TurnMedia } from './ArtifactMedia';
 import { charsToFree, StepRoom, stepOf, stepsAsText, withStepsAsText, type ReplySteps } from './replySteps';
+import { appResultsInChat, asToday, reportRoomLoss, type AnswerPart, type AppLoss } from './appAnswersInChat';
 
 /** The case an Instant App's run is sent to in the tool switch: its tool names are made from Orbit's list, so none is known ahead. */
 const INSTANT_RUN_CASE = '\u0000instant-run';
@@ -2638,6 +2639,9 @@ export class AIService {
                 Sentry.getCurrentScope().setConversationId(conversationId);
             }
 
+            // Set once the reply has tool results: counts what of them did not reach the model, sent however the reply ends
+            let sendRoomLoss: (() => void) | undefined;
+
             // Create a parent Sentry span for this conversation turn.
             // Use startSpanManual instead of startInactiveSpan because
             // startSpanManual sets the span on the active scope via _setSpanForScope,
@@ -3043,6 +3047,9 @@ export class AIService {
                         // A reply keeps its own steps (#1508): every round goes back to the model as the chat messages its
                         // provider knows, within "Room for tool results in one reply", so step five still sees step one
                         const stepRoom = new StepRoom((config.limits ?? BOT_LIMIT_DEFAULTS).roomChars);
+                        const roomChars = (config.limits ?? BOT_LIMIT_DEFAULTS).roomChars;
+                        const appLoss: AppLoss = { shortened: 0, chars: 0 };
+                        sendRoomLoss = () => reportRoomLoss(channel === 'dm' ? 'direct' : 'room', roomChars, stepRoom.lost, appLoss);
                         // The steps each App took in this reply: at every 20 the Brick looks again at whether its computer is the better way for the rest
                         const appStepCounts = new Map<string, number>();
                         // The Apps a review said the computer could do better for the rest: a use_computer that names one is Orbit's to weigh
@@ -3225,15 +3232,20 @@ export class AIService {
                             // stopped (above), and the media this round made is already queued.
                             const appReview = await this.reviewAppStepCount(toolResults, toolServerMap, appStepCounts, computerOn && !botClient, botId, playerId, adminApiService, abortSignal);
                             appReview.accepted.forEach((app) => reviewedApps.add(app));
+                            // An App's answer is read as a goal reads it, sized to this Brick's room
+                            const resultTexts = appResultsInChat(toolResults, {
+                                format: (r, part) => this.formatToolResult(r, botId, toolServerMap.has(r.name), part),
+                                app: (name) => toolServerMap.get(name),
+                                note: (id) => appReview.notes.get(id),
+                                room: roomChars,
+                                said: { content: roundContent, reasoning: roundReasoning, calls: pendingToolCalls },
+                                loss: appLoss,
+                            });
                             const step = stepOf(
                                 followUpIterations,
                                 roundContent,
                                 pendingToolCalls,
-                                toolResults.map((r) => {
-                                    const text = this.formatToolResult(r, botId, toolServerMap.has(r.name));
-                                    const note = appReview.notes.get(r.id);
-                                    return { id: r.id, name: r.name, text: withReviewNote(text, note) };
-                                }),
+                                toolResults.map((r, i) => ({ id: r.id, name: r.name, text: withReviewNote(resultTexts[i]!, appReview.notes.get(r.id)) })),
                                 roundReasoning
                             );
                             stepRoom.add(step);
@@ -3937,6 +3949,9 @@ ${toolsOffClosing()}`;
                 replyThrew = true;
                 throw broke;
             } finally {
+                // Anonymous, so a private Brick's counts go too
+                sendRoomLoss?.();
+
                 // Capture $ai_generation (per-call) in finally block — the for-await
                 // loop may throw after the last chunk, so code after the loop never
                 // executes, but the finally block always runs.
@@ -5631,6 +5646,15 @@ ${toolsOffClosing()}`;
         final: string;
         usage: { runId: string; attempt: number; userId?: string };
     }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'uncounted' | 'failed'; error?: string; status?: number; refusal?: string }> {
+        let kept: { room: StepRoom; chars: number } | undefined;
+        try {
+            return await this.brickTaskRounds(opts, (room, chars) => (kept = { room, chars }));
+        } finally {
+            if (kept) reportRoomLoss('goal', kept.chars, kept.room.lost);
+        }
+    }
+
+    private async brickTaskRounds(opts: Parameters<AIService['runBrickTask']>[0], made: (room: StepRoom, chars: number) => void): ReturnType<AIService['runBrickTask']> {
         // Asked as the owner, as their own reply is: a Brick that is out visiting is otherwise asked about for nobody, and would be served
         // Universe AI for a check on its owner's own key
         const resolved = await this.resolveProvider(opts.providerId, opts.botId, opts.usage.userId ? { asker: opts.usage.userId } : undefined);
@@ -5641,6 +5665,7 @@ ${toolsOffClosing()}`;
         // The rounds of a run keep the room a chat reply's steps have ("Room for tool results in one reply"): older results are set aside
         // to a line and what still passes the room together is cut from the newest answer, saying so, so eight rounds of long answers never outgrow the model's context
         const room = new StepRoom((config.limits ?? BOT_LIMIT_DEFAULTS).roomChars, true);
+        made(room, (config.limits ?? BOT_LIMIT_DEFAULTS).roomChars);
         const rounds: ReplySteps = { steps: room.steps };
         // A model that answers in words instead of calling a tool is asked once more, then it is a no
         let user = opts.user;
@@ -8295,7 +8320,7 @@ ${toolsOffClosing()}`;
     }
 
     /** One tool result as the model reads it. */
-    private formatToolResult(r: { id: string; name: string; result: any }, botId?: string, fromToolServer = false): string {
+    private formatToolResult(r: { id: string; name: string; result: any }, botId?: string, fromToolServer = false, part: AnswerPart = asToday): string {
         // Format results in a more readable way for the AI
         if (r.name === 'get_people_on_map' && Array.isArray(r.result)) {
             if (r.result.length === 0) {
@@ -8405,10 +8430,11 @@ ${toolsOffClosing()}`;
                 if (item?.type === 'text' && item.text) {
                     // A processed MCP resource/blob — item.text is the CDN URL.
                     // Include it directly so the AI can use it with send_* tools.
-                    parts.push(item.text);
+                    parts.push(part(item.text, item.text));
                 } else if (item?.type === 'resource' && typeof item.resource?.text === 'string' && item.resource.text) {
                     // An embedded text resource: its text is what the tool answered with, not only where it lives (#1566).
-                    parts.push(item.resource.uri ? `${item.resource.uri}\n${item.resource.text}` : item.resource.text);
+                    const text = part(item.resource.text, item.resource.text);
+                    parts.push(item.resource.uri ? `${item.resource.uri}\n${text}` : text);
                 } else if (item?.type === 'resource' && item.resource?.uri) {
                     // Raw resource item that couldn't be uploaded (e.g. no uploader).
                     parts.push(item.resource.uri);
@@ -8425,7 +8451,7 @@ ${toolsOffClosing()}`;
                 return `${r.name}: ${parts.join('\n')}`;
             }
         }
-        return `${r.name}: ${JSON.stringify(r.result)}`;
+        return `${r.name}: ${part(r.result, JSON.stringify(r.result))}`;
     }
 
     /**

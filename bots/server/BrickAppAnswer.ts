@@ -237,14 +237,26 @@ function showFirst(root: unknown, place: Place, shown: number): unknown {
  * a value JSON cannot write; the caller turns that into a plain error.
  */
 export function fitAppAnswer(value: unknown, max: number = RUN_ANSWER_MAX, mail = false): string {
-    const asText = (answer: unknown) => (typeof answer === 'string' ? answer : JSON.stringify(answer ?? null));
+    return fitAppAnswerCounted(value, max, mail).text;
+}
+
+const asText = (answer: unknown) => (typeof answer === 'string' ? answer : JSON.stringify(answer ?? null));
+
+/** How long an answer is once everything nobody reads is out: what it asks of a room it has to share. */
+export function cleanedLength(value: unknown, mail = false): number {
+    return asText(tidy(value, { count: 0 }, true, mail)).length;
+}
+
+/** `fitAppAnswer`, also saying how many characters whole items left out, or a cut, took (0: only what nobody reads, or nothing). */
+export function fitAppAnswerCounted(value: unknown, max: number = RUN_ANSWER_MAX, mail = false): { text: string; lost: number } {
     const asIs = asText(value);
     const taken: Taken = { count: 0 };
     let answer = tidy(value, taken, false, mail);
     // Nothing to take out and it fits: exactly as it came
-    if (taken.count === 0 && asIs.length <= max) return asIs;
+    if (taken.count === 0 && asIs.length <= max) return { text: asIs, lost: 0 };
     // Still too long: raw HTML is read as its text too
     if (asText(answer).length > max) answer = tidy(value, { count: 0 }, true, mail);
+    const cleaned = asText(answer).length;
     // Whole items out of the longest list, then of the next longest, until it fits or no list can be shortened. When that never makes it fit (what
     // is too long is inside one item), the lists are given back whole: shortening them cut things that were not the reason, and the cut below keeps their first items
     const whole = typeof answer === 'object' && answer !== null && asText(answer).length > max ? (JSON.parse(JSON.stringify(answer)) as unknown) : null;
@@ -262,5 +274,6 @@ export function fitAppAnswer(value: unknown, max: number = RUN_ANSWER_MAX, mail 
         answer = showFirst(answer, place, low);
     }
     if (whole !== null && asText(answer).length > max) answer = whole;
-    return cutWithNote(asText(answer), max);
+    const text = asText(answer);
+    return { text: cutWithNote(text, max), lost: cleaned > max ? Math.max(1, cleaned - clipped(text, max).length) : 0 };
 }
