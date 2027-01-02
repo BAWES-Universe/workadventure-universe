@@ -79,7 +79,7 @@ describe("AIService: reply limits (#1159)", () => {
 
     it("asks Orbit before any AI call, with who is talking and what the reply would run on", async () => {
         const { adminApi, chunks } = await ask(SARA);
-        expect(adminApi.checkReplyAllowance).toHaveBeenCalledWith("bot-1", { userId: "wa-uuid-sara", isGuest: false, source: "provider" });
+        expect(adminApi.checkReplyAllowance).toHaveBeenCalledWith("bot-1", { userId: "wa-uuid-sara", isGuest: false, source: "provider", replyId: expect.any(String) });
         expect(chunks.map((c) => c.content).join("")).toBe("Hello there.");
         expect(chunks.some((c) => c.replyLimit)).toBe(false);
     });

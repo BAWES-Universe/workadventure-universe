@@ -75,6 +75,8 @@ export const ROOM_LINK_KEY = 'universe.room_link';
 export const TRANSCRIPT_KEY = 'universe.transcript';
 /** What `hearNote` returns when the words heard look like a key (not a real transcript: it cannot be spoken). */
 export const HEARD_A_KEY = '\u0000key';
+/** What `hearNote` returns when the note was not heard for want of room in the person's replies: the reply shows the limit card at once. */
+const HEARD_NO_ROOM = '\u0000room';
 /** Marks the one copy, in a direct chat, of an answer its person got in nearby chat with others around (game #1993). */
 export const ANSWERED_NEARBY_KEY = 'universe.answered_nearby';
 /** On a person's message: the starter they tapped under a Brick's hello (game #1995). The message is the starter's own words. */
@@ -331,6 +333,8 @@ export interface MatrixDmBridgeDeps {
     uploadAttachment?(data: Buffer, mimeType: string, filename: string): Promise<string | null>;
     /** Hearing for voice notes (#1979 follow-up): without it a note reaches the bot as the audio file it always was. */
     noteHearing?: Pick<NoteHearingService, 'hear' | 'canHear' | 'limits'>;
+    /** A voice note that was heard has been dealt with, whether or not a reply was made for it. */
+    noteDone?: (botId: string, eventId: string) => void;
     /** The languages this person writes to this bot in, for hearing their voice notes. Without it a note is heard among all languages. */
     noteLanguages?(botId: string, person: { matrixUserId: string; uuid: string; isGuest: boolean }): Promise<string[]>;
     /** One short in-character "not now" from a resting bot, or '' to leave only the plain note. */
@@ -2782,7 +2786,22 @@ export class MatrixDmBridge implements MatrixEventHandler {
      */
     /** `recovered`: a message kept while the store was down, tried again. A newer message may have been answered, or have started to be, while this one waited on Orbit. */
     /** `hooks.paid` is given only for a live message off the Matrix transaction: it says when this event has begun something the person pays for, so the durable inbox never hands it out again. */
+    /** The voice notes being dealt with, by event, and the bot that heard each. */
+    private readonly heardNotes = new Map<string, string>();
+
     private async handleMessage(event: MatrixEvent, catchUp: boolean, batch?: { troubleSent: boolean }, recovered = false, hooks?: EventHooks): Promise<void> {
+        try {
+            await this.takeMessage(event, catchUp, batch, recovered, hooks);
+        } finally {
+            const botId = this.heardNotes.get(event.event_id);
+            if (botId !== undefined) {
+                this.heardNotes.delete(event.event_id);
+                this.deps.noteDone?.(botId, event.event_id);
+            }
+        }
+    }
+
+    private async takeMessage(event: MatrixEvent, catchUp: boolean, batch: { troubleSent: boolean } | undefined, recovered: boolean, hooks: EventHooks | undefined): Promise<void> {
         let content = event.content ?? {};
         let botId: string | null;
         // Only an event a durable entry holds is held here while a store is down: with nothing behind it (no inbox, or the store not connected) a held event would stop every later message of its room
@@ -3055,9 +3074,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
             await refuseKey();
             return;
         }
+        let noRoom = false;
         if (read.note && this.deps.noteHearing) {
             // A voice note is heard once, here: the bot answers the words, and the note shows what was heard (or that it could not be)
             const expect = await this.deps.noteLanguages?.(botId, { matrixUserId: event.sender, uuid: user.uuid, isGuest: user.isGuest }).catch(() => undefined);
+            this.heardNotes.set(event.event_id, botId);
             const heard = await this.hearNote(botUserId, botId, event, { ...read.note, ...(expect?.length ? { expect } : {}) }, { userId: user.uuid, isGuest: user.isGuest });
             if (heard === 'unheard') return;
             // Words heard in a note are screened like typed ones: never shown, remembered or given to the model
@@ -3065,7 +3086,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 await refuseKey();
                 return;
             }
-            if (heard) {
+            noRoom = heard === HEARD_NO_ROOM;
+            if (heard && !noRoom) {
                 // The words heard in a forwarded note are material the person showed, like the rest of what was forwarded
                 const line = forwardedOf(content) ? forwardedHeard(heard) : `[Voice note] ${heard}`;
                 text = text ? `${text}\n${line}` : line;
@@ -3135,6 +3157,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             paidBegun = true;
             const reply = await this.deps.reply(botId, person, text, attachments, {
                 roomId: event.room_id,
+                // The note has had its wait for room already (NoteTurns): the card is not held back a second time
+                ...(noRoom ? { cardAtOnce: true } : {}),
                 answersSaved: (note) => this.oweAnswersCard({ botId, roomId: event.room_id, matrixUserId: person.matrixUserId, card: answersCardOf(note), at: Date.now() }),
                 ...(event.event_id ? { eventId: event.event_id } : {}),
                 // The moment of consent a start key carries (GPT's seventh and eighth notes, A2): the event's own time, and nothing else. An event with no time of its own, or one kept for a
@@ -4567,7 +4591,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
 
     /**
      * Hears a voice note and shows it under the note: "Listening…", then the words or one line that it could not. Returns the words for
-     * the bot, '' when the bot has no hearing to use (the note reaches it as the file, as before), or 'unheard' when it was meant to
+     * the bot, '' when the bot has no hearing to use (the note reaches it as the file, as before), `HEARD_NO_ROOM` when the person's
+     * replies leave no room for it, or 'unheard' when it was meant to
      * be heard and could not be (the person is told under the note; the bot is not made to answer a file it cannot read).
      */
     private async hearNote(
@@ -4607,16 +4632,20 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // "Listening…" goes out the moment the note is on its way to be heard, so the person never wonders; a note refused before
         // that (a used-up allowance) never shows it
         let listening: Promise<void> | undefined;
+        // Hearing takes a while, and may wait for room: someone may join the chat meanwhile
+        const stillTheirs = () => this.stillTheirs(roomId, botUserId, event.sender);
         const heard = await hearing.hear(
             botId,
             event.event_id,
             { bytes: note.data, filename: note.filename, ...(note.seconds !== undefined ? { seconds: note.seconds } : {}), ...(note.expect ? { expect: note.expect } : {}) },
-            sender,
+            { ...sender, stillTheirs },
             () => {
                 listening ??= show('listening');
             }
         );
         await listening;
+        // No longer a direct chat: nothing heard is shown, and the bot stays quiet, as in any chat of three
+        if (!stillTheirs()) return 'unheard';
         // Not heard well: said under the note, and the bot asks for it again. Nothing is done with a guess, and no model is asked
         const askAgain = async (heardAs?: string): Promise<'unheard'> => {
             await show('failed', undefined, 'unclear');
@@ -4630,7 +4659,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if ('reason' in heard && heard.reason === 'unclear') return askAgain(heard.language);
         // The person's replies are used up: nothing was heard, and the reply path shows the usual limit card for the note
         // Not the same as reason 'allowance' (the person's listening minutes, or the hearing provider's own limit, were used up): that one means the note could not be heard, so it shows as a failed transcript below, on purpose.
-        if ('reason' in heard && heard.reason === 'reply-limit') return '';
+        if ('reason' in heard && heard.reason === 'reply-limit') return HEARD_NO_ROOM;
         if (heard.ok) {
             const words = tidyTranscript(heard.text, hearing.limits.maxChars);
             // Heard, with no words in it

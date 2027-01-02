@@ -144,10 +144,13 @@ preRouters.push(createFaultReplayRoute({ token: () => process.env.BOT_SERVICE_TO
 // replies before it is heard, and what the hearing provider still holds is deleted until it confirms
 {
     const hearing = sharedNoteHearing(adminApiService);
-    hearing?.useReplySource(async (botId) => {
-        const config = botManager.getBot(botId)?.getFullConfig() ?? (await adminApiService.getBotConfiguration(botId, 5000, { bricks: true }).catch(() => null));
-        return config?.aiProviderRef ? aiService.replySource(config.aiProviderRef, botId) : null;
-    });
+    hearing?.useReplySource(
+        async (botId) => {
+            const config = botManager.getBot(botId)?.getFullConfig() ?? (await adminApiService.getBotConfiguration(botId, 5000, { bricks: true }).catch(() => null));
+            return config?.aiProviderRef ? aiService.replySource(config.aiProviderRef, botId) : null;
+        },
+        (botId) => aiService.botLimitsFor(botId).waitSeconds
+    );
     hearing?.startCleaning();
 }
 const nearbyAsks = new NearbyAsks({
@@ -352,6 +355,7 @@ async function setupMatrix(): Promise<void> {
         rooms: botRegistry,
         uploadAttachment,
         noteHearing: (noteHearing = sharedNoteHearing(adminApiService)) ?? undefined,
+        noteDone: (botId, eventId) => aiService.noReplyFor(botId, eventId),
         noteLanguages: (botId, person) => dmReplyService.typedLanguagesFor(botId, person),
         restingLine: (config, text, asker) => dmReplyService.restingLine(config, text, asker),
         waiting: botRegistry,
@@ -534,7 +538,7 @@ async function shutdown(signal: string) {
         fileReadingWatch?.stop();
         
         // Then what takes time: direct messages, the API server, the Bricks and their memory
-        await stopInOrder({ router: matrixRouter, bridge: matrixBridge, purges: chatPurges, devices: deviceTurns, api: botAPI, bots: botManager });
+        await stopInOrder({ router: matrixRouter, bridge: matrixBridge, purges: chatPurges, devices: deviceTurns, api: botAPI, bots: botManager, reports: aiService });
         
         process.exit(0);
     } catch (error) {

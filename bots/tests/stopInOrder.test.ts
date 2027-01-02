@@ -38,6 +38,7 @@ describe('Stopping the bot server', () => {
             devices: { shutDown: never },
             api: { stop: () => BotAPI.prototype.stop.call(api as never) },
             bots: manager,
+            reports: { sendUnconfirmedUsage: never },
         }).then(() => (took = Date.now() - began));
         for (let second = 0; second < 120 && took === undefined; second++) await vi.advanceTimersByTimeAsync(1000);
 
@@ -57,7 +58,19 @@ describe('Stopping the bot server', () => {
             },
             api: { stop: async () => void order.push('api') },
             bots: { saveMemoryBeforeStopping: async () => undefined, shutdown: async () => void order.push('bots') } as never,
+            reports: { sendUnconfirmedUsage: async () => void order.push('reports') },
         });
-        expect(order).toEqual(['spoken turns', 'api', 'bots']);
+        // Usage reports go after what can still make one has ended, and once more for a reply that ended while the Bricks stopped
+        expect(order).toEqual(['spoken turns', 'api', 'reports', 'bots', 'reports']);
+    });
+
+    it('sends what a reply reported while the Bricks were stopping before the stop ends', async () => {
+        const pending: string[] = [];
+        const sent: string[] = [];
+        await stopInOrder({
+            bots: { saveMemoryBeforeStopping: async () => undefined, shutdown: async () => void pending.push('late reply') } as never,
+            reports: { sendUnconfirmedUsage: async () => void sent.push(...pending.splice(0)) },
+        });
+        expect(sent).toEqual(['late reply']);
     });
 });

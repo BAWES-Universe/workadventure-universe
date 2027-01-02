@@ -56,7 +56,7 @@ export interface NoteHearingService {
      * to the provider ("Listening…"), never for a note refused before that. A `reply-limit` failure means the person's replies are
      * used up: nothing was heard, and the usual limit card is for the reply path to show.
      */
-    hear(botId: string, messageId: string, clip: Clip, sender?: { userId?: string; isGuest?: boolean }, onStart?: () => void): Promise<TurnHeard>;
+    hear(botId: string, messageId: string, clip: Clip, sender?: { userId?: string; isGuest?: boolean; stillTheirs?: () => boolean }, onStart?: () => void): Promise<TurnHeard>;
     /**
      * Whether this bot hears voice notes now. With an Orbit that has voice notes for every bot: whenever Orbit's hearing answer has a
      * provider this server can send a file to, whatever the bot's Voice switch says. With an Orbit from before: only while the bot's
@@ -64,7 +64,7 @@ export interface NoteHearingService {
      */
     canHear(botId: string): Promise<boolean>;
     /** Tells hearing what a bot's reply would run on (the bot server's AI service knows). */
-    useReplySource(source: ReplySourceOf): void;
+    useReplySource(source: ReplySourceOf, waitSeconds?: (botId: string) => number): void;
     /** Keeps deleting what the hearing provider still holds, until it confirms. */
     startCleaning(): void;
     readonly limits: NoteLimits;
@@ -137,6 +137,7 @@ export function buildNoteHearing(admin: AdminApiService, env: NodeJS.ProcessEnv 
 
     // Now: every bot hears, apart from talking live, reserved at Orbit before anything is paid (NoteTurns)
     let replySource: ReplySourceOf = async () => null;
+    let replyWait: ((botId: string) => number) | undefined;
     let longest: { at: number; value: number | undefined } | undefined;
     const turns = new NoteTurns({
         orbit: admin,
@@ -187,7 +188,9 @@ export function buildNoteHearing(admin: AdminApiService, env: NodeJS.ProcessEnv 
             } catch {
                 source = undefined;
             }
-            const who: NoteSender = { userId: sender.userId, ...(sender.isGuest !== undefined ? { isGuest: sender.isGuest } : {}), ...(source ? { source } : {}) };
+            // Read after the source: asking for that is what brings the bot's limits
+            const waitSeconds = replyWait?.(botId);
+            const who: NoteSender = { userId: sender.userId, ...(sender.isGuest !== undefined ? { isGuest: sender.isGuest } : {}), ...(source ? { source } : {}), ...(waitSeconds !== undefined ? { waitSeconds } : {}), ...(sender.stillTheirs ? { stillTheirs: sender.stillTheirs } : {}) };
             return turns.hear(botId, messageId, clip, who, onStart);
         },
         canHear: async (botId) => {
@@ -195,8 +198,9 @@ export function buildNoteHearing(admin: AdminApiService, env: NodeJS.ProcessEnv 
             if (which === 'before') return before.canHear(botId);
             return which === 'now' && turns.canHear(botId);
         },
-        useReplySource: (source) => {
+        useReplySource: (source, waitSeconds) => {
             replySource = source;
+            replyWait = waitSeconds;
         },
         startCleaning: () => turns.startCleaning(),
         guest: turns,

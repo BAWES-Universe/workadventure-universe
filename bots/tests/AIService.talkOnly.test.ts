@@ -17,7 +17,10 @@ function harness(over: { source?: 'provider' | 'own-key'; resting?: string; allo
     };
     const trackUsage = vi.fn(async (..._args: unknown[]) => undefined);
     const service = Object.create(AIService.prototype) as AIService;
+    const taken = {};
+    const places = { hold: vi.fn(() => taken), giveBack: vi.fn() };
     Object.assign(service, {
+        replyPlaces: places,
         providerRegistry: { generateStream: stream },
         adminApiService: admin,
         trackUsage,
@@ -25,9 +28,9 @@ function harness(over: { source?: 'provider' | 'own-key'; resting?: string; allo
         resolveProvider: async () => (over.resting ? { resting: true, line: over.resting } : { resting: false, config: over.config ?? CONFIG, source: over.source ?? 'provider' }),
     });
     const stop = new AbortController();
-    const talk = (more: { stillOn?: () => Promise<boolean> } = {}) =>
+    const talk = (more: { stillOn?: () => Promise<boolean>; replyId?: string } = {}) =>
         service.talkOnly({ botId: 'b', providerId: 'p', instructions: 'Be brief.', words: 'what time is it', userId: 'u', signal: stop.signal, ...more });
-    return { talk, stop, asked, stream, admin, trackUsage };
+    return { talk, stop, asked, stream, admin, trackUsage, places, taken };
 }
 
 describe('talk alone', () => {
@@ -51,6 +54,31 @@ describe('talk alone', () => {
         expect(await resting.talk()).toEqual({ text: 'I am resting.' });
         expect(used.stream).not.toHaveBeenCalled();
         expect(resting.stream).not.toHaveBeenCalled();
+    });
+
+    it('holds the reply’s place under its id until its usage is reported, and gives it back when no model is asked', async () => {
+        const asked = harness();
+        await asked.talk({ replyId: 'dev:1:2' });
+        expect(asked.admin.checkReplyAllowance).toHaveBeenCalledWith('b', { userId: 'u', isGuest: false, source: 'provider', replyId: 'dev:1:2' });
+        expect(asked.places.hold).toHaveBeenCalledWith('b', 'dev:1:2', asked.admin);
+        expect(asked.places.giveBack).not.toHaveBeenCalled();
+        expect(asked.trackUsage.mock.calls[0][4]).toMatchObject({ replyId: 'dev:1:2' });
+
+        const over = harness();
+        await over.talk({ replyId: 'dev:1:3', stillOn: async () => false });
+        expect(over.places.giveBack).toHaveBeenCalledWith('b', 'dev:1:3', over.taken);
+    });
+
+    it('takes no place once stopped while the limits were asked', async () => {
+        const h = harness();
+        h.admin.checkReplyAllowance.mockImplementation(async () => {
+            h.stop.abort();
+            return { allowed: true };
+        });
+        expect(await h.talk({ replyId: 'dev:1:4' })).toEqual({ failed: true, unasked: true });
+        expect(h.places.hold).not.toHaveBeenCalled();
+        expect(h.places.giveBack).not.toHaveBeenCalled();
+        expect(h.stream).not.toHaveBeenCalled();
     });
 
     it('asks no model after a stop', async () => {
@@ -80,6 +108,15 @@ describe('talk alone', () => {
         expect(await h.talk()).toEqual({ failed: true });
         expect(h.trackUsage).toHaveBeenCalledTimes(1);
         expect(h.trackUsage.mock.calls[0][3]).toMatchObject({ basis: 'unknown', micros: null });
+    });
+
+    it('gives the place back after a call that failed', async () => {
+        const h = harness();
+        h.stream.mockImplementation(async function* () {
+            yield { content: '', done: true, metadata: { error: true } };
+        });
+        expect(await h.talk({ replyId: 'dev:1:9' })).toEqual({ failed: true });
+        expect(h.places.giveBack).toHaveBeenCalledWith('b', 'dev:1:9', h.taken);
     });
 
     it("tells Orbit how the person's own key did", async () => {

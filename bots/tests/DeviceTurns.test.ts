@@ -10,7 +10,7 @@ import { DEFAULT_LIMITS, DeviceTurns, maxBytesFor, type DeviceTurnsLimits, type 
 import { PassThrough } from 'node:stream';
 import type { TalkAnswer } from '../ai/AIService';
 import { createDeviceTurnRoutes, readUpTo } from '../devices/deviceRoutes';
-import type { SpokenTurn } from '../voice/NoteTurns';
+import { clientTurnIdOf, type SpokenTurn } from '../voice/NoteTurns';
 
 const BOT = 'bot-1';
 const CHAT = '@sara:matrix.test';
@@ -126,6 +126,22 @@ describe('a turn spoken on a linked device', () => {
         const h = harness({ transcript: words });
         await run(h);
         expect(h.talk.mock.calls[0][0].words).toBe(words);
+    });
+
+    it('says a heard turn has been dealt with, by its own id, whether or not a reply was asked for', async () => {
+        const { turnId } = redeemed();
+        const failed = harness();
+        failed.ports.noReply = vi.fn();
+        failed.replySource.mockResolvedValue(null);
+        expect(await run(failed)).toMatchObject({ state: 'failed' });
+        expect(failed.talk).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(failed.ports.noReply).toHaveBeenCalledExactlyOnceWith(BOT, turnId));
+
+        const answered = harness();
+        answered.ports.noReply = vi.fn();
+        expect(await run(answered)).toMatchObject({ state: 'done' });
+        expect(answered.talk).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ replyId: clientTurnIdOf(turnId) }));
+        await vi.waitFor(() => expect(answered.ports.noReply).toHaveBeenCalledExactlyOnceWith(BOT, turnId));
     });
 
     it('puts nothing in a chat that is no longer theirs alone when the answer is ready', async () => {
@@ -248,6 +264,24 @@ describe('a turn spoken on a linked device', () => {
         expect(await run(h, ticket)).toMatchObject({ state: 'failed', reason: 'failed' });
         expect(h.talk.mock.calls[0][0].signal.aborted).toBe(true);
         expect(await run(h, h.ticket({ turnId: 'dev:d1:s1:two' }))).toMatchObject({ state: 'done' });
+    });
+
+    it('says nothing about a turn that was sent again when the earlier try ends late', async () => {
+        const h = harness({ limits: { deadlineMs: 30 } });
+        h.ports.noReply = vi.fn();
+        const first = gate<TalkAnswer>();
+        const second = gate<TalkAnswer>();
+        h.talk.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise);
+        const { turnId } = redeemed();
+        expect(await run(h)).toMatchObject({ state: 'failed', reason: 'failed' });
+        const again = h.ticket();
+        expect(await h.turns.submit(again, read())).toEqual({ ok: true });
+        await vi.waitFor(() => expect(h.talk).toHaveBeenCalledTimes(2));
+        first.release({ failed: true });
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(h.ports.noReply).not.toHaveBeenCalled();
+        second.release({ failed: true });
+        await vi.waitFor(() => expect(h.ports.noReply).toHaveBeenCalledExactlyOnceWith(BOT, turnId));
     });
 
     it.each<[string, TalkAnswer]>([

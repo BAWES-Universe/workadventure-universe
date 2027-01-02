@@ -47,6 +47,15 @@ describe('asking Orbit for a reply allowance', () => {
         expect(asked).toEqual({ url: '/api/bots/bot-1/reply-allowance', auth: 'Bearer service-token', body: ASK });
     });
 
+    it('names the reply, and tells Orbit which replies are still being made or ended with nothing', async () => {
+        await service.checkReplyAllowance('bot-1', { ...ASK, replyId: '$event' });
+        expect(asked.body).toEqual({ ...ASK, replyId: '$event' });
+        await service.replyPlaces({ renew: [{ botId: 'bot-1', replyId: '$event' }] });
+        expect(asked).toEqual({ url: '/api/bots/reply-places', auth: 'Bearer service-token', body: { renew: [{ botId: 'bot-1', replyId: '$event' }] } });
+        answer = { status: 500, body: '{"error":"boom"}' };
+        await expect(service.replyPlaces({ ended: [{ botId: 'bot-1', replyId: '$event' }] })).resolves.toBeUndefined();
+    });
+
     it("passes on Orbit's no with the card's facts", async () => {
         answer = { status: 200, body: JSON.stringify(NO) };
         expect(await service.checkReplyAllowance('bot-1', ASK)).toEqual(NO);

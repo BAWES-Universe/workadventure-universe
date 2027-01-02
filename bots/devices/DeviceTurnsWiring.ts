@@ -16,7 +16,7 @@ const ORBIT_TIMEOUT_MS = 5000;
 
 export interface DeviceTurnsDeps {
     admin: AdminApiService;
-    ai: Pick<AIService, 'talkOnly' | 'deviceReplySource'>;
+    ai: Pick<AIService, 'talkOnly' | 'deviceReplySource' | 'noReplyFor'>;
     notes: NoteHearingService['spoken'];
     replies: DmReplyService;
     chat?: SpokenChat;
@@ -48,6 +48,7 @@ export function buildDeviceTurns(deps: DeviceTurnsDeps): DeviceTurns {
         notes: deps.notes,
         replySource: (providerId, botId, userId) => deps.ai.deviceReplySource(providerId, botId, userId),
         talk: (input) => deps.ai.talkOnly(input),
+        noReply: (botId, turnId) => deps.ai.noReplyFor(botId, turnId),
         chat: deps.chat,
         speak: (input) => voice.speak(input),
         log,
