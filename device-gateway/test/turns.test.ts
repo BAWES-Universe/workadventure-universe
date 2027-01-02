@@ -143,6 +143,52 @@ describe("a spoken turn", () => {
         expect(written.join("\n")).not.toContain("noon");
     });
 
+    it("passes on what was heard and all that is said, cleaned, even when the bot server is already past hearing", async () => {
+        const who = await linked();
+        await spoken(who);
+        bot.move({ state: "thinking", words: "what \u202etime is it?", lang: "en" });
+        expect(await who.next("turn_state")).toEqual({
+            t: "turn_state",
+            turn: TURN,
+            state: "heard",
+            words: "what time is it?",
+            lang: "en",
+        });
+        expect(await who.next("turn_state")).toEqual({ t: "turn_state", turn: TURN, state: "thinking" });
+        bot.move({
+            state: "done",
+            answer: { caption: "It is noon.", more: true, words: "n".repeat(700), rest: "and \u202eso on", lang: "fr" },
+        });
+        const answer = await who.next("answer");
+        expect(answer).toEqual({
+            t: "answer",
+            turn: TURN,
+            caption: "It is noon.",
+            more: true,
+            words: "n".repeat(600),
+            rest: "and so on",
+        });
+        expect(written.join("\n")).not.toContain("time is it");
+    });
+
+    it("says what was heard to a board that comes back once the answer is ready", async () => {
+        const first = await linked();
+        await spoken(first);
+        first.drop();
+        await wait(50);
+        bot.move({ state: "done", words: "what time is it?", lang: "en", answer: { caption: "It is noon." } });
+        const again = await linked();
+        again.send({ t: "turn_ask", turn: TURN });
+        expect(await again.next("turn_state")).toEqual({
+            t: "turn_state",
+            turn: TURN,
+            state: "heard",
+            words: "what time is it?",
+            lang: "en",
+        });
+        expect((await again.next("answer")).caption).toBe("It is noon.");
+    });
+
     it("stays connected when a newer board says the answer played whole", async () => {
         const who = await linked();
         await spoken(who);
