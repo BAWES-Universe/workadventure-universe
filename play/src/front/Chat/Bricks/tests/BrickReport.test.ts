@@ -153,9 +153,12 @@ describe("the line under the answer and what was sent", () => {
     it("says it was sent with the note's number, and See what was sent opens the note", async () => {
         part = new BrickReportLine({ target, props: { reports: [report], messageAt: NOW } });
         await settle();
-        // The number on Orbit's receipt: the first 8 hex of the SHA-256 of the note's id
-        expect(byId("brickReportLine")?.textContent?.replace(/\s+/g, " ").trim()).toBe(
-            "Sent to the Universe team · RC-EA503D89"
+        // The number on Orbit's receipt: the first 8 hex of the SHA-256 of the note's id. The hash is worked out off this
+        // thread, so a busy machine can show it after the other waits: it is waited for
+        await vi.waitFor(() =>
+            expect(byId("brickReportLine")?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+                "Sent to the Universe team · RC-EA503D89"
+            )
         );
         expect(byId("brickReportNumber")?.getAttribute("dir")).toBe("ltr");
         expect(byId("brickReportSee")?.textContent).toBe("See what was sent");
