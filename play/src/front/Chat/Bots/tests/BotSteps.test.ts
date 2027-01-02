@@ -300,6 +300,11 @@ describe("stepSignals (Living Bricks)", () => {
             allOk: false,
         });
         expect(stepSignals({ ...line("stopped", "failed"), byPerson: true })).toMatchObject({ failed: true });
+        // A step their Stop interrupted is sent as never finished: not a failure, and not a success
+        expect(stepSignals({ ...line("stopped", "done", "running"), byPerson: true })).toMatchObject({
+            failed: false,
+            allOk: false,
+        });
     });
 
     it("sees a card that waits for the OK, and no success until the line is done", () => {
