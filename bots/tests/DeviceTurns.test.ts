@@ -7,6 +7,7 @@ import { createServer, type Server } from 'node:http';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_LIMITS, DeviceTurns, maxBytesFor, type DeviceTurnsLimits, type DeviceTurnsPorts, type RedeemedTurn, type TurnView } from '../devices/DeviceTurns';
+import type { SpeakInput } from '../devices/SpokenVoice';
 import { PassThrough } from 'node:stream';
 import type { TalkAnswer } from '../ai/AIService';
 import { createDeviceTurnRoutes, readUpTo } from '../devices/deviceRoutes';
@@ -52,7 +53,7 @@ function harness(over: { transcript?: string; answer?: TalkAnswer; heard?: Spoke
         roomToSpeakIn: vi.fn(async () => ({ ok: true as const, roomId: ROOM })),
         deliverSpokenReply: vi.fn(async () => undefined),
     };
-    const speak = vi.fn(async (): Promise<Buffer | null> => MP3);
+    const speak = vi.fn(async (_input?: SpeakInput): Promise<Buffer | null> => MP3);
     const live = vi.fn(async (): Promise<boolean | null> => true);
     const replySource = vi.fn(async (): Promise<'universe-ai' | 'provider' | 'own-key' | null> => 'universe-ai');
     const ports: DeviceTurnsPorts = {
@@ -110,7 +111,9 @@ describe('a turn spoken on a linked device', () => {
     it('is heard, answered by talk alone, put in the owner chat and said back in its first sentences', async () => {
         const h = harness();
         const view = await run(h);
-        expect(view).toMatchObject({ state: 'done', answer: { caption: 'It is noon. Have a good day.', more: true }, sound: { bytes: MP3.byteLength, sha256: sha(MP3) } });
+        expect(view).toMatchObject({ state: 'done', answer: { caption: 'It is noon. Have a good day.', words: 'It is noon. Have a good day.', rest: 'Anything else?', more: false }, sound: { bytes: MP3.byteLength, sha256: sha(MP3) } });
+        // What is only read is never bought as speech
+        expect(h.speak).toHaveBeenCalledWith(expect.objectContaining({ text: 'It is noon. Have a good day.' }));
         expect(view.answer).not.toHaveProperty('made');
         expect(view.answer).not.toHaveProperty('needsOk');
         expect(h.notes.spokenNote).toHaveBeenCalledWith(expect.objectContaining({ botId: BOT, userId: 'uuid-sara', deviceId: 'd1', contentHash: sha(SOUND) }));
@@ -120,6 +123,16 @@ describe('a turn spoken on a linked device', () => {
         expect(h.notes.answered).toHaveBeenCalledExactlyOnceWith('note-1', 1, ANSWER);
         expect(h.speak).toHaveBeenCalledWith(expect.objectContaining({ text: 'It is noon. Have a good day.', userId: 'uuid-sara' }));
         expect(h.logs.join('\n')).not.toContain('Kuwait');
+    });
+
+    it('shows as said only what the voice took, and the cut words with the rest', async () => {
+        const h = harness();
+        h.speak.mockImplementation(async (input) => {
+            input?.sending?.('It is noon. Have…');
+            return MP3;
+        });
+        const view = await run(h);
+        expect(view.answer).toMatchObject({ words: 'It is noon. Have…', rest: 'a good day. Anything else?', caption: 'It is noon. Have a good day.', more: false });
     });
 
     it.each(['كم الساعة في الكويت؟', 'what time is it in Kuwait?', 'قولي لي the time in Kuwait'])('passes "%s" to the model unchanged', async (words) => {
@@ -139,6 +152,29 @@ describe('a turn spoken on a linked device', () => {
         const h = harness();
         expect(await run(h, h.ticket({ person: { uuid: 'uuid-sara', name: 'Sara', matrixUserId: null } }))).toMatchObject({ state: 'done' });
         expect(h.chat.deliverSpokenReply).not.toHaveBeenCalled();
+    });
+
+    it('gives the board what it heard and all that it says, with the language', async () => {
+        const view = await run(harness());
+        expect(view).toMatchObject({ words: 'what is the time in Kuwait', lang: 'en' });
+        expect(view.answer).toMatchObject({ words: 'It is noon. Have a good day.', lang: 'en' });
+        expect(await run(harness({ transcript: 'كم الساعة\nفي الكويت؟' }))).toMatchObject({ words: 'كم الساعة في الكويت؟', lang: 'ar' });
+    });
+
+    it('cuts what it heard at a word, to what the board holds', async () => {
+        const view = await run(harness({ transcript: 'please tell me what the time is '.repeat(20) }));
+        expect(Array.from(view.words!).length).toBeLessThanOrEqual(120);
+        expect(view.words!.endsWith('…')).toBe(true);
+    });
+
+    it('shows the board none of what was heard when it holds a key', async () => {
+        const view = await run(harness({ transcript: ['my key is sk-', 'proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD'].join('') }));
+        expect(view).not.toHaveProperty('words');
+    });
+
+    it('names no language the board has no words for', async () => {
+        const view = await run(harness({ transcript: '今日の天気はどうですか' }));
+        expect(view).not.toHaveProperty('lang');
     });
 
     it('never gives a key said aloud to the model', async () => {

@@ -1,16 +1,17 @@
 /** How a linked device's answer is shown and said. The voice worker, Orbit and the keys are stand-ins: nothing here costs money. */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { SpokenVoice, wavToMp3, type SpokenVoicePorts } from '../devices/SpokenVoice';
-import { CAPTION_MAX, spokenFrom } from '../devices/spokenText';
+import { CAPTION_MAX, REST_MAX, heardWords, spokenFrom } from '../devices/spokenText';
+import { holdsAKey } from '../matrix/KeyInChat';
 import type { HelloPreviewAnswer } from '../voice/VoiceHello';
 
 vi.mock('../ai/encryption', () => ({ decryptApiKey: (value: string) => `key-of-${value}` }));
 
 describe('what a device shows and says of an answer', () => {
     it('is its first two sentences, as plain words', () => {
-        expect(spokenFrom('**Sure!** Here is the [plan](https://x.test/p). It has three parts.')).toEqual({ said: 'Sure! Here is the plan.', caption: 'Sure! Here is the plan.', more: true });
+        expect(spokenFrom('**Sure!** Here is the [plan](https://x.test/p). It has three parts.')).toEqual({ said: 'Sure! Here is the plan.', caption: 'Sure! Here is the plan.', rest: 'It has three parts.', more: true });
         expect(spokenFrom('Yes.')).toEqual({ said: 'Yes.', caption: 'Yes.', more: false });
     });
     it('says there is more when a link, picture or code is all that is left out', () => {
@@ -26,7 +27,39 @@ describe('what a device shows and says of an answer', () => {
         expect(Array.from(caption).length).toBeLessThanOrEqual(CAPTION_MAX);
         expect(caption.endsWith('word…')).toBe(true);
         expect(said.length).toBeGreaterThan(caption.length);
+        // All of it is in what is said, which a board that shows `words` shows
+        expect(more).toBe(false);
+    });
+    it('keeps what comes after the spoken sentences to be read', () => {
+        expect(spokenFrom('Two eggs and flour. Mix them well. Then fry it\nin a pan.')).toEqual({
+            said: 'Two eggs and flour. Mix them well.',
+            caption: 'Two eggs and flour. Mix them well.',
+            rest: 'Then fry it in a pan.',
+            more: false,
+        });
+        expect(spokenFrom('البيض والطحين جاهزان. اخلطهما جيدًا. ثم اقلِه في المقلاة؟').rest).toBe('ثم اقلِه في المقلاة؟');
+    });
+    it('cuts what is read at the end of a sentence, and then says there is more', () => {
+        const { rest, more } = spokenFrom(`Yes. Here it is. ${'This line is read. '.repeat(40)}`);
+        expect(Array.from(rest!).length).toBeLessThanOrEqual(REST_MAX);
+        expect(rest!.endsWith('This line is read.')).toBe(true);
         expect(more).toBe(true);
+    });
+    it('cuts at a word when no sentence ends in time', () => {
+        const { rest, more } = spokenFrom(`Yes. Here it is. ${'word '.repeat(200)}`);
+        expect(rest!.endsWith('word…')).toBe(true);
+        expect(more).toBe(true);
+    });
+    it('starts what is read after what was said, also when one sentence was too long to say', () => {
+        const { said, rest, more } = spokenFrom(`${'word '.repeat(160)}end.`);
+        expect(said.endsWith('word…')).toBe(true);
+        expect(`${said.slice(0, -1)} ${rest}`).toBe(`${'word '.repeat(160)}end.`);
+        expect(more).toBe(false);
+    });
+    it('shows nothing of what was heard when a chat would hide part of it, key or not', () => {
+        const heard = 'my verification code is 482913';
+        expect(holdsAKey(heard)).toBe(false);
+        expect(heardWords(heard)).toEqual({ lang: 'en' });
     });
     it('drops code, addresses and marks that turn text around', () => {
         expect(spokenFrom('Run this:\n```\nrm -rf /\n```\nSee https://x.test/a now‮.').said).toBe('Run this: See now .');
@@ -133,10 +166,13 @@ describe('the sound of a spoken answer', () => {
     });
     it('is never longer than the voice worker takes, also where a character counts as two', async () => {
         const { voice, ports } = harness();
-        await voice.speak({ ...INPUT, text: `${'𐐀'.repeat(550)}.` });
+        const sending = vi.fn();
+        await voice.speak({ ...INPUT, text: `${'𐐀'.repeat(550)}.`, sending });
         const [{ text }] = ports.preview.mock.calls[0];
         expect(text.length).toBeLessThanOrEqual(1000);
         expect(text).toBe(`${'𐐀'.repeat(499)}…`);
+        // The board is told the same words, not the ones asked for
+        expect(sending).toHaveBeenCalledExactlyOnceWith(text);
     });
     it('names the version of their key in what it tells Orbit about it', async () => {
         const versioned = { ...OWN, providers: { speech: { providerId: 'key-1', owner: true, keyVersion: 'v7' } } };
@@ -227,6 +263,49 @@ const FFMPEG = process.env.FFMPEG_PATH ?? '/usr/bin/ffmpeg';
         const mp3 = await wavToMp3(wav, FFMPEG);
         expect(mp3!.byteLength).toBeGreaterThan(3000);
         expect(mp3!.byteLength).toBeLessThan(12_000);
+    });
+    /** Bursts of speech-band noise with pauses, at the level asked for, as a WAV. */
+    const speechLike = (volume: string, seconds: number) =>
+        execFileSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `anoisesrc=color=pink:amplitude=0.5:seed=7:duration=${seconds}`, '-af', `highpass=f=150,lowpass=f=4000,tremolo=f=3:d=0.9,volume=${volume}`, '-ac', '1', '-ar', '24000', '-f', 'wav', 'pipe:1'], { maxBuffer: 4 * 1024 * 1024 });
+    /** Integrated loudness and true peak, as the board would get them. */
+    const levels = (mp3: Buffer) => {
+        const { stderr } = spawnSync(FFMPEG, ['-hide_banner', '-nostats', '-i', 'pipe:0', '-af', 'ebur128=peak=true:framelog=verbose', '-f', 'null', '-'], { input: mp3, encoding: 'utf8' });
+        const summary = stderr.slice(stderr.lastIndexOf('Integrated loudness:'));
+        // Silence has no peak to name, so it reads as NaN
+        return { loudness: Number(/I:\s+(-?[\d.]+)/.exec(summary)![1]), peak: Number(/Peak:\s+(-?[\d.]+)/.exec(summary)?.[1]) };
+    };
+
+    it.each([
+        ['a quiet voice', '-4dB', 6],
+        ['a louder voice', '8dB', 6],
+        ['a very short line', '2dB', 1.2],
+    ])('brings %s to about -14 LUFS without clipping', async (_label, volume, seconds) => {
+        const { loudness, peak } = levels((await wavToMp3(speechLike(volume, seconds), FFMPEG))!);
+        expect(loudness).toBeGreaterThan(-17);
+        expect(loudness).toBeLessThan(-12);
+        expect(peak).toBeLessThan(0);
+    });
+    // Too short for the loudness meter, which needs 0.4 seconds
+    it('lifts a line as short as one word, without clipping', async () => {
+        const word = speechLike('2dB', 0.3);
+        const { peak } = levels((await wavToMp3(word, FFMPEG))!);
+        expect(peak).toBeGreaterThan(levels(word).peak + 3);
+        expect(peak).toBeLessThan(0);
+    });
+    it('cuts the deep bass, which the board cannot play', async () => {
+        // A voice with a hum as strong as itself far below it
+        const wav = execFileSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=1000:duration=2:sample_rate=24000', '-f', 'lavfi', '-i', 'sine=frequency=50:duration=2:sample_rate=24000', '-filter_complex', 'amix=inputs=2', '-f', 'wav', 'pipe:1'], { maxBuffer: 4 * 1024 * 1024 });
+        const band = (sound: Buffer, frequency: number): number => {
+            const { stderr } = spawnSync(FFMPEG, ['-hide_banner', '-nostats', '-i', 'pipe:0', '-af', `bandpass=f=${frequency}:width_type=q:w=5,volumedetect`, '-f', 'null', '-'], { input: sound, encoding: 'utf8' });
+            return Number(/mean_volume:\s+(-?[\d.]+)/.exec(stderr)![1]);
+        };
+        const mp3 = (await wavToMp3(wav, FFMPEG))!;
+        expect(band(mp3, 1000) - band(mp3, 50)).toBeGreaterThan(band(wav, 1000) - band(wav, 50) + 12);
+    });
+    it('does not lift silence into noise', async () => {
+        const silence = execFileSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=24000:cl=mono', '-t', '1', '-f', 'wav', 'pipe:1'], { maxBuffer: 4 * 1024 * 1024 });
+        const mp3 = await wavToMp3(silence, FFMPEG);
+        expect(levels(mp3!).loudness).toBeLessThanOrEqual(-60);
     });
     it('is nothing for bytes that are no sound', async () => {
         expect(await wavToMp3(Buffer.from('not a wav'), FFMPEG)).toBeNull();
