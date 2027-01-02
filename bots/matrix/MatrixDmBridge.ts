@@ -3334,6 +3334,23 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     .sendMessage(botUserId, event.room_id, notice)
                     .catch((error) => console.warn(`[MatrixDmBridge] Could not send the GitHub card from bot ${botId}:`, error?.message ?? error));
             };
+            // The card that starts a job afresh: after the answer it belongs to, or alone when the answer a spoken line should have had did not come
+            const sendNewJob = async (newJob: NonNullable<NonNullable<typeof reply>['newJob']>): Promise<void> => {
+                const content = { msgtype: 'm.text', body: newJob.title, [COMPUTER_NEW_JOB_OFFER_KEY]: { title: newJob.title, ...(newJob.ask ? { ask: true } : {}), ...(newJob.running ? { running: newJob.running } : {}), ...(newJob.sayYes ? { sayYes: true } : {}) } };
+                const txnId = randomUUID();
+                reply?.newJobSending?.();
+                await out
+                    .sendMessage(botUserId, event.room_id, content, txnId)
+                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .then(
+                        (eventId) => {
+                            // A send that was suppressed resolves with no event id: no card reached the chat, so no typed yes may accept it
+                            if (eventId) reply?.newJobDelivered?.();
+                            if (eventId && newJob.sayYes) void this.deps.approvals?.jobCardSaysYes?.(botId, event.room_id, asker, newJob.title, newJobUnsaid(eventId, content), newJob);
+                        },
+                        (error) => console.warn(`[MatrixDmBridge] Could not send a "start a new job" card from bot ${botId}:`, error?.message ?? error)
+                    );
+            };
             // Answered together with the messages that waited with it (#1159): that one answer was sent for all of them
             if (reply?.answeredTogether !== undefined) {
                 answered = reply.answeredTogether;
@@ -3354,6 +3371,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (!reply) console.warn(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}: no AI service here`);
                 else if (!reply.failed) console.warn(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}: the answer was empty`);
                 await couldNotAnswer(config, reply?.keyFailure);
+                // The card their spoken line left to a tap is theirs whatever became of the answer to that line
+                if (reply?.newJob && !this.saysNothing(botId) && this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) await sendNewJob(reply.newJob);
                 // An empty answer does not take the manager's Reconnect card (or the GitHub card) with it
                 if (reply && !reply.failed) {
                     await sendSignIn();
@@ -3522,23 +3541,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             // The button to start a job afresh that Orbit would not carry on (finding 6), after the answer like the one above. The words are already under the answer, so the card
             // carries only its title: the game draws the button from that
-            const newJob = reply.text && alone() ? reply.newJob : undefined;
-            if (newJob) {
-                const content = { msgtype: 'm.text', body: newJob.title, [COMPUTER_NEW_JOB_OFFER_KEY]: { title: newJob.title, ...(newJob.ask ? { ask: true } : {}), ...(newJob.running ? { running: newJob.running } : {}), ...(newJob.sayYes ? { sayYes: true } : {}) } };
-                const txnId = randomUUID();
-                reply.newJobSending?.();
-                await out
-                    .sendMessage(botUserId, event.room_id, content, txnId)
-                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
-                    .then(
-                        (eventId) => {
-                            // A send that was suppressed resolves with no event id: no card reached the chat, so no typed yes may accept it
-                            if (eventId) reply.newJobDelivered?.();
-                            if (eventId && newJob.sayYes) void this.deps.approvals?.jobCardSaysYes?.(botId, event.room_id, asker, newJob.title, newJobUnsaid(eventId, content), newJob);
-                        },
-                        (error) => console.warn(`[MatrixDmBridge] Could not send a "start a new job" card from bot ${botId}:`, error?.message ?? error)
-                    );
-            }
+            if (reply.newJob && reply.text && alone()) await sendNewJob(reply.newJob);
             // The offer to connect an App (game #2001), after the answer like the one above. Asked once, right before it is sent.
             const appOffer = reply.text ? reply.bricks?.find((note) => note.kind === 'app') : undefined;
             const appTopic = appOffer && appOffer.kind === 'app' && reply.claimApp && alone() ? await reply.claimApp() : null;

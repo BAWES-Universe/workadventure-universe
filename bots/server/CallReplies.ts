@@ -120,7 +120,9 @@ export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRo
         try {
             const answer: DmReply | null = askedAgain ?? await reply(botId, person, text, attachments, { ...hooks, ...carried, onMoreWords: () => turn?.moreWords(), sayAnswer: say });
             if (answer) await say(answer);
-            if (answer && offeredAgain) {
+            if (offeredAgain) {
+                // No answer came: the card still goes to the chat, after the line that says so
+                if (!answer) return { text: '', media: [], failed: true, newJob: offeredAgain };
                 if (!answer.newJob) answer.newJob = offeredAgain;
                 // The answer's own card for the same job is that offer again: it keeps the key the first card starts under
                 else if (answer.newJob.title === offeredAgain.title) answer.newJobSending = undefined;

@@ -407,6 +407,13 @@ describe('a question asked out loud before an action', () => {
         expect(newJobCard('!a', offer.title)).toEqual({ key: 'first-key' });
     });
 
+    it('still sends that card when no answer to their line came', async () => {
+        const offer = { title: 'Find flights', ask: true };
+        const t = asking({ newJobAgain: offer });
+        t.reply.mockResolvedValue(null);
+        expect(await t.speak()).toEqual({ text: '', media: [], failed: true, newJob: offer });
+    });
+
     it.each([
         ['the same job keeps its key', 'Find flights', 0],
         ['another job is a card of its own', 'Find hotels', 1],
