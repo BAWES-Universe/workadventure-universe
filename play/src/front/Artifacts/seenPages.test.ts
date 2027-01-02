@@ -115,3 +115,16 @@ describe("who the kept pages belong to", () => {
         expect(seenProofOf("a")).toBeUndefined();
     });
 });
+
+describe("pages open since before a change of person", () => {
+    afterEach(() => localStorage.clear());
+
+    it.each([
+        ["loaded before another tab changed the list", 1000, undefined],
+        ["loaded after it", -1000, "proof"],
+    ] as const)("a page %s", (_case, offset, kept) => {
+        localStorage.setItem("universe.seenPagesChangedAt", String(performance.timeOrigin + offset));
+        rememberSeenPage("a", "proof");
+        expect(seenProofOf("a")).toBe(kept);
+    });
+});
