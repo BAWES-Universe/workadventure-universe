@@ -115,6 +115,7 @@ async function show(
         teams?: LibraryTeam[];
         start?: "main" | "why";
         ask?: ShareActions["askBrick"];
+        readFailsOnce?: boolean;
     } = {}
 ) {
     orbit.post.mockResolvedValue({ teams: options.teams ?? [] });
@@ -124,6 +125,7 @@ async function show(
         getShelves: vi.fn().mockResolvedValue(shelves),
         requestReview: vi.fn().mockResolvedValue({ requested: true }),
     };
+    if (options.readFailsOnce) client.getDiscoverStatus.mockRejectedValueOnce(new Error("offline"));
     const discovery = discoverShare("summer", () => Promise.resolve(client), vi.fn().mockResolvedValue(undefined));
     const data = model(over);
     discovery.connect(true, data.publication, "en-US");
@@ -668,6 +670,15 @@ describe("Discover from Share", () => {
         };
         await tap(1);
         await tap(2);
+    });
+
+    it("says it could not read the reason, and reads it again, when See why was the way in", async () => {
+        await show({}, { status: refused, start: "why", readFailsOnce: true });
+        expect(byTestId("shareWhy")).toBeNull();
+        expect(text()).toContain("Couldn’t get its status");
+        await press("shareWhyRetry");
+        expect(byTestId("shareWhyRetry")).toBeNull();
+        expect(byTestId("shareWhy")).not.toBeNull();
     });
 
     it("keeps the keyboard in the panel once asked, so Escape still steps back", async () => {

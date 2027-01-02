@@ -819,6 +819,16 @@
                 data-testid="discoverRemove"
                 on:click={takeOff}>{words.takeOff}</button
             >
+        {:else if page === "why" && !status}
+            <!-- "See why" opens straight here, so this page says for itself that it is reading, or could not -->
+            {#if row.kind === "unknown"}
+                <p class="note bad" role="alert">{words.unknown}</p>
+                <button type="button" class="quiet" data-testid="shareWhyRetry" on:click={discovery.read}
+                    >{words.retry}</button
+                >
+            {:else}
+                <p class="note" data-testid="shareWhyLoading"><IconLoader font-size="18" class="spin" /></p>
+            {/if}
         {:else if page === "why" && status && why}
             <div class="why" data-testid="shareWhy" data-why={why.kind} data-review={review?.state}>
                 {#if review?.state === "asked"}
