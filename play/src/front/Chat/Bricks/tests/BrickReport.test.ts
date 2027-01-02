@@ -247,6 +247,41 @@ describe("the line under the answer and what was sent", () => {
         expect(byId("privateReceipt")).toBeNull();
     });
 
+    it("says what came of Check for updates: nothing new, couldn't check, or the new state on its own", async () => {
+        const receipt = { reference: "RC-1234ABCD", status: "new", frequency: "recorded" };
+        const live = { state: "live", words: "", receipt };
+        game.status.mockResolvedValueOnce(live);
+        part = new BrickReportSheet({ target, props: { isOpen: true, report, messageAt: NOW }, intro: false });
+        await settle();
+        const button = () => byId("brickReportCheck") as HTMLButtonElement;
+        const said = () => byId("brickReportChecked")?.textContent?.trim();
+        expect(said()).toBe("");
+        let answer: (value: typeof live) => void = () => undefined;
+        game.status.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+        );
+        button().click();
+        await tick();
+        expect(button().disabled).toBe(true);
+        expect(button().textContent?.trim()).toBe("Checking…");
+        answer(live);
+        await settle();
+        expect(button().disabled).toBe(false);
+        expect(said()).toBe("No change yet");
+        game.status.mockResolvedValueOnce(null);
+        button().click();
+        await settle();
+        expect(said()).toBe("We couldn’t check. Try again.");
+        game.status.mockResolvedValueOnce({ ...live, receipt: { ...receipt, status: "working" } });
+        button().click();
+        await settle();
+        expect(said()).toBe("");
+        expect(text()).toContain("In progress");
+    });
+
     it("says a report closed as works-as-meant is closed, not fixed", async () => {
         game.status.mockResolvedValueOnce({
             state: "live",

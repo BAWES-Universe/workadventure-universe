@@ -3,7 +3,7 @@ import { optionsFromEnv, startupProblem, startupWarning } from "../src/config.ts
 import { cleanName, frame, readDeviceMessage } from "../src/messages.ts";
 import { addressOf, DeviceGateway, type GatewayOptions } from "../src/server.ts";
 import { FakeOrbit } from "./fakeOrbit.ts";
-import { TestDevice } from "./testDevice.ts";
+import { SEALED_KEY, TestDevice } from "./testDevice.ts";
 
 let orbit: FakeOrbit;
 let gateway: DeviceGateway;
@@ -402,7 +402,7 @@ describe("connections and limits", () => {
             { t: "dance" },
             { ...hello, extra: "field" },
             { ...hello, v: 2 },
-            { ...hello, publicKey: "x".repeat(201) },
+            { ...hello, publicKey: "x".repeat(601) },
             { t: "again", deviceCode: "before hello" },
             Buffer.from(JSON.stringify(hello)),
         ];
@@ -650,5 +650,102 @@ describe("what goes out and what is written down", () => {
         expect(readDeviceMessage(JSON.stringify({ t: "again", deviceCode: "x" }))).not.toBeNull();
         expect(readDeviceMessage(JSON.stringify({ t: "__proto__" }))).toBeNull();
         expect(readDeviceMessage(JSON.stringify({ t: "constructor" }))).toBeNull();
+    });
+});
+
+describe("a sealed device", () => {
+    /** Signed in, with the empty next secret such a device sends. */
+    async function linkedSealed(): Promise<TestDevice> {
+        const who = device();
+        who.signIn(await who.hello(SEALED_KEY), "");
+        await who.next("linked");
+        return who;
+    }
+
+    it("takes its long key and signature, and nothing else as long", () => {
+        const long = "k".repeat(563);
+        const read = (message: Record<string, unknown>) => readDeviceMessage(JSON.stringify(message));
+        expect(read({ t: "hello", v: 1, publicKey: long })).not.toBeNull();
+        expect(read({ t: "bye", challenge: "c", link: "d".repeat(64), signature: "s".repeat(512) })).not.toBeNull();
+        expect(read({ t: "hello", v: 1, publicKey: "k".repeat(601) })).toBeNull();
+        expect(read({ t: "bye", challenge: long, link: "d", signature: "s" })).toBeNull();
+        expect(read({ t: "bye", challenge: "c", link: long, signature: "s" })).toBeNull();
+        expect(read({ t: "again", deviceCode: long })).toBeNull();
+    });
+
+    it("is told its link is over, only for Orbit's own word", async () => {
+        orbit.linkEnded = true;
+        const who = device();
+        who.signIn(await who.hello(SEALED_KEY), "");
+        expect(await who.next("over")).toEqual({ t: "over" });
+        expect(await who.closed()).toBe(1000);
+        expect(orbit.of("signin")[0]!.body).toMatchObject({ publicKey: SEALED_KEY, nextDigest: "" });
+    });
+
+    it.each([
+        ["a 410 with no word of Orbit's", { status: 410, error: "Gone" }, "busy"],
+        ["a refusal", { status: 401 }, "refused"],
+        ["Orbit with no server name", { status: 503 }, "busy"],
+    ])("keeps its link through %s", async (_name, fault, told) => {
+        const who = device();
+        const challenge = await who.hello(SEALED_KEY);
+        orbit.faults.set("signin", fault);
+        who.signIn(challenge, "");
+        await who.next(told);
+        await who.quiet();
+    });
+
+    it("is never told it was unlinked: a linked one that is refused hears refused, and one that is over hears over", async () => {
+        for (const [fault, told] of [
+            [{ status: 401 }, "refused"],
+            [{ status: 410, error: "Over" }, "over"],
+        ] as const) {
+            const who = await linkedSealed();
+            // Its token is refused, so it is asked to sign in again
+            orbit.linkNumber++;
+            const challenge = (await who.next("challenge")).challenge as string;
+            orbit.faults.set("signin", { ...fault, times: 1 });
+            who.signIn(challenge, "");
+            await who.next(told);
+            expect(await who.closed()).toBe(1000);
+        }
+    });
+
+    it("says bye before anything else, and is answered and closed", async () => {
+        const who = device();
+        who.bye(await who.hello(SEALED_KEY));
+        expect(await who.next("bye_ok")).toEqual({ t: "bye_ok" });
+        expect(await who.closed()).toBe(1000);
+        expect(orbit.of("bye").map((call) => call.body)).toEqual([
+            {
+                publicKey: SEALED_KEY,
+                challenge: "challenge-1",
+                link: "c".repeat(64),
+                signature: "s".repeat(512),
+                address: "127.0.0.1",
+            },
+        ]);
+    });
+
+    it("says bye again after trouble, and gets no bye_ok for one Orbit did not take", async () => {
+        const who = device();
+        const challenge = await who.hello(SEALED_KEY);
+        orbit.faults.set("bye", { status: 500, times: 1 });
+        who.bye(challenge);
+        await who.next("busy");
+        who.bye(challenge);
+        await who.next("bye_ok");
+    });
+
+    it("may not say bye while linked or pairing", async () => {
+        const who = await linkedSealed();
+        who.bye("challenge-1");
+        expect(await who.closed()).toBe(1008);
+        const other = device();
+        other.start(await other.hello(SEALED_KEY), "PS256");
+        await other.next("pairing");
+        other.bye("challenge-1");
+        expect(await other.closed()).toBe(1008);
+        expect(orbit.of("bye")).toEqual([]);
     });
 });

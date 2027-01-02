@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { cardPreview } from "./ArtifactPictures";
 
 // Only the gallery's public-facing fields cross the game boundary. Keep the
 // action and answer paired so even a malformed public read cannot return me.
@@ -17,7 +18,7 @@ const entry = subject.extend({
     brickName: z.string().nullable(),
     // The picture beside the maker's name, and a template's public line under its title. An older Orbit sends neither.
     makerPicture: z.array(z.string()).optional(),
-    line: z.string().optional(),
+    ...cardPreview,
     reviewReplacement: z.boolean(),
     unavailable: z.boolean(),
     // Only the owner of a private collection is sent these: the version they saved, or a newer one they can open.
@@ -44,11 +45,20 @@ const maker = z.object({
     handle: id,
     name: z.string(),
     bio: z.string(),
+    // An Orbit from before one profile sends none
+    links: z.array(z.object({ label: z.string(), url: z.string() })).optional(),
     picture: z.array(z.string()),
     items: z.array(entry),
     collections: z.array(visible),
     pin: z
-        .object({ artifactId: id, version, why: z.string().nullable(), title: z.string(), kind: z.string() })
+        .object({
+            ...cardPreview,
+            artifactId: id,
+            version,
+            why: z.string().nullable(),
+            title: z.string(),
+            kind: z.string(),
+        })
         .nullable(),
 });
 const page = z.object({ maker });
@@ -86,6 +96,7 @@ const collections = {
     delete: action(target, z.object({ deleted: z.literal(true) })),
 };
 const makers = {
+    // `me`, `save` and `disable` are asked only by a game window opened before the profile form moved to Orbit
     me: action(empty, settings),
     save: action(profile, settings),
     disable: action(empty, settings),
@@ -98,7 +109,6 @@ export type Subject = z.infer<typeof subject>;
 export type Entry = z.infer<typeof entry>;
 export type Collection = z.infer<typeof collection>;
 export type Maker = z.infer<typeof maker>;
-export type Profile = z.infer<typeof profile>;
 
 export function galleryRequest(endpoint: GalleryEndpoint, raw: unknown, signedIn: boolean) {
     const parsed = z.object({ action: id }).passthrough().safeParse(raw);

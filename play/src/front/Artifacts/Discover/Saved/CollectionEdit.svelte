@@ -20,7 +20,8 @@
     export let cancel: () => void;
 
     /* Nothing here is sent until Done: it all works on this copy. */
-    type Row = Subject & { title: string; artifactKind: Entry["artifactKind"]; from?: Entry };
+    type Row = Subject &
+        Pick<Entry, "version" | "pictures"> & { title: string; artifactKind: Entry["artifactKind"]; from?: Entry };
     $: w = savedWords($locale);
     let title = collection.title;
     let intro = collection.intro;
@@ -28,6 +29,8 @@
         kind: entry.kind,
         subjectId: entry.subjectId,
         title: entry.title,
+        version: entry.version,
+        pictures: entry.pictures,
         artifactKind: entry.artifactKind,
         from: entry,
     }));
@@ -166,8 +169,9 @@
             {#if !row.from?.unavailable}
                 <span class="thumb">
                     <Cover
+                        passive
                         compact
-                        title={row.title}
+                        item={row.from ?? row}
                         format={row.kind === "brick_template" ? row.kind : row.artifactKind ?? "page"}
                     />
                 </span>
