@@ -1,6 +1,7 @@
 import { bytesMatchKind, extensionOf, fileKindOf, imageMimeTypeOf } from "../fileKinds";
 import { decodeText, indentJson } from "../textFiles";
 import { drawImage, imageOf, sheet, textPage, thumbImage } from "./canvas";
+import { markdownPage } from "./markdownPage";
 import { archive, legacyWords, pdf, slides, table, word } from "./documents";
 import type { Conversion, Preview } from "./preview";
 
@@ -127,7 +128,10 @@ async function inside(file: File, convert?: Conversion): Promise<Preview> {
     if (kind || /^(ics|vcf|eml|log|markdown)$/.test(ext)) {
         if (!bytesMatchKind("text", file.name, raw)) return { reason: "damaged" };
         const text = noteText(ext, decodeText(raw).text);
-        return text ? { picture: textPage(text, kind === "code" || kind === "json") } : { reason: "damaged" };
+        if (!text) return { reason: "damaged" };
+        const code = kind === "code" || kind === "json";
+        const page = /^(md|markdown)$/.test(ext) ? markdownPage(text) : undefined;
+        return { picture: page ?? textPage(text, code, "sans-serif", !code) };
     }
     return { reason: "unknown" };
 }

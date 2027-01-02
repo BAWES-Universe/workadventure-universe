@@ -60,7 +60,7 @@
     }
 </script>
 
-<div class="file-card relative overflow-hidden rounded-xl bg-white/5" class:open={isOpen} data-testid="fileCard">
+<div class="file-card relative overflow-hidden bg-white/5" class:open={isOpen} data-testid="fileCard">
     <a
         href={url}
         target="_blank"
@@ -102,9 +102,16 @@
 </div>
 
 <style>
+    /* A width in pixels, so a long file name cannot stretch the message around the card. */
     .file-card {
-        width: min(280px, 100%);
+        width: 280px;
+        max-width: 100%;
         min-width: min(190px, 100%);
+        border-radius: 8px;
+    }
+
+    .file-card :global(.file-preview) {
+        border-radius: 8px;
     }
 
     /* The file that is open in the viewer: soft violet, as a picked card. */
