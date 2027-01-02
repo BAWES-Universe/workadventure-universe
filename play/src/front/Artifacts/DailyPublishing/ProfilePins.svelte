@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { Words } from "../../../i18n/dailyPublishing";
+    import { brickCalled } from "../artifactCredit";
     import type { Item, Pin } from "./api";
 
     // Only supply pins returned by the current-access read. No private day or note is needed to draw a profile.
@@ -9,6 +10,8 @@
     export let onEdit: ((item: Pin) => void) | undefined = undefined;
     export let onRemove: ((item: Pin) => void) | undefined = undefined;
     export let busy = false;
+    // A maker's page knows the person who pinned it, not the Brick: the name is then theirs.
+    export let byPerson = false;
 </script>
 
 {#if pins.length}
@@ -18,7 +21,10 @@
             <article>
                 <button type="button" class="project" on:click={() => onOpen(pin)}>
                     <bdi>{pin.title}</bdi>
-                    <small><bdi>{pin.makerName}</bdi> · {words.version} {pin.version}</small>
+                    <small
+                        ><bdi>{byPerson ? pin.makerName : brickCalled(pin.makerName)}</bdi> · {words.version}
+                        {pin.version}</small
+                    >
                 </button>
                 <p dir="auto">{pin.why}</p>
                 {#if onEdit || onRemove}

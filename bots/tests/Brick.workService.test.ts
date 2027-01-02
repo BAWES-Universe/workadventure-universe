@@ -64,15 +64,15 @@ describe('the work service', () => {
         expect(commands.filter((c) => c.op === 'finish')).toEqual([expect.objectContaining({ answer: 'Settings checked.', route })]);
     });
 
-    it('does not finish a job on a call Orbit would not count', async () => {
+    it('delivers the answer of a call Orbit would not count, and never queues the job again', async () => {
         vi.useFakeTimers();
         const { runner, commands, trackAIUsage } = service(false);
         await runner.tick();
         await vi.advanceTimersByTimeAsync(3_000);
         await runner.idle();
         expect(trackAIUsage).toHaveBeenCalledTimes(3);
-        expect(commands.some((c) => c.op === 'finish')).toBe(false);
-        expect(commands.filter((c) => c.op === 'retry')).toHaveLength(1);
+        expect(commands.filter((c) => c.op === 'finish')).toEqual([expect.objectContaining({ answer: 'Settings checked.' })]);
+        expect(commands.filter((c) => c.op === 'retry')).toEqual([]);
     });
 
     it('calls off a chat’s work when the chat bridge says it was cleared', async () => {
