@@ -59,6 +59,7 @@ import { gameManager } from "../../../Phaser/Game/GameManager";
 import { localUserStore } from "../../../Connection/LocalUserStore";
 import { MessageNotification } from "../../../Notification/MessageNotification";
 import { chatSoundPlayed } from "../../../Notification/ChatSound";
+import { isAskedTimeMessage, isQuietNow } from "../../../Notification/QuietHours";
 import { notificationManager } from "../../../Notification/NotificationManager";
 import type { PictureStore } from "../../../Stores/PictureStore";
 import LL from "../../../../i18n/i18n-svelte";
@@ -235,8 +236,10 @@ export class MatrixChatRoom
 
     constructor(
         private matrixRoom: Room,
-        private notifyNewMessage = (message: MatrixChatMessage) => {
+        private notifyNewMessage = (message: MatrixChatMessage, atAskedTime = false) => {
             if (!localUserStore.getChatSounds() || get(this.areNotificationsMuted)) return;
+            // Quiet hours: nothing rings, except a reminder set for now
+            if (!atAskedTime && isQuietNow()) return;
             if (gameManager.getCurrentGameScene().playSound("new-message")) chatSoundPlayed(this.id);
             notificationManager.createNotification(
                 new MessageNotification(
@@ -251,7 +254,8 @@ export class MatrixChatRoom
                     }),
                     this.id,
                     get(this.name)
-                )
+                ),
+                atAskedTime
             );
         },
         /**
@@ -779,7 +783,11 @@ export class MatrixChatRoom
                     !readBotAnswers(senderID, content) &&
                     !readNoteTranscript(senderID, content))
             ) {
-                this.notifyNewMessage(message);
+                if (isAskedTimeMessage(content, senderID ?? "", this.matrixRoom.client.getSafeUserId())) {
+                    this.notifyNewMessage(message, true);
+                } else {
+                    this.notifyNewMessage(message);
+                }
                 message.notified = true;
                 if (!isAChatRoomIsVisible() && get(selectedRoomStore)?.id !== "proximity") {
                     selectedRoomStore.set(this);

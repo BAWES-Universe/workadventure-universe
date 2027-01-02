@@ -20,13 +20,14 @@
         turnOnThisDevice,
         updateThisDeviceState,
     } from "../../../Notification/Push/PushDevice";
-    import type { DmSource, PushDeviceView, PushSettings } from "../../../Notification/Push/PushSettings";
+    import type { DmSource, PushDeviceView, PushSettings, QuietHours } from "../../../Notification/Push/PushSettings";
     import {
         lastNotifiedLabel,
-        QUIET_HOURS_CHOICES,
-        quietHoursLabel,
-        quietHoursValue,
+        quietHoursToTurnOn,
+        toggleQuietDay,
+        weekdayName,
     } from "../../../Notification/Push/PushSettings";
+    import { quietHoursStore } from "../../../Notification/QuietHours";
     import { raceTimeout } from "../../../Utils/PromiseUtils";
     import SettingSection from "./SettingSection.svelte";
     import SettingSwitch from "./SettingSwitch.svelte";
@@ -82,6 +83,7 @@
                 }
                 settings = overview.settings;
                 confirmed = overview.settings;
+                quietHoursStore.set(overview.settings.quietHours);
                 devices = overview.devices;
                 pushSetUp = overview.publicKey !== null;
             })
@@ -169,6 +171,7 @@
         if (!settings) return;
         const request = ++latestSave;
         settings = { ...settings, ...change };
+        if ("quietHours" in change) quietHoursStore.set(settings.quietHours);
         saveFailed = false;
         const sending = saving.then(() => botApiService.updatePushSettings(change));
         saving = sending.catch(() => undefined);
@@ -183,6 +186,7 @@
 
     function show(value: PushSettings) {
         settings = value;
+        quietHoursStore.set(value.quietHours);
     }
 
     function toggle(
@@ -203,19 +207,42 @@
         save({ dmFrom: value as DmSource }).catch((error) => console.error(error));
     }
 
-    $: quietHoursOptions = [
-        { value: "off", label: words.quietHoursOff() },
-        ...QUIET_HOURS_CHOICES.map((choice) => ({
-            value: `${choice.start}-${choice.end}`,
-            label: quietHoursLabel(choice.start, choice.end, $locale),
-        })),
-    ];
+    const ownTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-    function selectQuietHours(value: string) {
-        onToggleChoice("notifications-quiet-hours");
-        const choice = QUIET_HOURS_CHOICES.find((option) => `${option.start}-${option.end}` === value);
-        const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-        save({ quietHours: choice ? { ...choice, timeZone } : null }).catch((error) => console.error(error));
+    function toggleQuietHours() {
+        if (!settings) return;
+        const change = settings.quietHours
+            ? { quietHours: null, savedQuietHours: settings.quietHours }
+            : { quietHours: quietHoursToTurnOn(settings.savedQuietHours, ownTimeZone()) };
+        // Only Orbit writes what is kept: it is shown here at once and not sent
+        if ("savedQuietHours" in change) settings = { ...settings, savedQuietHours: change.savedQuietHours };
+        save({ quietHours: change.quietHours }).catch((error) => console.error(error));
+    }
+
+    function saveQuietHours(next: QuietHours) {
+        save({ quietHours: { ...next, timeZone: ownTimeZone() } }).catch((error) => console.error(error));
+    }
+
+    function changeQuietTime(part: "start" | "end", input: HTMLInputElement) {
+        const current = settings?.quietHours;
+        // Still being typed
+        if (!current || !input.value) return;
+        const next = { ...current, [part]: input.value };
+        // From and To cannot be the same time
+        if (next.start === next.end) {
+            input.value = current[part];
+            return;
+        }
+        saveQuietHours(next);
+    }
+
+    function changeQuietDay(day: number) {
+        const current = settings?.quietHours;
+        if (!current) return;
+        const days = toggleQuietDay(current.days, day);
+        const next: QuietHours = { ...current, days };
+        if (!days) delete next.days;
+        saveQuietHours(next);
     }
 
     function changeIgnoreFollowRequests() {
@@ -361,15 +388,50 @@
                 checked={settings.previews}
                 onChange={() => toggle("previews")}
             />
-            <SettingChoice
-                id="notifications-quiet-hours"
+            <SettingSwitch
+                id="notify-quiet-hours"
                 label={words.quietHours()}
-                value={quietHoursValue(settings.quietHours)}
-                options={quietHoursOptions}
-                open={openChoice === "notifications-quiet-hours"}
-                onToggle={() => onToggleChoice("notifications-quiet-hours")}
-                onSelect={selectQuietHours}
+                hint={words.quietHoursHint()}
+                checked={settings.quietHours !== null}
+                onChange={toggleQuietHours}
             />
+            {#if settings.quietHours}
+                {@const quiet = settings.quietHours}
+                <label class="u-set-row" for="quiet-hours-from">
+                    <span class="u-set-text"><span class="u-set-label">{words.quietHoursFrom()}</span></span>
+                    <input
+                        id="quiet-hours-from"
+                        type="time"
+                        class="u-set-time"
+                        value={quiet.start}
+                        on:change={(event) => changeQuietTime("start", event.currentTarget)}
+                    />
+                </label>
+                <label class="u-set-row" for="quiet-hours-to">
+                    <span class="u-set-text"><span class="u-set-label">{words.quietHoursTo()}</span></span>
+                    <input
+                        id="quiet-hours-to"
+                        type="time"
+                        class="u-set-time"
+                        value={quiet.end}
+                        on:change={(event) => changeQuietTime("end", event.currentTarget)}
+                    />
+                </label>
+                <div class="u-set-days" role="group" aria-label={words.quietHoursDays()}>
+                    {#each [0, 1, 2, 3, 4, 5, 6] as day (day)}
+                        <button
+                            type="button"
+                            class="u-set-day"
+                            aria-label={weekdayName(day, $locale, "long")}
+                            aria-pressed={!quiet.days || quiet.days.includes(day)}
+                            on:click={() => changeQuietDay(day)}
+                        >
+                            {weekdayName(day, $locale, "narrow")}
+                        </button>
+                    {/each}
+                </div>
+                <p class="u-set-hint m-0 pb-2">{words.quietHoursReminders()}</p>
+            {/if}
         {/if}
         <SettingSwitch
             id="ignoreFollowRequests-toggle"

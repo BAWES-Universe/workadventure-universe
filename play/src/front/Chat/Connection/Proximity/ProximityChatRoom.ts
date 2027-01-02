@@ -70,6 +70,7 @@ import { availabilityStatusStore, requestedCameraState, requestedMicrophoneState
 import { localUserStore } from "../../../Connection/LocalUserStore";
 import { MessageNotification } from "../../../Notification/MessageNotification";
 import { notificationManager } from "../../../Notification/NotificationManager";
+import { isQuietNow } from "../../../Notification/QuietHours";
 import { blackListManager } from "../../../WebRtc/BlackListManager";
 import { isMediaBreakpointUp } from "../../../Utils/BreakpointsUtils";
 import { ScriptingOutputAudioStreamManager } from "../../../WebRtc/AudioStream/ScriptingOutputAudioStreamManager";
@@ -479,7 +480,7 @@ export class ProximityChatRoom implements ChatRoom {
         private remotePlayersRepository: RemotePlayersRepository,
         private soundManager: SoundManager,
         private notifyNewMessage = (message: ProximityChatMessage) => {
-            if (!localUserStore.getChatSounds() || get(this.areNotificationsMuted)) return;
+            if (!localUserStore.getChatSounds() || get(this.areNotificationsMuted) || isQuietNow()) return;
             gameManager.getCurrentGameScene().playSound("new-message");
             notificationManager.createNotification(
                 new MessageNotification(

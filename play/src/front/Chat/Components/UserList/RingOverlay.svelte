@@ -3,6 +3,7 @@
     import { fly } from "svelte/transition";
     import { LL } from "../../../../i18n/i18n-svelte";
     import { gameManager } from "../../../Phaser/Game/GameManager";
+    import { isQuietNow } from "../../../Notification/QuietHours";
     import {
         RING_MS,
         incomingRingStore,
@@ -71,7 +72,8 @@
     $: if (card && card.ringId !== lastRingId) {
         lastRingId = card.ringId;
         try {
-            gameManager.getCurrentGameScene().playSound("new-message");
+            // The card still shows in quiet hours, without the sound
+            if (!isQuietNow()) gameManager.getCurrentGameScene().playSound("new-message");
         } catch (e) {
             console.warn("Ring: could not play the sound", e);
         }

@@ -3,6 +3,7 @@ import { botApiService } from "../../external-modules/bots/services/BotApiServic
 import { navChat } from "../../Chat/Stores/ChatStore";
 import { selectedRoomStore } from "../../Chat/Stores/SelectRoomStore";
 import { chatVisibilityStore } from "../../Stores/ChatStore";
+import { quietHoursStore } from "../QuietHours";
 import type { PushActivityReport } from "./PushChat";
 
 /**
@@ -10,6 +11,19 @@ import type { PushActivityReport } from "./PushChat";
  * chat is open, so a direct message someone is looking at, or will see in Universe, sends no notification. Orbit
  * counts a report as fresh for 45 seconds.
  */
+
+/** How often the quiet hours are read again: a Brick or another device may have changed them. */
+export const READ_QUIET_HOURS_EVERY_MS = 5 * 60_000;
+
+/** For the sound and notifications this tab makes itself. Kept as last read when Orbit can't be reached. */
+async function readQuietHours(): Promise<void> {
+    try {
+        const overview = await botApiService.getPushOverview();
+        if (overview) quietHoursStore.set(overview.settings.quietHours);
+    } catch {
+        // Read again next time
+    }
+}
 
 /** While in front, a report this often keeps it fresh in Orbit. */
 export const REPORT_EVERY_MS = 30_000;
@@ -114,6 +128,8 @@ export function startPushActivity(): () => void {
     const check = () => {
         const now = Date.now();
         const report = readReport(tabId, signals(), now);
+        // Gone to the back: this is when the tab starts making its own notifications
+        if (sent?.front && !report.front) void readQuietHours();
         // Going to the back may be the page closing (it is hidden before pagehide): that report must get out too
         if (now >= retryAt || mustSend(sent, report, lastSentAt, now)) send(report, !report.front);
     };
@@ -138,6 +154,8 @@ export function startPushActivity(): () => void {
     window.addEventListener("pagehide", onPageHide);
     const unsubscribeChat = openChatRoomIdStore.subscribe(() => check());
     const timer = setInterval(check, REPORT_EVERY_MS / 3);
+    void readQuietHours();
+    const quietHoursTimer = setInterval(() => void readQuietHours(), READ_QUIET_HOURS_EVERY_MS);
 
     stopActivity = () => {
         for (const type of inputEvents) window.removeEventListener(type, onInput, inputOptions);
@@ -147,6 +165,7 @@ export function startPushActivity(): () => void {
         window.removeEventListener("pagehide", onPageHide);
         unsubscribeChat();
         clearInterval(timer);
+        clearInterval(quietHoursTimer);
         onPageHide();
         stopActivity = undefined;
     };
