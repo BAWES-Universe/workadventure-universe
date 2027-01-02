@@ -215,7 +215,7 @@ export class VoiceCalls {
     checkAddressed: (input: AddressInput, signal: AbortSignal) => AddressDecision | Promise<AddressDecision> =
         () => ({ outcome: 'review', reason: 'unavailable' });
     replyFacts?: (spaceName: string, personId: string) => Pick<AddressInput, 'askedQuestion' | 'secondsSinceReply'>;
-    /** Whether this bot checks who a line spoken in a group is for: its maker's choice, read from Orbit. Without Orbit it does not. */
+    /** Whether this bot checks who a line spoken in a group is for: its maker's choice, read from Orbit. With no Orbit to read from it does not. */
     sideTalkCheck: () => boolean | Promise<boolean> = () => (this.settings ? this.readSideTalkCheck() : false);
     private lastSideTalkCheck?: boolean;
     onAddressDecision?: (reason: AddressDecision['reason'] | 'standalone_stop' | 'alone' | 'not_checked' | 'access_denied' | 'cancelled') => void;
@@ -1619,8 +1619,9 @@ export class VoiceCalls {
             : await asked;
         clearTimeout(timer);
         if (value !== undefined) this.lastSideTalkCheck = value;
-        // What Orbit said last still holds when it can't be asked
-        return value ?? last ?? false;
+        // What Orbit said last still holds when it can't be asked. Never heard from: a check that is down, so the line is asked about
+        // (the check itself says when none is in use, and the line goes on as before)
+        return value ?? last ?? true;
     }
 
     /** Access and attention are checked again after each wait. An old result never completes a new turn. */
