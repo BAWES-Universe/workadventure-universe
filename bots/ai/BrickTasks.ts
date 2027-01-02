@@ -46,6 +46,13 @@ const TEXT_MAX = 2000;
 const CONDITION_MAX = 1000;
 const HOURS_MAX = 24 * 30;
 
+/** Where a model puts what it was asked for and cannot say with the other fields, so that nothing is saved without it. */
+const LEFT_OUT = {
+    type: 'string',
+    description:
+        'Anything they asked for about the timing that the other fields cannot say: an end or start date, "except Friday", chosen days, certain hours of the day, several times a day, weekly, monthly, yearly. Put it here instead of leaving it out: nothing is saved and you tell them. Leave empty when the other fields say all of it.',
+};
+
 // The chat dispatcher can request, list or stop work. It has no worker operations.
 type WorkOrigin = { fromId: string; userId: string; roomId: string };
 type WorkFile = { id: string; name: string; text: string };
@@ -167,6 +174,7 @@ export function taskToolDefinitions(work?: WorkTurn): ToolDefinition[] {
                         in_minutes: { type: 'integer', description: 'Instead of when: how many minutes from now ("in 20 minutes" is 20).' },
                         repeat: { type: 'string', enum: ['none', 'every_day', 'workdays'], description: 'none (once, the usual), every_day, or workdays (the days they work).' },
                         time_zone: { type: 'string', description: 'Only when no time zone is kept for them yet and they told you where they are: a name like "Asia/Kuwait".' },
+                        left_out: LEFT_OUT,
                     },
                     required: ['text'],
                 },
@@ -187,6 +195,7 @@ export function taskToolDefinitions(work?: WorkTurn): ToolDefinition[] {
                         repeat: { type: 'string', enum: ['every_day', 'workdays'], description: 'How often.' },
                         when: { type: 'string', description: 'The time of day on THEIR clock, written like "2026-11-15 07:30" (only the time of day counts).' },
                         time_zone: { type: 'string', description: 'Only when no time zone is kept for them yet and they told you where they are: a name like "Asia/Kuwait".' },
+                        left_out: LEFT_OUT,
                     },
                     required: ['text', 'repeat', 'when'],
                 },
@@ -209,6 +218,7 @@ export function taskToolDefinitions(work?: WorkTurn): ToolDefinition[] {
                         when: { type: 'string', description: 'every_day or workdays: the time of day on THEIR clock, like "2026-11-15 09:00" (only the time of day counts).' },
                         hours: { type: 'integer', description: 'every_hours: how many hours between checks.' },
                         time_zone: { type: 'string', description: 'Only when no time zone is kept for them yet and they told you where they are: a name like "Asia/Kuwait".' },
+                        left_out: LEFT_OUT,
                     },
                     required: ['text', 'speak_when', 'repeat'],
                 },
@@ -232,6 +242,7 @@ export function taskToolDefinitions(work?: WorkTurn): ToolDefinition[] {
                         when: { type: 'string', description: 'every_day or workdays: the time of day on THEIR clock, like "2026-11-15 09:00" (only the time of day counts).' },
                         hours: { type: 'integer', description: 'every_hours: how many hours between checks.' },
                         time_zone: { type: 'string', description: 'Only when no time zone is kept for them yet and they told you where they are: a name like "Asia/Kuwait".' },
+                        left_out: LEFT_OUT,
                     },
                     required: ['text', 'outcome', 'repeat'],
                 },
@@ -267,6 +278,7 @@ export function taskToolDefinitions(work?: WorkTurn): ToolDefinition[] {
                         speak_when: { type: 'string', description: 'change, a watch: the new condition it speaks for.' },
                         outcome: { type: 'string', description: 'change, a goal: the new outcome that counts as reached.' },
                         time_zone: { type: 'string', description: 'Only when no time zone is kept for them yet, they told you where they are and the new time is a date and time: a name like "Asia/Kuwait".' },
+                        left_out: LEFT_OUT,
                     },
                     required: ['id', 'action'],
                 },
@@ -276,7 +288,7 @@ export function taskToolDefinitions(work?: WorkTurn): ToolDefinition[] {
             type: 'function',
             function: {
                 name: KEEP_WORKDAYS_TOOL,
-                description: 'Keep the days this person works, only after they told you (the one-line question: Sun to Thu, Mon to Fri, or other days). Never guess them from where they live.',
+                description: 'Keep the days this person works, only after they told you (the one-line question: Sun to Thu, Mon to Fri, or other days). Never guess them from where they live. These are the days they work: never keep other days here to set one reminder or check on them.',
                 parameters: {
                     type: 'object',
                     properties: { days: { type: 'array', items: { type: 'string', enum: DAY_NAMES }, description: 'The days they work, like ["sun","mon","tue","wed","thu"].' } },
@@ -450,6 +462,51 @@ function cadenceFrom(args: Record<string, unknown>, settings: TaskSettings, time
 
 const refused = (answer: ItemAnswer<object>): answer is ItemRefused => answer.ok === false;
 
+/** The tools that save something: what any of them is asked and cannot keep stops the save. */
+const SAVING_TOOLS = [SET_REMINDER_TOOL, SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL, CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL];
+const TIMING_FIELDS = ['when', 'in_minutes', 'repeat', 'hours'];
+
+/** Whether a field says something: models fill the fields they do not use with null, "", 0, false or an empty list. */
+const said = (value: unknown): boolean =>
+    value !== undefined && value !== null && value !== '' && value !== 0 && value !== false && !(typeof value === 'object' && Object.keys(value).length === 0);
+
+const nothingSaved = (what: string): Record<string, unknown> => ({
+    error: `Nothing was saved. ${what} Say so plainly, and save something else only after they say yes to it.`,
+});
+
+/**
+ * What was asked of a saving tool that it cannot keep, as the thing to tell the model, or null when all of it can. Saving the
+ * rest would do something other than what the person asked and answer as if it were done.
+ */
+function notKept(name: string, args: Record<string, unknown>): Record<string, unknown> | null {
+    if (!SAVING_TOOLS.includes(name)) return null;
+    const definition = taskToolDefinitions().find((tool) => tool.function.name === name);
+    const known = Object.keys((definition?.function.parameters as { properties?: object } | undefined)?.properties ?? {});
+    const unknown = Object.keys(args).filter((key) => !known.includes(key) && said(args[key]));
+    if (unknown.length) return nothingSaved(`This part was not understood: ${unknown.slice(0, 8).join(', ').slice(0, 200)}.`);
+
+    const leftOut = text(args.left_out, 300);
+    if (leftOut && !/^(none|no|nothing|n\/?a|null|-)\.?$/i.test(leftOut)) return nothingSaved(`This cannot be kept yet: ${leftOut}. Tell them that and offer the nearest you can do.`);
+
+    if (name === KEEP_WORKDAYS_TOOL) return null;
+    const repeat = args.repeat === 'none' ? undefined : args.repeat;
+    if (said(repeat) && repeatOf(repeat) === 'none') return nothingSaved(`Repeating "${text(repeat, 40)}" cannot be kept yet.`);
+    if (name === CHANGE_TASK_TOOL && args.action !== 'change') {
+        const given = TIMING_FIELDS.filter((field) => said(field === 'repeat' ? repeat : args[field]));
+        // Snooze moves by the set amount: a time they named is a change of time
+        return given.length ? nothingSaved(`This action takes no time of its own (${given.join(', ')}). To move it to a time they named, use change.`) : null;
+    }
+    if (said(args.hours)) {
+        if (repeatOf(repeat) !== 'every_hours') return nothingSaved('"hours" only counts with repeat every_hours.');
+        if (typeof args.hours === 'number' && !Number.isInteger(args.hours)) return nothingSaved('Only a whole number of hours between checks can be kept yet.');
+    }
+    if (repeatOf(repeat) === 'every_hours' && (said(args.when) || said(args.in_minutes))) {
+        return nothingSaved('Checking every few hours counts from now and cannot start at a time yet. If that is fine with them, call again without the time.');
+    }
+    if (repeat !== undefined && repeatOf(repeat) !== 'none' && said(args.in_minutes)) return nothingSaved('Something that repeats takes a time of day in "when", not in_minutes.');
+    return null;
+}
+
 /** What a refusal from Orbit means for the Brick's words. */
 function refusal(answer: ItemRefused): Record<string, unknown> {
     switch (answer.code) {
@@ -457,6 +514,8 @@ function refusal(answer: ItemRefused): Record<string, unknown> {
             return { needs: 'time_zone', note: 'No time zone is kept for them. Ask once which city or time zone they are in, then call again with time_zone (a name like "Asia/Kuwait").' };
         case 'too_many':
             return { error: `They already have ${answer.limit ?? 'the most'} goals and tasks at once, which is the most. Say so, and offer to stop or finish one first.` };
+        case 'unknown_timing':
+            return nothingSaved('Part of that timing cannot be kept yet.');
         case 'too_often':
             return { error: `Reminders cannot repeat more often than every ${answer.limit ?? 'so many'} minutes. Say so.` };
         case 'past':
@@ -485,7 +544,10 @@ function refusal(answer: ItemRefused): Record<string, unknown> {
 }
 
 const cadenceWords = (cadence: BrickItemView['cadence'], workdays: number[] | null): string | null => {
-    if (cadence.type === 'every') return cadence.minutes % 60 === 0 ? (cadence.minutes === 60 ? 'every hour' : `every ${cadence.minutes / 60} hours`) : `every ${cadence.minutes} minutes`;
+    if (cadence.type === 'every') {
+        const wait = cadence.minutes % 60 === 0 ? (cadence.minutes === 60 ? 'every hour' : `every ${cadence.minutes / 60} hours`) : `every ${cadence.minutes} minutes`;
+        return cadence.from && cadence.to ? `${wait} from ${cadence.from} to ${cadence.to}` : wait;
+    }
     if (cadence.type !== 'daily') return null;
     if (cadence.days.length === 7) return 'every day';
     if (workdays && cadence.days.length === workdays.length && cadence.days.every((day, index) => day === [...workdays].sort((a, b) => a - b)[index])) return 'on their workdays';
@@ -760,6 +822,8 @@ export async function runTaskTool(name: string, args: Record<string, unknown>, c
     if (settings === 'busy') return { error: 'That could not be done just now. Say so in one plain sentence and offer to try again.' };
     if (!settings) return { error: 'That cannot be done in this chat. Only the owner of this Brick can ask it to keep a reminder, in their own chat with it.' };
     if (WORK_TOOLS.includes(name)) return runWorkTool(name, args, context);
+    const missed = notKept(name, args);
+    if (missed) return missed;
     try {
         switch (name) {
             case SET_REMINDER_TOOL:
@@ -995,6 +1059,21 @@ async function changeTask(args: Record<string, unknown>, settings: TaskSettings,
                 if ('problem' in built) return built.problem;
                 change.cadence = built.cadence;
                 if (onTheirClock && timeZone) readOn = timeZone;
+                // "Every 3 hours instead" says nothing about the hours of the day it keeps to, or the days it runs: both are looked at
+                if (built.cadence.type === 'every') {
+                    const kept = await context.admin.listBrickItems(context.botId, context.userId);
+                    if (refused(kept)) return refusal(kept);
+                    const stored = kept.items.find((candidate) => candidate.id === id)?.cadence;
+                    if (stored?.type === 'every' && stored.from && stored.to) {
+                        if (Number(built.cadence.minutes) >= 24 * 60) {
+                            return nothingSaved(`It keeps to ${stored.from} to ${stored.to}, and a wait of a day or more cannot keep those hours.`);
+                        }
+                        change.cadence = { ...built.cadence, from: stored.from, to: stored.to };
+                    }
+                    if (stored?.type === 'daily' && stored.days.length < 7) {
+                        return nothingSaved(`It runs only on ${stored.days.map((day) => DAY_NAMES[day]).join(', ')}, and checking every few hours cannot keep to certain days yet: it would run every day. Ask them; only if every day is fine, change it to repeat every_day with its time first, then to every_hours.`);
+                    }
+                }
             }
             if (Object.keys(change).length === 0) return { error: 'Say what to change: its words, its time, a watch\'s condition or a goal\'s outcome.' };
             body = { ...base, action: 'change', change };
