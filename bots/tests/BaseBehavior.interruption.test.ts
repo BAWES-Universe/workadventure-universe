@@ -40,6 +40,9 @@ class TestableBehavior extends BaseBehavior {
     testPlaceInLine(senderId: number): number | undefined {
         return this.placeInLine(senderId);
     }
+    testLeaveLine(senderId: number, place: number | undefined): void {
+        this.leaveLine(senderId, place);
+    }
     testFinishGeneration(senderId: number, aborted: boolean, expectedGen?: number): void {
         this.finishGeneration(senderId, aborted, expectedGen);
     }
@@ -156,6 +159,99 @@ describe('BaseBehavior interruption routing', () => {
         expect(state.messageQueue[1].originalMessage).toBe('msg2');
         expect(state.pendingAnswers).toHaveLength(0);
         expect(state.pendingUpdateMessage).toBe('changing');
+    });
+
+    describe('lines whose checks finish in another order than they were sent', () => {
+        /** Each check is answered by hand; `answered` is what replies were made for, in order. */
+        function slowChecks() {
+            const checks: Array<(said: { action: string; message: string }) => void> = [];
+            ai.quickClassify.mockImplementation(() => new Promise((resolve) => checks.push(resolve)));
+            const answered: string[] = [];
+            vi.spyOn(behavior, 'generateAIResponseStream').mockImplementation((async (_space: string, _id: number, words: string) => {
+                answered.push(words);
+            }) as never);
+            behavior.testStartGeneration(SENDER, SPACE);
+            return { checks, answered, queue: { action: 'queue', message: '' } };
+        }
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+        it('wait in the order they were sent', async () => {
+            const { checks, queue } = slowChecks();
+            const first = behavior.testHandleInterruption(SENDER, 'first', 'first');
+            const second = behavior.testHandleInterruption(SENDER, 'second', 'second');
+            checks[1](queue);
+            checks[0](queue);
+            await Promise.all([first, second]);
+            expect(behavior.getState(SENDER).messageQueue.map((item: { originalMessage: string }) => item.originalMessage)).toEqual(['first', 'second']);
+        });
+
+        it('are answered in the order sent when the reply ends before the first is checked', async () => {
+            const { checks, answered, queue } = slowChecks();
+            const first = behavior.testHandleInterruption(SENDER, 'first', 'first');
+            const second = behavior.testHandleInterruption(SENDER, 'second', 'second');
+            checks[1](queue);
+            await second;
+            behavior.testFinishGeneration(SENDER, false);
+            // The second is held: the first is still being checked
+            expect(answered).toEqual([]);
+            expect(behavior.getState(SENDER).messageQueue).toHaveLength(1);
+            checks[0](queue);
+            // The first starts its own reply (nothing is being written), and the second follows it
+            await expect(first).resolves.toBe('proceed');
+            expect(answered).toEqual([]);
+            behavior.testStartGeneration(SENDER, SPACE);
+            behavior.testFinishGeneration(SENDER, false);
+            await settle();
+            expect(answered).toEqual(['second']);
+        });
+
+        it('a later one whose check ends after the reply waits behind the earlier one', async () => {
+            const { checks, answered, queue } = slowChecks();
+            const first = behavior.testHandleInterruption(SENDER, 'first', 'first');
+            const second = behavior.testHandleInterruption(SENDER, 'second', 'second');
+            behavior.testFinishGeneration(SENDER, false);
+            checks[1](queue);
+            await expect(second).resolves.toBe('queued');
+            expect(answered).toEqual([]);
+            // Sent after both, with nothing being written: it waits too, and is not asked about
+            await expect(behavior.testHandleInterruption(SENDER, 'third', 'third')).resolves.toBe('queued');
+            expect(checks).toHaveLength(2);
+            checks[0]({ action: 'answer', message: 'the quick answer' });
+            await expect(first).resolves.toBe('queued');
+            await settle();
+            expect(answered).toEqual(['second\nthird']);
+        });
+
+        it('a check that fails moves the line on', async () => {
+            const { answered } = slowChecks();
+            let fail!: (error: Error) => void;
+            let succeed!: (said: { action: string; message: string }) => void;
+            ai.quickClassify
+                .mockImplementationOnce(() => new Promise((_resolve, reject) => (fail = reject)))
+                .mockImplementationOnce(() => new Promise((resolve) => (succeed = resolve)));
+            const first = behavior.testHandleInterruption(SENDER, 'first', 'first');
+            const second = behavior.testHandleInterruption(SENDER, 'second', 'second');
+            succeed({ action: 'answer', message: '' });
+            await second;
+            fail(new Error('down'));
+            await first;
+            behavior.testFinishGeneration(SENDER, false);
+            await settle();
+            expect(answered).toEqual(['first\nsecond']);
+        });
+
+        it('a line being read holds what was sent after it, and lets go when it comes to nothing', async () => {
+            const { checks, answered, queue } = slowChecks();
+            const place = behavior.testPlaceInLine(SENDER);
+            const second = behavior.testHandleInterruption(SENDER, 'second', 'second');
+            checks[0](queue);
+            await second;
+            behavior.testFinishGeneration(SENDER, false);
+            expect(answered).toEqual([]);
+            behavior.testLeaveLine(SENDER, place);
+            await settle();
+            expect(answered).toEqual(['second']);
+        });
     });
 
     it('answer: stores the one-shot answer instead of enqueueing a duplicate', async () => {
