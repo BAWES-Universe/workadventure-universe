@@ -216,6 +216,9 @@
         if (target instanceof HTMLElement) flashMessage(target);
     }
 
+    // A nearby reply is marked stopped as its last words are set, so the mark is read again when the words change.
+    $: stoppedByPerson = $content && message.stopped;
+
     // An encrypted Matrix message only learns whether it is an image, a file… once decrypted, which updates its content.
     $: contentType = $content ? message.type : type;
     // A gallery in a chat that keeps one message per file (direct, group, Brick chats) is kept about one picture wide, so a send of
@@ -434,7 +437,7 @@
                 {/if}
 
                 {#if isSteps}
-                    <BotStepsLine {steps} />
+                    <BotStepsLine {steps} botName={sender?.username ?? ""} />
                 {:else if isAnswers}
                     <BotAnswersCard
                         {answers}
@@ -593,6 +596,12 @@
                 {/if}
                 {#if $reactionsWithUsers.length > 0}
                     <MessageReactions classes={isMyMessage ? "right-2" : "left-2"} reactions={$reactionsWithUsers} />
+                {/if}
+                {#if stoppedByPerson}
+                    <div class="text-white/60 text-xxs p-0 m-0 px-2 pb-1" data-testid="messageStopped">
+                        <span aria-hidden="true">■</span>
+                        {$LL.chat.botSteps.stopped()}
+                    </div>
                 {/if}
                 {#if $isModified && !isSteps && !isAnswers}
                     <div class="text-white/50 text-xxs p-0 m-0 px-2 pb-1 text-right">

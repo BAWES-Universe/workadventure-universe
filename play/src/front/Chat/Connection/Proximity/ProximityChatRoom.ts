@@ -55,6 +55,7 @@ import {
     type SpokenLine,
 } from "../../Bots/BotVoiceDraft";
 import { msUntilStale, parseBotSteps, stoppedIfStale, type BotSteps } from "../../Bots/BotSteps";
+import { BOT_STOP_ID_PREFIX } from "../../Bots/botReply";
 import {
     clearBotWork,
     cutBotSpeech,
@@ -229,6 +230,8 @@ export class ProximityChatMessage implements ChatMessage {
     ask?: Writable<BotAsk | undefined>;
     /** Set on a reply a bot wrote for this person alone (#1658). Local and in memory only. */
     privateReply?: boolean;
+    /** Set on a bot's reply the person stopped: its words stay, with "Stopped" under them (#315). */
+    stopped?: boolean;
     /** Set on a line made from what its sender said out loud to a voice bot (#1664). */
     spoken?: boolean;
     /** Who sent it, by spaceUserId, when it was sent in this chat: what a bot heard in a note goes under that sender's note only. */
@@ -388,6 +391,13 @@ export class ProximityChatRoom implements ChatRoom {
     private hadProximityChatUnsubscriber: Unsubscriber;
     private joinSpaceAbortController: AbortController | undefined;
     areNotificationsMuted = writable(false);
+    /** The replies bots are writing to this person right now, oldest first: the message box offers Stop while there is one. */
+    private readonly repliesToMe: Writable<{ sender: string; replyId: string }[]> = writable([]);
+    /** The reply that Stop in the message box stops: the one begun last. */
+    readonly replyToStop: Readable<string | undefined> = derived(
+        this.repliesToMe,
+        (replies) => replies.at(-1)?.replyId
+    );
     isRoomFolder = false;
     lastMessageTimestamp = 0;
     hasUserInProximityChat = writable(false);
@@ -632,6 +642,33 @@ export class ProximityChatRoom implements ChatRoom {
         return Promise.resolve();
     };
 
+    /**
+     * The Stop button on a bot's steps line (#2346): the word goes as the person's own line, marked so the bot acts on it at once. The
+     * mark names the reply, so only the bot writing that one stops.
+     */
+    readonly sendBotStop = (word: string, replyId: string): Promise<void> => {
+        if (!this._space || this._space.destroyed)
+            return Promise.reject(new Error("No bubble is joined to send this to"));
+        this.sendMessage(
+            word,
+            "proximity",
+            true,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            {
+                idPrefix: `${BOT_STOP_ID_PREFIX}${replyId}~`,
+            }
+        );
+        return Promise.resolve();
+    };
+
     sendMessage(
         message: string,
         action: ChatMessageType = "proximity",
@@ -645,10 +682,12 @@ export class ProximityChatRoom implements ChatRoom {
         spoken?: SpokenLine,
         voice?: VoiceNoteDetails,
         /** The uploader's receipts for the files in this message: for the server alone, which takes them out. */
-        uploadReceipts?: (string | undefined)[]
+        uploadReceipts?: (string | undefined)[],
+        /** A button's line: its id is marked, and the reply the person is writing keeps the message it quotes. */
+        mark?: { idPrefix: string }
     ): void {
         // A line the person sends while a voice bot is still hearing them wins: what they were saying stays a draft
-        if (broadcast && !spoken) this.voiceDrafts.update(afterTypedSend);
+        if (broadcast && !spoken && !mark) this.voiceDrafts.update(afterTypedSend);
         // Determine message type from media
         let messageType = action;
         const hasGallery = galleryUrls && galleryUrls.length > 0;
@@ -695,15 +734,12 @@ export class ProximityChatRoom implements ChatRoom {
         }
 
         // A reply quotes the message picked in this chat, then the composer stops replying to it.
-        const quotedMessage = broadcast
-            ? this.heldReply
-                ? this.heldReply.message
-                : this.takeMessageToReplyTo()
-            : undefined;
+        const quotedMessage =
+            broadcast && !mark ? (this.heldReply ? this.heldReply.message : this.takeMessageToReplyTo()) : undefined;
 
         // Create message. Its id goes to the others too, so reactions and replies can point at it.
         const newMessage = new ProximityChatMessage(
-            uuidv4(),
+            `${mark?.idPrefix ?? ""}${uuidv4()}`,
             chatUser,
             writable(newChatMessageContent),
             new Date(),
@@ -711,7 +747,8 @@ export class ProximityChatRoom implements ChatRoom {
             messageType,
             {
                 quotedMessage,
-                react: broadcast ? this.reactToMessage : undefined,
+                // A button's marked line has an id the others can't share (they give it their own), so it takes no reactions here either
+                react: broadcast && !mark ? this.reactToMessage : undefined,
                 spoken: spoken !== undefined,
                 fromSpaceUserId: this._spaceUserId,
             }
@@ -1185,6 +1222,21 @@ export class ProximityChatRoom implements ChatRoom {
         const spaceUser = this.users?.get(senderId);
         if (!spaceUser || !isBotUser(spaceUser)) return;
         noteBotError(senderId);
+    }
+
+    /**
+     * A bot began writing a reply to someone, or ended one (`writingFor` left out). It writes one reply to a person at a time, so a new
+     * one takes the place of its last.
+     */
+    private noteBotWriting(sender: string, replyId: string, writingFor: number | undefined): void {
+        const spaceUser = this.users?.get(sender);
+        if (!spaceUser || !isBotUser(spaceUser)) return;
+        const mine =
+            writingFor !== undefined && writingFor === gameManager.getCurrentGameScene().connection?.getUserId();
+        this.repliesToMe.update((replies) => {
+            if (mine) return [...replies.filter((reply) => reply.sender !== sender), { sender, replyId }];
+            return replies.filter((reply) => reply.sender !== sender || reply.replyId !== replyId);
+        });
     }
 
     /**
@@ -2003,6 +2055,7 @@ export class ProximityChatRoom implements ChatRoom {
         this.spaceMessageSubscription?.unsubscribe();
         this.spaceStreamMessageSubscription?.unsubscribe();
         this.streamMessages.clear();
+        this.repliesToMe.set([]);
         this.botReplies.clear();
         this.clearStaleWorkTimers();
         forgetBotFeelings();
@@ -2146,6 +2199,10 @@ export class ProximityChatRoom implements ChatRoom {
                 }
                 // Whether a reply is being heard is for its Stop speaking button (see VoiceBots): the chat has nothing to add
                 if (stream.speaking !== undefined) return;
+                if (stream.writingId !== undefined) {
+                    this.noteBotWriting(event.sender, stream.writingId, stream.writingFor);
+                    return;
+                }
                 if (stream.isError) this.showBotError(event.sender);
                 // A wave comes with no words: the bot's answer to "stop" is its box, not a line (#1670)
                 if (
@@ -2196,6 +2253,8 @@ export class ProximityChatRoom implements ChatRoom {
                         return;
                     }
                     if (stream.isFinal) {
+                        // Marked before its words are set, so the line is drawn with them
+                        if (stream.stopped) existing.stopped = true;
                         // Final chunk: replace with complete cleaned content.
                         // Use nullish coalescing so an intentionally empty finalContent
                         // ('') clears accumulated partial/detected text rather than
@@ -2282,6 +2341,7 @@ export class ProximityChatRoom implements ChatRoom {
                 );
 
                 newMessage.voiceReply = { responseId: stream.responseId, botSpaceUserId: event.sender };
+                if (stream.stopped) newMessage.stopped = true;
                 this.streamMessages.set(stream.responseId, newMessage);
                 this.botReplies.set(stream.responseId, { message: newMessage, sender: event.sender });
                 if (this.botReplies.size > MAX_BOT_REPLIES_KEPT)
@@ -2346,6 +2406,7 @@ export class ProximityChatRoom implements ChatRoom {
                 this.endVoiceDrafts();
                 this.spaceStreamMessageSubscription?.unsubscribe();
                 this.streamMessages.clear();
+                this.repliesToMe.set([]);
                 this.botReplies.clear();
                 this.clearStaleWorkTimers();
                 forgetBotFeelings();
@@ -2420,6 +2481,8 @@ export class ProximityChatRoom implements ChatRoom {
         });
 
         this.observeUserLeftSubscription = this._space.observeUserLeft.subscribe((spaceUser) => {
+            // A bot that left is writing nothing here any more
+            this.repliesToMe.update((replies) => replies.filter((reply) => reply.sender !== spaceUser.spaceUserId));
             const player = this.getRemotePlayerFromSpaceUserId(spaceUser.spaceUserId);
             if (player) {
                 iframeListener.sendParticipantLeaveProximityMeetingEvent(player);
@@ -2588,6 +2651,7 @@ export class ProximityChatRoom implements ChatRoom {
         this.endVoiceDrafts();
         this.spaceStreamMessageSubscription?.unsubscribe();
         this.streamMessages.clear();
+        this.repliesToMe.set([]);
         this.botReplies.clear();
         this.clearStaleWorkTimers();
         forgetBotFeelings();
@@ -2675,6 +2739,7 @@ export class ProximityChatRoom implements ChatRoom {
         this.endVoiceDrafts();
         this.spaceStreamMessageSubscription?.unsubscribe();
         this.streamMessages.clear();
+        this.repliesToMe.set([]);
         this.botReplies.clear();
         this.clearStaleWorkTimers();
         forgetBotFeelings();

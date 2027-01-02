@@ -386,8 +386,12 @@ export class IdleBehavior extends BaseBehavior {
         let keepFiles: () => void = () => undefined;
         // With files, who heard the message when it came: someone who walks up while they are read never got it (#1993)
         let arrived: { heard: Heard | undefined } | undefined;
+        const place = url ? this.placeInLine(senderId) : undefined;
         if (url) {
-            const files = await this.readBubbleFiles(spaceName, senderId, message, url, mimeType || 'application/octet-stream', mediaType, galleryUrls, uploads);
+            const files = await this.readBubbleFiles(spaceName, senderId, message, url, mimeType || 'application/octet-stream', mediaType, galleryUrls, uploads).catch((error: unknown) => {
+                this.leaveLine(senderId, place);
+                throw error;
+            });
             message = files.augmented;
             historyMessage = files.line;
             keepFiles = files.keep;
@@ -455,7 +459,7 @@ export class IdleBehavior extends BaseBehavior {
         // Interruption-safe generation (handles queue, abort, update, generation tracking)
         await this.safeGenerateResponse(spaceName, senderId, originalUserMessage, message, botId,
             (signal, images) => this.generateAIResponseStream(spaceName, senderId, message, botId, signal, images),
-            url, mediaType, mimeType, galleryUrls, heardAt
+            url, mediaType, mimeType, galleryUrls, heardAt, undefined, place
         );
     }
 
@@ -712,6 +716,8 @@ export class IdleBehavior extends BaseBehavior {
                     // This prevents duplicate metrics (3 per response -> 1 per response)
 
                     // Send processed message via stream final chunk — always send even if empty (to close bubble)
+                    // Stopped while its words were checked: the bubble keeps what was shown, and no more of it is said or kept
+                    if (abortSignal?.aborted) break;
                     if (processedMessage.trim()) {
                         // Send the final chunk with the complete cleaned message
                         this.bot?.sendStreamMessage(spaceName, responseId, '', true, processedMessage, false, undefined, false, undefined, moodOf(parsedResponse.emotions));

@@ -9,12 +9,15 @@ import { createClient, type RedisClientType, commandOptions } from 'redis';
 import type { ForgetQueueRedis } from '../memory/ForgetQueue';
 import type { EvidenceRedis } from './ComputerEvidenceStore';
 import { sendGroupOf } from '../matrix/SendGroup';
+import type { LiveRelayed } from './LiveWords';
 
 /** How long a stop waits for Redis to answer before it cuts the connection off. */
 const SHUTDOWN_WAIT_MS = 3_000;
 
 /** Where bot servers tell each other that a Brick changed (#1996). */
 const BRICK_CHANGED_CHANNEL = 'bots:brick-changed';
+const REPLY_STOPPED_CHANNEL = 'bots:reply-stopped';
+const LIVE_WORDS_CHANNEL = 'bots:live-words';
 
 /** Where the files of a send that was answered with what had come are noted: for ONE bot, chat, person and send, so another chat that happens to use the same send name is never touched. */
 function answeredKey(botId: string, roomId: string, sender: string, group: string): string {
@@ -399,15 +402,46 @@ export class BotRegistry {
     }
 
     /**
-     * Hear what other bot servers say about Bricks that changed. Messages come on a connection of their own, as Redis
+     * A reply was marked stopped by a server that is not making it (#2346): the others are told, so the one that is ends it at once.
+     * Without Redis this is a no-op: this server is then the only one.
+     */
+    async tellReplyStopped(replyId: string, keepWaiting?: boolean): Promise<void> {
+        if (!isUp(this.redis)) return;
+        // `keepWaiting`: the reply was only changed, so what waits behind it stays
+        await this.redis.publish(REPLY_STOPPED_CHANNEL, JSON.stringify({ replyId, ...(keepWaiting ? { keepWaiting } : {}) }));
+    }
+
+    /** Words shown as they are written, and where a chat's tab is open (#2503): told to the other bot servers, and kept nowhere. */
+    async tellLiveWords(message: LiveRelayed): Promise<void> {
+        if (!isUp(this.redis)) return;
+        await this.redis.publish(LIVE_WORDS_CHANNEL, JSON.stringify(message));
+    }
+
+    /**
+     * Hear what other bot servers say about Bricks that changed, and about replies that were stopped. Messages come on a connection of their own, as Redis
      * asks of one that listens; this server's own messages are skipped, as it already acted on them. Without Redis
      * there is nothing to hear.
      */
-    async onBrickChanged(heard: (botId: string, ownerId: string) => void): Promise<void> {
+    async onBrickChanged(
+        heard: (botId: string, ownerId: string) => void,
+        stopped?: (replyId: string, keepWaiting?: boolean) => void,
+        words?: (message: LiveRelayed) => void
+    ): Promise<void> {
         if (!this.redis || this.brickListener) return;
         const listener = this.redis.duplicate();
         listener.on('error', (err) => console.error('[BotRegistry] Redis error (Brick changes):', err));
         this.brickListener = listener;
+        // No sender to skip: two servers can carry the same id during a deploy, and ending a reply twice changes nothing
+        const onStop = (message: string) => {
+            try {
+                const said = JSON.parse(message) as { replyId?: unknown; keepWaiting?: unknown };
+                if (typeof said.replyId !== 'string') return;
+                if (said.keepWaiting === true) stopped?.(said.replyId, true);
+                else stopped?.(said.replyId);
+            } catch (err) {
+                console.warn('[BotRegistry] Ignored a stopped reply that could not be read:', err);
+            }
+        };
         const onMessage = (message: string) => {
             try {
                 const said = JSON.parse(message) as { botId?: unknown; ownerId?: unknown; from?: unknown };
@@ -420,7 +454,22 @@ export class BotRegistry {
         try {
             // node-redis keeps trying to connect for as long as Redis is away, so an unbounded wait would hold up whoever starts this:
             // connecting and subscribing are held to one deadline (a SUBSCRIBE that is never answered would leave the listener set for good)
-            if (!(await inTime(listener.connect().then(() => listener.subscribe(BRICK_CHANGED_CHANNEL, onMessage)), this.brickListenerConnectMs))) {
+            const subscribed = listener
+                .connect()
+                .then(() => listener.subscribe(BRICK_CHANGED_CHANNEL, onMessage))
+                .then(() => (stopped ? listener.subscribe(REPLY_STOPPED_CHANNEL, onStop) : undefined))
+                .then(() =>
+                    words
+                        ? listener.subscribe(LIVE_WORDS_CHANNEL, (message: string) => {
+                              try {
+                                  words(JSON.parse(message) as LiveRelayed);
+                              } catch (err) {
+                                  console.warn('[BotRegistry] Ignored live words that could not be read:', err);
+                              }
+                          })
+                        : undefined
+                );
+            if (!(await inTime(subscribed, this.brickListenerConnectMs))) {
                 throw new Error('Redis did not answer for the Brick changes in time');
             }
         } catch (err) {
