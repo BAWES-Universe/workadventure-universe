@@ -141,6 +141,92 @@ describe("Discover in Share", () => {
         ]);
     });
 
+    it("reads again once a yes asked out of sight is answered, and Stop sharing waits to be the last word", async () => {
+        const landed = { ...page, changes: false };
+        /** A yes asked while the page is not on show, then the page is back and read before the answer. */
+        async function backBeforeTheAnswer() {
+            const made = await fixture(off, { kind: "notPublished" });
+            let answer!: (result: unknown) => void;
+            let fail!: (error: Error) => void;
+            made.client.setDiscover.mockImplementationOnce(
+                () =>
+                    new Promise((resolve, reject) => {
+                        answer = resolve;
+                        fail = reject;
+                    })
+            );
+            made.controller.turnOnNext();
+            made.controller.connect(false, { kind: "notPublished" }, "en-US");
+            const asked = made.controller.publishedAway();
+            await flush();
+            made.controller.connect(true, landed, "en-US");
+            await flush();
+            expect(get(made.controller).status?.on).toBe(false);
+            return { ...made, asked, answer, fail };
+        }
+
+        // Answered yes: read again, so the row says so without waiting for the next read
+        const yes = await backBeforeTheAnswer();
+        yes.client.getDiscoverStatus.mockResolvedValue({ discover: checking });
+        yes.answer({ discover: checking });
+        await yes.asked;
+        await flush();
+        expect(get(yes.controller).status?.on).toBe(true);
+        expect(yes.client.setDiscover).toHaveBeenCalledTimes(1);
+
+        // Not confirmed: read again too, and asked again where a refusal can be said
+        const unsure = await backBeforeTheAnswer();
+        unsure.fail(new Error("offline"));
+        await unsure.asked;
+        await flush();
+        expect(unsure.client.setDiscover.mock.calls).toEqual([
+            ["summer", { on: true }],
+            ["summer", { on: true }],
+        ]);
+
+        // Stopped before the answer: the off goes after the yes, whatever was read, and no "listed" is announced
+        const stopped = await backBeforeTheAnswer();
+        stopped.client.setDiscover.mockResolvedValue({ discover: off });
+        stopped.controller.forget();
+        const stop = stopped.controller.turnOff();
+        await flush();
+        expect(stopped.client.setDiscover).toHaveBeenCalledTimes(1);
+        stopped.answer({ discover: checking });
+        await expect(stop).resolves.toBe(true);
+        await flush();
+        expect(stopped.client.setDiscover.mock.calls).toEqual([
+            ["summer", { on: true }],
+            ["summer", { on: false }],
+        ]);
+        expect(get(stopped.controller).status?.on).toBe(false);
+        expect(stopped.success).not.toHaveBeenCalled();
+    });
+
+    it("waits for that yes also in a window opened again on the page", async () => {
+        const first = await fixture(off, { kind: "notPublished" });
+        let answer!: (result: unknown) => void;
+        first.client.setDiscover.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+        );
+        first.controller.turnOnNext();
+        first.controller.connect(false, { kind: "none" }, "en-US");
+        const asked = first.controller.publishedAway();
+        await flush();
+
+        const again = await fixture(off, page);
+        again.client.setDiscover.mockResolvedValue({ discover: off });
+        const stop = again.controller.turnOff();
+        await flush();
+        expect(again.client.setDiscover).not.toHaveBeenCalled();
+        answer({ discover: checking });
+        await asked;
+        await expect(stop).resolves.toBe(true);
+        expect(again.client.setDiscover.mock.calls).toEqual([["summer", { on: false }]]);
+    });
+
     it.each(["none", "notPublished", "live"] as const)("blocks On for %s without widening access", async (kind) => {
         const { controller, client } = await fixture(off, { kind });
         expect(canTurnOn({ kind }, true, false)).toBe(false);
