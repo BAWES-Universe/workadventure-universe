@@ -23,7 +23,7 @@ directions. `src/protocol.ts` and `bots/voice/protocol.ts` mirror it as TypeScri
 ## Messages
 
 Bot server to worker: `session.open` (optionally naming the bubble's providers, see Providers), `lane.open`, `lane.signal` (the person's offer or candidates), `lane.close`,
-`mode.set`, `bot.say`, `bot.retract`, `voice.stop`, `session.end`, and for LiveKit `room.join` (the address and the token the
+`mode.set`, `bot.say`, `bot.retract`, `playback.verdict`, `voice.stop`, `session.end`, and for LiveKit `room.join` (the address and the token the
 game made for the bot's identity), `room.people` (whose microphone the bot may subscribe to, with their modes; replaces the
 earlier list) and `room.leave`. `recognition.terms` replaces the names the hearing is asked to expect (see Providers).
 
@@ -126,6 +126,23 @@ The worker names `say.onlyFor` in `session.start` `features`. Unknown fields are
 such a reply to the whole bubble: the bot server sends `onlyFor` only to a worker that named the feature, sends nothing for
 one person alone before `session.start` has arrived, and gives a worker from before such a reply only while its person is
 alone with the bot (and takes it back when someone walks up).
+
+### Speech over the bot, where the bot server judges
+
+A bot server that checks who a spoken line is for says `judges: true` in `session.open`, and a worker that can hold a reply
+for it names `playback.verdict` in `session.start` `features`. With either side older, `barge_in` is as above: nothing is
+held and no verdict is sent. With both:
+
+* Speech over a reply holds its voice at once (no `barge_in` yet), and `user.speech_started` goes out as usual.
+* The bot server sends `playback.verdict { turnId, verdict }` for the line of that stretch: `stop` (it was for the bot) ends the
+  reply with `barge_in`; `go_on` settles it. A stretch that ends `lost` or `cleared` is settled by the worker itself, and so is
+  everything a person said once they are no longer heard.
+* Once every stretch the reply was held for is settled and everyone has been quiet for 0.7 s (1.5 s once one reply has been
+  paused twice), it goes on from just after the last short gap in what was sent, at most 3 s back; with no gap, from the
+  same frame. A repeated frame is not counted again in `playedMs`.
+* A pause that has not ended within 20 s stops the reply with `barge_in`. A `stop` also counts for a stretch settled earlier
+  (a line that waited for a yes) while the same reply still plays. A verdict for another reply, or a turn it was not held for,
+  does nothing. Everything else that ends a reply ends a held one the same way.
 
 The speech itself comes from the bubble's speech connector (see Providers), which hands the reply over in pieces as the
 provider makes it. The first piece plays at once; the worker does not wait for the whole reply. Because of that, `totalMs`

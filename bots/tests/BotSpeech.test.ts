@@ -94,13 +94,18 @@ describe('only what has been checked', () => {
 });
 
 describe('a person talking wins', () => {
-    it('is not talked over: a reply finished while they speak is not said, now or later', () => {
+    it('is not talked over: a reply finished while they speak waits, and is said once they are quiet', async () => {
+        vi.useFakeTimers();
         const t = setup();
         t.state.speaking = true;
-        expect(t.speech.final(SPACE, reply(1), 'Let me tell you.')).toBe('overtaken');
-        t.state.speaking = false;
-        expect(t.speech.final(SPACE, reply(1), 'Let me tell you.')).toBe('again');
+        expect(t.speech.final(SPACE, reply(1), 'Let me tell you.')).toBe('waiting');
+        await vi.advanceTimersByTimeAsync(500);
         expect(t.said).toEqual([]);
+        t.state.speaking = false;
+        await vi.advanceTimersByTimeAsync(200);
+        expect(t.speech.final(SPACE, reply(1), 'Let me tell you.')).toBe('again');
+        expect(t.said.map((s) => s.text)).toEqual(['Let me tell you.']);
+        vi.useRealTimers();
     });
 
     it('drops a reply that was begun before they started to talk, but not one begun after', () => {
@@ -267,7 +272,8 @@ describe('a reply that will not be spoken after all', () => {
         expect(t.given).toEqual([]);
     });
 
-    it('is let go when a person started talking while Orbit was being asked', async () => {
+    it('waits when a person started talking while Orbit was being asked, and is let go when a line then goes to the bot', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         const t = track({
             decision: async () => {
                 t.state.speaking = true;
@@ -277,7 +283,12 @@ describe('a reply that will not be spoken after all', () => {
         t.speech.final(SPACE, reply(1), 'Hello.');
         await flush();
         expect(t.said).toEqual([]);
+        expect(t.given).toEqual([]);
+        t.state.spokenToAt = 5000;
+        await vi.advanceTimersByTimeAsync(100);
+        expect(t.said).toEqual([]);
         expect(t.given).toEqual([reply(1)]);
+        vi.useRealTimers();
     });
 
     it('is let go when told to stay in text, or when the answer fails (a bubble that went away after it was counted)', async () => {
@@ -297,7 +308,8 @@ describe('a reply that will not be spoken after all', () => {
         expect(t.given).toEqual([reply(1)]);
     });
 
-    it('is let go when it waited for an audience too long, or when someone was talking by the time it came', async () => {
+    it('is let go when it waited for an audience too long, or when people talked for too long after it came', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         const late = track({ audience: false });
         late.speech.final(SPACE, reply(1), 'Welcome.');
         late.tick(DEFAULT_REPLY_LIMITS.greetingWaitSeconds * 1000 + 1);
@@ -310,7 +322,12 @@ describe('a reply that will not be spoken after all', () => {
         busy.speech.final(SPACE, reply(2), 'Welcome.');
         busy.state.speaking = true;
         busy.speech.audience(SPACE);
+        expect(busy.given).toEqual([]);
+        busy.tick(20_000);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(busy.said).toEqual([]);
         expect(busy.given).toEqual([reply(2)]);
+        vi.useRealTimers();
     });
 
     it('is let go by itself when nobody ever comes to hear it', () => {

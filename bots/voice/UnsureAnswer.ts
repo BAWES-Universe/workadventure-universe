@@ -129,3 +129,20 @@ export function isAskLine(text: string): boolean {
 export function opensWithName(botName: string, text: string): boolean {
     return nameAt(wordsOf(text), 0, wordsOf(botName).map((word) => word.plain)) > 0;
 }
+
+/** The line with the bot's name, and any calling word before it, taken off its start or its end: as heard, and as plain words. */
+export function lineWithoutName(botName: string, text: string): { heard: string; words: string[] } {
+    const name = wordsOf(botName).map((word) => word.plain);
+    const words = wordsOf(text);
+    let from = nameAt(words, 0, name);
+    let to = words.length;
+    for (let i = from; i < to; i++) {
+        if (i + nameAt(words, i, name) === words.length && nameAt(words, i, name)) to = i;
+    }
+    // The name alone is the line
+    if (from >= to) [from, to] = [0, words.length];
+    return { heard: text.slice(words[from]?.at ?? 0, words[to]?.at ?? text.length), words: words.slice(from, to).map((word) => word.plain) };
+}
+
+/** The words of a line, without case, accents or the hamza. */
+export const plainWords = (text: string): string[] => wordsOf(text).map((word) => word.plain);

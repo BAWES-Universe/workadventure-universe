@@ -50,8 +50,15 @@ export interface SpeechConfig { adapter: string; model: string; voiceId: string;
  */
 export const SAY_ONLY_FOR = 'say.onlyFor';
 
+/**
+ * Named by a worker in `session.start` when it can hold a reply for a line that is being judged: speech over the bot then
+ * only holds its voice (the bot server says it judges with `judges` in `session.open`), and `playback.verdict` says of
+ * each line whether the reply stops or goes on.
+ */
+export const PLAYBACK_VERDICT = 'playback.verdict';
+
 export type ToWorker =
-    | { type: 'session.open'; sessionId: string; bubbleId: string; botId: string; recognition?: RecognitionConfig; speech?: SpeechConfig; expression?: VoiceExpression; turnSeconds?: number }
+    | { type: 'session.open'; sessionId: string; bubbleId: string; botId: string; judges?: boolean; recognition?: RecognitionConfig; speech?: SpeechConfig; expression?: VoiceExpression; turnSeconds?: number }
     | { type: 'lane.open'; sessionId: string; participantId: string; epoch: number; mode?: VoiceMode; languages?: string[] }
     | { type: 'lane.signal'; sessionId: string; participantId: string; epoch: number; signal: VoiceSignal }
     | { type: 'lane.close'; sessionId: string; participantId: string; epoch: number; reason?: LeaveReason }
@@ -60,6 +67,7 @@ export type ToWorker =
     /** `onlyFor`: the one person this reply is for (their participant id); see `SAY_ONLY_FOR`. */
     | { type: 'bot.say'; sessionId: string; segmentId: string; text: string; committed: true; lang?: string; maxMs?: number; onlyFor?: string }
     | { type: 'bot.retract'; sessionId: string; segmentId: string }
+    | { type: 'playback.verdict'; sessionId: string; turnId: string; verdict: 'stop' | 'go_on' }
     | { type: 'voice.stop'; sessionId: string; reason: 'allowance_ended' | 'other' }
     | { type: 'session.end'; sessionId: string }
     | { type: 'room.join'; sessionId: string; epoch: number; serverUrl: string; token: string }

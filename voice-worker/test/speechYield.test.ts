@@ -1140,6 +1140,8 @@ describe("end to end over a person's own connection (proximity), the bot speakin
         const d = detector();
         const bots = yieldBots === true ? { botIds: new Set(['bot1']), policy: 'hold' as const } : yieldBots || undefined;
         const r = await startRig({
+            // These are about a bot server that does not judge lines (an older one): speech stops the reply
+            judges: false,
             recognizer: new FakeEars(script).factory,
             speechObserver: { load: async () => d.model },
             ...(bots ? { yieldBots: bots } : {}),
@@ -1318,7 +1320,7 @@ describe("end to end over a person's own connection (proximity), the bot speakin
 
     it('beyond the people the detector can watch, the one not watched gets today\'s rule at once; the watched one still gets the pause', async () => {
         const d = detector();
-        const r = await startRig({ recognizer: new FakeEars([]).factory, speechObserver: { load: async () => d.model, maxStreams: 1 }, yieldBots: { policy: 'hold' } });
+        const r = await startRig({ judges: false, recognizer: new FakeEars([]).factory, speechObserver: { load: async () => d.model, maxStreams: 1 }, yieldBots: { policy: 'hold' } });
         rigs.push(r);
         r.calls.spaceUsers(r.game.spaceName, ['alice', 'bob'].map((name) => ({ spaceUserId: name, uuid: `uuid-${name}`, tags: [], name }) as never));
         const people: Record<string, FakeHuman> = {};
@@ -1383,7 +1385,7 @@ describe.skipIf(!serverUp)('end to end in a LiveKit room, the bot speaking', () 
     async function room() {
         const d = detector();
         // A room of its own: other files' LiveKit tests use the default room on the same server at the same time
-        const r = await startRig({ recognizer: new FakeEars([]).factory, speechObserver: { load: async () => d.model }, yieldBots: { botIds: new Set(['bot1']), policy: 'hold' }, spaceName: `yield-${++roomCount}-${process.pid}` });
+        const r = await startRig({ judges: false, recognizer: new FakeEars([]).factory, speechObserver: { load: async () => d.model }, yieldBots: { botIds: new Set(['bot1']), policy: 'hold' }, spaceName: `yield-${++roomCount}-${process.pid}` });
         rigs.push(r);
         r.calls.spaceUsers(r.game.spaceName, [{ spaceUserId: 'carol', uuid: 'uuid-carol', tags: [], name: 'carol' } as never]);
         const invitation = new AccessToken(API_KEY, API_SECRET, { identity: r.game.botId, name: r.game.botId });

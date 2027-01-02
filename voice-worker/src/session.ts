@@ -16,6 +16,7 @@ import { measuredRules } from './transcript.ts';
 import type { Recognizer, RecognizerEvents, RecognizerFactory } from './recognizer.ts';
 import { RoomTransport } from './roomTransport.ts';
 import { Speaker } from './speaker.ts';
+import { HeldReply } from './heldReply.ts';
 import { YieldControl, type YieldPolicy } from './yieldControl.ts';
 import type { SessionObserver } from './speechObserver.ts';
 import { cleanTerms } from './terms.ts';
@@ -66,6 +67,8 @@ export interface SessionSettings {
     expression?: Expression;
     /** The longest stretch of one person's speech taken, in seconds of audio (#1669). Missing: the worker's own setting. */
     turnSeconds?: number;
+    /** The bot server judges who each line was for, so speech over the bot only holds its voice (heldReply.ts). */
+    judges?: boolean;
 }
 
 /** A recognizer that gives up on its first audio (the adapter is unknown, or the connector could not start). It says so once. */
@@ -115,6 +118,8 @@ export class Session {
     private readonly observer?: SessionObserver;
     /** Only for a bot in the owner rollout, with the speech observer on. */
     private readonly yielding?: YieldControl;
+    /** Only for a bot server that judges who a line was for. */
+    private readonly held?: HeldReply;
     private readonly statusTimer: NodeJS.Timeout;
     private closing = false;
     /** The names the hearing is asked to expect (#1864): the bot's own and the other voice bots'. The next stretch of speech reads them. */
@@ -137,7 +142,6 @@ export class Session {
         this.observer = observer;
         const policy = observer ? host.yieldPolicyFor?.(botId) : undefined;
         if (observer && policy) {
-            const speaker = (): Speaker => this.speaker;
             this.yielding = new YieldControl({
                 policy,
                 counters: host.counters,
@@ -147,15 +151,37 @@ export class Session {
                         return speaker().playingId;
                     },
                     hold: () => speaker().hold(),
-                    resume: (segmentId) => speaker().resume(segmentId),
+                    // A reply held for a line that is being judged is not let go by a sound that proved to be nothing
+                    resume: (segmentId) => !this.held?.holding && speaker().resume(segmentId),
                     setGain: (gain) => speaker().setGain(gain),
                 },
             });
             // A pause that ends with nothing proven (the person is no longer heard) stops the reply as today
             this.yielding.onStopHeld = () => {
-                if (this.voice === 'active') this.speaker.bargeIn();
+                if (this.voice !== 'active') return;
+                // Where lines are judged, nothing to judge is nothing to stop for: it goes on after the quiet
+                if (this.held) this.held.take();
+                else this.speaker.bargeIn();
             };
         }
+        if (settings.judges) {
+            this.held = new HeldReply({
+                counters: host.counters,
+                speaker: {
+                    get playingId() {
+                        return speaker().playingId;
+                    },
+                    hold: () => speaker().hold(),
+                    resume: (segmentId, fromPhrase) => speaker().resume(segmentId, fromPhrase),
+                },
+                quietMs: () => this.recognition?.quietMs() ?? Infinity,
+                deciding: () => this.yielding?.deciding ?? false,
+                stop: () => {
+                    if (this.voice === 'active') this.speaker.bargeIn();
+                },
+            });
+        }
+        const speaker = (): Speaker => this.speaker;
         const hearing = this.hearingFor(settings.recognition);
         this.recognition = hearing
             ? new Recognition({
@@ -173,8 +199,12 @@ export class Session {
                   // likely soon, so the speaking provider gets ready for it. For a bot in the owner rollout the voice
                   // pauses first and stops only once it is speech (yieldControl.ts); everyone else, as today
                   ...(this.yielding ? { interruptions: this.yielding } : {}),
-                  onSpeaking: (participantId, stopVoice) => {
-                      const stopped = stopVoice ? this.speaker.bargeIn() : false;
+                  onUnsent: (turnId) => this.held?.settle(turnId),
+                  onGone: (participantId) => this.held?.gone(participantId),
+                  onSpeaking: (participantId, stopVoice, turnId) => {
+                      // Where lines are judged, speech over the bot holds its voice until the line is (heldReply.ts)
+                      this.held?.speech(participantId, turnId);
+                      const stopped = stopVoice && !this.held ? this.speaker.bargeIn() : false;
                       this.speaker.prepare();
                       // Told only afterwards, and only so it can count its own firings beside this decision
                       observer?.baseline(participantId, stopped);
@@ -529,6 +559,11 @@ export class Session {
         if (endOfSpeechAt !== undefined && hearing) latency.record('total', `${hearing}>${speaking}`, sentAt - endOfSpeechAt);
     }
 
+    /** What the bot server says of a line the reply was held for: it was for the bot, or not. */
+    verdict(turnId: string, stop: boolean): void {
+        this.held?.verdict(turnId, stop);
+    }
+
     retract(segmentId: string): void {
         this.speaker.retract(segmentId);
     }
@@ -565,6 +600,7 @@ export class Session {
         if (this.closing) return;
         this.closing = true;
         clearInterval(this.statusTimer);
+        this.held?.close();
         this.yielding?.close();
         this.recognition?.dispose();
         this.observer?.close();

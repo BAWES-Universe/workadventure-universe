@@ -209,24 +209,24 @@ describe('speaking over the bot', () => {
         expect(streamed(t.send)).toEqual([]);
     });
 
-    it('does not talk over a person who is speaking, and does not say a reply that was begun before they started', async () => {
+    it('waits for a person who is speaking to be quiet, and is not put off by a sound that was no line', async () => {
         const t = await voiceBot();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
         t.worker({ type: 'participant.join' });
         t.worker({ type: 'user.speech_started', turnId: '1-1' });
         t.bot.sendStreamMessage(SPACE, 'bot-voice-1-player-3-aaa', '', true, 'Welcome!');
         expect(says()).toEqual([]);
         t.worker({ type: 'user.turn', turnId: '1-1', outcome: 'cleared', audioMs: 400 });
+        await vi.advanceTimersByTimeAsync(800);
+        expect(says().map((s) => s.text)).toEqual(['Welcome!']);
 
         t.bot.sendStreamMessage(SPACE, 'bot-voice-1-player-3-bbb', 'Working ', false);
         t.worker({ type: 'user.speech_started', turnId: '1-2' });
         t.worker({ type: 'user.turn', turnId: '1-2', outcome: 'cleared', audioMs: 400 });
         t.bot.sendStreamMessage(SPACE, 'bot-voice-1-player-3-bbb', '', true, 'Working on it.');
-        expect(says()).toEqual([]);
-
-        // Their next turn is answered in voice as usual
-        t.bot.sendStreamMessage(SPACE, 'bot-voice-1-player-3-ccc', 'Sure', false);
-        t.bot.sendStreamMessage(SPACE, 'bot-voice-1-player-3-ccc', '', true, 'Sure.');
-        expect(says().map((s) => s.text)).toEqual(['Sure.']);
+        await vi.advanceTimersByTimeAsync(800);
+        expect(says().map((s) => s.text)).toEqual(['Welcome!', 'Working on it.']);
+        vi.useRealTimers();
     });
 });
 

@@ -58,7 +58,8 @@
       "allOf": [{ "$ref": "#/$defs/base" }, { "type": "object", "required": ["type", "bubbleId", "botId"],
         "properties": { "type": { "const": "session.open" }, "bubbleId": { "$ref": "#/$defs/id" }, "botId": { "$ref": "#/$defs/id" },
           "recognition": { "$ref": "#/$defs/recognitionConfig" }, "speech": { "$ref": "#/$defs/speechConfig" }, "expression": { "$ref": "#/$defs/expression" },
-          "turnSeconds": { "type": "integer", "minimum": 5, "maximum": 3600 } } }]
+          "turnSeconds": { "type": "integer", "minimum": 5, "maximum": 3600 },
+          "judges": { "type": "boolean", "description": "The bot server says of each line whether it was for the bot (playback.verdict): speech over the bot then only holds its voice." } } }]
     },
     "lane.open": {
       "title": "bot server -> worker: a person's browser started a connection with the bot",
@@ -91,6 +92,11 @@
       "title": "bot server -> worker: this segment was withdrawn. Unplayed audio is dropped; played audio cannot be unplayed.",
       "allOf": [{ "$ref": "#/$defs/base" }, { "type": "object", "required": ["type", "segmentId"],
         "properties": { "type": { "const": "bot.retract" }, "segmentId": { "$ref": "#/$defs/id" } } }]
+    },
+    "playback.verdict": {
+      "title": "bot server -> worker: whether the line a stretch of speech made was for the bot. The reply held for it stops, or goes on. Only for a worker that named playback.verdict in session.start.",
+      "allOf": [{ "$ref": "#/$defs/base" }, { "type": "object", "required": ["type", "turnId", "verdict"],
+        "properties": { "type": { "const": "playback.verdict" }, "turnId": { "$ref": "#/$defs/id" }, "verdict": { "enum": ["stop", "go_on"] } } }]
     },
     "voice.stop": {
       "title": "bot server -> worker: stop listening and speaking for this session. The session stays open for text.",
