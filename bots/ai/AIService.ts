@@ -360,7 +360,7 @@ function sentOnlyTo(options: TurnOptions | undefined, playerId: number | undefin
 /** `unasked`: the model was never asked, so nothing was bought. */
 export type TalkAnswer = { text: string } | { replyLimit: ReplyLimitReached } | { failed: true; unasked?: true };
 
-type UsageTalker = { channel: 'dm' | 'nearby' | 'task'; userId?: string; isGuest?: boolean; greeting?: boolean; runId?: string; eventId?: string; imageRead?: boolean };
+type UsageTalker = { channel: 'dm' | 'nearby' | 'task'; userId?: string; isGuest?: boolean; greeting?: boolean; runId?: string; eventId?: string; imageRead?: boolean; midReplyCheck?: boolean };
 
 /**
  * Whose look at an image Universe AI's vision takes (G7): the bot and the person who sent or opened it. The look is reported as that person's
@@ -8736,7 +8736,15 @@ ${toolsOffClosing()}`;
      * interruption feature works for bots on any provider.
      * Returns the action and a message to say as a followup.
      */
-    async quickClassify(providerId: string, currentTask: string, newMessage: string, botId?: string, asker?: string): Promise<{ action: InterruptionAction; message: string }> {
+    async quickClassify(
+        providerId: string,
+        currentTask: string,
+        newMessage: string,
+        botId?: string,
+        asker?: string,
+        /** Who sent the new message and where, so the check is recorded in usage like any call the bot's key pays for. */
+        heardFrom?: { playerId: number; channel: 'world' | 'dm' }
+    ): Promise<{ action: InterruptionAction; message: string }> {
         const prompt = `Current task: "${currentTask}"
 New message: "${newMessage}"
 
@@ -8755,14 +8763,21 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
         // Bound the classification latency: a slow/hung provider must not delay
         // routing a cancel/update — the in-flight stream keeps sending content
         // until this call resolves. Fall back to queue on deadline expiry.
-        const result = await this.runBoundedProviderCall(providerId, (provider, config, signal) =>
-            provider.generate(
-                'Classify the following message. Return JSON with action and message.',
-                prompt,
-                config,
-                undefined,
-                signal
-            ),
+        const system = 'Classify the following message. Return JSON with action and message.';
+        const result = await this.runBoundedProviderCall(providerId, async (provider, config, signal) => {
+            const sentAt = new Date();
+            const record = (response: AIResponse | null) => {
+                if (botId) this.trackMidReplyCheck(botId, config, `${system}\n${prompt}`, response, sentAt, signal.aborted, heardFrom);
+            };
+            try {
+                const response = await provider.generate(system, prompt, config, undefined, signal);
+                record(response);
+                return response;
+            } catch (error) {
+                record(null);
+                throw error;
+            }
+        },
             botId,
             undefined,
             asker
@@ -8778,6 +8793,48 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
             return { action: trimmed as InterruptionAction, message: '' };
         }
         return { action: 'queue', message: '' };
+    }
+
+    /**
+     * The row for one mid-reply check (quickClassify): what it cost, on whose key, for whom. It is never one of anyone's replies, so
+     * it goes out marked a greeting, which no reply limit counts, with `midReplyCheck` to say what it really was. Never throws and
+     * never holds up the routing of the message.
+     */
+    private trackMidReplyCheck(
+        botId: string,
+        config: AIProviderConfig,
+        sent: string,
+        response: AIResponse | null,
+        sentAt: Date,
+        cutOff: boolean,
+        heardFrom?: { playerId: number; channel: 'world' | 'dm' }
+    ): void {
+        try {
+            const failed = !response || response.error === true;
+            const ledger = new UsageLedger();
+            // A call cut off at its deadline was still sent: it is priced from what was sent, and marked an estimate
+            ledger.add(
+                !response && cutOff
+                    ? estimateStoppedCall(config, [sent], '', sentAt, {})
+                    : priceMetadata(config, response ? { tokensUsed: response.tokensUsed, ...(response.usage ?? {}), error: response.error } : { error: true }, sentAt)
+            );
+            const talker = heardFrom ? this.whoTalked(botId, heardFrom.playerId, heardFrom.channel) : { channel: 'nearby' as const };
+            this.trackUsage(
+                botId,
+                config.providerId,
+                {
+                    tokensUsed: response?.tokensUsed ?? 0,
+                    promptTokens: response?.usage?.promptTokens ?? 0,
+                    completionTokens: response?.usage?.completionTokens ?? 0,
+                    latency: response?.latency ?? Date.now() - sentAt.getTime(),
+                    error: failed,
+                },
+                ledger.summary(),
+                { ...talker, greeting: true, midReplyCheck: true }
+            ).catch(() => {});
+        } catch (error) {
+            console.error('[AIService] Could not report a mid-reply check:', error instanceof Error ? error.message : error);
+        }
     }
 
     /**
