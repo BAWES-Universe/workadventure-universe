@@ -260,10 +260,13 @@ export class AuthenticateController extends BaseHttpController {
                         req.header("accept-language"),
                         authTokenData.tags,
                         undefined,
-                        // The visit this call records belongs to a guest by the name they saved, like a join does.
-                        // A member's name comes from their account.
+                        // A guest is answered by the name they saved, like a join does. A member's name comes from
+                        // their account.
                         authTokenData.accessToken ? undefined : name?.trim().slice(0, 100) || undefined,
-                        previousGuestUuid
+                        previousGuestUuid,
+                        // Page load, not the room entry: the join that follows is the visit, so this ask saves none
+                        // and posts no Discord note. Otherwise one entry counted as two visits (#1233).
+                        false
                     );
                 const { refreshToken } = authTokenData;
                 // The access token the game sent is checked with the provider at most once per request.

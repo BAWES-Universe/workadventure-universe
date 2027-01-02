@@ -83,3 +83,33 @@ describe("fetchMemberDataByUuid previous guest id", () => {
         expect(get.mock.calls[0][1].params.previousGuestUuid).toBeUndefined();
     });
 });
+
+describe("fetchMemberDataByUuid visit (#1233)", () => {
+    beforeEach(() => {
+        vi.resetAllMocks();
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+    });
+
+    it("sends recordVisit=0 only when told the ask is not the room entry", async () => {
+        get.mockResolvedValue({ data: {} });
+        await adminApi.fetchMemberDataByUuid(
+            "uuid-1",
+            undefined,
+            playUri,
+            "127.0.0.1",
+            [],
+            undefined,
+            "en",
+            [],
+            undefined,
+            undefined,
+            undefined,
+            false
+        );
+        expect(get.mock.calls[0][1].params.recordVisit).toBe("0");
+        get.mockClear();
+        // A join leaves it out, so Orbit records the visit as it always did.
+        await adminApi.fetchMemberDataByUuid("uuid-1", undefined, playUri, "127.0.0.1", []);
+        expect(get.mock.calls[0][1].params.recordVisit).toBeUndefined();
+    });
+});

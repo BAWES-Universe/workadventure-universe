@@ -258,6 +258,13 @@ describe("GET /me and a guest's saved name", () => {
         expect(fetchMemberDataByUuid.mock.calls[0][9]).toBeUndefined();
     });
 
+    it("tells Orbit the page-load ask is not a visit, so one room entry counts once (#1233)", async () => {
+        verifyJWTToken.mockReturnValue({ identifier: "u" });
+        await callMe({ token: "game-token", playUri, name: "Nova" });
+        expect(fetchMemberDataByUuid).toHaveBeenCalledTimes(1);
+        expect(fetchMemberDataByUuid.mock.calls[0][11]).toBe(false);
+    });
+
     it("does not pass a name for someone signed in", async () => {
         verifyJWTToken.mockReturnValue({ identifier: "u", accessToken: "access" });
         await callMe({ token: "game-token", playUri, name: "Nova" });

@@ -413,7 +413,8 @@ class AdminApi implements AdminInterface {
         tags?: string[],
         chatID?: string,
         guestName?: string,
-        previousGuestUuid?: string
+        previousGuestUuid?: string,
+        recordVisit = true
     ): Promise<FetchMemberDataByUuidResponse> {
         try {
             /**
@@ -469,6 +470,11 @@ class AdminApi implements AdminInterface {
              *        description: "The name a guest (not logged in) typed. Only sent for guests."
              *        type: "string"
              *        example: "Nova"
+             *      - name: "recordVisit"
+             *        in: "query"
+             *        description: "0 when this ask is not the room entry itself (the page-load /me): Orbit then saves no visit and posts no Discord note. Sent only as 0; a join leaves it out (#1233)."
+             *        type: "string"
+             *        example: "0"
              *      - name: "previousGuestUuid"
              *        in: "query"
              *        description: "Right after sign-in: the guest id this device used before (checked by the pusher), so the guest's visits can join the account."
@@ -491,6 +497,8 @@ class AdminApi implements AdminInterface {
                     chatID,
                     name: guestName,
                     previousGuestUuid,
+                    // One room entry asks twice (/me on page load, then the join). Only the join is a visit (#1233).
+                    recordVisit: recordVisit ? undefined : "0",
                 },
                 headers: { Authorization: `${ADMIN_API_TOKEN}`, "Accept-Language": locale ?? "en" },
             });
