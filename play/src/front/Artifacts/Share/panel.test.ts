@@ -44,6 +44,14 @@ describe("what the Share panel says, from what the server confirmed", () => {
         // Someone else added it: theirs to update
         expect(strip({ teams: [team({ behind: true, mine: false })] })).toBeUndefined();
     });
+    it("offers Update to a Library behind a page that is shared by link but not published", () => {
+        // Nothing is published, so the link opens for nobody: like any page with no link, Update reaches the Library only
+        const older = team({ behind: true, sourceVersion: 2 });
+        expect(strip({ openScope: "link", publication: { kind: "notPublished" }, teams: [older] })).toEqual({
+            kind: "update",
+            teams: [older],
+        });
+    });
     it("says the link of an older page shows every change", () => {
         expect(strip({ publication: { kind: "live" } })).toEqual({ kind: "live" });
     });
