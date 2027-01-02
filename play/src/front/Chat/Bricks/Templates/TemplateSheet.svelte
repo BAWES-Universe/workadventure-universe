@@ -9,14 +9,11 @@
     import { keepFocusInside } from "../keepFocusInside";
     import { makeMyBrickFromTemplate } from "../MyBricksStore";
     import { newBricksLimitLine, newBricksLimitOf } from "../NewBrick";
-    import { discoverWords } from "../../../../i18n/discover";
-    import { counted } from "../../../Artifacts/Discover/count";
-    import type { DiscoverCard } from "../../../Artifacts/Discover/api";
     import DiscoverTemplate from "./DiscoverTemplate.svelte";
     import { openBrickPage } from "./OpenBrick";
     import type { DiscoverOpening } from "./OpenTemplates";
     import { missingNeeds, type TemplatePreview } from "./Template";
-    import { readTemplatePreview, setTemplateStar, templateStarChanged } from "./Templates";
+    import { readTemplatePreview, setTemplateStar } from "./Templates";
     import { IconBolt, IconCheck, IconLock, IconPlugConnectedX, IconStar, IconStarFilled, IconX } from "@wa-icons";
     import "../BrickGroups.css";
     import "./Templates.css";
@@ -38,10 +35,6 @@
     let preview: TemplatePreview | undefined;
     let name = "";
     let starred = false;
-    // Its card on Discover, where a star is counted for everyone. Without one the star is the private save it was.
-    let listed: DiscoverCard | undefined;
-    // Undo, after a star that counts: back to none, or to the private star that was there
-    let note: { private: boolean } | undefined;
     let busy = false;
     let starring = false;
     let reading = false;
@@ -74,48 +67,6 @@
         name = read.value.name;
         starred = read.value.starred;
         phase = "ready";
-        void readListing(read.value.starred);
-    }
-
-    async function readListing(saved: boolean) {
-        listed = undefined;
-        note = undefined;
-        try {
-            const { getListedTemplate } = await import("../../../Artifacts/Discover/api");
-            const { item } = await getListedTemplate(templateId);
-            if (dismissed || item.subjectId !== templateId || item.starCounted === undefined || item.own) return;
-            listed = item;
-            // A private star from before counting reads as none: one tap makes it count
-            starred = saved && item.starCounted;
-        } catch {
-            // Not on Discover, or it could not be asked
-        }
-    }
-
-    async function setPublicStar(next: boolean, count: boolean, undo = false) {
-        if (starring || !listed) return;
-        starring = true;
-        // The preview can be read again while this is on its way: the answer still belongs to this listing
-        const asked = listed;
-        const was = asked.starred;
-        try {
-            const { setStar } = await import("../../../Artifacts/Discover/api");
-            const { applyStar, starChanged } = await import("../../../Artifacts/Discover/model");
-            const result = await setStar(asked, next, count);
-            if (result.starred !== next) throw new Error("Refused");
-            starChanged(asked.kind, asked.subjectId, result);
-            templateStarChanged();
-            if (listed?.subjectId !== asked.subjectId) return;
-            applyStar(listed, result);
-            listed = listed;
-            starred = !!result.starCounted;
-            note = result.starCounted && !undo ? { private: was } : undefined;
-        } catch {
-            warningMessageStore.addWarningMessage(t.starFailed());
-        } finally {
-            // eslint-disable-next-line require-atomic-updates -- A second tap returns until this one is answered.
-            starring = false;
-        }
     }
 
     function fitGallery(node: HTMLElement) {
@@ -148,7 +99,6 @@
     });
 
     async function toggleStar() {
-        if (listed) return setPublicStar(!starred, !starred);
         if (starring || !preview) return;
         starring = true;
         const next = !starred;
@@ -357,25 +307,10 @@
                     </span>
                 </div>
 
-                {#if note}
-                    <p class="tp-sub tp-note" role="status" data-testid="templatePublicStar">
-                        {discoverWords($locale).publicStar}
-                        <button type="button" on:click={() => setPublicStar(!!note?.private, false, true)}
-                            >{discoverWords($locale).undo}</button
-                        >
-                    </p>
-                {/if}
                 <div class="tp-btns">
                     <PageButton tall testId="templateStar" on:click={toggleStar}>
                         {#if starred}<span class="tp-star-on"><IconStarFilled font-size="18" /></span
                             >{t.starred()}{:else}<IconStar font-size="18" />{t.star()}{/if}
-                        {#if listed?.stars !== undefined}
-                            <b
-                                class="tp-count"
-                                aria-label={counted(discoverWords($locale).starsCount, listed.stars, $locale)}
-                                >{listed.stars.toLocaleString($locale)}</b
-                            >
-                        {/if}
                     </PageButton>
                     <span class="tp-first" />
                     <PageButton tall testId="templateCancel" on:click={closeModal}
@@ -406,18 +341,6 @@
 {/if}
 
 <style>
-    .tp-count {
-        margin-inline-start: 4px;
-    }
-    .tp-note button {
-        font: inherit;
-        font-weight: 650;
-        color: #d7c7ff;
-        background: none;
-        border: 0;
-        padding: 0 4px;
-        cursor: pointer;
-    }
     .tp-scrim.discover {
         align-items: flex-end;
         box-sizing: border-box;

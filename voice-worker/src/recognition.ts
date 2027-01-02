@@ -12,7 +12,8 @@
 // clipped), then the stretch itself, passed straight on. None of it is stored.
 import type { ProviderReporter } from './connectors.ts';
 import type { Counters } from './counters.ts';
-import type { Recognizer, RecognizerFactory } from './recognizer.ts';
+import type { RecognitionToken, Recognizer, RecognizerFactory } from './recognizer.ts';
+import { checkTranscript, type Rejection, type TranscriptRule } from './transcript.ts';
 import type { OutgoingMessage } from './session.ts';
 import type { InputFrame, InputSink } from './transport.ts';
 
@@ -71,6 +72,8 @@ export interface Interruptions {
 
 export interface RecognitionOptions {
     factory: RecognizerFactory;
+    languagesFor?(participantId: string): readonly string[];
+    calibration?: TranscriptRule;
     /** The longest stretch of speech taken, in audio milliseconds, pre-roll included. Past it the words are only offered back. */
     maxUtteranceMs: number;
     pauseMs?: number;
@@ -80,7 +83,11 @@ export interface RecognitionOptions {
      * A person is speaking (not just a sound): called once per stretch, as soon as it is clear. Local, no recognizer
      * involved. `stopVoice` is false only when the interruption control says the bot's voice is not to be stopped for it.
      */
-    onSpeaking?(participantId: string, stopVoice: boolean): void;
+    onSpeaking?(participantId: string, stopVoice: boolean, turnId: string): void;
+    /** A stretch ended with nothing that will ever be a line: lost, or cleared. */
+    onUnsent?(turnId: string): void;
+    /** A person's path ended: they are no longer heard on it. */
+    onGone?(participantId: string): void;
     /** The interruption control, only for a bot in the owner rollout. Absent: loud enough is speaking, at once (today). */
     interruptions?: Interruptions;
     /** No audio at all this long while someone is speaking counts as a pause too (a sender that sends nothing while silent). Default: the pause. */
@@ -113,8 +120,9 @@ interface Turn {
     everText: boolean;
     /** user.speech_started has gone out: only once it is speech (or words came through), never for a click or a cough. */
     announced: boolean;
-    /** The last words heard. */
+    /** Only accepted words can be offered back on a cap, a path change or a stop. */
     text: string;
+    rejected?: Rejection | 'withdrawn';
     /** When the last voiced audio arrived: when the person stopped talking, as far as the worker can tell. */
     lastVoicedAt: number;
     /** Said its last (final, lost or cleared): anything later from the recognizer is ignored. */
@@ -151,6 +159,13 @@ export class Recognition {
     private readonly idleMs: number;
     private seq = 0;
     private disposed = false;
+    /** When speech was last heard from anyone. */
+    private heardAt = -Infinity;
+
+    /** How long since anyone's speech was last heard. A sound not (yet) taken as speech does not count. */
+    quietMs(): number {
+        return performance.now() - this.heardAt;
+    }
 
     constructor(private readonly options: RecognitionOptions) {
         this.pauseMs = options.pauseMs ?? DEFAULT_PAUSE_MS;
@@ -200,6 +215,7 @@ export class Recognition {
 
         turn.lastAt = performance.now();
         if (voiced) turn.lastVoicedAt = turn.lastAt;
+        if (voiced && turn.speaking) this.heardAt = turn.lastAt;
         turn.audioMs += ms;
         turn.gapMs += frame.droppedMs;
         if (frame.droppedMs > 0 && turn.waiting) this.options.interruptions?.missing(turn.id, frame.droppedMs);
@@ -215,7 +231,8 @@ export class Recognition {
                 turn.speaking = true;
                 turn.waiting = false;
                 this.announce(turn, participantId, epoch);
-                this.options.onSpeaking?.(participantId, stopVoice);
+                this.heardAt = Math.max(this.heardAt, turn.lastVoicedAt);
+                this.options.onSpeaking?.(participantId, stopVoice, turn.id);
             };
             const control = this.options.interruptions;
             if (control?.loud({ participantId, epoch, turnId: turn.id, heard: turn.text, everWords: turn.everText, missingMs: turn.gapMs }, go)) {
@@ -286,10 +303,25 @@ export class Recognition {
             lastVoicedAt: performance.now(),
         };
         const participantId = frame.participantId;
+        // Same snapshot for the provider and every revision, even if this person types during the turn.
+        const languages = [...(this.options.languagesFor?.(participantId) ?? [])];
+        const check = (text: string, tokens?: readonly RecognitionToken[]) => checkTranscript(clip(text), tokens, languages, this.options.calibration);
         turn.recognizer = this.options.factory({
-            partial: (text) => {
+            partial: (text, tokens) => {
                 if (turn.over || this.disposed) return;
-                const words = clip(text);
+                const result = check(text, tokens);
+                if (result.kind !== 'words') {
+                    if (result.kind === 'empty' && !turn.text) return;
+                    const first = !turn.rejected;
+                    turn.rejected = result.kind === 'rejected' ? result.reason : 'withdrawn';
+                    turn.text = '';
+                    if (turn.waiting) this.options.interruptions?.words(id, '');
+                    this.options.counters.inc('speech_partial_suppressed_' + turn.rejected);
+                    if (first) this.options.send({ type: 'user.retracted', participantId, epoch: frame.epoch, turnId: id });
+                    return;
+                }
+                const words = result.text;
+                turn.rejected = undefined;
                 if (words === turn.text) return;
                 turn.text = words;
                 if (words) turn.everText = true;
@@ -299,10 +331,18 @@ export class Recognition {
                 else this.announce(turn, participantId, frame.epoch);
                 this.options.send({ type: 'user.partial', participantId, epoch: frame.epoch, turnId: id, text: words });
             },
-            final: (text) => {
+            final: (text, tokens) => {
                 if (turn.over || this.disposed) return;
                 this.options.provider?.ok();
-                const words = clip(text) || turn.text;
+                const result = check(text, tokens);
+                if (result.kind === 'rejected') turn.rejected = result.reason;
+                if (result.kind === 'words') turn.rejected = undefined;
+                // A rejection is definitive. Only an actually empty provider final may reuse an accepted preview.
+                if (turn.rejected) {
+                    this.finishAs(person, turn, participantId, 'cleared', undefined, '', turn.everText ? 'retracted' : turn.gapMs > 0 ? 'lost' : 'empty');
+                    return;
+                }
+                const words = result.kind === 'words' ? result.text : turn.text;
                 // For the interruption control only: empty is proof only with no words ever and nothing missing at all
                 const how: TurnEnd = words ? 'text' : turn.everText ? 'retracted' : turn.gapMs > 0 ? 'lost' : 'empty';
                 // A hole in the audio: the words are not trusted to be all there, so they are only offered back
@@ -315,18 +355,21 @@ export class Recognition {
                 this.options.counters.inc('speech_endpoints');
                 this.pause(person, turn);
             },
-            failed: (text, failure) => {
+            failed: (text, failure, tokens) => {
                 if (turn.over || this.disposed) return;
                 this.options.provider?.failed(failure?.status);
                 const stillTalking = person.speaking === turn;
-                this.finishAs(person, turn, participantId, 'lost', 'provider', clip(text) || turn.text, 'failed');
+                const result = check(text, tokens);
+                if (result.kind === 'rejected') turn.rejected = result.reason;
+                const words = turn.rejected ? '' : result.kind === 'words' ? result.text : turn.text;
+                this.finishAs(person, turn, participantId, 'lost', 'provider', words, 'failed');
                 // Still talking: the rest is not taken as a new stretch until they pause
                 if (stillTalking) {
                     person.waitForPause = true;
                     person.quietMs = 0;
                 }
             },
-        });
+        }, languages);
         person.open.add(turn);
         person.speaking = turn;
         this.watch(person, turn);
@@ -365,7 +408,11 @@ export class Recognition {
         if (person.speaking === turn) person.speaking = undefined;
         turn.recognizer.close();
         // Nothing to keep is nothing to offer back
-        const kind = outcome === 'lost' && !text ? 'cleared' : outcome;
+        const kind = turn.rejected || (outcome === 'lost' && !text) ? 'cleared' : outcome;
+        if (kind === 'cleared') {
+            this.options.counters.inc('speech_clear_' + (turn.rejected ?? reason ?? 'empty'));
+            this.options.onUnsent?.(turn.id);
+        }
         this.options.counters.inc(`speech_${kind}`);
         this.options.send({
             type: 'user.turn',
@@ -377,6 +424,7 @@ export class Recognition {
             ...(kind === 'lost' ? { reason } : {}),
             audioMs: Math.round(turn.audioMs),
         });
+        if (kind === 'lost') this.options.onUnsent?.(turn.id);
         if (kind === 'final') this.options.onFinal?.({ participantId, hearMs: Math.max(0, Math.round(performance.now() - turn.lastVoicedAt)) });
     }
 
@@ -392,6 +440,7 @@ export class Recognition {
     interrupt(participantId: string, epoch: number, outcome: 'lost' | 'cleared', reason: LostReason = 'path'): void {
         const person = this.people.get(participantId);
         if (!person || person.epoch !== epoch) return;
+        this.options.onGone?.(participantId);
         this.end(person, outcome, reason, participantId);
         this.people.delete(participantId);
     }

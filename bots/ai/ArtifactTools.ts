@@ -743,7 +743,9 @@ export async function runArtifactTool(name: string, args: Record<string, unknown
         }
     } catch (error) {
         if (error instanceof MediaArgError) return { result: { error: `${error.message} Nothing was saved.` } };
-        return { result: { error: describeArtifactError(error, context.everyoneHere === true) } };
+        // A make or change that got no settling answer: a report about it must not say nothing was saved
+        const unconfirmed = writesArtifact(name) && error instanceof ArtifactCallError && error.unconfirmed;
+        return { result: { error: describeArtifactError(error, context.everyoneHere === true), ...(unconfirmed ? { unconfirmed } : {}) } };
     }
 }
 

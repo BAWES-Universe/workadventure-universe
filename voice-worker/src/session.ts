@@ -11,9 +11,12 @@ import type { Latency } from './latency.ts';
 import type { Expression, LeaveReason, Mode, ProviderPart, RecognitionConfig, Signal, SpeechConfig, WorkerToBot } from './protocol.ts';
 import { modeListens } from './protocol.ts';
 import { Recognition } from './recognition.ts';
+import { baseLanguage } from './kit/signIn.ts';
+import { measuredRules } from './transcript.ts';
 import type { Recognizer, RecognizerEvents, RecognizerFactory } from './recognizer.ts';
 import { RoomTransport } from './roomTransport.ts';
 import { Speaker } from './speaker.ts';
+import { HeldReply } from './heldReply.ts';
 import { YieldControl, type YieldPolicy } from './yieldControl.ts';
 import type { SessionObserver } from './speechObserver.ts';
 import { cleanTerms } from './terms.ts';
@@ -64,6 +67,8 @@ export interface SessionSettings {
     expression?: Expression;
     /** The longest stretch of one person's speech taken, in seconds of audio (#1669). Missing: the worker's own setting. */
     turnSeconds?: number;
+    /** The bot server judges who each line was for, so speech over the bot only holds its voice (heldReply.ts). */
+    judges?: boolean;
 }
 
 /** A recognizer that gives up on its first audio (the adapter is unknown, or the connector could not start). It says so once. */
@@ -108,10 +113,13 @@ export class Session {
     /** Where a person's permitted audio goes: through recognition when there is a recognizer, else straight to the tap. */
     private readonly input: InputSink;
     private readonly recognition?: Recognition;
+    private readonly languages = new Map<string, readonly string[]>();
     /** Only when the worker was started with the speech observer. */
     private readonly observer?: SessionObserver;
     /** Only for a bot in the owner rollout, with the speech observer on. */
     private readonly yielding?: YieldControl;
+    /** Only for a bot server that judges who a line was for. */
+    private readonly held?: HeldReply;
     private readonly statusTimer: NodeJS.Timeout;
     private closing = false;
     /** The names the hearing is asked to expect (#1864): the bot's own and the other voice bots'. The next stretch of speech reads them. */
@@ -134,7 +142,6 @@ export class Session {
         this.observer = observer;
         const policy = observer ? host.yieldPolicyFor?.(botId) : undefined;
         if (observer && policy) {
-            const speaker = (): Speaker => this.speaker;
             this.yielding = new YieldControl({
                 policy,
                 counters: host.counters,
@@ -144,19 +151,43 @@ export class Session {
                         return speaker().playingId;
                     },
                     hold: () => speaker().hold(),
-                    resume: (segmentId) => speaker().resume(segmentId),
+                    // A reply held for a line that is being judged is not let go by a sound that proved to be nothing
+                    resume: (segmentId) => !this.held?.holding && speaker().resume(segmentId),
                     setGain: (gain) => speaker().setGain(gain),
                 },
             });
             // A pause that ends with nothing proven (the person is no longer heard) stops the reply as today
             this.yielding.onStopHeld = () => {
-                if (this.voice === 'active') this.speaker.bargeIn();
+                if (this.voice !== 'active') return;
+                // Where lines are judged, nothing to judge is nothing to stop for: it goes on after the quiet
+                if (this.held) this.held.take();
+                else this.speaker.bargeIn();
             };
         }
+        if (settings.judges) {
+            this.held = new HeldReply({
+                counters: host.counters,
+                speaker: {
+                    get playingId() {
+                        return speaker().playingId;
+                    },
+                    hold: () => speaker().hold(),
+                    resume: (segmentId, fromPhrase) => speaker().resume(segmentId, fromPhrase),
+                },
+                quietMs: () => this.recognition?.quietMs() ?? Infinity,
+                deciding: () => this.yielding?.deciding ?? false,
+                stop: () => {
+                    if (this.voice === 'active') this.speaker.bargeIn();
+                },
+            });
+        }
+        const speaker = (): Speaker => this.speaker;
         const hearing = this.hearingFor(settings.recognition);
         this.recognition = hearing
             ? new Recognition({
                   factory: hearing.factory,
+                  languagesFor: (id) => settings.recognition?.language ? [baseLanguage(settings.recognition.language)] : this.languages.get(id) ?? [],
+                  calibration: settings.recognition ? measuredRules.get(settings.recognition.adapter) : undefined,
                   provider: hearing.provider,
                   maxUtteranceMs: settings.turnSeconds !== undefined ? settings.turnSeconds * 1000 : host.maxUtteranceMs,
                   counters: host.counters,
@@ -168,8 +199,12 @@ export class Session {
                   // likely soon, so the speaking provider gets ready for it. For a bot in the owner rollout the voice
                   // pauses first and stops only once it is speech (yieldControl.ts); everyone else, as today
                   ...(this.yielding ? { interruptions: this.yielding } : {}),
-                  onSpeaking: (participantId, stopVoice) => {
-                      const stopped = stopVoice ? this.speaker.bargeIn() : false;
+                  onUnsent: (turnId) => this.held?.settle(turnId),
+                  onGone: (participantId) => this.held?.gone(participantId),
+                  onSpeaking: (participantId, stopVoice, turnId) => {
+                      // Where lines are judged, speech over the bot holds its voice until the line is (heldReply.ts)
+                      this.held?.speech(participantId, turnId);
+                      const stopped = stopVoice && !this.held ? this.speaker.bargeIn() : false;
                       this.speaker.prepare();
                       // Told only afterwards, and only so it can count its own firings beside this decision
                       observer?.baseline(participantId, stopped);
@@ -219,7 +254,6 @@ export class Session {
     /** Hearing for this bubble: the provider it names, else the worker's own engine. An adapter the worker does not have hears nothing and says so. */
     private hearingFor(config?: RecognitionConfig): { factory: RecognizerFactory; provider?: ProviderReporter } | undefined {
         if (!config) return this.host.recognizer ? { factory: this.host.recognizer } : undefined;
-        const names = () => this.terms;
         const settings: RecognitionSettings = {
             adapter: config.adapter,
             model: config.model,
@@ -227,16 +261,12 @@ export class Session {
             endpoint: config.endpoint,
             region: config.region,
             language: config.language,
-            // Read when a stretch of speech opens, so a bot that joins the bubble is expected from the next one
-            get terms() {
-                return names();
-            },
         };
         const connector = this.host.connectors.recognition(config.adapter);
-        const factory: RecognizerFactory = (events) => {
+        const factory: RecognizerFactory = (events, languages) => {
             if (!connector) return failingRecognizer(events);
             try {
-                return guardedRecognizer(connector.listen(settings, events), events);
+                return guardedRecognizer(connector.listen({ ...settings, terms: this.terms, languages }, events), events);
             } catch (error) {
                 return failingRecognizer(events, error);
             }
@@ -279,7 +309,7 @@ export class Session {
     }
 
     /** Starts a connection with a person. A newer epoch replaces the one before it; an older or equal one is refused. */
-    async openLane(participantId: string, epoch: number, mode: Mode = this.defaultMode): Promise<void> {
+    async openLane(participantId: string, epoch: number, mode: Mode = this.defaultMode, languages: string[] = []): Promise<void> {
         const c = this.host.counters;
         if (epoch <= Math.max(this.newest.get(participantId) ?? 0, this.newestRoom)) {
             c.inc('stale_dropped');
@@ -317,6 +347,7 @@ export class Session {
             },
             () => this.voice === 'active'
         );
+        this.languages.set(participantId, languages);
         this.lanes.set(participantId, lane);
         c.inc('lanes_opened');
         c.max('peak_lanes', this.host.laneCount());
@@ -360,7 +391,10 @@ export class Session {
         this.clearTimer(lane);
         // gone is set first: from here on nothing more is heard from or sent to this path
         lane.gone = true;
-        if (current) this.lanes.delete(lane.participantId);
+        if (current) {
+            this.languages.delete(lane.participantId);
+            this.lanes.delete(lane.participantId);
+        }
         // What they were saying is offered back to them (they left on purpose: dropped)
         this.recognition?.interrupt(lane.participantId, lane.epoch, reason === 'left' ? 'cleared' : 'lost');
         this.observer?.drop((participantId, epoch) => participantId === lane.participantId && epoch === lane.epoch);
@@ -416,12 +450,20 @@ export class Session {
         await this.dropRoom(this.room, 'closed', true);
     }
 
-    setRoomPeople(epoch: number, people: { participantId: string; mode: Mode }[]): void {
+    setLanguages(participantId: string, epoch: number, languages: string[]): void {
+        const current = this.lanes.get(participantId)?.epoch === epoch || (this.room?.epoch === epoch && this.room.names(participantId));
+        if (current) this.languages.set(participantId, languages);
+        else this.host.counters.inc('stale_dropped');
+    }
+
+    setRoomPeople(epoch: number, people: { participantId: string; mode: Mode; languages?: string[] }[]): void {
         if (!this.room || this.room.epoch !== epoch) {
             this.host.counters.inc('stale_dropped');
             this.host.send({ type: 'error', code: 'stale_epoch', message: 'no current room for that epoch', epoch });
             return;
         }
+        this.languages.clear();
+        for (const person of people) this.languages.set(person.participantId, person.languages ?? []);
         this.room.setPeople(people);
         // Someone no longer named, or not in a mode that listens, is no longer heard: their unfinished words go nowhere
         const heard = new Set(people.filter((person) => modeListens(person.mode)).map((person) => person.participantId));
@@ -433,7 +475,10 @@ export class Session {
         if (room.gone) return;
         const current = this.room === room;
         room.gone = true;
-        if (current) this.room = undefined;
+        if (current) {
+            this.languages.clear();
+            this.room = undefined;
+        }
         this.recognition?.interruptEpoch(room.epoch, 'lost');
         this.observer?.drop((_, epoch) => epoch === room.epoch);
         this.host.counters.inc('rooms_closed');
@@ -514,6 +559,11 @@ export class Session {
         if (endOfSpeechAt !== undefined && hearing) latency.record('total', `${hearing}>${speaking}`, sentAt - endOfSpeechAt);
     }
 
+    /** What the bot server says of a line the reply was held for: it was for the bot, or not. */
+    verdict(turnId: string, stop: boolean): void {
+        this.held?.verdict(turnId, stop);
+    }
+
     retract(segmentId: string): void {
         this.speaker.retract(segmentId);
     }
@@ -550,6 +600,7 @@ export class Session {
         if (this.closing) return;
         this.closing = true;
         clearInterval(this.statusTimer);
+        this.held?.close();
         this.yielding?.close();
         this.recognition?.dispose();
         this.observer?.close();
@@ -559,6 +610,7 @@ export class Session {
         if (room) room.gone = true;
         const lanes = [...this.lanes.values()];
         this.lanes.clear();
+        this.languages.clear();
         for (const lane of lanes) this.clearTimer(lane);
         await Promise.allSettled([...lanes.map((lane) => ((lane.gone = true), lane.stop())), ...(room ? [room.stop()] : [])]);
     }

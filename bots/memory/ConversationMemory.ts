@@ -273,10 +273,6 @@ export interface BotPlayerMemory {
     /** The Instant tasks of the turn being answered (the key their runs carry, their receipt, whether a rule ended them). Started fresh with each
      * turn, kept for a repeat of the same one. The turn that started it holds it too, so a newer turn never ends an older one's tasks. Runtime only. */
     instantTurn?: import('../ai/InstantTools').InstantTurn;
-    /** The limits this person's replies read, where they are someone the Brick is shared with: set by each reply. Runtime only. */
-    replyLimits?: import('../ai/types').BotLimits;
-    /** They have had limits of their own here, so a reply asked again builds its history afresh. Runtime only. */
-    hadReplyLimits?: boolean;
     /** The songs, images and videos of the turn being answered, by their short names ("m1"), that an artifact may carry
      * (#1510). Started fresh with each turn from its message, added to by its tools. Runtime only: nothing here is saved. */
     turnMedia?: Array<{ ref: string; url: string; kind: 'audio' | 'image' | 'video' | 'file'; by: 'person' | 'tool' }>;
@@ -477,23 +473,13 @@ export class ConversationMemory {
     }
 
     /** How many recent messages this bot's replies read: what "recent" means for what a person pointed at (game #1781). */
-    windowFor(botId: string, playerId?: number): number {
-        // The turn's own memory: the number may be someone else's by now
-        const theirs = playerId === undefined ? undefined : this.getMemory(botId, playerId)?.replyLimits?.messages;
-        return theirs && theirs > 0 ? theirs : this.historyWindow.get(botId) ?? DEFAULT_HISTORY_WINDOW;
+    windowFor(botId: string): number {
+        return this.historyWindow.get(botId) ?? DEFAULT_HISTORY_WINDOW;
     }
 
     /** How many messages a person's history keeps for this bot: never below what its replies read. */
-    protected historyLimit(botId: string, playerId?: number): number {
-        return Math.max(this.maxHistorySize, this.windowFor(botId, playerId));
-    }
-
-    /**
-     * How many lines are kept when copies of one person's history are put together: never fewer than a copy already holds,
-     * or than the limits of someone a Brick is shared with let their replies read.
-     */
-    protected keeps(botId: string, ...copies: BotPlayerMemory[]): number {
-        return Math.max(this.historyLimit(botId), ...copies.flatMap((one) => [one.maxHistorySize || 0, one.replyLimits?.messages ?? 0, one.conversationHistory?.length ?? 0]));
+    protected historyLimit(botId: string): number {
+        return Math.max(this.maxHistorySize, this.windowFor(botId));
     }
 
     /**
@@ -577,9 +563,8 @@ export class ConversationMemory {
             ...(fromReview ? { fromReview: true } : {}),
         });
 
-        // Trim history if too long: never below what this bot's replies read. Only a reply's own line shortens it: before one,
-        // the limits of someone a Brick is shared with may not be known yet (a chat restored after a restart)
-        const keep = Math.max(this.historyLimit(botId, playerId), sender === 'bot' ? 0 : memory.conversationHistory.length - 1);
+        // Trim history if too long: never below what this bot's replies read
+        const keep = this.historyLimit(botId);
         while (memory.conversationHistory.length > keep) {
             memory.conversationHistory.shift();
         }
@@ -610,8 +595,7 @@ export class ConversationMemory {
         if (memory.conversationHistory.some((line) => line.eventId === eventId)) return;
         const heard = this.heardIn(botId, playerId, spaceName, 'bot');
         memory.conversationHistory.push({ message: this.hiddenBotMessage(message), sender: 'bot', timestamp: at, spaceName, eventId, ...(heard ? { heard } : {}) });
-        // A post is no reply: it takes the oldest line's place and cuts no further
-        const keep = Math.max(this.historyLimit(botId, playerId), memory.conversationHistory.length - 1);
+        const keep = this.historyLimit(botId);
         while (memory.conversationHistory.length > keep) {
             memory.conversationHistory.shift();
         }
@@ -1631,7 +1615,7 @@ export class ConversationMemory {
 
         // Recent conversation (natural flow with timestamps for context)
         // "Messages it remembers" (Orbit #666), then what this reply may read of them: never further back than the bot reads alone
-        const recentHistory = memory.conversationHistory.slice(-this.windowFor(botId, playerId)).filter((msg) => mayUse(msg.heard, view));
+        const recentHistory = memory.conversationHistory.slice(-this.windowFor(botId)).filter((msg) => mayUse(msg.heard, view));
         if (recentHistory.length > 0) {
             context.push(`\nRecent conversation:`);
             recentHistory.forEach((msg, index) => {

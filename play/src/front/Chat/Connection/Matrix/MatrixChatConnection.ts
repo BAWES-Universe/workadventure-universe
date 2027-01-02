@@ -48,7 +48,6 @@ import type {
     CreateRoomOptions,
 } from "../ChatConnection";
 import { selectedRoomStore } from "../../Stores/SelectRoomStore";
-import { isTeamChatInvite } from "../../Bricks/Team/TeamInvite";
 import LL from "../../../../i18n/i18n-svelte";
 import type { RequestedStatus } from "../../../Rules/StatusRules/statusRules";
 import { MATRIX_ADMIN_USER, MATRIX_DOMAIN } from "../../../Enum/EnvironmentVariable";
@@ -805,9 +804,8 @@ export class MatrixChatConnection implements ChatConnectionInterface {
                         ?.getStateEvents("m.room.member", userId);
 
                     const ADMIN_CHAT_ID = `@${MATRIX_ADMIN_USER}:${MATRIX_DOMAIN}`;
-                    const sender = inviteEvent?.getSender();
 
-                    if (sender === ADMIN_CHAT_ID || isTeamChatInvite(sender, inviteEvent?.getContent())) {
+                    if (inviteEvent?.getSender() === ADMIN_CHAT_ID) {
                         client.joinRoom(room.roomId).catch((e) => {
                             console.error("Failed to joinRoom : ", e);
                             this.createAndAddNewRootRoom(room);

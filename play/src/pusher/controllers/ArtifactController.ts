@@ -49,7 +49,6 @@ const OpenBody = z.object({
     chat: Chat.optional(),
     intent: z.enum(["window", "lookup"]).optional().catch(undefined),
     version: z.number().int().min(1).optional(),
-    seen: z.string().max(100).optional(),
 });
 const ViewerBody = z.object({ chat: Chat.optional() });
 const PictureBody = ViewerBody.extend({ locale: z.enum(["ar", "en"]).optional() });
@@ -362,8 +361,8 @@ export class ArtifactController extends BaseHttpController {
             await this.answer(req, res, "open", async (viewer, id, measure) => {
                 const body = OpenBody.safeParse(req.body ?? {});
                 if (!body.success) throw new ArtifactsError("invalid_request", 400);
-                const { chat, version, intent, seen } = body.data;
-                return artifactsService.open(id, viewer(chat), version, intent, measure, seen);
+                const { chat, version, intent } = body.data;
+                return artifactsService.open(id, viewer(chat), version, intent, measure);
             });
         });
 
@@ -608,7 +607,7 @@ export class ArtifactController extends BaseHttpController {
             });
         });
 
-        for (const endpoint of ["collections", "makers", "showcases"] as const) {
+        for (const endpoint of ["collections", "makers"] as const) {
             const path = `/artifacts/${endpoint}`;
             this.app.options(path, (_req: Request, res: Response) => res.status(200).send(""));
             this.app.post(path, [authenticated], async (req: Request, res: ResponseWithUserIdentifier) => {

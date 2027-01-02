@@ -15,8 +15,7 @@ import { wordsAsComposerHtml } from "../Components/Room/ComposerWords";
 import { openBrickChatWith, unopenedBrickIds, type BrickCard, type MakeItMemory } from "./Brick";
 import { GUEST_BRICK_ID } from "./GuestBrick";
 import { openGuestBrickChat } from "./GuestBrickStore";
-import { myBricksByChatId, myBricksStore, myTeamBricksStore, sharedAsCard } from "./MyBricksStore";
-import type { SharedBrickCard } from "./Team/Team";
+import { myBricksByChatId, myBricksStore } from "./MyBricksStore";
 import { PendingBrickChatRoom, type PendingSend } from "./PendingBrickChat";
 
 /** The Bricks whose chat is being opened right now, so their row can say so and a second tap does nothing more. */
@@ -70,14 +69,11 @@ const pendings = new Map<string, PendingBrickChatRoom>();
 const strays = new Map<string, string>();
 
 function makePending(brickId: string): PendingBrickChatRoom | undefined {
-    const listed = (bricks: BrickCard[] | undefined, teamBricks: { shared: SharedBrickCard[] }) =>
-        (bricks ?? []).find((brick) => brick.id === brickId) ??
-        teamBricks.shared.filter((brick) => brick.id === brickId).map(sharedAsCard)[0];
-    const first = listed(get(myBricksStore), get(myTeamBricksStore));
+    const first = (get(myBricksStore) ?? []).find((brick) => brick.id === brickId);
     if (!first) return undefined;
     const card: Readable<BrickCard> = derived(
-        [myBricksStore, myTeamBricksStore],
-        ([$bricks, $team]) => listed($bricks, $team) ?? first
+        myBricksStore,
+        ($bricks) => $bricks?.find((brick) => brick.id === brickId) ?? first
     );
     const holder: { room?: PendingBrickChatRoom } = {};
     const room = new PendingBrickChatRoom(card, {

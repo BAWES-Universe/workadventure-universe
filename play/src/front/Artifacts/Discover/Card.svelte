@@ -1,35 +1,21 @@
 <script lang="ts">
-    import { onDestroy } from "svelte";
     import { locale } from "../../../i18n/i18n-svelte";
     import { discoverWords } from "../../../i18n/discover";
     import { savedWords } from "../../../i18n/savedGallery";
-    import { showcaseWords } from "../../../i18n/showcase";
     import { creditLine } from "./credit";
     import { measureDiscovery, type DiscoverCard, type Format } from "./api";
     import Actions from "./Actions.svelte";
     import { requestedMaker } from "./Saved/navigation";
     import AddButton from "./Saved/AddButton.svelte";
     import Cover from "./Cover.svelte";
-    import Numbers from "./Numbers.svelte";
-    import { applyStar, onStar } from "./model";
 
     export let card: DiscoverCard;
     export let onOpen: (card: DiscoverCard) => void;
-    // On a universe's Showcase, its maker can take their own work out from the card's menu
-    export let takeOut: (() => void) | undefined = undefined;
     $: words = discoverWords($locale);
     let format: Format;
     $: format = card.kind === "brick_template" ? "brick_template" : card.artifactKind ?? "page";
     $: line = creditLine(card, $locale);
     $: credit = line && savedWords($locale).byName.replace("{name}", () => line ?? "");
-
-    onDestroy(
-        onStar((kind, id, star) => {
-            if (card.kind !== kind || card.subjectId !== id) return;
-            applyStar(card, star);
-            card = card;
-        })
-    );
 
     function seen(node: HTMLElement) {
         if (typeof IntersectionObserver === "undefined") return;
@@ -65,17 +51,7 @@
             {:else}<bdi>{credit}</bdi>{/if}
         </div>
     {/if}
-    <Numbers stars={card.stars} opened={card.opened} made={card.made} fresh={card.isNew} />
-    <Actions {card} compact>
-        <svelte:fragment slot="extra">
-            <AddButton item={card} />
-            {#if takeOut}
-                <button type="button" class="take-out" data-testid="showcaseTakeOut" on:click={takeOut}
-                    >{showcaseWords($locale).takeOut}</button
-                >
-            {/if}
-        </svelte:fragment>
-    </Actions>
+    <Actions {card} compact><AddButton slot="extra" item={card} /></Actions>
 </article>
 
 <style>
@@ -136,11 +112,6 @@
         text-decoration: underline;
         text-underline-offset: 3px;
         min-height: 26px;
-    }
-    .take-out {
-        min-height: 40px;
-        padding: 6px 8px;
-        font-size: 13px;
     }
     .credit {
         overflow: hidden;

@@ -22,8 +22,7 @@
     style={`background-color: ${color ?? defaultColor}`}
     aria-hidden="true"
 >
-    <!-- The picture is wider than its box: half the difference each side keeps the face in the middle -->
-    <div class="translate-y-[3px] {size === 'face' ? '-translate-x-[4px]' : '-translate-x-[2px]'}">
+    <div class="translate-y-[3px] -translate-x-[3px]">
         <ImageWithFallback
             classes={size === "face" ? "h-[52px] w-[52px]" : "h-8 w-8"}
             src={$pictureStore}

@@ -641,6 +641,7 @@ class BridgeConnection {
                     speech: msg.speech,
                     expression: msg.expression,
                     turnSeconds: msg.turnSeconds,
+                    judges: msg.judges,
                 });
                 this.sessions.set(msg.sessionId, session);
                 this.worker.counters.inc('sessions_opened');
@@ -655,7 +656,7 @@ class BridgeConnection {
         }
         switch (msg.type) {
             case 'lane.open':
-                await session.openLane(msg.participantId, msg.epoch, msg.mode);
+                await session.openLane(msg.participantId, msg.epoch, msg.mode, msg.languages);
                 break;
             case 'lane.signal':
                 await session.signal(msg.participantId, msg.epoch, msg.signal);
@@ -672,11 +673,17 @@ class BridgeConnection {
             case 'room.people':
                 session.setRoomPeople(msg.epoch, msg.people);
                 break;
+            case 'recognition.languages':
+                session.setLanguages(msg.participantId, msg.epoch, msg.languages);
+                break;
             case 'mode.set':
                 session.setMode(msg.mode, msg.participantId, msg.requestId);
                 break;
             case 'bot.say':
                 session.say(msg.segmentId, msg.text, msg.maxMs, msg.lang, msg.onlyFor);
+                break;
+            case 'playback.verdict':
+                session.verdict(msg.turnId, msg.verdict === 'stop');
                 break;
             case 'bot.retract':
                 session.retract(msg.segmentId);

@@ -26,12 +26,10 @@ export interface NoteSender {
     userId: string;
     isGuest?: boolean;
     source?: 'universe-ai' | 'provider' | 'own-key';
-    /** The room a note was said in nearby; none for a direct message. Orbit judges a lent key for a shared Brick by it. */
-    roomUrl?: string;
 }
 
 /** A reply limit that stopped the note before it was heard: the caller shows the usual limit card. */
-export type TurnHeard = HeardNote | { ok: false; reason: 'reply-limit'; allowance: { limit: string; resetsAt: string; who: string; team?: boolean; ownKey?: boolean } };
+export type TurnHeard = HeardNote | { ok: false; reason: 'reply-limit'; allowance: { limit: string; resetsAt: string; who: string } };
 
 /** Where a guest's note to the Brick for guests stands. */
 export type GuestNoteTurn =
@@ -229,7 +227,6 @@ export class NoteTurns {
                 seconds: Math.max(1, Math.ceil(measured.seconds)),
                 adapters: this.adapters(),
                 source: sender.source ?? 'universe-ai',
-                ...(sender.roomUrl ? { roomUrl: sender.roomUrl } : {}),
             },
             this.timeoutMs
         );
@@ -716,8 +713,8 @@ function refusal(reservation: Reservation): TurnHeard | null {
     if (!('reason' in reservation)) return null;
     switch (reservation.reason) {
         case 'reply-limit': {
-            const { limit, resetsAt, who, team, ownKey } = (reservation as Extract<Reservation, { reason: 'reply-limit' }>).allowance;
-            return { ok: false, reason: 'reply-limit', allowance: { limit, resetsAt, who, ...(team ? { team } : {}), ...(ownKey ? { ownKey } : {}) } };
+            const { limit, resetsAt, who } = (reservation as Extract<Reservation, { reason: 'reply-limit' }>).allowance;
+            return { ok: false, reason: 'reply-limit', allowance: { limit, resetsAt, who } };
         }
         case 'note-minutes':
             return { ok: false, reason: 'allowance' };

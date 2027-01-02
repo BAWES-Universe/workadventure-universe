@@ -158,6 +158,12 @@ function randomPageLoadId(): string {
     return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
+/** Where a report stands, as Orbit says it to the person who sent it: one line each in the report's sheet. */
+const REPORT_STATUSES = ["new", "working", "fixed", "not_a_problem", "not_working", "no_longer", "built"] as const;
+type ReportStatus = (typeof REPORT_STATUSES)[number];
+const isReportStatus = (status: unknown): status is ReportStatus =>
+    (REPORT_STATUSES as readonly unknown[]).includes(status);
+
 export class BotApiService {
     private accessToken: string | null = null;
     /** The game's token this service signs in with; renewed in place when its OIDC access token runs out. */
@@ -824,7 +830,7 @@ export class BotApiService {
         receipt?: {
             symptom?: "stale_job" | "start_failed" | "start_unknown" | "start_expired";
             reference: string;
-            status: "new" | "working" | "fixed" | "not_a_problem";
+            status: ReportStatus;
             frequency: "recorded" | "recurring";
         };
     } | null> {
@@ -840,7 +846,7 @@ export class BotApiService {
             data.state === "live" &&
             typeof reference === "string" &&
             /^RC-[A-F0-9]{8}$/.test(reference) &&
-            (status === "new" || status === "working" || status === "fixed" || status === "not_a_problem") &&
+            isReportStatus(status) &&
             (frequency === "recorded" || frequency === "recurring")
         ) {
             const reason =
@@ -866,7 +872,9 @@ export class BotApiService {
         try {
             // The answer's body is read within the deadline too: headers that come with a body that never ends still fail in time
             return await this.withDeadline("Orbit did not answer in time", BRICK_WRITE_TIMEOUT_MS, async (signal) => {
-                const response = await fetch(`${adminUrl}/api/me/brick-reports/${route}`, {
+                // `states=2`: this game has a line for every state below. An older Orbit ignores it
+                const query = route === "status" ? "?states=2" : "";
+                const response = await fetch(`${adminUrl}/api/me/brick-reports/${route}${query}`, {
                     method: "POST",
                     // The language the game is shown in, so a later word about this report comes in it
                     headers: {
@@ -1442,31 +1450,6 @@ export class BotApiService {
     }
 
     /**
-     * The universes someone owns, the worlds they are in and the worlds you are both members of, as Orbit lets you
-     * see them. Null when signed out, on no answer in time, or on any error: the profile then just doesn't say.
-     */
-    async getPersonPlaces(uuid: string): Promise<unknown> {
-        if (!this.adminUrl) return null;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const late = new Promise<null>((resolve) => {
-            timer = setTimeout(() => resolve(null), DM_STATUS_TIMEOUT_MS);
-        });
-        const asking = (async () => {
-            try {
-                const response = await this.fetch(`/api/me/people/${encodeURIComponent(uuid)}/places`);
-                return (await response.json()) as unknown;
-            } catch {
-                return null;
-            }
-        })();
-        try {
-            return await Promise.race([asking, late]);
-        } finally {
-            clearTimeout(timer);
-        }
-    }
-
-    /**
      * What Orbit lets this person see of a room, for the card of a room link sent in chat: asked with their sign-in, or
      * as a guest without one. Undefined when there is no Orbit, no answer in time or any error.
      */
@@ -1619,145 +1602,6 @@ export class BotApiService {
     async listMyBricks(): Promise<unknown> {
         const response = await this.fetch("/api/bricks");
         return response.json();
-    }
-
-    /** Who is in a shared Brick (`{ brick, you, people, teams, needsSuccessor }`), for someone in it or asked to join. */
-    async getBrickPeople(brickId: string): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/people`, {});
-    }
-
-    /** Who someone who runs the Brick could add: friends and people in their universes (`{ people, universes }`). */
-    async getBrickCandidates(brickId: string, query = ""): Promise<unknown> {
-        const search = query ? `&q=${encodeURIComponent(query)}` : "";
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/people?add=1${search}`, {});
-    }
-
-    /** Adds people to a Brick, or everyone in a universe. Answers with who is in it now. */
-    async addBrickPeople(
-        brickId: string,
-        add: { people: { uuid: string; part: "runs" | "uses" }[]; universeId?: string }
-    ): Promise<unknown> {
-        const answer = await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/people`, {
-            method: "POST",
-            body: JSON.stringify(add),
-        });
-        this.matchTeamChat(brickId);
-        return answer;
-    }
-
-    async changeBrickPart(brickId: string, personUuid: string, part: "runs" | "uses"): Promise<unknown> {
-        return await this.brickWrite(
-            `/api/bricks/${encodeURIComponent(brickId)}/people/${encodeURIComponent(personUuid)}`,
-            { method: "PATCH", body: JSON.stringify({ part }) }
-        );
-    }
-
-    /** The AI key of the person's own that their chats with a shared Brick use; null goes back to as usual. */
-    async setMyBrickKey(brickId: string, keyId: string | null): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/my-key`, {
-            method: "POST",
-            body: JSON.stringify({ keyId }),
-        });
-    }
-
-    async removeBrickPerson(brickId: string, personUuid: string): Promise<unknown> {
-        const answer = await this.brickWrite(
-            `/api/bricks/${encodeURIComponent(brickId)}/people/${encodeURIComponent(personUuid)}`,
-            { method: "DELETE" }
-        );
-        this.matchTeamChat(brickId);
-        return answer;
-    }
-
-    async removeBrickUniverse(brickId: string, universeId: string): Promise<unknown> {
-        const answer = await this.brickWrite(
-            `/api/bricks/${encodeURIComponent(brickId)}/team/${encodeURIComponent(universeId)}`,
-            { method: "DELETE" }
-        );
-        this.matchTeamChat(brickId);
-        return answer;
-    }
-
-    /**
-     * The team chat of a shared Brick (step 2): the bot server makes it the first time and puts the person in it, and
-     * answers with its room (`{ roomId }`). Throws with a `code` when it can't.
-     */
-    async openTeamChat(brickId: string): Promise<unknown> {
-        return await this.withDeadline(
-            "The bot server did not answer in time",
-            BRICK_WRITE_TIMEOUT_MS,
-            async (signal) => {
-                const response = await this.fetchBotServer(`/api/bots/${encodeURIComponent(brickId)}/team-chat`, {
-                    method: "POST",
-                    body: "{}",
-                    signal,
-                });
-                return (await response.json()) as unknown;
-            }
-        );
-    }
-
-    /**
-     * The people of a Brick changed: its team chat is matched to them now. Not waited for, and nothing is said when it
-     * fails: the bot server matches every team chat again each minute.
-     */
-    private matchTeamChat(brickId: string): void {
-        if (!this.botServerUrl) return;
-        this.fetchBotServer(`/api/bots/${encodeURIComponent(brickId)}/team-chat/sync`, {
-            method: "POST",
-            body: "{}",
-        }).catch((error) => console.warn("The team chat will be matched again shortly", error));
-    }
-
-    /**
-     * Join or Not now, for a Brick the person is asked to join. `part` is the one the invitation showed, so a Join is
-     * refused when it has changed since; `handOver` answers its holder asking them to take it over.
-     */
-    async answerBrickInvite(
-        brickId: string,
-        join: boolean,
-        shown: { part: "runs" | "uses"; handOver: boolean }
-    ): Promise<unknown> {
-        const answer = await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/invite`, {
-            method: "POST",
-            body: JSON.stringify(shown.handOver ? { join, handOver: true } : { join, part: shown.part }),
-        });
-        this.matchTeamChat(brickId);
-        return answer;
-    }
-
-    /**
-     * Leaves a shared Brick. Its holder's leaving hands it on; `handTo` says to whom, and someone who only uses it is
-     * asked first (`{ asked }`). `holder` is what the person was told they are, so a leave that would now mean something
-     * else is refused.
-     */
-    async leaveBrick(brickId: string, leave: { holder: boolean; handTo?: string; ask?: boolean }): Promise<unknown> {
-        const answer = await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/leave`, {
-            method: "POST",
-            body: JSON.stringify(leave),
-        });
-        this.matchTeamChat(brickId);
-        return answer;
-    }
-
-    /** The holder stays after asking someone to take the Brick over. */
-    async keepBrick(brickId: string): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/leave`, { method: "DELETE" });
-    }
-
-    /** What someone who runs a shared Brick can change about it (`{ brick }`). */
-    async getSharedBrick(brickId: string): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}`, {});
-    }
-
-    async changeSharedBrick(
-        brickId: string,
-        change: { name?: string; description?: string; chatInstructions?: string; characterTextureId?: string }
-    ): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}`, {
-            method: "PATCH",
-            body: JSON.stringify(change),
-        });
     }
 
     /** Turns one of the person's own Bricks on or off. Answers with the Brick as it is now. */

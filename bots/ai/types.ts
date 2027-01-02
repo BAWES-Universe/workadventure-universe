@@ -91,6 +91,8 @@ export interface BotLimits {
     zipFileBytes?: number;
     /** Orbit keeps files in bot chats: it served their limits, so it has the routes the file tools use. */
     files?: boolean;
+    /** Who set the longest reply, for a note about a reply it cut off; absent from an older Orbit. */
+    replyBy?: 'universe' | 'key' | 'brick';
 }
 
 /** The recommended limits, the same as Orbit's (lib/bot-limit-values.ts there). */
@@ -135,6 +137,7 @@ export function readBotLimits(raw: unknown): BotLimits {
         const value = given[key];
         if (typeof value === 'number' && Number.isFinite(value) && value > 0) out[key] = value;
     }
+    if (given.replyBy === 'universe' || given.replyBy === 'key' || given.replyBy === 'brick') out.replyBy = given.replyBy;
     // An Orbit that keeps files in bot chats serves their limits; an older one doesn't, and the file tools stay out
     if (typeof given.findResults === 'number') out.files = true;
     return out;
@@ -178,10 +181,6 @@ export interface ReplyLimitReached {
     resetsAt: string;
     /** Which button the card shows: Sign in (guest), Ask the maker (member) or Use my AI key (maker). */
     who: 'guest' | 'member' | 'maker';
-    /** Someone in a Brick a team shares, out of their own allowance (no key of the holder's is lent for them): the card offers "Ask for more". */
-    team?: boolean;
-    /** They have a Brick that answers them on an AI key of their own: the card says those still answer. */
-    ownKey?: boolean;
 }
 
 export interface AIStreamChunk {
