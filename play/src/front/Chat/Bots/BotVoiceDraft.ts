@@ -123,7 +123,9 @@ export class VoiceDraftHistory {
         const redrawn =
             event.kind === "review" &&
             drafts.some((d) => sameTurn(d, event) && (d.state === "review" || d.state === "sending"));
-        if (this.resolved.has(key) && event.kind !== "confirmed" && event.kind !== "cleared" && !redrawn)
+        // A line they chose to send is offered back when the audio path changed before it could go
+        const takenBack = event.kind === "lost" && drafts.some((d) => sameTurn(d, event) && waits(d));
+        if (this.resolved.has(key) && event.kind !== "confirmed" && event.kind !== "cleared" && !redrawn && !takenBack)
             return { drafts };
         if (
             event.kind !== "live" &&
@@ -154,7 +156,11 @@ export function applyDraftEvent(drafts: BotVoiceDraft[], event: VoiceDraftEvent)
             send: { botId: known.botId, turnId: known.turnId, text: known.text },
         };
     }
-    if (event.kind !== "cleared" && (known?.state === "review" || known?.state === "sending")) {
+    if (
+        event.kind !== "cleared" &&
+        event.kind !== "lost" &&
+        (known?.state === "review" || known?.state === "sending")
+    ) {
         if (event.kind !== "review" || !!known.byVoice === !!event.byVoice) return { drafts };
         return { drafts: drafts.map((draft) => (draft === known ? { ...draft, byVoice: !!event.byVoice } : draft)) };
     }

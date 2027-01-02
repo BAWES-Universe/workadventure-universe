@@ -273,7 +273,7 @@ export class VoiceCalls {
     /** The question each person is being asked out loud, or may still answer with a plain yes or no. */
     private readonly asked = new Map<string, Asked>();
     /** Questions sent to be said whose audio has not been reported over, by segment: one nobody heard is given back. */
-    private readonly askSegments = new Map<string, { spaceName: string; turn: SpeechTurn }>();
+    private readonly askSegments = new Map<string, { spaceName: string; turn: SpeechTurn; heard?: boolean }>();
     private readonly lastAsked = new Map<string, number>();
     /** When anything was last heard being said in each space. */
     private readonly voiceAt = new Map<string, number>();
@@ -292,7 +292,7 @@ export class VoiceCalls {
     checkAddressed: (input: AddressInput, signal: AbortSignal) => AddressDecision | Promise<AddressDecision> =
         () => ({ outcome: 'review', reason: 'unavailable' });
     replyFacts?: (spaceName: string, personId: string) => Pick<AddressInput, 'askedQuestion' | 'secondsSinceReply'>;
-    /** Whether this bot checks who a spoken line is for, alone or in a group: what Orbit says is in use. Without Orbit it does not. */
+    /** Whether this bot checks who a spoken line is for, alone or in a group: what Orbit says is in use. With no Orbit to read from it does not. */
     sideTalkCheck: () => boolean | Promise<boolean> = () => (this.settings ? this.readSideTalkCheck() : false);
     private lastSideTalkCheck?: boolean;
     onAddressDecision?: (reason: AddressDecision['reason'] | 'standalone_stop' | 'not_checked' | 'access_denied' | 'cancelled' | 'asked_aloud' | 'answered_yes' | 'answered_no') => void;
@@ -526,8 +526,8 @@ export class VoiceCalls {
         }
         const epoch = ++this.epoch;
         const key = callKey(spaceName, person.spaceUserId);
-        if (this.rooms.has(spaceName)) this.cancelChecks(spaceName);
-        else this.cancelChecks(spaceName, person.spaceUserId);
+        if (this.rooms.has(spaceName)) this.pathGone(spaceName);
+        else this.pathGone(spaceName, person.spaceUserId);
         // The bubble is on peer-to-peer again: the worker closes the room when this newer path opens
         this.rooms.delete(spaceName);
         this.invitations.delete(spaceName);
@@ -737,7 +737,7 @@ export class VoiceCalls {
      * confirmed, so it is not kept. Either way nobody is left told "checking" or "turning on" with nothing to end it.
      */
     private sessionGone(spaceName: string): void {
-        this.cancelChecks(spaceName);
+        this.pathGone(spaceName);
         for (const [key, request] of [...this.listenRequests]) {
             if (!key.startsWith(`${spaceName}\n`)) continue;
             clearTimeout(request.timer);
@@ -1028,7 +1028,7 @@ export class VoiceCalls {
         if (bubble) {
             this.bubbles.delete(spaceName);
             this.endSession(bubble.sessionId);
-            this.onSessionEnded?.(spaceName);
+            this.sessionEnded(spaceName);
         }
         this.rooms.delete(spaceName);
         this.invitations.delete(spaceName);
@@ -1073,7 +1073,7 @@ export class VoiceCalls {
             this.stats.rejectedFromGame++;
             return;
         }
-        this.cancelChecks(spaceName);
+        this.pathGone(spaceName);
         // Remembered even if the worker is away, so the bot can join when it is back
         this.invitations.set(spaceName, { serverUrl, token });
         const bubble = this.bubbleFor(spaceName);
@@ -1098,7 +1098,7 @@ export class VoiceCalls {
     }
 
     private leaveRoom(spaceName: string): void {
-        this.cancelChecks(spaceName);
+        this.pathGone(spaceName);
         this.invitations.delete(spaceName);
         const room = this.rooms.get(spaceName);
         if (!room) return;
@@ -1351,7 +1351,7 @@ export class VoiceCalls {
 
     /** Ends a call the worker can no longer carry, and tells the person's browser so it does not wait for it. */
     private drop(call: Call, closeOnWorker: boolean): void {
-        this.cancelChecks(call.spaceName, call.participantId);
+        this.pathGone(call.spaceName, call.participantId);
         this.calls.delete(callKey(call.spaceName, call.participantId));
         this.sentModes.delete(callKey(call.spaceName, call.participantId));
         if (closeOnWorker) {
@@ -1375,7 +1375,7 @@ export class VoiceCalls {
             this.log(`voice: the audio connection with ${participantId} in ${spaceName} ended (${reason}); voice paused for them`);
             return false;
         }
-        this.cancelChecks(spaceName, participantId);
+        this.pathGone(spaceName, participantId);
         this.reconnects.set(key, tries + 1);
         this.log(`voice: the audio connection with ${participantId} in ${spaceName} ended (${reason}); trying again (${tries + 1} of ${RECONNECT_DELAYS_MS.length})`);
         this.calls.delete(key);
@@ -1444,7 +1444,7 @@ export class VoiceCalls {
                 this.onAudience?.(room.spaceName);
             } else {
                 // The worker lost the bot's LiveKit connection, or never made it: the bot stays text-only until the game invites it again
-                this.cancelChecks(room.spaceName);
+                this.pathGone(room.spaceName);
                 this.rooms.delete(room.spaceName);
                 this.invitations.delete(room.spaceName);
                 this.log(`voice: LiveKit audio in ${room.spaceName} ended (${message.state})`);
@@ -1810,6 +1810,35 @@ export class VoiceCalls {
         }
     }
 
+    /**
+     * The audio path under these lines is going, or being opened again. A finished line still being judged, or one they chose to
+     * send while access is asked again, is offered back to whoever said it: never sent by itself, and never just gone. Lines
+     * that still wait for a yes end as with `cancelChecks`.
+     */
+    private pathGone(spaceName?: string, personId?: string): void {
+        for (const [id, check] of [...this.checking]) {
+            const { participantId, turnId, text } = check;
+            if ((spaceName !== undefined && spaceName !== check.spaceName) || (personId !== undefined && personId !== participantId)) continue;
+            // Their own words go back to them and to nobody who has their place by now
+            if (this.roster.get(check.spaceName)?.get(participantId)?.uuid !== check.speakerUuid) continue;
+            this.endCheck(id, check);
+            check.abort.abort();
+            this.onAddressDecision?.('cancelled');
+            this.remember(check.spaceName, participantId, turnId, text);
+            this.draft(check.spaceName, participantId, { turnId, state: 'lost', text, reason: 'path' });
+        }
+        for (const [id, review] of [...this.reviews]) {
+            const { participantId, turnId, text } = review;
+            if (!review.confirming || (spaceName !== undefined && spaceName !== review.spaceName) || (personId !== undefined && personId !== participantId)) continue;
+            if (this.roster.get(review.spaceName)?.get(participantId)?.uuid !== review.speakerUuid) continue;
+            this.dropReview(id, false);
+            review.abort.abort();
+            this.remember(review.spaceName, participantId, turnId, text, true);
+            this.draft(review.spaceName, participantId, { turnId, state: 'lost', text, reason: 'path' });
+        }
+        this.cancelChecks(spaceName, personId);
+    }
+
     // ---- a line that waits because the check was not sure it was for the bot ----
 
     /** Their game says whether they can see the card of their own waiting line. */
@@ -2045,6 +2074,7 @@ export class VoiceCalls {
 
     private askPlayback(message: Extract<FromWorker, { type: 'playback.progress' }>): void {
         const sent = this.askSegments.get(message.segmentId)!;
+        if (message.playedMs > 0) sent.heard = true;
         if (!message.finished) return;
         this.askSegments.delete(message.segmentId);
         const found = [...this.asked].find(([, asked]) => asked.segmentId === message.segmentId);
@@ -2059,6 +2089,16 @@ export class VoiceCalls {
         clearTimeout(asked.timer);
         asked.timer = setTimeout(() => this.askExpired(key, asked), ANSWER_MS);
         asked.timer.unref?.();
+    }
+
+    /** A bubble's audio session ended: a question of ours it had not played any of will never be heard, so it is not counted. */
+    private sessionEnded(spaceName: string): void {
+        for (const [segmentId, sent] of [...this.askSegments]) {
+            if (sent.spaceName !== spaceName) continue;
+            this.askSegments.delete(segmentId);
+            if (!sent.heard) this.unspoken(spaceName, sent.turn);
+        }
+        this.onSessionEnded?.(spaceName);
     }
 
     /** No answer: the line is dropped, and not asked about again. */
@@ -2091,8 +2131,9 @@ export class VoiceCalls {
             : await asked;
         clearTimeout(timer);
         if (value !== undefined) this.lastSideTalkCheck = value;
-        // What Orbit said last still holds when it can't be asked
-        return value ?? last ?? false;
+        // What Orbit said last still holds when it can't be asked. Never heard from: a check that is down, so the line is asked about
+        // (the check itself says when none is in use, and the line goes on as before)
+        return value ?? last ?? true;
     }
 
     /** Access and attention are checked again after each wait. An old result never completes a new turn. */
@@ -2332,7 +2373,7 @@ export class VoiceCalls {
             // About the room (no person is named)
             const room = this.currentRoom(message.sessionId, message.epoch);
             if (room && message.code === 'at_capacity') {
-                this.cancelChecks(room.spaceName);
+                this.pathGone(room.spaceName);
                 this.rooms.delete(room.spaceName);
                 this.invitations.delete(room.spaceName);
                 this.log(`voice: no LiveKit audio in ${room.spaceName} (worker is full)`);
@@ -2363,7 +2404,7 @@ export class VoiceCalls {
             if (bubble.sessionId !== sessionId) continue;
             this.bubbles.delete(spaceName);
             this.opening.delete(sessionId);
-            this.onSessionEnded?.(spaceName);
+            this.sessionEnded(spaceName);
             this.sessionGone(spaceName);
             this.log(`voice: no audio session for ${spaceName} (${reason})`);
             for (const call of [...this.calls.values()]) if (call.sessionId === sessionId && !(tryAgain && this.reconnectLater(call, reason))) this.drop(call, false);
@@ -2390,16 +2431,8 @@ export class VoiceCalls {
 
     /** The worker went away: it holds none of this any more. People are told, so nobody waits on a silent call. */
     linkDown(): void {
-        // A finished line that is still being judged is offered back too: never sent by itself, and not gone with the worker
-        for (const [id, check] of [...this.checking]) {
-            const { spaceName, participantId, turnId, text } = check;
-            this.endCheck(id, check);
-            check.abort.abort();
-            this.onAddressDecision?.('cancelled');
-            this.remember(spaceName, participantId, turnId, text);
-            this.draft(spaceName, participantId, { turnId, state: 'lost', text, reason: 'path' });
-        }
-        this.cancelChecks();
+        // A finished line that is still being judged is offered back too, and not gone with the worker
+        this.pathGone();
         // Whoever was mid-sentence gets their words back to decide on: nothing is sent for them
         for (const { spaceName, personId, turnId, text } of [...this.live.values()]) {
             this.remember(spaceName, personId, turnId, text);
@@ -2414,7 +2447,7 @@ export class VoiceCalls {
         for (const spaceName of [...this.rooms.keys()]) this.tellEveryone(spaceName, 'paused');
         this.calls.clear();
         const spaces = [...this.bubbles.keys()];
-        for (const spaceName of spaces) this.onSessionEnded?.(spaceName);
+        for (const spaceName of spaces) this.sessionEnded(spaceName);
         this.bubbles.clear();
         this.opening.clear();
         this.joined.clear();
@@ -2647,7 +2680,7 @@ export class VoiceCalls {
         const inRoom = this.rooms.has(spaceName);
         this.bubbles.delete(spaceName);
         this.endSession(bubble.sessionId);
-        this.onSessionEnded?.(spaceName);
+        this.sessionEnded(spaceName);
         this.rooms.delete(spaceName);
         this.sessionGone(spaceName);
         // Whoever was mid-sentence gets their words back to decide on, as when the worker goes away
@@ -2693,7 +2726,7 @@ export class VoiceCalls {
         for (const call of [...this.calls.values()]) this.game.sendDisconnect(call.spaceName, call.participantId);
         for (const bubble of this.bubbles.values()) {
             this.endSession(bubble.sessionId);
-            this.onSessionEnded?.(bubble.spaceName);
+            this.sessionEnded(bubble.spaceName);
         }
         this.calls.clear();
         this.bubbles.clear();

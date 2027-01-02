@@ -421,3 +421,96 @@ describe('the words that answer', () => {
         expect(['Yes.', 'no thanks', 'um', 'yes I think the door is open'].map(plainAnswer)).toEqual(['yes', 'no', 'filler', undefined]);
     });
 });
+
+describe('a finished line still being judged when the audio path changes', () => {
+    const offered = (turnId: string) => ({ turnId, state: 'lost', text: LINE, reason: 'path' });
+    const never = () => new Promise<never>(() => undefined);
+    const paths: [string, (t: ReturnType<typeof room>) => void][] = [
+        ['the bubble moves to a LiveKit room', (t) => t.from(BOT, { $case: 'livekitInvitationMessage', livekitInvitationMessage: { serverUrl: 'wss://x.test', token: 't' } })],
+        ['their connection is opened again', (t) => t.from(KHALID, { $case: 'webRtcStartMessage', webRtcStartMessage: { userId: KHALID, initiator: false } })],
+        ['the worker forgets the bubble', (t) => t.fromWorker({ type: 'error', sessionId: t.sessionId, code: 'no_session' })],
+        ['the worker is lost', (t) => t.calls.linkDown()],
+    ];
+
+    it.each(paths)('is offered back when %s, while access is asked', async (_name, change) => {
+        const t = room();
+        t.calls.canPostSpeech = never;
+        const turnId = t.say(LINE);
+        change(t);
+        await settle();
+        expect(t.drafts.filter((d) => d.turnId === turnId).at(-1)).toEqual(offered(turnId));
+        expect(t.sentLines()).toEqual([]);
+    });
+
+    it.each(paths)('is offered back when %s, while who it is for is decided, and a late answer sends nothing', async (_name, change) => {
+        const t = room();
+        let answer!: (decision: AddressDecision) => void;
+        t.calls.checkAddressed = () => new Promise<AddressDecision>((resolve) => (answer = resolve));
+        const turnId = t.say(LINE);
+        await settle();
+        change(t);
+        answer(yes);
+        await settle();
+        expect(t.drafts.filter((d) => d.turnId === turnId).at(-1)).toEqual(offered(turnId));
+        expect(t.sentLines()).toEqual([]);
+        expect(t.calls.acceptSpoken(SPACE, KHALID, turnId, LINE)).toBe('new');
+    });
+
+    it.each(paths)('is offered back when %s, after a tap on Send while access is asked again', async (_name, change) => {
+        const t = room();
+        const turnId = t.wait();
+        let allow!: (allowed: boolean) => void;
+        t.calls.canPostSpeech = () => new Promise<boolean>((resolve) => (allow = resolve));
+        t.from(KHALID, { $case: 'voiceModeChoice', voiceModeChoice: { confirmVoiceTurn: turnId } });
+        change(t);
+        allow(true);
+        await settle();
+        expect(t.drafts.filter((d) => d.turnId === turnId).at(-1)).toEqual(offered(turnId));
+        expect(t.sentLines()).toEqual([]);
+        expect(t.calls.acceptSpoken(SPACE, KHALID, turnId, LINE)).toBe('reviewed');
+    });
+
+    it('is not given to someone else who has their place by then', async () => {
+        const t = room();
+        t.calls.canPostSpeech = never;
+        const turnId = t.say(LINE);
+        t.calls.spaceUsers(SPACE, [{ spaceUserId: KHALID, uuid: 'uuid-other', tags: [], name: 'o' } as never]);
+        t.calls.linkDown();
+        await settle();
+        expect(t.drafts.filter((d) => d.turnId === turnId && d.state === 'lost')).toEqual([]);
+    });
+
+    it('still goes when they turn their microphone off', async () => {
+        const t = room();
+        t.calls.canPostSpeech = never;
+        const turnId = t.say(LINE);
+        t.from(KHALID, { $case: 'voiceModeChoice', voiceModeChoice: { mode: 'off' } });
+        await settle();
+        expect(t.of(turnId).at(-1)).toBe('cleared');
+    });
+});
+
+describe('"Was that for me?" when the audio session ends', () => {
+    const asked = async () => {
+        const t = room();
+        const unspoken = vi.spyOn(t.calls, 'unspoken');
+        t.wait('Nora, can you open the door');
+        await quiet();
+        expect(t.asks()).toHaveLength(1);
+        return { t, unspoken, segmentId: t.asks()[0].segmentId };
+    };
+
+    it('is not counted when none of it was heard', async () => {
+        const { t, unspoken, segmentId } = await asked();
+        t.calls.linkDown();
+        expect(unspoken).toHaveBeenCalledTimes(1);
+        expect(unspoken).toHaveBeenCalledWith(SPACE, expect.objectContaining({ turnId: segmentId }));
+    });
+
+    it('stays counted once some of it was heard', async () => {
+        const { t, unspoken, segmentId } = await asked();
+        t.fromWorker({ type: 'playback.progress', sessionId: t.sessionId, segmentId, playedMs: 300, totalMs: 900, finished: false, interrupted: false });
+        t.calls.linkDown();
+        expect(unspoken).not.toHaveBeenCalled();
+    });
+});

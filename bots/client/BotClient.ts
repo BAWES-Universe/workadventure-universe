@@ -573,9 +573,8 @@ export class BotClient {
                 }
             }
         }
-        // A refusal of a private spoken preflight must not itself create a public chat line.
-        if (!message) return (await this.chatVerdict(gate, this.behavior.getPersonForAccess(senderId))).kind === 'allowed';
-        return this.chatAllowed(gate, spaceName, senderId);
+        // No message: a spoken line that is still private. Why it is not taken is said to its speaker alone, never to the chat.
+        return this.chatAllowed(gate, spaceName, senderId, message ? undefined : senderId);
     }
 
     /** The call a space is, when it is exactly one the game makes for this bot (not another bot's, not a name that only starts like one). */
@@ -590,8 +589,8 @@ export class BotClient {
         return caller === undefined || senderSpaceUserId === undefined || senderSpaceUserId === caller;
     }
 
-    /** Orbit's answer for this person, with the owner's line said once per visit when it is a no. */
-    private async chatAllowed(gate: BotAccessGate, spaceName: string, personId: number): Promise<boolean> {
+    /** Orbit's answer for this person, with the owner's line said once per visit when it is a no. `only`: to that person alone. */
+    private async chatAllowed(gate: BotAccessGate, spaceName: string, personId: number, only?: number): Promise<boolean> {
         const verdict = await this.chatVerdict(gate, this.behavior!.getPersonForAccess(personId));
         if (verdict.kind === 'allowed') {
             this.toldNoChat.delete(personId);
@@ -602,7 +601,7 @@ export class BotClient {
             if (toldAt !== undefined && Date.now() - toldAt < BotClient.TOLD_NO_CHAT_FOR_MS) return false;
             this.toldNoChat.set(personId, Date.now());
         }
-        this.sendChatMessage(spaceName, verdict.line);
+        this.sendChatMessage(spaceName, verdict.line, only);
         return false;
     }
 

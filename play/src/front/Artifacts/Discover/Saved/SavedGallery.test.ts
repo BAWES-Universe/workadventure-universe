@@ -6,6 +6,7 @@ import { savedWords } from "../../../../i18n/savedGallery";
 import Discover from "../Discover.svelte";
 import OpenActions from "../OpenActions.svelte";
 import { starChanged } from "../model";
+import { modalVisibilityStore } from "../../../Stores/ModalStore";
 import SavedTabs from "./SavedTabs.svelte";
 import MakerVisit from "./MakerVisit.svelte";
 import ListedCard from "./ListedCard.svelte";
@@ -28,6 +29,8 @@ const fixture = vi.hoisted(() => ({
     share: vi.fn(),
     gallery: vi.fn(),
     pin: vi.fn(),
+    editProfile: vi.fn(),
+    orbit: true,
     signedIn: true,
     token: "session",
 }));
@@ -41,6 +44,11 @@ vi.mock("../target", () => ({ openCard: fixture.open, signIn: fixture.signIn }))
 vi.mock("../open", () => ({ openDiscover: fixture.gallery }));
 vi.mock("../../DailyPublishing/calendar", () => ({ openProject: fixture.pin }));
 vi.mock("../../DailyPublishing/api", () => ({ loadProfile: vi.fn() }));
+vi.mock("../../../external-modules/admin-api/index", () => ({
+    canOpenOrbit: () => fixture.orbit,
+    openOrbitPage: fixture.editProfile,
+}));
+vi.mock("../../../Chat/Components/UserList/PersonNavigation", () => ({ EDIT_VISIT_CARD_PAGE: "/admin/profile" }));
 
 const w = savedWords("en");
 const page: Entry = {
@@ -52,7 +60,7 @@ const page: Entry = {
     epoch: 1,
     makerName: "Sara",
     makerHandle: "sara",
-    brickName: "Scout",
+    brickName: "Midas",
     artifactKind: "app",
     reviewReplacement: false,
     unavailable: false,
@@ -96,7 +104,6 @@ const refusals: Record<string, string> = {};
 const cursor = { listedAt: "2026-12-15", listingId: "last" };
 let view: { $destroy: () => void } | undefined;
 let current: Collection;
-let settings: { name: string; handle: string; bio: string; enabled: boolean } | null;
 
 function mount() {
     const gallery = new Discover({ target: document.body, props: { visible: true } });
@@ -153,9 +160,10 @@ beforeEach(async () => {
     vi.resetAllMocks();
     fixture.token = "session";
     fixture.signedIn = true;
+    fixture.orbit = true;
+    modalVisibilityStore.set(false);
     current = { ...privateCollection };
     for (const action of Object.keys(refusals)) delete refusals[action];
-    settings = null;
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: fixture.share } });
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
         try {
@@ -180,17 +188,11 @@ beforeEach(async () => {
         if (path === "discover/detail")
             return { item: asCard(body.listingId === template.listingId ? template : page), collections: [] };
         if (path === "makers") {
-            if (body.action === "me") return { profile: settings };
-            if (body.action === "save") {
-                settings = { name: body.name, handle: body.handle, bio: body.bio, enabled: body.enabled };
-                return { profile: settings };
-            }
-            if (body.action === "disable" && settings) return { profile: { ...settings, enabled: false } };
             return { maker };
         }
         if (path === "owned")
             return {
-                artifacts: [{ id: "maze", title: "Moon Maze", kind: "app", makerName: "Scout", owner: null }],
+                artifacts: [{ id: "maze", title: "Moon Maze", kind: "app", makerName: "Midas", owner: null }],
                 total: 1,
                 next: null,
             };
@@ -639,7 +641,7 @@ describe("Saving in Discover", () => {
         const credits = Array.from(document.querySelectorAll('[data-testid="collectionEntry"] small'), (node) =>
             node.textContent?.trim()
         );
-        expect(credits).toEqual(["Sara with Scout", "Scout", "Omar"]);
+        expect(credits).toEqual(["Sara with Midas Brick", "Midas Brick", "Omar"]);
     });
     it.each([
         ["full", w.full],
@@ -717,50 +719,68 @@ describe("Maker visibility", () => {
         await click("savedBack");
         expect(document.querySelector('[data-testid="discoverSearch"]')).toBeTruthy();
     });
-    it("saves privately, previews the visitor response, opts in explicitly and opts out", async () => {
+    it("opens your own page as others see it, and Edit opens your Orbit profile", async () => {
         mountYours();
         await click("myMakerPage");
-        await shown(w.handle);
-        await input(0, "sara");
-        await input(1, "Sara");
-        await input(2, maker.bio);
-        await click(w.save);
-        await vi.waitFor(() => expect(required(w.preview).disabled).toBe(false));
-        expect(called("save")[0]).toEqual({
-            action: "save",
-            handle: "sara",
-            name: "Sara",
-            bio: maker.bio,
-            enabled: false,
-        });
-        await click(w.preview);
         await shown(maker.bio);
         expect(called("preview")).toEqual([{ action: "preview" }]);
+        // Nothing is typed or saved in the game: the words are your Orbit profile
+        expect(document.querySelector("input")).toBeNull();
         expect(lookup(w.sharePage)).toBeUndefined();
         expect(document.querySelector("a")).toBeNull();
-        await click("savedBack");
-        await click(w.optIn);
-        await shown(w.optOut);
-        expect(called("save")[1]?.enabled).toBe(true);
-        await click(w.optOut);
-        await shown(w.optIn);
-        expect(called("disable")).toHaveLength(1);
+        await click("editMyPage");
+        await vi.waitFor(() => expect(fixture.editProfile).toHaveBeenCalledWith("/admin/profile"));
+        expect(called("me")).toEqual([]);
+        expect(called("save")).toEqual([]);
     });
-    it("lets the browser check a handle by the rule that is shown", async () => {
+    it("reads your own page again when Orbit closes, and nobody else's", async () => {
         mountYours();
         await click("myMakerPage");
-        await shown(w.handleRule);
-        const field = document.querySelector("input");
-        const accepted = (value: string) => {
-            if (!field) throw new Error("Missing handle");
-            field.value = value;
-            return field.checkValidity();
-        };
-        // Spaces around it are taken off when it is saved
-        expect(["sara", "Sara-2", "a-b-c", " sara "].map(accepted)).toEqual([true, true, true, true]);
-        expect(["sara_2", "-sara", "sara-", "a--b", "sara k", "سارة"].map(accepted)).toEqual(Array(6).fill(false));
-        // A browser reads the pattern in this mode, and ignores the whole check when it is not valid in it
-        expect(() => new RegExp(field?.pattern ?? "(", "v")).not.toThrow();
+        await shown(maker.bio);
+        modalVisibilityStore.set(true);
+        await tick();
+        expect(called("preview")).toHaveLength(1);
+        modalVisibilityStore.set(false);
+        await vi.waitFor(() => expect(called("preview")).toHaveLength(2));
+        await shown(maker.bio);
+        view?.$destroy();
+        document.body.innerHTML = "";
+        mount();
+        await click("discoverMakerName");
+        await shown(maker.bio);
+        expect(lookup("editMyPage")).toBeUndefined();
+        modalVisibilityStore.set(true);
+        modalVisibilityStore.set(false);
+        await tick();
+        expect(called("get")).toHaveLength(1);
+    });
+    it("offers no Edit where Orbit can't be opened", async () => {
+        fixture.orbit = false;
+        mountYours();
+        await click("myMakerPage");
+        await shown(maker.bio);
+        expect(lookup("editMyPage")).toBeUndefined();
+    });
+    it("shows a person's web links, and nothing that is not one", async () => {
+        const links = [
+            { label: "Site", url: "https://sara.studio" },
+            { label: "Bad", url: "javascript:alert(1)" },
+            { label: "  ", url: "https://blank.example" },
+        ];
+        const orbit = fixture.post.getMockImplementation();
+        fixture.post.mockImplementation((path: string, body) =>
+            body.action === "preview" ? { maker: { ...maker, links } } : orbit?.(path, body)
+        );
+        mountYours();
+        await click("myMakerPage");
+        await shown("Site");
+        const anchors = [...document.querySelectorAll<HTMLAnchorElement>('[data-testid="publicMaker"] .links a')];
+        expect(anchors.map((a) => [a.textContent, a.href, a.rel, a.target])).toEqual([
+            ["Site", "https://sara.studio/", "noopener noreferrer nofollow ugc", "_blank"],
+        ]);
+    });
+    it("passes what an older window asks on to Orbit", () => {
+        for (const action of ["me", "disable"]) expect(galleryRequest("makers", { action }, true)).toBeDefined();
     });
     it("reads by visit UUID, reuses the public pin and opens the same artifact window", async () => {
         const close = vi.fn();
@@ -804,11 +824,6 @@ describe("Maker visibility", () => {
         expect(guest?.output.safeParse({ collection: privateCollection }).success).toBe(false);
         expect(guest?.output.safeParse({ collection: curated }).success).toBe(true);
     });
-    it("says on the opt-in what the page adds to the visit card", async () => {
-        mountYours();
-        await click("myMakerPage");
-        await shown(w.optInVisitNote);
-    });
     it("asks nothing per card when the list already carries this person's star", async () => {
         const read = galleryRequest("makers", { action: "get", handle: "sara" }, true);
         const sent = { maker: { ...maker, items: [{ ...page, starred: true }] } };
@@ -820,7 +835,7 @@ describe("Maker visibility", () => {
         await tick();
         expect(fixture.post).not.toHaveBeenCalled();
     });
-    it("keeps matching Arabic controls, including D13 and opt-out", () => {
+    it("keeps matching Arabic controls, including D13", () => {
         const ar = savedWords("ar-SA");
         expect(Object.keys(ar).sort()).toEqual(Object.keys(w).sort());
         for (const value of Object.values(ar)) expect(value).toMatch(/[\u0600-\u06ff]/);

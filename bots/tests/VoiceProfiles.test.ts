@@ -922,6 +922,15 @@ describe('whether a bot checks who it is talked to', () => {
         expect(settings.lastSideTalkCheck()).toBe(true);
     });
 
+    it('is not known, rather than off, when the first reply is not one from Orbit', async () => {
+        const o = orbit();
+        o.state.active.alice = '<html>Bad gateway</html>' as unknown as VoiceActiveAnswer;
+        const settings = new BotVoiceSettings('alice', o.fake, { timeoutMs: 1000, activeCacheMs: 0, limitsCacheMs: 0 });
+        expect((await settings.active()).sideTalkCheck).toBeUndefined();
+        expect(await settings.sideTalkCheck()).toBeUndefined();
+        expect(settings.lastSideTalkCheck()).toBeUndefined();
+    });
+
     it('is asked for without using up the try a failed key is given', async () => {
         const o = orbit();
         o.state.active.alice = answer;

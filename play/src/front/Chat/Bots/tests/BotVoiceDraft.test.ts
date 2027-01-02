@@ -286,6 +286,19 @@ describe("private review of a spoken line", () => {
         ).toBeUndefined();
     });
 
+    it.each(["a tap", "nothing yet"])("is offered back when the audio path changed, after %s", (how) => {
+        const history = new VoiceDraftHistory();
+        const shown = history.apply([], review);
+        const drafts = how === "a tap" ? sendDraft(shown.drafts, "t").drafts : shown.drafts;
+        const lost = { ...ids, kind: "lost", turnId: "t", text: review.text, botSpaceUserId: "room_8" } as const;
+        const back = history.apply(drafts, lost);
+        expect(back.send).toBeUndefined();
+        expect(cardToShow(back.drafts)).toMatchObject({ state: "lost", text: review.text });
+        // Their Send on it is now their own line, and a late confirmation adds no second one
+        expect(history.apply(back.drafts, confirmed).send).toBeUndefined();
+        expect(sendDraft(back.drafts, "t").send).toEqual({ botId: "b-1", turnId: "t", text: review.text });
+    });
+
     it.each(["edit", "discard"])("prevents late or duplicate events after %s, including a delayed Send", (action) => {
         const history = new VoiceDraftHistory();
         const offered = history.apply([], review);
