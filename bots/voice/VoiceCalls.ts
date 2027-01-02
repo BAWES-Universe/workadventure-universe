@@ -1617,7 +1617,7 @@ export class VoiceCalls {
             // Sound in a group with no words the bot can use is not for it either: it counts against the daily listening (#1859)
             if (current && this.inGroup(spaceName)) this.listening?.add(message.audioMs);
             this.draft(spaceName, to, { turnId: message.turnId, state: 'cleared', text: '' });
-        } else if (message.outcome === 'final' && current && !overtaken && this.played.echo(spaceName, message.text)) {
+        } else if (message.outcome === 'final' && current && !overtaken && this.played.echo(spaceName, message.text, this.turnStarts.get(id))) {
             // The bot's own voice, heard back: nobody's line, and never a stop
             if (this.inGroup(spaceName)) this.listening?.add(message.audioMs);
             this.setAside(spaceName, message);

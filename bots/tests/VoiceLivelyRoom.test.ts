@@ -304,8 +304,62 @@ describe("the bot's own voice heard back", () => {
         const played = new PlayedWords(() => 0);
         played.said(SPACE, 's1', `${REPLY} ${'Then we water the beans and rest. '.repeat(6)}`);
         played.progress('s1', 20_000, 22_000, false);
-        expect(played.echo(SPACE, 'the garden opens at nine')).toBe(false);
-        expect(played.echo(SPACE, 'we water the beans and rest')).toBe(true);
+        expect(played.echo(SPACE, 'the garden opens at nine', 0)).toBe(false);
+        expect(played.echo(SPACE, 'we water the beans and rest', 0)).toBe(true);
+        // With no known start it is not taken as an echo
+        expect(played.echo(SPACE, 'we water the beans and rest', undefined)).toBe(false);
+    });
+
+    const CHOICES = [
+        ['Do you want the hotel by the sea or the one downtown?', 'the hotel by the sea'],
+        ['تبي الفندق اللي على البحر ولا اللي في وسط البلد؟', 'الفندق اللي على البحر'],
+    ];
+    const STATEMENTS = [
+        ['I booked the hotel by the sea for you.', 'the hotel by the sea'],
+        ['حجزت لك الفندق اللي على البحر.', 'الفندق اللي على البحر'],
+    ];
+
+    it.each(CHOICES)('an answer in the words of the question goes through, said after it (%#)', async (question, answer) => {
+        const t = room({ decision: send });
+        t.speaking(3000, question);
+        t.report(7000, true, 'completed');
+        await t.wait(100);
+        await t.say(answer);
+        expect(t.posted()).toEqual([answer]);
+    });
+
+    it.each(CHOICES)('and said over its end (%#)', async (question, answer) => {
+        const t = room({ decision: send });
+        t.speaking(6500, question);
+        const turnId = t.start();
+        await t.wait(300);
+        t.report(7000, true, 'completed');
+        await t.wait(1000);
+        t.end(turnId, answer);
+        await t.wait(0);
+        expect(t.verdicts(turnId)).toEqual(['stop']);
+        expect(t.posted()).toEqual([answer]);
+    });
+
+    it.each(STATEMENTS)('a line begun a second after a statement ended goes through (%#)', async (statement, line) => {
+        const t = room({ decision: send });
+        t.speaking(3000, statement);
+        t.report(7000, true, 'completed');
+        await t.wait(1000);
+        await t.say(line);
+        expect(t.posted()).toEqual([line]);
+    });
+
+    it.each(STATEMENTS)('an echo begun during a statement but finished after it is still dropped (%#)', async (statement, line) => {
+        const t = room({ decision: send });
+        t.speaking(6500, statement);
+        const turnId = t.start();
+        await t.wait(300);
+        t.report(7000, true, 'completed');
+        await t.wait(6000);
+        t.end(turnId, line);
+        await t.wait(0);
+        expect(t.posted()).toEqual([]);
     });
 });
 

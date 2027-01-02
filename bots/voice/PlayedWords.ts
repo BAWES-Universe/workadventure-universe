@@ -14,13 +14,14 @@ const USUAL_PER_MS = 0.015;
 const ECHO_BACK_MS = 3000;
 /** How far the position may be off either way: reports come every half second. */
 const ECHO_SLACK_MS = 1500;
-/** A line heard back arrives this soon after its reply's audio is over. */
-const ECHO_AFTER_MS = 5000;
+/** A line heard back begins while its reply is playing, or this soon after its audio is over. */
+const ECHO_AFTER_MS = 500;
 const ECHO_MIN_WORDS = 4;
 /** The share of the heard words that have to be there, in order. */
 const ECHO_SHARE = 0.8;
 /** "Keep going" counts this long after the reply was stopped. */
 export const KEEP_MS = 2 * 60_000;
+const QUESTION = /[?؟]['"”’)\]_*]*\s*$/u;
 /** A new phrase begins after one of these. */
 const PHRASE_END = /[.!?؟…:;,،؛\n]+["'”’)\]]*\s+/gu;
 
@@ -64,16 +65,21 @@ export class PlayedWords {
     /** Whether the reply being said, or said last, ends in a question. */
     asks(spaceName: string): boolean {
         const last = [...this.segments.values()].filter((s) => s.spaceName === spaceName).at(-1);
-        return !!last && /[?؟]['"”’)\]_*]*\s*$/u.test(last.text);
+        return !!last && QUESTION.test(last.text);
     }
 
-    /** Whether a heard line is the bot's own voice from just now: four words or more, closely as they were played. */
-    echo(spaceName: string, line: string): boolean {
+    /**
+     * Whether a heard line is the bot's own voice from just now: four words or more, closely as they were played, begun
+     * (`beganAt`, Date time) while that reply played or just after. Never a reply that ends in a question: a choice is
+     * answered with the bot's own words. With no known start, a line is not taken as an echo.
+     */
+    echo(spaceName: string, line: string, beganAt: number | undefined): boolean {
         const heard = plainWords(line);
-        if (heard.length < ECHO_MIN_WORDS) return false;
+        if (heard.length < ECHO_MIN_WORDS || beganAt === undefined) return false;
         return [...this.segments.values()].some((segment) => {
             if (segment.spaceName !== spaceName || segment.playedMs <= 0) return false;
-            if (segment.overAt !== undefined && this.now() - segment.overAt > ECHO_AFTER_MS) return false;
+            if (QUESTION.test(segment.text) || beganAt < segment.saidAt) return false;
+            if (segment.overAt !== undefined && beganAt - segment.overAt > ECHO_AFTER_MS) return false;
             const { text, playedMs, totalMs } = segment;
             const perMs = totalMs ? text.length / totalMs : undefined;
             const from = Math.max(0, Math.floor((playedMs - ECHO_BACK_MS - ECHO_SLACK_MS) * (perMs ?? SLOW_PER_MS)));
