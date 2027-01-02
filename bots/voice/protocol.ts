@@ -49,6 +49,12 @@ export interface SpeechConfig { adapter: string; model: string; voiceId: string;
  * bot server sends it only to a worker that named this.
  */
 export const SAY_ONLY_FOR = 'say.onlyFor';
+/**
+ * With say.sentences, segment ids take the form s<reply>:<zero-based index>:<count>.
+ * The original s<reply> names the entire playback in progress reports and bot.retract.
+ * A worker that did not advertise this receives a single ordinary bot.say.
+ */
+export const SAY_SENTENCES = 'say.sentences';
 
 export type ToWorker =
     | { type: 'session.open'; sessionId: string; bubbleId: string; botId: string; recognition?: RecognitionConfig; speech?: SpeechConfig; expression?: VoiceExpression; turnSeconds?: number }

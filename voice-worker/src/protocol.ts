@@ -29,7 +29,13 @@ export type PlaybackReason = 'completed' | 'voice_stop' | 'retract' | 'mode' | '
  *   say.onlyFor: `bot.say` may name the one person a reply is for, and its audio reaches nobody else (game #1993).
  */
 export const SAY_ONLY_FOR = 'say.onlyFor';
-export const FEATURES: readonly string[] = [SAY_ONLY_FOR];
+/**
+ * With say.sentences, segment ids take the form s<reply>:<zero-based index>:<count>.
+ * The original s<reply> names the entire playback in progress reports and bot.retract.
+ * A worker that did not advertise this receives a single ordinary bot.say.
+ */
+export const SAY_SENTENCES = 'say.sentences';
+export const FEATURES: readonly string[] = [SAY_ONLY_FOR, SAY_SENTENCES];
 
 /** How much feeling the voice puts in. Handed to the speech connector, which maps it to what its provider offers. */
 export type Expression = 'restrained' | 'natural' | 'expressive';
