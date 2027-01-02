@@ -2274,6 +2274,8 @@ export abstract class BaseBehavior {
             // Inside the try so any throw still reaches the finally that calls
             // finishGeneration (a stuck isGenerating would wedge this player's queue).
             const imageUrls = await this.collectImageUrls(url, mediaType, mimeType, galleryUrls);
+            // Stopped or changed while its pictures were looked at: it starts no stream, which would take the next reply's bubble
+            if (abortSignal?.aborted || this.activeConversations.get(senderId)?.generation !== capturedGen) return 'cancelled';
             // What this answer's analysis finds (a wound) is heard where the answered line was, not where a later one is (#1993)
             this.conversationMemory?.turnAnswers?.(botId, senderId, heard);
             await generator(abortSignal, imageUrls);

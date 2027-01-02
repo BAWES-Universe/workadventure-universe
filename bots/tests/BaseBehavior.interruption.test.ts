@@ -317,6 +317,20 @@ describe('BaseBehavior interruption routing', () => {
         });
     });
 
+    it('a reply stopped while its pictures are looked at never starts', async () => {
+        let looked!: (urls: string[]) => void;
+        const looking = vi.spyOn(behavior as any, 'collectImageUrls').mockReturnValueOnce(new Promise((resolve) => (looked = resolve)));
+        const generator = vi.fn(async () => {});
+        const first = (behavior as any).safeGenerateResponse(SPACE, SENDER, 'what is this?', 'what is this?', 'bot', generator, 'https://files.test/a.png');
+        await vi.waitFor(() => expect(looking).toHaveBeenCalled());
+        ai.quickClassify.mockResolvedValueOnce({ action: 'cancel', message: '' });
+        await behavior.testHandleInterruption(SENDER, 'stop that', 'stop that');
+        looked([]);
+
+        expect(await first).toBe('cancelled');
+        expect(generator).not.toHaveBeenCalled();
+    });
+
     it('finishGeneration: stale call from an aborted stream is ignored', () => {
         behavior.testStartGeneration(SENDER, SPACE); // generation = 1
         const state = behavior.getState(SENDER);

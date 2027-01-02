@@ -40,9 +40,13 @@ export interface ArtifactDraft {
      * Set once a save was asked of Orbit: hashes of the text sent and of the draft it came from, the version it was made on, and the artifacts
      * the chat already had. A lost answer is looked up by them, never saved twice, and nothing that was there before counts as the save.
      */
-    sent?: { text: string; from: string; title?: string; base?: number; before: string[] };
+    sent?: { text: string; from: string; title?: string; meta?: string; base?: number; before: string[] };
     /** How many times the shared store has taken it: a save names the one it was made on, so a write made on an older one is refused. */
     rev?: number;
+    /** The write that put it in the shared store. */
+    wrote?: string;
+    /** Writes of it that the shared store never answered: one may have landed, and what it left there is this server's own. Never stored. */
+    unanswered?: string[];
     /** Who else was reading when it was started (#1993): it is named again only where each of them now there was there then. Unset: the person was alone. */
     audience?: string[];
     updatedAt: number;
@@ -105,15 +109,22 @@ export interface DraftRedis {
 
 /**
  * Writes the draft ARGV[1] = ARGV[2] into the hash KEYS[1] and renews its life to ARGV[3] seconds, as one step, only while what is
- * stored is still the one it was made on (ARGV[4], its count; empty for one never stored, which must not be there). Answers 1 when written.
+ * stored is still the one it was made on (ARGV[4], its count; empty for one never stored, which must not be there), or is what one of
+ * the writer's own unanswered writes left (ARGV[5] on). Answers 1 when written.
  */
 export const SAVE_IF_CURRENT = `
 local held = redis.call('HGET', KEYS[1], ARGV[1])
-if ARGV[4] == '' then
-  if held then return 0 end
-elseif not held or tostring(cjson.decode(held).rev or 0) ~= ARGV[4] then
-  return 0
+local current
+if held then
+  local stored = cjson.decode(held)
+  current = ARGV[4] ~= '' and tostring(stored.rev or 0) == ARGV[4]
+  for i = 5, #ARGV do
+    if stored.wrote == ARGV[i] then current = true end
+  end
+else
+  current = ARGV[4] == ''
 end
+if not current then return 0 end
 redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
 redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3]))
 return 1
@@ -165,15 +176,20 @@ export class RedisDraftStore implements DraftStore {
 
     /** One write to the shared store, refused (false) when what is stored there has moved on from the one this draft was made on. */
     private async put(client: DraftRedis, scope: string, draft: ArtifactDraft): Promise<boolean> {
-        const rev = (draft.rev ?? 0) + 1;
-        const written = await this.within(
-            client.eval(SAVE_IF_CURRENT, {
-                keys: [DRAFT_KEY + scope],
-                arguments: [draft.id, JSON.stringify({ ...draft, rev }), String(DRAFT_KEEP_SECONDS), draft.rev === undefined ? '' : String(draft.rev)],
-            })
-        );
-        if (!Number(written)) return false;
+        const unanswered = draft.unanswered ?? [];
+        // Past every count an unanswered write may have left there
+        const rev = (draft.rev ?? 0) + unanswered.length + 1;
+        const wrote = randomUUID();
+        const args = [draft.id, JSON.stringify({ ...draft, rev, wrote, unanswered: undefined }), String(DRAFT_KEEP_SECONDS), draft.rev === undefined ? '' : String(draft.rev), ...unanswered];
+        draft.unanswered = [...unanswered, wrote];
+        const written = await this.within(client.eval(SAVE_IF_CURRENT, { keys: [DRAFT_KEY + scope], arguments: args }));
+        if (!Number(written)) {
+            draft.unanswered = unanswered;
+            return false;
+        }
         draft.rev = rev;
+        draft.wrote = wrote;
+        delete draft.unanswered;
         return true;
     }
 
@@ -187,6 +203,7 @@ export class RedisDraftStore implements DraftStore {
                 }
                 if (!(await this.here.list(scope)).length) this.owed.delete(scope);
             }
+            for (const scope of [...this.removed.keys()]) await this.forget(client, scope);
         } catch (error) {
             console.warn('[ArtifactDrafts] Could not yet give the shared store the drafts kept here:', error instanceof Error ? error.message : error);
             this.later();
@@ -272,11 +289,13 @@ export class RedisDraftStore implements DraftStore {
         this.removed.set(scope, owed.add(id));
         if (this.removed.size > REMOVALS_KEPT) this.removed.delete(this.removed.keys().next().value as string);
         const client = this.redis();
-        if (!client) return;
+        // Still owed until the shared store confirms it, whether or not anyone asks about this person again
+        if (!client) return this.later();
         try {
             await this.forget(client, scope);
         } catch (error) {
             console.warn('[ArtifactDrafts] Could not remove a draft from the shared store:', error instanceof Error ? error.message : error);
+            this.later();
         }
     }
 }
