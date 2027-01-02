@@ -29,6 +29,8 @@ export interface NoteSender {
     source?: 'universe-ai' | 'provider' | 'own-key';
     /** How long a note waits for room while only replies being made are in the way: the bot's wait for a typed message. */
     waitSeconds?: number;
+    /** Whether the chat the note came from is still the person's and the bot's alone. Nothing is heard once it is not. */
+    stillTheirs?: () => boolean;
 }
 
 /** A reply limit that stopped the note before it was heard: the caller shows the usual limit card. */
@@ -239,6 +241,8 @@ export class NoteTurns {
         while ('reason' in reservation && reservation.reason === 'reply-limit' && reservation.allowance.waiting && this.now() < giveUpAt) {
             // The last question is put as the wait ends
             await new Promise((resolve) => setTimeout(resolve, Math.min(REPLY_ASK_AGAIN_MS, giveUpAt - this.now())));
+            // Someone may have joined the chat meanwhile
+            if (sender.stillTheirs && !sender.stillTheirs()) return { ok: false, reason: 'failed' };
             reservation = await this.options.orbit.reserveVoiceNote(input, this.timeoutMs);
         }
         const refused = refusal(reservation);
@@ -252,7 +256,8 @@ export class NoteTurns {
             return words !== null ? { ok: true, text: words, provider: 'kept', clipSeconds: measured.seconds, timings: { downloadMs, uploadMs: 0, waitMs: 0, totalMs: this.now() - started } } : { ok: false, reason: 'failed' };
         }
         if (turn.state !== 'reserved' && turn.state !== 'hearing') return { ok: false, reason: 'failed' };
-        return this.hearStage(turn.id, measured, { started, downloadMs, botId, onStart, expect: clip.expect });
+        const { stillTheirs } = sender;
+        return this.hearStage(turn.id, measured, { started, downloadMs, botId, onStart, expect: clip.expect, ...(stillTheirs ? { stillOn: async () => stillTheirs() } : {}) });
     }
 
     /** Takes the hearing stage of a reserved turn and hears its normalized copy; the words are kept at Orbit. */

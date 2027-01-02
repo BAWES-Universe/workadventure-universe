@@ -4632,16 +4632,20 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // "Listening…" goes out the moment the note is on its way to be heard, so the person never wonders; a note refused before
         // that (a used-up allowance) never shows it
         let listening: Promise<void> | undefined;
+        // Hearing takes a while, and may wait for room: someone may join the chat meanwhile
+        const stillTheirs = () => this.stillTheirs(roomId, botUserId, event.sender);
         const heard = await hearing.hear(
             botId,
             event.event_id,
             { bytes: note.data, filename: note.filename, ...(note.seconds !== undefined ? { seconds: note.seconds } : {}), ...(note.expect ? { expect: note.expect } : {}) },
-            sender,
+            { ...sender, stillTheirs },
             () => {
                 listening ??= show('listening');
             }
         );
         await listening;
+        // No longer a direct chat: nothing heard is shown, and the bot stays quiet, as in any chat of three
+        if (!stillTheirs()) return 'unheard';
         // Not heard well: said under the note, and the bot asks for it again. Nothing is done with a guess, and no model is asked
         const askAgain = async (heardAs?: string): Promise<'unheard'> => {
             await show('failed', undefined, 'unclear');

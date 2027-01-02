@@ -112,6 +112,32 @@ describe('a note while only replies being made are in the way', () => {
         expect(orbit.reserveVoiceNote).toHaveBeenCalledTimes(1);
     });
 
+    it('asks nothing more once the chat is no longer theirs while it waited', async () => {
+        vi.useFakeTimers();
+        orbit.reserveVoiceNote.mockImplementationOnce(async () => WAITING).mockImplementation(async () => reserved());
+        let theirs = true;
+        const heard = turns().hear('bot-1', 'event-1', clip(), { ...SENDER, stillTheirs: () => theirs });
+        await vi.advanceTimersByTimeAsync(1_000);
+        theirs = false;
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(await heard).toMatchObject({ ok: false });
+        expect(orbit.reserveVoiceNote).toHaveBeenCalledTimes(1);
+        expect(hearer.hear).not.toHaveBeenCalled();
+    });
+
+    it('hears nothing, and counts nothing, when the chat stopped being theirs as room was found', async () => {
+        let theirs = true;
+        orbit.reserveVoiceNote.mockImplementation(async () => {
+            theirs = false;
+            return reserved();
+        });
+        const onStart = vi.fn();
+        expect(await turns().hear('bot-1', 'event-1', clip(), { ...SENDER, stillTheirs: () => theirs }, onStart)).toMatchObject({ ok: false });
+        expect(hearer.hear).not.toHaveBeenCalled();
+        expect(onStart).not.toHaveBeenCalled();
+        expect(events).toContainEqual(expect.objectContaining({ event: 'hearing-failed', charged: 'no' }));
+    });
+
     it('never holds back a turn spoken on a device: its card comes at once', async () => {
         orbit.reserveVoiceNote.mockResolvedValue(WAITING);
         const spoken = await turns().spokenNote({ botId: 'bot-1', userId: 'uuid-sara', turnId: 'dev:1', deviceId: 'd1', bytes: new Uint8Array([1]), contentHash: 'x', source: 'universe-ai' });

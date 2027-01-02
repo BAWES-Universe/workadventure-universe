@@ -46,6 +46,30 @@ describe("reply places", () => {
         expect(admin.replyPlaces.mock.calls).toEqual([[{ ended: [{ botId: "bot-1", replyId: "$a" }] }]]);
     });
 
+    it("keeps a place whose earlier report is still on its way when a later try ends without one", async () => {
+        const places = new ReplyPlaces();
+        const admin = orbit();
+        places.hold("bot-1", "$a", admin);
+        places.reported("bot-1", "$a");
+        places.hold("bot-1", "$a", admin);
+        places.giveBack("bot-1", "$a");
+        await vi.advanceTimersByTimeAsync(REPLY_PLACE_BEAT_MS);
+        expect(admin.replyPlaces.mock.calls).toEqual([[{ renew: [{ botId: "bot-1", replyId: "$a" }] }]]);
+        places.confirmed("bot-1", "$a");
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("lets a try give back only the place it took", () => {
+        const places = new ReplyPlaces();
+        const admin = orbit();
+        const earlier = places.hold("bot-1", "$a", admin);
+        const newer = places.hold("bot-1", "$a", admin);
+        places.giveBack("bot-1", "$a", earlier);
+        expect(admin.replyPlaces).not.toHaveBeenCalled();
+        places.giveBack("bot-1", "$a", newer);
+        expect(admin.replyPlaces.mock.calls).toEqual([[{ ended: [{ botId: "bot-1", replyId: "$a" }] }]]);
+    });
+
     it("lets a place lapse, without calling it ended, once its last report could not be delivered", async () => {
         const places = new ReplyPlaces();
         const admin = orbit();

@@ -82,6 +82,18 @@ describe('every bot hears voice notes', () => {
         expect(admin.reserveVoiceNote.mock.calls[0][0]).toMatchObject({ scope: 'bot', botId: 'bot-1', userId: 'u', isGuest: true, seconds: 3, source: 'own-key' });
     });
 
+    it('passes on the check that the chat is still theirs', async () => {
+        vi.useFakeTimers();
+        admin.reserveVoiceNote.mockResolvedValue({ ok: false, reason: 'reply-limit', allowance: { allowed: false, limit: 'bot', resetsAt: 'soon', who: 'member', waiting: true } });
+        const hearing = build();
+        hearing.useReplySource(async () => 'own-key', () => 6);
+        const heard = hearing.hear('bot-1', 'e-1', { bytes: new Uint8Array([1]), filename: 'a.m4a' }, { userId: 'u', stillTheirs: () => false });
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(await heard).toMatchObject({ ok: false });
+        vi.useRealTimers();
+        expect(admin.reserveVoiceNote).toHaveBeenCalledTimes(1);
+    });
+
     it('waits for room as long as the bot waits for a typed message', async () => {
         vi.useFakeTimers();
         admin.reserveVoiceNote.mockResolvedValue({ ok: false, reason: 'reply-limit', allowance: { allowed: false, limit: 'bot', resetsAt: 'soon', who: 'member', waiting: true } });

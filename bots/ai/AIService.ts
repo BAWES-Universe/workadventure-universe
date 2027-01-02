@@ -8914,8 +8914,11 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
         if ('line' in resolved) return { text: resolved.line };
         const allowance = await this.adminApiService.checkReplyAllowance?.(botId, { userId, isGuest: false, source: resolved.source, ...(replyId ? { replyId } : {}) });
         if (allowance && 'limit' in allowance) return { replyLimit: { limit: allowance.limit, resetsAt: allowance.resetsAt, who: allowance.who } };
-        if (allowance && replyId) this.replyPlaces.hold(botId, replyId, this.adminApiService);
-        const giveBack = () => replyId && this.replyPlaces.giveBack(botId, replyId);
+        // Stopped while the limits were asked: no place is taken here, and whoever ran the turn gives back what Orbit gave
+        if (signal.aborted) return { failed: true, unasked: true };
+        const taken = allowance && replyId ? this.replyPlaces.hold(botId, replyId, this.adminApiService) : undefined;
+        // Only this try's own hold is ever given back: a newer try of the same turn may hold the place by now
+        const giveBack = () => replyId && taken && this.replyPlaces.giveBack(botId, replyId, taken);
         let stopped: boolean;
         try {
             stopped = signal.aborted || (!!input.stillOn && !(await input.stillOn()));

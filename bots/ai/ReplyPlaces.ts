@@ -9,6 +9,8 @@ const REMEMBERED = 2_000;
 
 type Orbit = Pick<AdminApiService, "replyPlaces">;
 export type ReplyName = { botId: string; replyId: string };
+/** One try's hold on a place. `making`: the turn is still on it. `unconfirmed`: its usage reports on their way to Orbit. */
+export type HeldPlace = { name: ReplyName; orbit: Orbit; making: boolean; unconfirmed: number };
 
 /**
  * A reply holds its place in the person's limits while it is being made (Orbit's reply-allowance gives it, under the reply's
@@ -16,18 +18,19 @@ export type ReplyName = { botId: string; replyId: string };
  * reporting any usage. A usage report takes the place over by itself, once Orbit has it: until then the place stays renewed.
  */
 export class ReplyPlaces {
-    /** `making`: the turn is still on it. `unconfirmed`: its usage reports on their way to Orbit. */
-    private readonly held = new Map<string, { name: ReplyName; orbit: Orbit; making: boolean; unconfirmed: number }>();
+    private readonly held = new Map<string, HeldPlace>();
     private readonly asked = new Set<string>();
     private timer?: NodeJS.Timeout;
 
     /** The reply was allowed: it is being made. */
-    hold(botId: string, replyId: string, orbit: Orbit): void {
+    hold(botId: string, replyId: string, orbit: Orbit): HeldPlace {
         const key = keyOf(botId, replyId);
         this.remember(key);
-        this.held.set(key, { name: { botId, replyId }, orbit, making: true, unconfirmed: this.held.get(key)?.unconfirmed ?? 0 });
+        const place: HeldPlace = { name: { botId, replyId }, orbit, making: true, unconfirmed: this.held.get(key)?.unconfirmed ?? 0 };
+        this.held.set(key, place);
         this.timer ??= setInterval(() => this.beat(), REPLY_PLACE_BEAT_MS);
         this.timer.unref?.();
+        return place;
     }
 
     /** Its usage is on its way to Orbit: the turn no longer gives the place back. */
@@ -52,10 +55,13 @@ export class ReplyPlaces {
         if (one.unconfirmed <= 0 && !one.making) this.confirmed(botId, replyId);
     }
 
-    /** The turn is over: a place with no usage coming is given back. */
-    giveBack(botId: string, replyId: string): void {
+    /** The turn is over: a place with no usage coming is given back. With `taken`, only while that try's hold is still the one held. */
+    giveBack(botId: string, replyId: string, taken?: HeldPlace): void {
         const one = this.held.get(keyOf(botId, replyId));
-        if (!one?.making) return;
+        if (!one?.making || (taken && one !== taken)) return;
+        one.making = false;
+        // An earlier try's usage is still on its way: that report takes the place over, or lets it lapse
+        if (one.unconfirmed > 0) return;
         this.confirmed(botId, replyId);
         this.tell(one.orbit, { ended: [one.name] });
     }

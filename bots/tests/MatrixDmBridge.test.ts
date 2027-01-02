@@ -3219,7 +3219,7 @@ describe('MatrixDmBridge', () => {
         it('shows Listening, then the words under the note, and gives the bot the words', async () => {
             await bridge.onEvent(note);
             // Counted on the person who sent it
-            expect(deps.noteHearing.hear).toHaveBeenCalledWith(BOT, '$note1', expect.objectContaining({ filename: 'Voice message.m4a', seconds: 4 }), { userId: 'uuid-alice', isGuest: false }, expect.any(Function));
+            expect(deps.noteHearing.hear).toHaveBeenCalledWith(BOT, '$note1', expect.objectContaining({ filename: 'Voice message.m4a', seconds: 4 }), { userId: 'uuid-alice', isGuest: false, stillTheirs: expect.any(Function) }, expect.any(Function));
             const [listening, heard] = transcripts();
             expect(listening['universe.transcript']).toEqual({ v: 1, for: '$note1', state: 'listening' });
             expect(heard['m.new_content']['universe.transcript']).toEqual({ v: 1, for: '$note1', state: 'heard', text: 'Remind me about the meeting' });
@@ -3264,6 +3264,23 @@ describe('MatrixDmBridge', () => {
             await bridge.onEvent({ ...note, event_id: '$note2' });
             expect(deps.reply).toHaveBeenCalled();
             expect(deps.noteDone).toHaveBeenCalledExactlyOnceWith(BOT, '$note2');
+        });
+
+        it('shows no words and stays quiet once someone joined while the note was heard', async () => {
+            deps.noteDone = vi.fn();
+            let theirs: (() => boolean) | undefined;
+            deps.noteHearing.hear.mockImplementation(async (_bot: string, _id: string, _clip: unknown, sender: { stillTheirs: () => boolean }, onStart?: () => void) => {
+                theirs = sender.stillTheirs;
+                expect(theirs()).toBe(true);
+                onStart?.();
+                await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: '@carol:matrix.test', state_key: '@carol:matrix.test', content: { membership: 'join' } } as any);
+                return { ok: true, text: 'Remind me', provider: 'soniox', timings: {} };
+            });
+            await bridge.onEvent(note);
+            expect(theirs?.()).toBe(false);
+            expect(transcripts().map((content: any) => (content['m.new_content'] ?? content)['universe.transcript'].state)).toEqual(['listening']);
+            expect(deps.reply).not.toHaveBeenCalled();
+            expect(deps.noteDone).toHaveBeenCalledExactlyOnceWith(BOT, '$note1');
         });
 
         it('says it could not listen, and the bot is not made to answer a file it cannot read', async () => {
