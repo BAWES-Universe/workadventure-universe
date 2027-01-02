@@ -8,6 +8,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { inspect } from "node:util";
 import axios, { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from "axios";
 import { ResponseProcessor } from "../ai/ResponseProcessor";
+import { IdleBehavior } from "../behaviors/IdleBehavior";
+import { SocialBehavior } from "../behaviors/SocialBehavior";
 import { MemoryStorage } from "../memory/MemoryStorage";
 import type { BotPlayerMemory } from "../memory/ConversationMemory";
 
@@ -113,5 +115,27 @@ describe("private text stays out of console lines", () => {
         const line = printed(error);
         expect(line).toContain("ECONNREFUSED");
         expect(line).not.toContain("divorcing");
+    });
+});
+
+describe("voice text in debug mode", () => {
+    it.each([IdleBehavior, SocialBehavior])("keeps the incoming line out of %s diagnostics", async (Behavior) => {
+        const marker = "SYNTHETIC_PRIVATE_38489";
+        const log = vi.spyOn(console, "log").mockImplementation(() => {});
+        vi.stubEnv("ENABLE_BOT_DEBUG", "true");
+        // Stop after the entry point, before any file or AI operation.
+        const stop = new Error("end of test");
+        const behavior = Object.assign(Object.create(Behavior.prototype), {
+            bot: { getBotId: () => "test-bot" },
+            readBubbleFiles: async () => { throw stop; },
+        });
+        try {
+            await expect(behavior.onChatMessage("bubble", marker, 7, "file")).rejects.toBe(stop);
+            expect(printed(log)).toContain("onChatMessage");
+            expect(printed(log)).not.toContain(marker);
+        } finally {
+            vi.unstubAllEnvs();
+            log.mockRestore();
+        }
     });
 });

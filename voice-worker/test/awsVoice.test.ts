@@ -132,6 +132,17 @@ const hearing = (endpoint: string, changes: object = {}) => ({
 });
 
 describe('hearing with Amazon Transcribe', () => {
+    it('signs multilingual options instead of a single locale in follow mode', async () => {
+        const s = await fakeTranscribe();
+        const stream = new AwsTranscribe().listen(hearing(s.base, { language: undefined, languages: ['ar', 'en', 'zz'] }), heard().events);
+        await waitFor('the request', () => s.seen.urls.length === 1);
+        const query = new URL(s.seen.urls[0], s.base).searchParams;
+        expect(query.get('identify-multiple-languages')).toBe('true');
+        expect(query.get('language-options')).toBe('ar-SA,en-US');
+        expect(query.has('language-code')).toBe(false);
+        stream.close();
+    });
+
     it('signs the socket, sends framed audio, shows partial results, and ends with the results after the empty audio event', async () => {
         const s = await fakeTranscribe();
         const { got, events } = heard();

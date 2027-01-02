@@ -81,6 +81,9 @@ describe('BotClient voice', () => {
         await internals.handleSubMessage(join(4));
         expect(hears('space-1', 'room_3', 'what time is it')).toBe(false);
         expect(hears('space-1', 'room_3', 'Echo, what time is it')).toBe(true);
+        expect(hears('space-1', 'room_3', 'So Echo, what time is it')).toBe(true);
+        const voice = (bot as unknown as { voice: { groupGate: boolean } }).voice;
+        expect(voice.groupGate).toBe(true);
     });
 
     it('does not open a socket to the worker, or answer audio events, for a text-only bot', async () => {
@@ -263,6 +266,15 @@ describe('BotClient in a meeting room', () => {
         vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         expect(await inner.joinMeetingSpace('area__board')).toBe(false);
         expect(internals.spaces.has('area__board')).toBe(false);
+    });
+
+    it('tells its voice that a meeting room is somewhere it can never answer, so no microphone is taken there', () => {
+        const { internals } = setup(true);
+        internals.startVoice();
+        const inner = internals as unknown as { meeting: unknown; voice: { canAnswerIn(space: string): boolean } };
+        inner.meeting = { owns: (space: string) => space === 'area__board', reset: () => undefined };
+        expect(inner.voice.canAnswerIn('area__board')).toBe(false);
+        expect(inner.voice.canAnswerIn('proximity-1')).toBe(true);
     });
 
     it('keeps the meeting room away from the bot\'s behaviour and chat: it only takes part in the audio', async () => {

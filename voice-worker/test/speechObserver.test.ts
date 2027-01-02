@@ -1079,6 +1079,9 @@ describe('beside a real conversation', () => {
         const r = await startRig({ recognizer: new FakeEars(['Actually which of them replied this week']).factory, input: (f) => heard.push(f.pcm16k.length), speechObserver });
         rigs.push(r);
         r.calls.spaceUsers(r.game.spaceName, [{ spaceUserId: 'alice', uuid: 'uuid-alice', tags: [], name: 'alice' } as never]);
+        // The same permitted, addressed conversation on both paths, without external services.
+        r.calls.canPostSpeech = (space, id) => space === r.game.spaceName && id === 'alice';
+        r.calls.checkAddressed = async () => ({ outcome: 'send', reason: 'addressed' });
         const alice = new FakeHuman('alice');
         humans.push(alice);
         r.game.humans.set('alice', alice);

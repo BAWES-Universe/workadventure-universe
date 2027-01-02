@@ -278,9 +278,9 @@ class RawBot {
         return this.of('playback.progress', sessionId).find((m) => m.segmentId === segmentId && m.finished);
     }
 
-    async join(sessionId: string, human: FakeHuman, epoch = 1): Promise<void> {
+    async join(sessionId: string, human: FakeHuman, epoch = 1, languages?: string[]): Promise<void> {
         this.humans.set(`${sessionId}/${human.id}`, human);
-        this.send({ type: 'lane.open', sessionId, participantId: human.id, epoch });
+        this.send({ type: 'lane.open', sessionId, participantId: human.id, epoch, languages });
         human.deliver = (signal) => this.send({ type: 'lane.signal', sessionId, participantId: human.id, epoch, signal: JSON.parse(signal) });
         for (const signal of await human.offer()) this.send({ type: 'lane.signal', sessionId, participantId: human.id, epoch, signal: JSON.parse(signal) });
         await waitFor('the audio connection', () => this.of('participant.join', sessionId).some((m) => m.participantId === human.id));
@@ -476,15 +476,50 @@ describe('two bubbles with two different connectors', () => {
         await bot.join('s1', short);
         await bot.join('s2', plain);
 
-        // Both talk for just over 5 seconds: only the bubble that named 5 seconds is cut
+        // The cap counts audio, not wall time. A 20 ms microphone timer can run late on Windows.
         short.startMic(440);
         plain.startMic(440);
-        await sleep(5600);
+        const capped = () => bot.of('user.turn', 's1').find((t) => t.outcome === 'lost' && t.reason === 'cap');
+        await waitFor('the short bubble\'s stretch to be cut', () => !!capped(), 5600 + 6000);
         short.stopMic();
         plain.stopMic();
-        await waitFor('the short bubble\'s stretch to be cut', () => bot.of('user.turn', 's1').some((t) => t.outcome === 'lost' && t.reason === 'cap'), 6000);
+        expect(capped()?.audioMs).toBe(5000);
         await waitFor('the plain bubble\'s words', () => bot.of('user.turn', 's2').some((t) => t.outcome === 'final'), 6000);
         expect(bot.of('user.turn', 's2').some((t) => t.reason === 'cap')).toBe(false);
+        expect(bot.violations).toEqual([]);
+    }, 30000);
+
+    it('fixes the speaker hints at turn open, ignoring stale updates and keeping a fixed language alone', async () => {
+        const seen: (readonly string[] | undefined)[] = [];
+        const ears = new FakeEars(['one', 'two', 'three']);
+        const hearing: RecognitionConnector = {
+            listen: (settings, events) => {
+                seen.push(settings.languages);
+                return ears.factory(events);
+            },
+        };
+        const { bot } = await start(new ConnectorRegistry().registerRecognition('ears', hearing));
+        const alice = new FakeHuman('alice');
+        const bob = new FakeHuman('bob');
+        humans.push(alice, bob);
+        open(bot, 's1', { recognition: recognition('ears', KEY_A) });
+        open(bot, 's2', { recognition: { ...recognition('ears', KEY_A), language: 'fr-CA' } });
+        await waitFor('sessions', () => bot.of('session.start').length === 2);
+        await bot.join('s1', alice, 1, ['ar']);
+        await bot.join('s2', bob, 1, ['en']);
+        alice.startMic(440);
+        await waitFor('turn opened', () => seen.length === 1);
+        bot.send({ type: 'recognition.languages', sessionId: 's1', participantId: 'alice', epoch: 1, languages: ['ar', 'de'] });
+        bot.send({ type: 'recognition.languages', sessionId: 's1', participantId: 'alice', epoch: 2, languages: ['it'] });
+        alice.stopMic();
+        await waitFor('first turn', () => bot.of('user.turn', 's1').length === 1, 6000);
+        alice.startMic(440);
+        await waitFor('second turn', () => seen.length === 2);
+        alice.stopMic();
+        bob.startMic(440);
+        await waitFor('fixed turn', () => seen.length === 3);
+        bob.stopMic();
+        expect(seen).toEqual([['ar'], ['ar', 'de'], ['fr']]);
         expect(bot.violations).toEqual([]);
     }, 30000);
 

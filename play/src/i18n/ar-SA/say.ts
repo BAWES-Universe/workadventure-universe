@@ -117,6 +117,9 @@ const say: DeepPartial<Translation["say"]> = {
             mayStillHear: "قد يظل {bot} يسمعك",
         },
         listen: {
+            resumeHint: "توقّف الاستماع. افتح خيارات الصوت واضغط على «تابِع الحديث».",
+            micHint: "ميكروفونك مغلق. شغّله للتحدث.",
+            nameHint: "لم يصلك رد؟ قل «{bot}» أولًا.",
             pausedOthers: "الاستماع متوقف · انضمّ آخرون",
             notListening: "لا يستمع",
             failed: "تعذّر البدء · تحقّق من اتصالك",

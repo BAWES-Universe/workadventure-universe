@@ -43,9 +43,11 @@ afterEach(async () => {
 });
 
 describe('listening in a group (round 8), peer-to-peer', () => {
-    it('stops taking a microphone when a friend joins, takes it again once the person asks and the worker confirms, and stops on request', async () => {
+    it('keeps taking a microphone when a friend joins (it listens for its name), stops on the person\'s own Stop, and takes it again once they ask and the worker confirms', async () => {
         const r = await rig();
         r.calls.groupGate = true;
+        // The check that a line is for the bot is always set where the group rule is on (BotClient sets both)
+        r.calls.hears = () => false;
         const granted: string[] = [];
         r.calls.onListenGranted = (_space, person) => granted.push(person);
         const alice = human('alice');
@@ -55,31 +57,34 @@ describe('listening in a group (round 8), peer-to-peer', () => {
         alice.startMic();
         await waitFor('microphone audio', () => r.worker.counters.get('frames_heard') >= 10);
 
-        // Bob joins the bubble: alice's microphone is not taken any more
+        // Bob joins the bubble: no tap is needed, alice's microphone is still taken and nobody is told it went off
         r.calls.spaceUserJoined(r.game.spaceName, { spaceUserId: 'bob', uuid: 'uuid-bob', tags: [], name: 'bob' } as never);
         await sleep(150);
         const heard = r.worker.counters.get('frames_heard');
-        await sleep(300);
-        expect(r.worker.counters.get('frames_heard')).toBe(heard);
-        expect(r.game.listens.filter(([to]) => to === 'alice').pop()?.[1]).toEqual({ state: 'off', reason: 'others_joined' });
+        await waitFor('her microphone to keep arriving', () => r.worker.counters.get('frames_heard') > heard + 10);
+        expect(r.game.listens.some(([to, l]) => to === 'alice' && l.state === 'off')).toBe(false);
+        expect(r.game.listens.filter(([to]) => to === 'alice').pop()?.[1]).toMatchObject({ state: 'on' });
+        expect(granted).toEqual([]);
 
-        // She asks the bot to keep listening: the worker confirms for her connection, and her microphone is taken again
+        // She stops it herself: the worker confirms for her connection and her microphone is not taken any more
         const ask = (listen: string) =>
             r.calls.handlePrivateEvent(privateEvent(r.game, 'alice', { $case: 'voiceModeChoice', voiceModeChoice: { mode: 'talk', listen } }));
-        ask('keep');
-        await waitFor('the confirmation', () => r.fromWorker.some((m) => m.type === 'mode.ack' && m.participantId === 'alice'));
-        const ack = r.fromWorker.find((m) => m.type === 'mode.ack')!;
-        expect(ack).toMatchObject({ mode: 'talk', path: 'lane', epoch: 1 });
-        await waitFor('her microphone again', () => r.worker.counters.get('frames_heard') > heard + 10);
-        expect(r.game.listens.filter(([to]) => to === 'alice').pop()?.[1]).toEqual({ state: 'on', reason: '' });
-        expect(granted).toEqual(['alice']);
-
-        // And stops
         ask('stop');
         await waitFor('the stop to be confirmed', () => r.game.listens.filter(([to]) => to === 'alice').pop()?.[1].state === 'off');
+        await waitFor('the stop confirmation from the worker', () => r.fromWorker.some((m) => m.type === 'mode.ack' && m.participantId === 'alice'));
         const after = r.worker.counters.get('frames_heard');
         await sleep(300);
         expect(r.worker.counters.get('frames_heard')).toBe(after);
+        expect(granted).toEqual([]);
+
+        // She asks it to keep listening again: confirmed by the worker, her microphone is taken again
+        const acks = r.fromWorker.filter((m) => m.type === 'mode.ack').length;
+        ask('keep');
+        await waitFor('the confirmation', () => r.fromWorker.filter((m) => m.type === 'mode.ack').length > acks);
+        const ack = r.fromWorker.filter((m) => m.type === 'mode.ack').pop()!;
+        expect(ack).toMatchObject({ participantId: 'alice', mode: 'talk', path: 'lane' });
+        await waitFor('her microphone again', () => r.worker.counters.get('frames_heard') > after + 10);
+        expect(r.game.listens.filter(([to]) => to === 'alice').pop()?.[1]).toEqual({ state: 'on', reason: '' });
         expect(granted).toEqual(['alice']);
         expect(r.violations).toEqual([]);
     });

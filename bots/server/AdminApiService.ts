@@ -4,6 +4,7 @@
  * This service tracks bot configuration and usage across rooms, worlds, and universes.
  */
 
+import { addressDecision, type AddressDecision, type AddressInput } from '../voice/AddressedSpeech';
 import type { RedeemedTurn } from '../devices/types';
 import { randomUUID } from 'crypto';
 import axios, { type AxiosResponse } from 'axios';
@@ -2858,6 +2859,21 @@ export class AdminApiService {
         return { Authorization: `Bearer ${botServiceToken}` };
     }
 
+    /** Orbit owns the measured decision deadline. The existing voice transport ceiling only bounds a hung request. */
+    async checkAddressed({ line, brickName, people, askedQuestion, secondsSinceReply }: AddressInput, signal: AbortSignal, timeoutMs: number): Promise<AddressDecision> {
+        try {
+            const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/voice/addressed'),
+                { line, brickName, people, askedQuestion, secondsSinceReply },
+                { headers: { ...this.voiceHeaders(), 'Cache-Control': 'no-store' }, timeout: timeoutMs, signal, maxRedirects: 0 }
+            );
+            return addressDecision(response.data);
+        } catch (error) {
+            // Axios errors include the request body and authorization. Do not log, throw or attach them to telemetry.
+            const timeout = axios.isAxiosError(error) && (error.code === 'ETIMEDOUT' || error.code === 'ECONNABORTED');
+            return { outcome: 'review', reason: timeout ? 'timeout' : 'unavailable' };
+        }
+    }
+
     /**
      * Uses the one-time ticket of a turn spoken on a linked device (POST /api/devices/turns/redeem): whose turn it is, for which
      * Brick. Null when the ticket is no good; throws when Orbit can't be asked.
@@ -2949,11 +2965,12 @@ export class AdminApiService {
     }
 
     /** What a voice bot speaks with now. Null when Orbit does not know the bot. */
-    async getVoiceActive(botId: string, timeoutMs: number): Promise<VoiceActiveAnswer | null> {
+    async getVoiceActive(botId: string, timeoutMs: number, options: { recheck?: boolean } = {}): Promise<VoiceActiveAnswer | null> {
         try {
             const response: AxiosResponse<VoiceActiveAnswer> = await axios.get(resolveAdminApiEndpoint(this.adminApiUrl, `api/bots/${encodeURIComponent(botId)}/voice/active`), {
                 headers: { ...this.voiceHeaders(), 'Cache-Control': 'no-store' },
                 timeout: timeoutMs,
+                ...(options.recheck === false ? { params: { recheck: 0 } } : {}),
             });
             return response.data;
         } catch (error) {

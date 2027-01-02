@@ -41,11 +41,18 @@ import {
     silencedVoiceBotsStore,
     soundBlockedStore,
     trackVoiceSpace,
+    voiceLanguages,
     voiceBotSpaceUserIdsStore,
     voiceChoiceStore,
     watchBotAudio,
 } from "../VoiceBots";
 import type { BotVoiceStatus } from "../VoiceMode";
+
+it("prefers the game before the browser, deduplicates base codes and never supplies a default pair", () => {
+    expect(voiceLanguages("AR-sa", ["en_US", "ar", "en-GB", "fr-FR", "bad locale"])).toEqual(["ar", "en", "fr"]);
+    expect(voiceLanguages("", [])).toEqual([]);
+    expect(voiceLanguages("ja", ["es", "de", "ru", "it", "el"])).toEqual(["ja", "es", "de", "ru", "it"]);
+});
 
 const user = (spaceUserId: string, extra: Partial<SpaceUserExtended> = {}): SpaceUserExtended =>
     ({
@@ -462,7 +469,13 @@ describe("Stop speaking (round 8)", () => {
         t.emitted.length = 0;
         get(currentVoiceSpaceStore)?.stopSpeaking("b1");
         expect(t.emitted).toEqual([
-            [{ $case: "voiceModeChoice", voiceModeChoice: { mode: "talk", listen: "", stopSpeaking: "r1" } }, "b1"],
+            [
+                {
+                    $case: "voiceModeChoice",
+                    voiceModeChoice: { mode: "talk", listen: "", stopSpeaking: "r1", languages: [] },
+                },
+                "b1",
+            ],
         ]);
         expect(get(currentVoiceSpaceStore)?.bot?.speaking).toBeUndefined();
         // Nothing is being said: nothing is sent

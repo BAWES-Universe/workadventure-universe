@@ -256,10 +256,12 @@ describe.skipIf(!serverUp)('a voice bot in a LiveKit bubble', () => {
         expect(r.worker.counters.get('room_resubscribe_retries')).toBe(0);
     }, 30_000);
 
-    it('in a group, subscribes to a person\'s microphone only after they ask the bot to keep listening, and confirms it for the room (round 8)', async () => {
+    it('in a group, takes everyone\'s microphone without a tap, drops a person who stops it, and takes them again once they ask and the worker confirms (round 8)', async () => {
         const r = await startRig();
         rigs.push(r);
         r.calls.groupGate = true;
+        // The check that a line is for the bot is always set where the group rule is on (BotClient sets both)
+        r.calls.hears = () => false;
         const roomName = r.game.spaceName;
         const alice = await person('room_alice').join(roomName);
         await alice.publishAudio(TrackSource.SOURCE_MICROPHONE);
@@ -268,19 +270,24 @@ describe.skipIf(!serverUp)('a voice bot in a LiveKit bubble', () => {
         r.calls.spaceUsers(r.game.spaceName, [roster('room_alice'), roster('room_bob')]);
         await invite(r, roomName);
         await waitFor('the bot to be in the room', () => roomUp(r));
-        await sleep(500);
-        expect(r.worker.roomSubscriptions()).toEqual([]);
+        // Nobody had to tap: both microphones are taken, and nobody is told it is off
+        await waitFor('both to be heard', () => r.worker.roomSubscriptions().map((s) => s.identity).sort().join() === 'room_alice,room_bob');
+        expect(r.game.listens.some(([, l]) => l.state === 'off')).toBe(false);
 
-        r.calls.handlePrivateEvent(privateEvent(r.game, 'room_alice', { $case: 'voiceModeChoice', voiceModeChoice: { mode: 'talk', listen: 'keep' } }));
-        await waitFor('alice to be heard', () => r.worker.roomSubscriptions().map((s) => s.identity).join() === 'room_alice');
-        await waitFor('the confirmation', () => r.game.listens.some(([to, l]) => to === 'room_alice' && l.state === 'on'));
-        expect(r.fromWorker.find((m) => m.type === 'mode.ack')).toMatchObject({ participantId: 'room_alice', path: 'room', mode: 'talk' });
-
-        r.calls.handlePrivateEvent(privateEvent(r.game, 'room_alice', { $case: 'voiceModeChoice', voiceModeChoice: { mode: 'talk', listen: 'stop' } }));
-        await waitFor('alice to be dropped', () => r.worker.roomSubscriptions().length === 0);
+        const ask = (who: string, listen: string) =>
+            r.calls.handlePrivateEvent(privateEvent(r.game, who, { $case: 'voiceModeChoice', voiceModeChoice: { mode: 'talk', listen } }));
+        ask('room_alice', 'stop');
+        await waitFor('alice to be dropped', () => r.worker.roomSubscriptions().map((s) => s.identity).join() === 'room_bob');
         await waitFor('the stop to be confirmed', () => r.game.listens.filter(([to]) => to === 'room_alice').pop()?.[1].state === 'off');
+
+        const acks = r.fromWorker.filter((m) => m.type === 'mode.ack').length;
+        ask('room_alice', 'keep');
+        await waitFor('alice to be heard again', () => r.worker.roomSubscriptions().map((s) => s.identity).sort().join() === 'room_alice,room_bob');
+        await waitFor('the confirmation', () => r.game.listens.filter(([to]) => to === 'room_alice').pop()?.[1].state === 'on');
+        expect(r.fromWorker.filter((m) => m.type === 'mode.ack').length).toBeGreaterThan(acks);
+        expect(r.fromWorker.filter((m) => m.type === 'mode.ack').pop()).toMatchObject({ participantId: 'room_alice', path: 'room', mode: 'talk' });
         expect(r.violations).toEqual([]);
-    });
+    }, 30_000);
 
     it('does not hear anyone when the mode does not listen, and plays nothing to a mode that does not play', async () => {
         const r = await startRig();

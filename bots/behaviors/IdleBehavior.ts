@@ -375,7 +375,7 @@ export class IdleBehavior extends BaseBehavior {
         const spoken = this.bot.saidOutLoud?.(spaceName, senderId) === true;
         const botId = this.bot.getBotId();
         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-            console.log(`[IdleBehavior] onChatMessage: botId=${botId}, senderId=${senderId}, message="${message}", spaceName=${spaceName}`);
+            console.log(`[IdleBehavior] onChatMessage: botId=${botId}, senderId=${senderId}, characters=${message.length}, spaceName=${spaceName}`);
         }
 
         // Save the original message for persistence — augmented version

@@ -2771,6 +2771,8 @@ const chat: BaseTranslation = {
     voiceDraft: {
         onlyYou: "Only you see this",
         lost: "Some of your words didn't come through. Nothing was sent.",
+        checking: "Checking if this is for {bot}…",
+        uncertain: "Were you talking to {bot}? Only you can see this.",
         edit: "Edit",
         send: "Send",
         discard: "Discard",

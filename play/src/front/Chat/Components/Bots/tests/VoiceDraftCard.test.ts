@@ -76,8 +76,8 @@ describe("the card for what a voice bot hears you say", () => {
         (target.querySelector("[data-testid=voiceDraftEdit]") as HTMLButtonElement).click();
         (target.querySelector("[data-testid=voiceDraftSend]") as HTMLButtonElement).click();
         (target.querySelector("[data-testid=voiceDraftDiscard]") as HTMLButtonElement).click();
-        expect(onEdit).toHaveBeenCalledWith("1-1");
-        expect(onSend).toHaveBeenCalledWith("1-1");
-        expect(onDiscard).toHaveBeenCalledWith("1-1");
+        expect(onEdit).toHaveBeenCalledWith("1-1", draft("lost", "words").botId);
+        expect(onSend).toHaveBeenCalledWith("1-1", draft("lost", "words").botId);
+        expect(onDiscard).toHaveBeenCalledWith("1-1", draft("lost", "words").botId);
     });
 });
