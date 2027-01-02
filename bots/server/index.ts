@@ -10,7 +10,7 @@
  */
 
 import "./instrument";
-import { HeldStore, QuietHolds } from './QuietHolds';
+import { HeldOnce, HeldStore } from './HeldOnce';
 import { answerHeldQuestion } from './HeldQuestion';
 import { installAxiosErrorRedaction } from "./redactAxiosErrors";
 import { installEmailRedaction } from "./redactEmails";
@@ -338,21 +338,17 @@ async function setupMatrix(): Promise<void> {
             void (await (matrixBridge ? matrixBridge.sendAsBrick(botId, sendIt) : sendIt()));
         },
     };
-    const quietHolds = new QuietHolds(
+    // A paused goal or task is said once for that pause
+    const heldOnce = new HeldOnce(
         new HeldStore(() => botRegistry.evidenceClient()),
-        async (brick, owner) => {
-            const settings = await adminApiService.brickItemSettings(brick, owner);
-            return settings.ok ? settings.timeZone : null;
-        },
         Date.now,
-        // A server that was never given a shared store sends its notices as before, without a summary line; one that has a store that is down waits for it
+        // A server that was never given a shared store sends its notices as before; one that has a store that is down waits for it
         () => botRegistry.sharedStoreExpected(),
         (brick, owner) => adminApiService.listBrickItems(brick, owner)
     );
     matrixBridge = new MatrixDmBridge(matrixConfig, matrixClient, {
         approvals,
         getBotConfig: (botId, fresh) => dmReplyService.getBotConfig(botId, fresh),
-        quietHolds,
         heldQuestion: (brick, owner, text) => answerHeldQuestion(adminApiService, brick, owner, text),
         checkAccess: (botId, chatId) => adminApiService.checkDmAccess(botId, chatId),
         appConnected: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).some((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected),
@@ -447,7 +443,7 @@ async function setupMatrix(): Promise<void> {
     // Reminders (#2002): what Orbit says is due is said in the owner's own chat with their Brick
     brickRunner = new BrickRunner(
         {
-            quietHolds,
+            heldOnce,
             claimDue: (kinds) => adminApiService.claimDueItems(kinds),
             checkRun: (runId, attempt, paidBy) => adminApiService.checkItemRun(runId, attempt, paidBy),
             keepDelivered: (runId, eventId, report) => adminApiService.keepItemDelivered(runId, eventId, report),
