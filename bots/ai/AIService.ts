@@ -2898,7 +2898,7 @@ export class AIService {
                         const early = this.beginEarly(beganNow.filter(call => canAnnounce(call.name)), begunCallIds, begunOpen, toolServerMap);
                         if (early.length) yield {content: '', done: false, toolSteps: early};
                     }
-                    if (chunk.done && begunOpen.size > 0) yield {content: '', done: false, toolStepResults: this.endUnfinished(begunOpen)};
+                    if (chunk.done && begunOpen.size > 0) yield {content: '', done: false, toolStepResults: this.endUnfinished(begunOpen, abortSignal?.aborted)};
 
                     // A call whose name is known has begun, though its arguments are still coming in (an artifact's whole
                     // page can take a minute): the steps line starts now instead of when they are complete.
@@ -3476,7 +3476,7 @@ export class AIService {
                                         const earlyNext = this.beginEarly(beganNext.filter(call => canAnnounce(call.name)), begunCallIds, begunOpen, toolServerMap);
                                         if (earlyNext.length) yield {content: '', done: false, toolSteps: earlyNext};
                                     }
-                                    if (resultChunk.done && begunOpen.size > 0) yield {content: '', done: false, toolStepResults: this.endUnfinished(begunOpen)};
+                                    if (resultChunk.done && begunOpen.size > 0) yield {content: '', done: false, toolStepResults: this.endUnfinished(begunOpen, abortSignal?.aborted)};
                                     const begunNext = this.beginSteps(toolCallAccumulator, toolServerMap, canAnnounce);
                                     if (begunNext.length) yield {content: '', done: false, toolSteps: begunNext};
                                     if (resultChunk.done) {
@@ -6506,7 +6506,7 @@ ${toolsOffClosing()}`;
         // One draft step at a time: two parts written in one round must not overwrite each other
         const run = await withDraftLock(scope, async (): Promise<ArtifactToolRun> => {
             // Stopped while this waited behind another write: nothing more is started (#2346)
-            if (where.signal?.aborted && writesArtifact(name)) return { result: { error: 'They stopped the reply, so nothing was saved from this call.' } };
+            if (where.signal?.aborted && writesArtifact(name)) return { result: { error: 'They stopped the reply, so nothing was saved from this call.', cancelled: true } };
             return runArtifactTool(name, args, {
             ...(where.drafts && known ? { drafts: { store: this.artifactDrafts, scope, turn: where.drafts } } : {}),
             ...(where.drafts && !known ? { noDrafts: true } : {}),
@@ -8458,8 +8458,8 @@ ${toolsOffClosing()}`;
      * A provider's stream ended: the calls it said had begun that never came complete did not run, so their steps end as not done
      * (otherwise the reply's end would count them as done, since a running step's result is taken as used).
      */
-    private endUnfinished(openIds: Set<string>): Array<{ id: string; ok: false; note: string }> {
-        const ended = Array.from(openIds, (id) => ({ id, ok: false as const, note: 'Not run: the reply was cut off before it was ready' }));
+    private endUnfinished(openIds: Set<string>, cancelled?: boolean): Array<{ id: string; ok: false; note: string; cancelled?: true }> {
+        const ended = Array.from(openIds, (id) => ({ id, ok: false as const, note: 'Not run: the reply was cut off before it was ready', ...(cancelled ? { cancelled: true as const } : {}) }));
         openIds.clear();
         return ended;
     }

@@ -220,13 +220,32 @@ describe('ToolSteps', () => {
         expect(steps.field()).toMatchObject({ state: 'stopped', steps: [{ state: 'failed' }] });
     });
 
+    it.each([
+        ["the person's own Stop: it neither failed nor ran to the end", true, 'running', 'Using Generate music', undefined],
+        ['a reply that failed: it did not work', false, 'failed', 'Used Generate music', 'Tool call cancelled: generate_music'],
+    ])('a call cut short by %s', (_name, byPerson, state, said, note) => {
+        const steps = new ReplySteps();
+        steps.start([
+            describeStep({ id: 'a', name: 'generate_music', arguments: { prompt: 'lofi' } }),
+            describeStep({ id: 'b', name: 'generate_music', arguments: { prompt: 'jazz' } }),
+        ]);
+        const cut = { error: 'Tool call cancelled: generate_music', outcome: 'uncertain', cancelled: true };
+        // The other really did not work, before the Stop: that stays
+        steps.finish([resultOf('a', cut), resultOf('b', { error: 'daily limit reached' })]);
+        steps.stop(Date.now(), byPerson);
+        const field = steps.field();
+        expect(field.steps[0]).toMatchObject({ state, done: said });
+        expect(field.steps[0].note).toBe(note);
+        expect(field.steps[1]).toMatchObject({ state: 'failed', note: 'daily limit reached' });
+    });
+
     it('shows a call that may have run as no answer, not as a failure (#1692)', () => {
         const noAnswer = { error: 'No answer. May have finished', outcome: 'uncertain', hint: 'Do not call this tool again' };
         const notSent = { error: "Couldn't reach it. Nothing ran", outcome: 'not_sent', hint: 'Trying again is safe' };
         const cancelled = { error: 'Tool call cancelled: generate_music', outcome: 'uncertain', cancelled: true };
         expect(resultOf('a', noAnswer)).toEqual({ id: 'a', ok: false, unknown: true, note: 'No answer. May have finished' });
         expect(resultOf('b', notSent)).toEqual({ id: 'b', ok: false, note: "Couldn't reach it. Nothing ran" });
-        expect(resultOf('c', cancelled)).toEqual({ id: 'c', ok: false, note: 'Tool call cancelled: generate_music' });
+        expect(resultOf('c', cancelled)).toEqual({ id: 'c', ok: false, cancelled: true, note: 'Tool call cancelled: generate_music' });
 
         const steps = new ReplySteps();
         steps.start([
