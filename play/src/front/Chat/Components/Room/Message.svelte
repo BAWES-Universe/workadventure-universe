@@ -21,6 +21,7 @@
     import BrickWorkCard from "../../Bricks/BrickWorkCard.svelte";
     import BrickWorkedWith from "../../Bricks/BrickWorkedWith.svelte";
     import ArtifactCardView from "../../../Artifacts/ArtifactCardView.svelte";
+    import DiscoverNoticeText from "../../Bricks/DiscoverNoticeText.svelte";
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
     import { bodyShownWithCard, previewedLinkOf } from "../../LinkPreview/ChatLinkKind";
@@ -444,7 +445,9 @@
                     {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
                         <MessageForwarded forwarded={$content.forwarded} part="label" />
                     {/if}
-                    {#if artifactCard}
+                    {#if message.discoverNotice}
+                        <DiscoverNoticeText notice={message.discoverNotice} />
+                    {:else if artifactCard}
                         <div class="artifact-card-holder">
                             <ArtifactCardView
                                 card={artifactCard}

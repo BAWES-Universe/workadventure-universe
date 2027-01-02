@@ -4,7 +4,7 @@ import type { MapStore } from "@workadventure/store-utils";
 import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import type { AnswersCard } from "@workadventure/shared-utils/src/AnswerSetting";
-import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
+import type { AppOffer, BrickOffer, DiscoverNotice, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
 import type { BrickWorkNote } from "../Bricks/BrickWork";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
@@ -302,6 +302,8 @@ export interface ChatMessage {
      * card above the message box with one button, "Start a new job". Nothing was started.
      */
     newJobOffer?: { title: string; ask?: true; running?: string };
+    /** Set on a Brick's one message about a page Discover turned down: its words are drawn in the reader's language, with its buttons. */
+    discoverNotice?: DiscoverNotice;
     /** Set when a bot's direct message is a card that waits for one answer (#1657): pinned above the message box while
      * it waits, then drawn in the chat as it ended. The bot server edits the same notice. */
     ask?: Readable<BotAsk | undefined>;

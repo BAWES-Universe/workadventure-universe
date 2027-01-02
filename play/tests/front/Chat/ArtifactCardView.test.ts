@@ -131,6 +131,35 @@ describe("an artifact card in the chat", () => {
         expect(button.classList.contains("open")).toBe(true);
     });
 
+    it("says a version newer than the published one is not published, and asks again once that changes", async () => {
+        api.fetchArtifactPicture.mockResolvedValue({
+            createdAt: new Date().toISOString(),
+            picture: null,
+            newer: true,
+        });
+        const button = mountCard(3);
+        await vi.waitFor(() => expect(button.textContent).toContain("chat.artifacts.cardNotPublished()"));
+
+        // Published: the card on screen asks again by itself
+        api.fetchArtifactPicture.mockResolvedValue({ createdAt: new Date().toISOString(), picture: null });
+        forgetVersionPictures();
+        await vi.waitFor(() => expect(button.textContent).toContain("chat.artifacts.cardUpdatedNow("));
+    });
+
+    it("only the latest card on screen calls its version new", async () => {
+        api.fetchArtifactPicture.mockResolvedValue({
+            createdAt: new Date().toISOString(),
+            picture: null,
+            newer: true,
+        });
+        const of = (version: number) => ({ card: { ...card(version), id: "fixed-page" } });
+        const older = mountCard(6, of(6));
+        await vi.waitFor(() => expect(older.textContent).toContain("chat.artifacts.cardNotPublished()"));
+        const latest = mountCard(7, of(7));
+        await vi.waitFor(() => expect(latest.textContent).toContain("chat.artifacts.cardNotPublished()"));
+        expect(older.textContent).not.toContain("chat.artifacts.cardNotPublished()");
+    });
+
     it("reuses the open window for another card of the same artifact and moves it to that version", async () => {
         const first = mountCard(1);
         first.click();
@@ -188,6 +217,41 @@ describe("an artifact card in the chat", () => {
         afterEach(() => {
             vi.unstubAllGlobals();
             vi.useRealTimers();
+        });
+
+        it("keeps its picture and line while it asks again", async () => {
+            api.fetchArtifactPicture.mockResolvedValue({ ...made(), newer: true });
+            // Its own page: another test's later card of the same page would take the line away
+            const button = mountCard(2, { card: { ...page(2).card, id: "kept-page" } });
+            await show(true);
+            await vi.waitFor(() => expect(image()?.getAttribute("src")).toBe(PICTURE));
+            await vi.waitFor(() => expect(button.textContent).toContain("chat.artifacts.cardNotPublished()"));
+
+            api.fetchArtifactPicture.mockReturnValue(new Promise(() => {}));
+            api.fetchArtifactPicture.mockClear();
+            forgetVersionPictures();
+            await tick();
+            await show(true);
+            await vi.waitFor(() => expect(api.fetchArtifactPicture).toHaveBeenCalled());
+            expect(image()?.getAttribute("src")).toBe(PICTURE);
+            expect(button.textContent).toContain("chat.artifacts.cardNotPublished()");
+        });
+
+        it("keeps the place given back while a card with no picture asks again", async () => {
+            api.fetchArtifactPicture.mockResolvedValue(made(null));
+            vi.useFakeTimers();
+            mountCard(2, page(2));
+            await show(true);
+            await vi.advanceTimersByTimeAsync(45_000);
+            const cover = () => target.querySelector(".cover");
+            expect(cover()?.classList.contains("none")).toBe(true);
+
+            forgetVersionPictures();
+            await tick();
+            expect(cover()?.classList.contains("none")).toBe(true);
+            await show(true);
+            await vi.advanceTimersByTimeAsync(100);
+            expect(cover()?.classList.contains("none")).toBe(true);
         });
 
         it("asks only when the card is on screen, then shows Orbit's image and reads or runs nothing", async () => {

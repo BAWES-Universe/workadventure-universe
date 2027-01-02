@@ -1461,6 +1461,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         cardBy: "{kind} · {by}",
         cardUpdated: "{kind} · آخر تحديث {when}",
         cardUpdatedNow: "{kind} · آخر تحديث الآن",
+        cardNotPublished: "جديد، لم يُنشر",
         cardOpen: "فتح",
         cardAria: "فتح {title}، الإصدار {version}",
         by: "من {maker}",

@@ -113,6 +113,7 @@
     import { loadMyApps } from "../../Bricks/Apps/AppsStore";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import BrickMadeLinks from "../../Bricks/BrickMadeLinks.svelte";
+    import DiscoverNoticeActions from "../../Bricks/DiscoverNoticeActions.svelte";
     import BrickReportLine from "../../Bricks/BrickReportLine.svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
@@ -1880,6 +1881,15 @@
                                     plain={entry.message.local === true}
                                 />
                             {/key}
+                            {#if entry.message.discoverNotice}
+                                <DiscoverNoticeActions
+                                    notice={entry.message.discoverNotice}
+                                    deleted={entry.message.isDeleted}
+                                    send={matrixRoom && newestLive?.id === entry.message.id
+                                        ? (words) => matrixRoom?.sendMessage(words)
+                                        : undefined}
+                                />
+                            {/if}
                             {#if entry.message.brickMade?.length}
                                 <BrickMadeLinks made={entry.message.brickMade} content={entry.message.content} />
                             {/if}

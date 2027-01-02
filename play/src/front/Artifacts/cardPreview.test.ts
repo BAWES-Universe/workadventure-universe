@@ -75,6 +75,16 @@ describe("the picture that belongs to this card", () => {
         await vi.waitFor(() => expect(show).toHaveBeenLastCalledWith(expect.objectContaining({ card: photos.card })));
     });
     it.each([
+        ["with a picture", { card: photos.card, createdAt: "x", newer: true }],
+        ["that gave its place back", { none: true, createdAt: "x", newer: true }],
+    ])("drops the date and line of a card %s once it is refused", async (_, kept) => {
+        fixture.artifact.mockResolvedValue(undefined);
+        const show = vi.fn();
+        const item = { subjectId: "a", version: 1 };
+        dispose = watchPreview(document.createElement("span"), item, undefined, false, show, kept);
+        await vi.waitFor(() => expect(show).toHaveBeenLastCalledWith({ none: true }));
+    });
+    it.each([
         ["refused", undefined, 0],
         ["never made", { picture: null, createdAt: "x" }, 31000],
     ])("says a chat card has no picture once it is %s, not before", async (_, answer, after) => {

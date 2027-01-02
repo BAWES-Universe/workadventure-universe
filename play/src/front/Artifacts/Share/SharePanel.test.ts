@@ -656,6 +656,22 @@ describe("Discover from Share", () => {
         expect(text()).toContain(discoverWords("en-US").uncertain);
     });
 
+    it("goes to the reason when See why is tapped while it is already open, each time", async () => {
+        await show({}, { status: refused });
+        const pageNow = () => byTestId("sharePanel")?.getAttribute("data-page");
+        expect(pageNow()).toBe("main");
+        const tap = async (whyAsked: number) => {
+            panel?.$set({ whyAsked });
+            await flush();
+            expect(pageNow()).toBe("why");
+            document.querySelector<HTMLButtonElement>(".share-panel [data-back]")?.click();
+            await flush();
+            expect(pageNow()).toBe("main");
+        };
+        await tap(1);
+        await tap(2);
+    });
+
     it("says it could not read the reason, and reads it again, when See why was the way in", async () => {
         await show({}, { status: refused, start: "why", readFailsOnce: true });
         expect(byTestId("shareWhy")).toBeNull();
