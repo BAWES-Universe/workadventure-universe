@@ -746,8 +746,8 @@ describe('VoiceCalls: what a person says to the bot', () => {
         expect(signal.aborted).toBe(true);
         finish(yes);
         await Promise.resolve();
-        // A lost worker offers the finished words back for the speaker to send; every other cause takes them away
-        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe(cause === 'worker down' ? 'new' : 'unknown');
+        // A lost worker or a connection opened again offers the finished words back for the speaker to send; the other causes take them away
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe(cause === 'worker down' || cause === 'epoch' ? 'new' : 'unknown');
         const sends = t.game.drafts.filter(([, d]) => d.state === 'final').map(([, d]) => d.text);
         expect(sends).toEqual([]);
     });
