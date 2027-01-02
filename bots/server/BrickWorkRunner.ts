@@ -304,6 +304,8 @@ export class BrickWorkRunner {
                 providerId: brick.providerId,
                 signal,
                 permit,
+                // A tool asks Orbit about its own action below. Asking for a model call here would refuse the answer of the last reply
+                beforeTool: async () => live() && !apps?.waiting(),
                 runTool,
                 usage: { runId: 'work:' + run.id, attempt: run.attempt, userId: run.userId },
                 system: [
@@ -318,6 +320,8 @@ export class BrickWorkRunner {
             .catch(() => null);
         if (!live() || apps?.waiting()) return;
         if (!result) return end('dead_run');
+        // Never tried again: the call was made and may yet be counted, and another try would pay for a second one
+        if (result.ended === 'uncounted') return end('dead_run');
         // A model that cannot use tools says so again on every try: ending it here spends no more model calls, where a retry would repeat the
         // refusal on every lease until the attempt cap. Only this one definitive refusal ends a job, the same rule as the Brick task runner:
         // every error without a status (a timeout, a dropped connection, a broken stream, "busy or rate limited") also carries a refusal text,
