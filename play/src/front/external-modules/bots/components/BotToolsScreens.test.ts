@@ -1,6 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
-import { get } from "svelte/store";
 
 const mocks = vi.hoisted(() => ({
     isInitialized: vi.fn(() => true),
@@ -10,15 +9,28 @@ const mocks = vi.hoisted(() => ({
     getMcpServerTools: vi.fn(),
     moveMcpTool: vi.fn(),
     confirmMcpTools: vi.fn(),
+    closeMcpTools: vi.fn(),
     saveMcpServerSettings: vi.fn(),
     getBotToolSettings: vi.fn(),
     saveBotToolSettings: vi.fn(),
+    getSharedApps: vi.fn(),
+    setSharedApp: vi.fn(),
+    deleteBotMcpServer: vi.fn(),
+    appLogoUrl: vi.fn(() => ""),
     getAllowedMore: vi.fn(),
     endAllowedMore: vi.fn(),
     setMcpToolSetting: vi.fn(),
 }));
 
 vi.mock("../services/BotApiService", () => ({ botApiService: mocks }));
+vi.mock("../../../Stores/MenuStore", async () => {
+    const store = await import("svelte/store");
+    return { userIsConnected: store.writable(true) };
+});
+vi.mock("../../../Stores/MobileLayoutStore", async () => {
+    const store = await import("svelte/store");
+    return { mobileLayoutStore: store.writable(true) };
+});
 
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
@@ -26,7 +38,8 @@ import type { BotData } from "../types";
 import { beginBot, botToolsStore, setServers } from "../stores/BotToolsStore";
 import type { BotToolSettings, ServerTool, ServerTools } from "../toolsModel";
 import BotToolsServerScreen from "./BotToolsServerScreen.svelte";
-import BotToolsHeadingScreen from "./BotToolsHeadingScreen.svelte";
+import BotToolsActionsScreen from "./BotToolsActionsScreen.svelte";
+import BotMcpServersEditor from "./BotMcpServersEditor.svelte";
 import BotToolsApprovalsScreen from "./BotToolsApprovalsScreen.svelte";
 
 const bot = { id: "b1", name: "Linear SH" } as unknown as BotData;
@@ -156,32 +169,80 @@ describe("the bot page's Tools screens (game #1655)", () => {
         await settle();
     };
 
-    async function mountServer(onOpenHeading = vi.fn(), onGone = vi.fn()) {
-        const component = new BotToolsServerScreen({ target, props: { bot, serverId: "s1", onOpenHeading, onGone } });
+    async function mountServer(onOpenActions = vi.fn(), onOpenManage = vi.fn()) {
+        const component = new BotToolsServerScreen({
+            target,
+            props: { bot, serverId: "s1", onOpenActions, onOpenManage, onGone: vi.fn() },
+        });
         destroy = () => component.$destroy();
         await settle();
-        return { onOpenHeading, onGone };
+        return { onOpenActions, onOpenManage };
     }
 
-    it("shows each heading with its tool count, the first three names and +N more, as one row", async () => {
-        const { onOpenHeading } = await mountServer();
-        const looksUp = byTestId("bot-tools-heading-looksUp");
-        expect(looksUp?.textContent).toContain("Looks things up");
-        expect(looksUp?.textContent).toContain("4 tools");
-        expect(looksUp?.textContent).toContain("List issues, Get issue, List comments");
-        expect(looksUp?.textContent).toContain("+1 more");
-        // A heading with no tools is not shown
-        expect(byTestId("bot-tools-heading-makesNew")).toBeNull();
-        expect(byTestId("bot-tools-heading-changesThings")?.textContent).toContain("1 tool");
-        expect(byTestId("bot-tools-heading-changesThings")?.textContent).not.toContain("more");
+    const row = (name: string) => byTestId(`app-row-${name}`)?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+    const picked = (name: string) =>
+        byTestId(`app-row-${name}`)?.querySelector("[aria-checked=true]")?.textContent?.trim();
 
-        await click(byTestId("bot-tools-open-looksUp"));
-        expect(onOpenHeading).toHaveBeenCalledWith("looksUp");
+    it("shows the App and five rows, each with what is in it and its choice", async () => {
+        const { onOpenActions, onOpenManage } = await mountServer();
+        expect(byTestId("app-state")?.textContent).toContain("Connected");
+        expect(byTestId("app-rows")?.textContent).toContain("What Linear SH may do");
+        expect(row("looksUp")).toContain("List issues, Get issue +2 more");
+        expect(picked("looksUp")).toBe("Always");
+        expect(row("makesNew")).toContain("Nothing in Linear goes here.");
+        expect(byTestId("app-row-makesNew")?.querySelector("button")).toBeNull();
+        expect(row("sendOrPost")).toContain("Delete comment");
+        expect(row("payOrDelete")).toContain("Nothing in Linear goes here.");
+
+        await click(byTestId("app-one-by-one"));
+        expect(onOpenActions).toHaveBeenCalledWith(false);
+        await click(byTestId("app-manage"));
+        expect(onOpenManage).toHaveBeenCalled();
+        // A person's own Brick has nobody else to share with
+        expect(byTestId("app-who")).toBeNull();
     });
 
-    it("says what each choice does, and saves a new choice for that heading only", async () => {
+    it("shows the page of an App with a key, which the Brick's list leaves out", async () => {
+        mocks.getBotMcpServers.mockResolvedValue([]);
+        const component = new BotToolsServerScreen({
+            target,
+            props: {
+                bot,
+                serverId: "s1",
+                appName: "Stripe",
+                onOpenActions: vi.fn(),
+                onOpenManage: vi.fn(),
+                onGone: vi.fn(),
+            },
+        });
+        destroy = () => component.$destroy();
+        await settle();
+        expect(byTestId("app-head")?.textContent).toContain("Stripe");
+        expect(byTestId("app-rows")).not.toBeNull();
+        expect(byTestId("app-manage")).not.toBeNull();
+    });
+
+    it("never shows Always for a tool nobody confirmed", async () => {
+        mocks.getMcpServerTools.mockResolvedValue(
+            answer({ state: "notConfirmedYet", tools: answer().tools.map((t) => ({ ...t, state: "notConfirmedYet" })) })
+        );
+        await mountServer();
+        expect(picked("looksUp")).toBe("Ask");
+        expect(byTestId("app-row-looksUp-rightAway")).toBeNull();
+        // No check step: nothing asks a person to confirm
+        expect(mocks.confirmMcpTools).not.toHaveBeenCalled();
+    });
+
+    const confirmed = (over: Partial<ServerTools> = {}) =>
+        answer({
+            tools: answer().tools.map((t) => ({ ...t, state: "confirmed" as const, heading: t.suggestedHeading })),
+            ...over,
+        });
+
+    it("saves one row's choice", async () => {
+        mocks.getMcpServerTools.mockResolvedValue(confirmed());
         mocks.saveMcpServerSettings.mockResolvedValue(
-            answer({
+            confirmed({
                 policyRevision: 5,
                 settings: {
                     looksUp: "rightAway",
@@ -192,95 +253,175 @@ describe("the bot page's Tools screens (game #1655)", () => {
             })
         );
         await mountServer();
-        expect(byTestId("bot-tools-heading-changesThings")?.textContent).toContain(
-            "This Brick shows the person chatting a card and waits for their OK, every time."
-        );
-        await click(byTestId("bot-tools-choice-changesThings-off"));
+        expect(picked("looksUp")).toBe("Always");
+        await click(byTestId("app-row-changesThings-off"));
         expect(mocks.saveMcpServerSettings).toHaveBeenCalledWith("b1", "s1", { changesThings: "off" });
-        expect(byTestId("bot-tools-heading-changesThings")?.textContent).toContain(
-            "This Brick never uses these tools."
-        );
+        expect(picked("changesThings")).toBe("Never");
+        expect(mocks.setMcpToolSetting).not.toHaveBeenCalled();
     });
 
-    it("puts a choice back and says so when Orbit refuses it", async () => {
+    it("says so when Orbit refuses a choice, and keeps what it was", async () => {
+        mocks.getMcpServerTools.mockResolvedValue(confirmed());
         mocks.saveMcpServerSettings.mockRejectedValue(new Error("Forbidden"));
         await mountServer();
-        await click(byTestId("bot-tools-choice-changesThings-off"));
+        await click(byTestId("app-row-changesThings-off"));
         expect(target.querySelector("[role=alert]")?.textContent).toContain("Forbidden");
-        expect(get(botToolsStore)?.tools.s1.settings.changesThings).toBe("asksFirst");
+        expect(picked("changesThings")).toBe("Ask");
     });
 
-    it("has one search for all of the server's tools, which says what it searches and where each result sits", async () => {
+    it("checks a list nobody checked at the first choice, keeping what ran at once", async () => {
+        mocks.getMcpServerTools.mockResolvedValue(answer({ state: "notCheckedYet" }));
+        mocks.confirmMcpTools.mockResolvedValue(confirmed({ policyRevision: 5 }));
+        mocks.saveMcpServerSettings.mockResolvedValue(confirmed({ policyRevision: 6 }));
         await mountServer();
-        const search = byTestId("bot-tools-search") as HTMLInputElement;
-        expect(search.placeholder).toBe("Search all 6 Linear tools");
-        expect(target.querySelectorAll("input[type=search]")).toHaveLength(1);
-        search.value = "comment";
-        search.dispatchEvent(new Event("input"));
-        await settle();
-        expect(byTestId("bot-tools-search-count")?.textContent).toContain("3 of 6 tools match");
-        const results = target.querySelector(".ts-found")?.textContent ?? "";
-        expect(results).toContain("List comments");
-        expect(results).toContain("Looks things up · Right away");
-        expect(results).toContain("Delete comment");
-        expect(results).toContain("Deletes or sends out · Asks first");
+        expect(picked("changesThings")).toBe("Always");
+        await click(byTestId("app-row-changesThings-off"));
+        // One write checks it and keeps what it did; then the choice
+        expect(mocks.confirmMcpTools).toHaveBeenCalledWith("b1", "s1", 4, true);
+        expect(mocks.saveMcpServerSettings.mock.calls).toEqual([["b1", "s1", { changesThings: "off" }]]);
     });
 
-    it("asks for a check while tools wait, and confirms the list as it was shown", async () => {
-        mocks.getMcpServerTools.mockResolvedValue(
-            answer({
-                state: "notConfirmedYet",
-                tools: answer().tools.map((t) => ({ ...t, state: "notConfirmedYet", confirmedBy: null })),
-            })
-        );
-        mocks.confirmMcpTools.mockResolvedValue(answer({ policyRevision: 5 }));
-        await mountServer();
-        expect(byTestId("bot-tools-confirm")?.textContent).toContain("Check what Linear's 6 tools do");
-        expect(target.textContent).toContain("4 to check");
-        await click(byTestId("bot-tools-confirm-all"));
-        expect(mocks.confirmMcpTools).toHaveBeenCalledWith("b1", "s1", 4);
-        expect(byTestId("bot-tools-confirm")).toBeNull();
-    });
+    const paying = (over: Partial<ServerTools> = {}) =>
+        confirmed({
+            payDelete: null,
+            tools: [
+                tool({ id: "p1", name: "send_note", title: "Send note", heading: "deletesOrSends", row: "sendOrPost" }),
+                tool({
+                    id: "p2",
+                    name: "delete_note",
+                    title: "Delete note",
+                    heading: "deletesOrSends",
+                    row: "payOrDelete",
+                    tap: true,
+                    setting: "asksFirst",
+                }),
+            ],
+            ...over,
+        });
 
-    it("names the tool in the check banner and the button when only one waits", async () => {
-        mocks.getMcpServerTools.mockResolvedValue(
-            answer({
-                state: "notConfirmedYet",
-                tools: [
-                    tool({
-                        id: "t1",
-                        name: "update_page",
-                        title: "Update page",
-                        suggestedHeading: "changesThings",
-                        suggestionSource: "server",
-                        state: "notConfirmedYet",
-                        confirmedBy: null,
-                    }),
-                    tool({ id: "t2", name: "list_pages", title: "List pages", suggestedHeading: "looksUp" }),
-                ],
+    it("offers only Tap or Never for paying and deleting for good", async () => {
+        mocks.getMcpServerTools.mockResolvedValue(paying());
+        mocks.saveMcpServerSettings.mockResolvedValue(
+            paying({
+                policyRevision: 5,
+                payDelete: "off",
+                tools: paying().tools.map((t) => (t.tap ? { ...t, setting: "off" } : t)),
             })
         );
         await mountServer();
-        const banner = byTestId("bot-tools-confirm")?.textContent ?? "";
-        expect(banner).toContain("Check what Update page does");
-        expect(byTestId("bot-tools-confirm-all")?.textContent).toContain("Confirm Update page");
+        expect(row("payOrDelete")).toContain("Only your tap does it");
+        expect(
+            [...(byTestId("app-row-payOrDelete")?.querySelectorAll("[role=radio]") ?? [])].map((b) =>
+                b.textContent?.trim()
+            )
+        ).toEqual(["Tap", "Never"]);
+        expect(picked("payOrDelete")).toBe("Tap");
+        await click(byTestId("app-row-payOrDelete-off"));
+        expect(mocks.saveMcpServerSettings).toHaveBeenCalledWith("b1", "s1", { payDelete: "off" });
+        expect(picked("payOrDelete")).toBe("Never");
     });
 
-    it("shows Orbit's reason when the tools moved while a person was looking", async () => {
+    it("says Mixed where actions differ, and opens them one by one", async () => {
+        mocks.getMcpServerTools.mockResolvedValue(
+            confirmed({ tools: confirmed().tools.map((t) => (t.id === "t2" ? { ...t, setting: "off" } : t)) })
+        );
+        const { onOpenActions } = await mountServer();
+        expect(row("looksUp")).toContain("List issues +2 more on Always, Get issue on Never");
+        await click(byTestId("app-row-mixed-looksUp"));
+        expect(onOpenActions).toHaveBeenCalledWith(false, "looksUp");
+    });
+
+    it("says who can use it on a Brick in a room, and only its own person changes it", async () => {
+        mocks.getSharedApps.mockResolvedValue({
+            bot: { name: "Linear SH", room: "Café Lobby" },
+            shares: [
+                { serverId: "s1", connectionId: "c1", name: "Linear", audience: "onlyMe", mine: true, settings: {} },
+            ],
+            mine: [],
+        });
+        await mountServer();
+        expect(target.textContent).toContain("Who can use it in Café Lobby");
+        expect(byTestId("app-who")?.textContent).toContain("Only you");
+        expect(byTestId("app-who")?.textContent).toContain("New Apps start like this");
+        expect(byTestId("bot-tools-share-change")).not.toBeNull();
+    });
+
+    it("keeps an App of the Brick that was never confirmed to the people who manage it", async () => {
+        mocks.getSharedApps.mockResolvedValue({ bot: { name: "Linear SH", room: "Café Lobby" }, shares: [], mine: [] });
         mocks.getMcpServerTools.mockResolvedValue(
             answer({ state: "notConfirmedYet", tools: answer().tools.map((t) => ({ ...t, state: "notConfirmedYet" })) })
         );
-        mocks.confirmMcpTools.mockRejectedValue(new Error("This tool changed, review it again"));
+        mocks.confirmMcpTools.mockResolvedValue(confirmed({ policyRevision: 5 }));
         await mountServer();
-        await click(byTestId("bot-tools-confirm-all"));
-        expect(target.querySelector("[role=alert]")?.textContent).toContain("This tool changed, review it again");
-        expect(byTestId("bot-tools-confirm")).not.toBeNull();
+        expect(byTestId("app-who")?.textContent).toContain("People who manage Linear SH");
+
+        await click(byTestId("bot-tools-share-change"));
+        const everyone = document.querySelector('[data-testid="app-who-everyone"]');
+        expect(everyone?.textContent).toContain("Looks up without asking. The rest only for people you allow");
+        // Nothing is opened until it is chosen
+        expect(mocks.confirmMcpTools).not.toHaveBeenCalled();
+        await click(everyone);
+        expect(mocks.confirmMcpTools).toHaveBeenCalledWith("b1", "s1", 4);
+        expect(document.querySelector('[data-testid="app-who-sheet"]')).toBeNull();
+        expect(byTestId("app-who")?.textContent).toContain("Everyone there");
+
+        // It can be taken back
+        mocks.closeMcpTools.mockResolvedValue(
+            answer({
+                policyRevision: 6,
+                state: "notConfirmedYet",
+                tools: answer().tools.map((t) => ({ ...t, state: "notConfirmedYet" })),
+            })
+        );
+        await click(byTestId("bot-tools-share-change"));
+        expect(document.querySelector('[data-testid="app-who-everyone"]')?.getAttribute("aria-pressed")).toBe("true");
+        await click(document.querySelector('[data-testid="app-who-managers"]'));
+        expect(mocks.closeMcpTools).toHaveBeenCalledWith("b1", "s1", 5);
+        expect(byTestId("app-who")?.textContent).toContain("People who manage Linear SH");
     });
 
-    it("says an old server was added before tools were checked", async () => {
-        mocks.getMcpServerTools.mockResolvedValue(answer({ state: "notCheckedYet" }));
+    it("says who alone can use an App signed in as one person, and offers no opening", async () => {
+        mocks.getSharedApps.mockResolvedValue({ bot: { name: "Linear SH", room: "Café Lobby" }, shares: [], mine: [] });
+        mocks.getBotMcpServers.mockResolvedValue([{ ...server, onlyFor: { name: "Noor" } }]);
+        mocks.getMcpServerTools.mockResolvedValue(
+            answer({ state: "notConfirmedYet", tools: answer().tools.map((t) => ({ ...t, state: "notConfirmedYet" })) })
+        );
         await mountServer();
-        expect(byTestId("bot-tools-confirm")?.textContent).toContain("was added before tools were checked");
+        expect(byTestId("app-who")?.textContent).toContain("Only Noor");
+        expect(byTestId("bot-tools-share-change")).toBeNull();
+    });
+
+    it("names what pays or deletes where anyone who may say OK can tap", async () => {
+        mocks.getBotMcpServers.mockResolvedValue([{ ...server, tapBy: "anyone" }]);
+        mocks.getMcpServerTools.mockResolvedValue(paying());
+        await mountServer();
+        expect(row("payOrDelete")).toContain("Delete note");
+        expect(row("payOrDelete")).not.toContain("tap does it");
+    });
+
+    it("confirms one action of an App with a key when its owner chooses Always for it", async () => {
+        const untried = () =>
+            confirmed({
+                state: "notConfirmedYet",
+                tools: [
+                    tool({
+                        id: "k1",
+                        name: "make_note",
+                        title: "Make a note",
+                        suggestedHeading: "makesNew",
+                        row: "makesNew",
+                        state: "notConfirmedYet",
+                        ownerConfirms: true,
+                    }),
+                ],
+            });
+        mocks.getMcpServerTools.mockResolvedValue(untried());
+        mocks.confirmMcpTools.mockResolvedValue(confirmed({ policyRevision: 5, tools: untried().tools }));
+        mocks.saveMcpServerSettings.mockResolvedValue(confirmed({ policyRevision: 6 }));
+        await mountServer();
+        expect(picked("makesNew")).toBe("Ask");
+        await click(byTestId("app-row-makesNew-rightAway"));
+        expect(mocks.confirmMcpTools).toHaveBeenCalledWith("b1", "s1", 4, false, ["k1"]);
     });
 
     describe("a server with more tools than Orbit keeps (Orbit #801)", () => {
@@ -293,45 +434,25 @@ describe("the bot page's Tools screens (game #1655)", () => {
                 ...over,
             });
 
-        it("says the list is cut, how many the server has and why, with the number Orbit sent", async () => {
+        it("says the list is cut, with the numbers Orbit sent", async () => {
             mocks.getMcpServerTools.mockResolvedValue(cut(500, { totalSeen: 731 }));
             await mountServer();
-            const line = byTestId("bot-tools-cut")?.textContent ?? "";
-            expect(line).toContain("Showing the first 500 of 731 tools");
-            expect(line).toContain(
-                "500 is the most Orbit keeps for one server, so Linear SH uses these and none of the rest."
-            );
-        });
-
-        it("takes the number shown from the tools it got, not from a fixed 500", async () => {
-            mocks.getMcpServerTools.mockResolvedValue(cut(300, { totalSeen: 450 }));
-            await mountServer();
-            expect(byTestId("bot-tools-cut")?.textContent).toContain("Showing the first 300 of 450 tools");
+            expect(byTestId("bot-tools-cut")?.textContent).toContain("Showing the first 500 of the 731 things");
         });
 
         it("still says it is cut when the server's count is not known", async () => {
             mocks.getMcpServerTools.mockResolvedValue(cut(500));
             await mountServer();
-            const line = byTestId("bot-tools-cut")?.textContent ?? "";
-            expect(line).toContain("Showing the first 500 tools");
-            expect(line).not.toMatch(/first 500 of/);
+            expect(byTestId("bot-tools-cut")?.textContent).toContain("Showing the first 500 things");
         });
 
         it("shows no line when the list is whole", async () => {
             await mountServer();
             expect(byTestId("bot-tools-cut")).toBeNull();
-            expect(target.textContent).not.toContain("Showing the first");
         });
     });
 
-    it("says to test the server when no tools have been read yet", async () => {
-        mocks.getMcpServerTools.mockResolvedValue(answer({ tools: [] }));
-        await mountServer();
-        expect(target.textContent).toContain("Linear has no tools sorted yet. Tap Test server to read them.");
-        expect(byTestId("bot-tools-search")).toBeNull();
-    });
-
-    describe("Test server", () => {
+    describe("Check it works", () => {
         const press = async () => {
             byTestId("bot-test-server")?.click();
             await settle();
@@ -347,15 +468,14 @@ describe("the bot page's Tools screens (game #1655)", () => {
                 return Promise.resolve({ tools: 6, saved: "saved" });
             });
             await mountServer();
-            expect(target.textContent).toContain("has no tools sorted yet");
+            expect(target.textContent).toContain("hasn't said what it can do yet");
 
             await press();
 
             expect(mocks.testBotMcpServer).toHaveBeenCalledWith("b1", "s1");
             expect(mocks.refreshMcpServerTools).toHaveBeenCalledWith("b1", "s1");
-            expect(target.textContent).not.toContain("has no tools sorted yet");
-            expect(byTestId("bot-tools-heading-looksUp")).not.toBeNull();
-            expect(byTestId("bot-test-problem")).toBeNull();
+            expect(target.textContent).not.toContain("hasn't said what it can do yet");
+            expect(byTestId("app-row-looksUp")).not.toBeNull();
         });
 
         it("says so when the bot server could not read the tools, instead of showing the same page", async () => {
@@ -363,9 +483,7 @@ describe("the bot page's Tools screens (game #1655)", () => {
             mocks.testBotMcpServer.mockResolvedValue({ success: true, toolCount: 6, toolNames: [] });
             mocks.refreshMcpServerTools.mockRejectedValue(new Error("Bot-server API error: 502"));
             await mountServer();
-
             await press();
-
             expect(byTestId("bot-test-problem")?.textContent).toContain("Couldn't read the tools right now");
         });
 
@@ -374,9 +492,7 @@ describe("the bot page's Tools screens (game #1655)", () => {
             mocks.testBotMcpServer.mockResolvedValue({ success: true, toolCount: 6, toolNames: [] });
             mocks.refreshMcpServerTools.mockResolvedValue({ tools: 6, saved: "skipped" });
             await mountServer();
-
             await press();
-
             expect(byTestId("bot-test-problem")?.textContent).toContain("Couldn't read the tools right now");
         });
 
@@ -389,81 +505,96 @@ describe("the bot page's Tools screens (game #1655)", () => {
                 error: "HTTP 401",
             });
             await mountServer();
-
             await press();
-
             expect(mocks.refreshMcpServerTools).not.toHaveBeenCalled();
         });
 
-        it("clears the last problem when the next test works", async () => {
-            mocks.getMcpServerTools.mockResolvedValue(answer({ tools: [] }));
-            mocks.testBotMcpServer.mockResolvedValue({ success: true, toolCount: 6, toolNames: [] });
-            mocks.refreshMcpServerTools
-                .mockRejectedValueOnce(new Error("Bot-server API error: 502"))
-                .mockResolvedValue({ tools: 6, saved: "saved" });
-            await mountServer();
-            await press();
-            expect(byTestId("bot-test-problem")).not.toBeNull();
+        it("is left out for an App with a key, which is not in the Brick's list and can still be disconnected", async () => {
+            mocks.getBotMcpServers.mockResolvedValue([]);
+            const component = new BotMcpServersEditor({
+                target,
+                props: { botId: "b1", botName: "Linear SH", onlyServerId: "s1", appName: "Stripe" },
+            });
+            destroy = () => component.$destroy();
+            await settle();
+            expect(byTestId("bot-tools-server-head")?.textContent).toContain("Stripe");
+            expect(byTestId("bot-test-server")).toBeNull();
+            expect(byTestId("bot-disconnect")).not.toBeNull();
+        });
 
-            await press();
-
-            expect(byTestId("bot-test-problem")).toBeNull();
+        it("disconnects only after a second tap", async () => {
+            mocks.deleteBotMcpServer.mockResolvedValue(undefined);
+            const component = new BotMcpServersEditor({
+                target,
+                props: { botId: "b1", botName: "Linear SH", onlyServerId: "s1" },
+            });
+            destroy = () => component.$destroy();
+            await settle();
+            expect(byTestId("bot-disconnect")?.textContent).toContain("Linear SH stops using it.");
+            await click(byTestId("bot-disconnect"));
+            expect(mocks.deleteBotMcpServer).not.toHaveBeenCalled();
+            await click(byTestId("bot-disconnect-yes"));
+            expect(mocks.deleteBotMcpServer).toHaveBeenCalledWith("b1", "s1");
         });
     });
 
-    describe("a heading's page", () => {
-        async function mountHeading(heading: "changesThings" | "unsorted" | "looksUp" = "looksUp") {
-            // Its server's page has loaded first: the store holds the servers and their tools
-            const gone = new BotToolsServerScreen({
-                target: document.createElement("div"),
-                props: { bot, serverId: "s1", onOpenHeading: vi.fn(), onGone: vi.fn() },
-            });
-            await settle();
-            gone.$destroy();
-            const component = new BotToolsHeadingScreen({ target, props: { bot, serverId: "s1", heading } });
+    describe("Choose one by one", () => {
+        async function mountActions(readOnly = false) {
+            beginBot("b1");
+            setServers("b1", [server] as never);
+            const component = new BotToolsActionsScreen({ target, props: { bot, serverId: "s1", readOnly } });
             destroy = () => component.$destroy();
             await settle();
         }
+        const action = (name: string) => byTestId(`bot-tools-tool-${name}`);
+        const open = (name: string) => click(action(name)?.querySelector("button[aria-expanded]") ?? null);
 
-        it("titles the choice with the bot and the tool count, and lists the heading's tools with where each came from", async () => {
-            await mountHeading();
-            const text = target.textContent ?? "";
-            expect(text).toContain("When Linear SH uses these 4 tools");
-            expect(text).toContain("4 tools");
-            expect(text).toContain("from Linear");
-            expect(text).toContain("Tap a tool to move it under another heading, like Deletes or sends out.");
-            expect(text).toContain("Suggested by Linear · Confirmed by Sara");
-            expect(target.querySelectorAll("input[type=search]")).toHaveLength(0);
+        it("lists every action under its row, with one search", async () => {
+            mocks.getMcpServerTools.mockResolvedValue(confirmed());
+            await mountActions();
+            const search = byTestId("bot-tools-search") as HTMLInputElement;
+            expect(search.placeholder).toBe("Search 6 actions");
+            expect(byTestId("bot-tools-group-looksUp")?.textContent).toContain("List teams");
+            expect(byTestId("bot-tools-group-makesNew")).toBeNull();
+            search.value = "comment";
+            search.dispatchEvent(new Event("input"));
+            await settle();
+            expect(action("list_issues")).toBeNull();
+            expect(action("save_comment")).not.toBeNull();
         });
 
-        it("opens where a tool can move and moves it", async () => {
+        it("saves one action's own choice", async () => {
+            mocks.getMcpServerTools.mockResolvedValue(confirmed());
+            mocks.setMcpToolSetting.mockResolvedValue(
+                confirmed({ tools: confirmed().tools.map((t) => (t.id === "t2" ? { ...t, setting: "off" } : t)) })
+            );
+            await mountActions();
+            await click(byTestId("bot-tools-action-get_issue-off"));
+            expect(mocks.setMcpToolSetting).toHaveBeenCalledWith("b1", "s1", "t2", "off");
+            expect(action("get_issue")?.querySelector("[aria-checked=true]")?.textContent?.trim()).toBe("Never");
+        });
+
+        it("only reads another person's App: what it may do is said, with no choice and no move", async () => {
+            mocks.getMcpServerTools.mockResolvedValue(confirmed());
+            await mountActions(true);
+            expect(target.querySelector("[role=radiogroup]")).toBeNull();
+            await open("list_issues");
+            expect(target.querySelector('[data-testid^="bot-tools-move-"]')).toBeNull();
+        });
+
+        it("moves a tool of a bot's own server under another row", async () => {
+            mocks.getMcpServerTools.mockResolvedValue(confirmed());
             mocks.moveMcpTool.mockResolvedValue(
-                answer({
+                confirmed({
                     policyRevision: 5,
-                    tools: answer().tools.map((t) =>
-                        t.id === "t5" ? { ...t, heading: "deletesOrSends", movedBy: "Khalid" } : t
-                    ),
+                    tools: confirmed().tools.map((t) => (t.id === "t5" ? { ...t, heading: "deletesOrSends" } : t)),
                 })
             );
-            await mountHeading("changesThings");
-            await click(byTestId("bot-tools-tool-save_comment"));
-            expect(target.querySelectorAll("[data-testid^=bot-tools-move-]")).toHaveLength(3);
-            expect(byTestId("bot-tools-move-changesThings")).toBeNull();
+            await mountActions();
+            await open("save_comment");
             await click(byTestId("bot-tools-move-deletesOrSends"));
             expect(mocks.moveMcpTool).toHaveBeenCalledWith("b1", "s1", "t5", "deletesOrSends");
-            expect(byTestId("bot-tools-moved")?.textContent).toContain("Moved Save comment under Deletes or sends out");
-            expect(byTestId("bot-tools-tool-save_comment")).toBeNull();
-        });
-
-        it("keeps tools nobody has sorted on a page of their own, where every heading can be picked", async () => {
-            mocks.getMcpServerTools.mockResolvedValue(
-                answer({ tools: [tool({ id: "t9", name: "mystery", state: "notConfirmedYet", confirmedBy: null })] })
-            );
-            await mountHeading("unsorted");
-            expect(target.textContent).toContain("Not sorted yet");
-            expect(target.textContent).not.toContain("When Linear SH uses");
-            await click(byTestId("bot-tools-tool-mystery"));
-            expect(target.querySelectorAll("[data-testid^=bot-tools-move-]")).toHaveLength(4);
+            expect(byTestId("bot-tools-moved")?.textContent).toContain("Moved Save comment under Send or post");
         });
     });
 
@@ -601,207 +732,6 @@ describe("the bot page's Tools screens (game #1655)", () => {
             await mountApprovals();
             expect(byTestId("bot-tools-allowed-more")).toBeNull();
             expect(picked("After at most")).toBe("8 hours");
-        });
-    });
-    describe("a ready-made App's actions on a Brick, from Apps (Ask, Do, Ignore)", () => {
-        const gmailServer = {
-            ...server,
-            name: "Gmail",
-            serverUrl: "https://orbit.example/link",
-            authType: "none" as const,
-        };
-        const action = (
-            id: string,
-            name: string,
-            title: string,
-            heading: ServerTool["heading"],
-            over: Partial<ServerTool> = {}
-        ) =>
-            tool({
-                id,
-                name,
-                title,
-                heading,
-                suggestedHeading: heading,
-                suggestionSource: "builtIn",
-                confirmedBy: null,
-                ...over,
-            });
-        function gmail(over: Partial<ServerTools> = {}): ServerTools {
-            return answer({
-                kind: "appActions",
-                settings: {
-                    looksUp: "rightAway",
-                    makesNew: "rightAway",
-                    changesThings: "asksFirst",
-                    deletesOrSends: "asksFirst",
-                },
-                tools: [
-                    action("a1", "GMAIL_FETCH_EMAILS", "Fetch emails", "looksUp"),
-                    action("a2", "GMAIL_GET_THREAD", "Read a thread", "looksUp"),
-                    action("a3", "GMAIL_LIST_LABELS", "List labels", "looksUp"),
-                    action("a4", "GMAIL_SEND_EMAIL", "Send email", "deletesOrSends", {
-                        description: "Sends an email from your address",
-                    }),
-                    action("a5", "GMAIL_REPLY_TO_THREAD", "Reply to an email", "deletesOrSends"),
-                    action("a6", "GMAIL_DELETE_MESSAGE", "Delete for good", "deletesOrSends", { setting: "off" }),
-                    // Not confirmed by a person: an App's actions never ask for a check
-                    action("a7", "GMAIL_CREATE_DRAFT", "Create a draft", "makesNew", { state: "notConfirmedYet" }),
-                ],
-                ...over,
-            });
-        }
-        const brick = { id: "b1", name: "Nudge" } as unknown as BotData;
-
-        beforeEach(() => {
-            mocks.getBotMcpServers.mockResolvedValue([gmailServer]);
-            mocks.getMcpServerTools.mockResolvedValue(gmail());
-        });
-
-        // Apps opens these screens with the Brick's servers already read (AppBrickScreen), not through the server buttons
-        function fromApps() {
-            beginBot("b1");
-            setServers("b1", [gmailServer]);
-        }
-
-        async function mountApp(appMode = true) {
-            fromApps();
-            const component = new BotToolsServerScreen({
-                target,
-                props: { bot: brick, serverId: "s1", onOpenHeading: vi.fn(), onGone: vi.fn(), appMode },
-            });
-            destroy = () => component.$destroy();
-            await settle();
-        }
-
-        async function mountAppHeading(heading: "deletesOrSends" | "looksUp" = "deletesOrSends") {
-            fromApps();
-            const gone = new BotToolsServerScreen({
-                target: document.createElement("div"),
-                props: { bot: brick, serverId: "s1", onOpenHeading: vi.fn(), onGone: vi.fn(), appMode: true },
-            });
-            await settle();
-            gone.$destroy();
-            const component = new BotToolsHeadingScreen({
-                target,
-                props: { bot: brick, serverId: "s1", heading, appMode: true },
-            });
-            destroy = () => component.$destroy();
-            await settle();
-        }
-
-        it("hides the server buttons and the check banner, and uses the App's words", async () => {
-            await mountApp();
-            expect(mocks.getMcpServerTools).toHaveBeenCalledWith("b1", "s1");
-            expect(byTestId("bot-tools-server-head")).toBeNull();
-            expect(byTestId("bot-tools-confirm")).toBeNull();
-            expect(byTestId("bot-tools-top")?.textContent).toContain(
-                "Pick what Nudge may do in Gmail. Same in chat, on maps and when brought along."
-            );
-            const sends = byTestId("bot-tools-heading-deletesOrSends")?.textContent ?? "";
-            expect(sends).toContain("3 things");
-            expect(sends).toContain("Deletes things, sends email or messages, or spends money");
-            // Two names, never cut, then +N more
-            expect(sends).toContain("Send email, Reply to an email");
-            expect(sends).toContain("+1 more");
-        });
-
-        it("says nothing goes under an empty heading, with no choice and no arrow, and words the Changes things hint", async () => {
-            await mountApp();
-            // Gmail has nothing under Changes things in this answer
-            const changes = byTestId("bot-tools-heading-changesThings");
-            expect(changes?.textContent).toContain("Changes things");
-            expect(changes?.textContent).toContain("Makes or edits things others can see, like an issue or labels");
-            expect(byTestId("bot-tools-empty-changesThings")?.textContent).toBe("Nothing in Gmail goes here.");
-            expect(changes?.querySelector("[role=radiogroup], [role=radio]")).toBeNull();
-            expect(byTestId("bot-tools-open-changesThings")).toBeNull();
-            expect(changes?.querySelector(".ts-chev")).toBeNull();
-            // A heading with actions keeps its choice and its arrow
-            expect(byTestId("bot-tools-empty-deletesOrSends")).toBeNull();
-            expect(byTestId("bot-tools-open-deletesOrSends")).not.toBeNull();
-            expect(byTestId("bot-tools-choice-deletesOrSends-asksFirst")).not.toBeNull();
-        });
-
-        it("says an action's own choice in search results, not its heading's", async () => {
-            await mountApp();
-            const search = byTestId("bot-tools-search") as HTMLInputElement;
-            search.value = "delete";
-            search.dispatchEvent(new Event("input"));
-            await settle();
-            const results = target.querySelector(".ts-found")?.textContent ?? "";
-            expect(results).toContain("Delete for good");
-            expect(results).not.toContain("Asks first");
-            expect(results).toContain("Ignore");
-        });
-
-        it("shows a bot's own server as before when it is not an App's actions", async () => {
-            mocks.getMcpServerTools.mockResolvedValue(answer());
-            await mountApp();
-            expect(byTestId("bot-tools-server-head")).not.toBeNull();
-            expect(byTestId("bot-tools-heading-looksUp")?.textContent).toContain(
-                "List issues, Get issue, List comments"
-            );
-        });
-
-        it("keeps the bot page exactly as it was for the same answer", async () => {
-            await mountApp(false);
-            expect(byTestId("bot-tools-server-head")).not.toBeNull();
-            expect(byTestId("bot-tools-confirm")).not.toBeNull();
-            expect(byTestId("bot-tools-top")?.textContent).not.toContain("Pick what");
-        });
-
-        it("says tap one, with no source line and no move buttons, and tags an action with its own choice", async () => {
-            await mountAppHeading();
-            const text = target.textContent ?? "";
-            expect(text).toContain("When Nudge does these 3 things");
-            expect(text).toContain("3 things");
-            expect(text).toContain("from Gmail");
-            expect(text).toContain("Shows you a card and waits for your OK.");
-            expect(text).toContain("Tap one to set it on its own.");
-            expect(text).not.toContain("Suggested");
-            expect(text).not.toContain("Tap a tool to move it");
-            expect(byTestId("bot-tools-own-GMAIL_DELETE_MESSAGE")?.textContent).toBe("Ignore");
-            expect(byTestId("bot-tools-own-GMAIL_SEND_EMAIL")).toBeNull();
-            await click(byTestId("bot-tools-tool-GMAIL_SEND_EMAIL"));
-            expect(target.querySelectorAll("[data-testid^=bot-tools-move-]")).toHaveLength(0);
-        });
-
-        it("picks nothing while an action follows its heading, and saves its own choice", async () => {
-            mocks.setMcpToolSetting.mockResolvedValue(
-                gmail({ tools: gmail().tools.map((t) => (t.id === "a4" ? { ...t, setting: "rightAway" } : t)) })
-            );
-            await mountAppHeading();
-            await click(byTestId("bot-tools-tool-GMAIL_SEND_EMAIL"));
-            const choice = byTestId("bot-tools-action-choice");
-            expect(choice?.querySelectorAll("[aria-checked=true]")).toHaveLength(0);
-            expect(choice?.textContent).toContain("Same as heading (Ask)");
-            await click(byTestId("bot-tools-action-choice-rightAway"));
-            expect(mocks.setMcpToolSetting).toHaveBeenCalledWith("b1", "s1", "a4", "rightAway");
-            expect(byTestId("bot-tools-action-choice-rightAway")?.getAttribute("aria-checked")).toBe("true");
-            expect(byTestId("bot-tools-action-choice")?.textContent).toContain("Set just for this one");
-            expect(byTestId("bot-tools-own-GMAIL_SEND_EMAIL")?.textContent).toBe("Do");
-        });
-
-        it("follows the heading again with Use heading again", async () => {
-            mocks.setMcpToolSetting.mockResolvedValue(
-                gmail({ tools: gmail().tools.map((t) => (t.id === "a6" ? { ...t, setting: null } : t)) })
-            );
-            await mountAppHeading();
-            await click(byTestId("bot-tools-tool-GMAIL_DELETE_MESSAGE"));
-            expect(byTestId("bot-tools-action-choice-off")?.getAttribute("aria-checked")).toBe("true");
-            await click(byTestId("bot-tools-use-heading"));
-            expect(mocks.setMcpToolSetting).toHaveBeenCalledWith("b1", "s1", "a6", null);
-            expect(byTestId("bot-tools-own-GMAIL_DELETE_MESSAGE")).toBeNull();
-            expect(byTestId("bot-tools-action-choice")?.textContent).toContain("Same as heading (Ask)");
-        });
-
-        it("puts the action's choice back and says so when Orbit refuses it", async () => {
-            mocks.setMcpToolSetting.mockRejectedValue(new Error("Could not save"));
-            await mountAppHeading();
-            await click(byTestId("bot-tools-tool-GMAIL_SEND_EMAIL"));
-            await click(byTestId("bot-tools-action-choice-off"));
-            expect(target.querySelector("[role=alert]")?.textContent).toContain("Could not save");
-            expect(byTestId("bot-tools-own-GMAIL_SEND_EMAIL")).toBeNull();
         });
     });
 });

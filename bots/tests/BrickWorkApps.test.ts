@@ -20,7 +20,9 @@ const tap = { ask: 'proposal', revision: 1, tap: { action: 'decide' as const, op
 /** Lets the detached run finish: the card shows the pick before the App is called, so one turn of the loop is not enough. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function setup() {
+function setup(useConnection = false) {
+    const linked = useConnection ? { ...entry, connectionId: 'owned-app' } : entry;
+    const appUse = vi.fn(async (botId: string) => ({ allowed: botId === run.toId }));
     let saved: SavedAction;
     const state = { active: true, visible: true, theirs: true, expectedRoom: run.roomId, allowed: true, permission, stoppedDuringCheck: false, stopDuringRoom: false, stopAfterClaim: false, savedWork: undefined as undefined | Record<string, string>, rebind: false, ownersCard: false, access: false };
     const read = async (botId?: string) => {
@@ -57,14 +59,14 @@ function setup() {
         : [{ type: 'text', text: 'Draft created' }]);
     const gitHubCard = vi.fn(async () => undefined);
     const followUp = vi.fn(async () => undefined);
-    const find = vi.fn(async () => entry);
+    const find = vi.fn(async () => linked);
     const gate = { decide: vi.fn(async ({ botId }: { botId: string }): Promise<GateDecision> => {
         if (state.stoppedDuringCheck) state.active = false;
         if (botId !== run.toId) return { kind: 'refuse', why: 'off', line: 'Off' };
         return state.permission;
     }) };
     const approvals = () => new ToolApprovals({
-        orbit: orbit as unknown as OrbitActions, gate, tools: { run: execute, find }, followUp,
+        orbit: orbit as unknown as OrbitActions, gate, tools: { run: execute, find }, followUp, appUse,
         cards: { send, say: async () => undefined }, directRoomIs: async () => {
             if (state.stopDuringRoom && saved?.status === 'running') state.active = false;
             return state.visible;
@@ -75,7 +77,7 @@ function setup() {
     const direct = vi.fn();
     const discover = vi.fn<TaskAppsDeps['discover']>(async () => ({
         tools: ['create_draft', 'brick_work_ask'].map(name => ({ type: 'function', function: { name, description: name, parameters: {} } })),
-        servers: new Map([['create_draft', entry], ['brick_work_ask', entry]]),
+        servers: new Map([['create_draft', linked], ['brick_work_ask', linked]]),
     }));
     const asOwner = { propose: (input: Parameters<ToolApprovals['propose']>[0]) => original.propose(state.ownersCard ? { ...input, ownersCard: true } : input) };
     const app = new WorkApps({ gate, discover, room, call: direct, approvals: asOwner as never });
@@ -87,7 +89,7 @@ function setup() {
         expect(session!.waiting()).toBe(true);
         return session!;
     }
-    return { state, orbit, open, propose, original, approvals, room, direct, discover, send, find, execute, followUp, gate, gitHubCard, app };
+    return { state, orbit, open, propose, original, approvals, room, direct, discover, send, find, execute, followUp, gate, gitHubCard, app, appUse };
 }
 
 /** The card was asked once, then edited once to show the owner's pick, with nothing about how the step went. */
@@ -122,6 +124,20 @@ describe('work card App approval', () => {
         expect(s.execute).toHaveBeenCalledWith('helper', entry, 'create_draft', { title: 'The draft' }, person.uuid, expect.objectContaining({ callId: 'attempt' }));
         expect(s.send.mock.calls.every(args => (args as unknown[])[0] === 'start' && (args as unknown[])[1] === run.roomId)).toBe(true);
         expect(s.followUp).not.toHaveBeenCalled();
+    });
+
+    it.each([true, false])('checks the executing Brick’s App at proposal and again on the owner tap after a restart (connection %s)', async (useConnection) => {
+        const s = setup(useConnection);
+        s.state.permission = { ...permission, heading: 'deletesOrSends', tap: true };
+        await s.propose();
+        expect(s.appUse).toHaveBeenCalledWith(run.toId, entry.serverId, expect.objectContaining({ requesterKey: person.uuid, tapCheck: true }));
+        expect(s.execute).not.toHaveBeenCalled();
+        s.appUse.mockResolvedValueOnce({ allowed: false });
+        await s.approvals().handleTap(run.fromId, run.roomId, person, tap);
+        await settle();
+        expect(s.appUse).toHaveBeenCalledTimes(2);
+        expect(s.appUse).toHaveBeenLastCalledWith(run.toId, entry.serverId, expect.objectContaining({ requesterKey: person.uuid, tapCheck: true }));
+        expect(s.execute).not.toHaveBeenCalled();
     });
 
     it('does not offer calls the model could run without the exact owner tap, or schedule another action on resumption', async () => {

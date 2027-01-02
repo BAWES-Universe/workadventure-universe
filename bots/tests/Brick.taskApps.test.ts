@@ -193,7 +193,7 @@ describe('what a run does with an App', () => {
         verdicts.search = { kind: 'refuse', why: 'off', line: 'search is turned off for this bot.' };
         expect(JSON.parse(await session.call('search', {})).error).toMatch(/turned off/);
         verdicts.search = { kind: 'run' };
-        expect(JSON.parse(await session.call('search', {})).error).toMatch(/not been reviewed/);
+        expect(JSON.parse(await session.call('search', {})).error).toMatch(/not been allowed on the App’s page/);
         expect(call).not.toHaveBeenCalled();
         expect(propose).not.toHaveBeenCalled();
         expect(JSON.parse(await session.call('nothing_like_it', {})).error).toMatch(/not something a check can do/);

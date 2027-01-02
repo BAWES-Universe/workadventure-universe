@@ -28,6 +28,7 @@ import type { AdminApiService, BotAccessPerson } from '../server/AdminApiService
 import type { BotAccessGate } from '../server/BotAccessGate';
 import { batchParts, isBatchTool, judgeAction, linkToolHeading, offLine, strictestOf, type BatchPart } from './AppActions';
 import { type ToolHeading } from './ToolCatalog';
+import { paysOrDeletesByName } from './TapRule';
 import { ToolPolicySource, type ServerPolicy } from './ToolPolicy';
 import { WORKFLOW_TOOLS, type WorkflowCheck } from './GitHubWorkflowCheck';
 
@@ -50,6 +51,8 @@ export type GateDecision =
           coversWorkflows?: boolean;
           /** Orbit could not finish checking the call for a workflow: the card says so (the call checks again, and asks again if it changes one). */
           workflowUnchecked?: boolean;
+          /** It pays or deletes for good: only the tap of the person whose App it is runs it. Never a typed or spoken yes. */
+          tap?: true;
       }
     | { kind: 'refuse'; why: GateRefusal; line: string };
 
@@ -161,8 +164,16 @@ export class ToolGate {
         if (policy.kind === 'appActions') return this.decideApp(call, policy);
 
         if (policy.state === 'notCheckedYet') {
-            if (call.voice) return refusal('voice_unchecked', `${nameOf(call)} can't be used by voice until this Brick's tools have been reviewed.`);
-            return { kind: 'run' };
+            if (call.voice) return refusal('voice_unchecked', `${nameOf(call)} can't be used by voice until someone picks what it may do on the App's page.`);
+            const listed = policy.tools.get(call.toolName);
+            // Paying or deleting for good is a tap, also on a server nobody has checked
+            if (!listed?.tap && !paysOrDeletesByName(call.toolName)) return { kind: 'run' };
+            // Orbit gives a listed tap tool its own effective choice; one it did not list goes by Deletes or sends out
+            if ((listed ? listed.setting : policy.settings.deletesOrSends) === 'off') return refusal('off', `${nameOf(call)} is turned off for this Brick.`);
+            const stopped = await this.missingPermission(call, 'deletesOrSends');
+            if (stopped) return stopped;
+            if (!call.fingerprint) return refusal('not_confirmed', `${nameOf(call)} isn't confirmed yet. Someone who manages this Brick can allow it on the App's page.`);
+            return { kind: 'ask', heading: 'deletesOrSends', notReviewed: true, policyRevision: policy.policyRevision, fingerprint: call.fingerprint, tap: true };
         }
 
         const tool = policy.tools.get(call.toolName);
@@ -172,30 +183,40 @@ export class ToolGate {
         if (!tool || !confirmed) {
             const changed = !!tool && (tool.confirmed || !!tool.heading) && !!call.fingerprint && tool.fingerprint !== call.fingerprint;
             const waits = changed
-                ? refusal('changed', `${nameOf(call)} changed since it was confirmed. Someone who manages this Brick needs to review it again.`)
-                : refusal('not_confirmed', `${nameOf(call)} isn't confirmed yet. Someone who manages this Brick needs to review it first.`);
+                ? refusal('changed', `${nameOf(call)} changed since it was confirmed. Someone who manages this Brick can open it again on the App's page.`)
+                : refusal('not_confirmed', `${nameOf(call)} isn't confirmed yet. Someone who manages this Brick can allow it on the App's page.`);
             if (!call.person.signedIn || !call.person.identifier || !(await this.managesTools(call.botId, call.person.identifier))) return waits;
             // A manager may try a tool nobody confirmed. Their permissions still count, and the card comes every time.
             const heading = tool?.heading ?? tool?.suggestedHeading ?? 'deletesOrSends';
             // Off holds for managers too: a heading turned off lets nothing under it through, reviewed or not, and neither does a tool turned off
             // on its own. A tool's own choice was made for the tool as it was confirmed, so it never opens an Off heading for one nobody reviewed
-            if (policy.settings[heading] === 'off' || tool?.setting === 'off') return refusal('off', `${nameOf(call)} is turned off for this Brick.`);
+            const tap = tool?.tap === true || paysOrDeletesByName(call.toolName);
+            // A tap tool's choice is its own (Tap or Never); any other is held by its heading's Off and its own
+            const turnedOff = tap && tool ? tool.setting === 'off' : policy.settings[heading] === 'off' || tool?.setting === 'off';
+            if (turnedOff) return refusal('off', `${nameOf(call)} is turned off for this Brick.`);
             const refused = await this.missingPermission(call, heading);
             if (refused) return refused;
             if (!call.fingerprint) return waits;
-            return { kind: 'ask', heading, notReviewed: true, policyRevision: policy.policyRevision, fingerprint: call.fingerprint };
+            return { kind: 'ask', heading, notReviewed: true, policyRevision: policy.policyRevision, fingerprint: call.fingerprint, ...(tap ? { tap: true as const } : {}) };
         }
 
         const heading = tool.heading!;
+        // A policy from an older Orbit can omit the Tap field even on a listed action.
+        const tap = tool.tap || paysOrDeletesByName(call.toolName);
         // A tool's own choice wins over its heading's (Right away, Asks first, Off), as on a ready-made App's actions
         const setting = tool.setting ?? policy.settings[heading];
         if (setting === 'off') return refusal('off', `${nameOf(call)} is turned off for this Brick.`);
+        // Kept for text from before anyone checked the list: voice never ran it, and does not start to by itself
+        if (call.voice && tool.notByVoice && setting === 'rightAway' && !tap) {
+            return refusal('voice_unchecked', `${nameOf(call)} can't be used by voice yet. Someone who manages this Brick can pick Ask or Always for it on the App's page.`);
+        }
 
         const refused = await this.missingPermission(call, heading);
         if (refused) return refused;
 
-        if (setting === 'asksFirst') {
-            return { kind: 'ask', heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint: tool.fingerprint };
+        // Paying or deleting for good is never Right away
+        if (setting === 'asksFirst' || tap) {
+            return { kind: 'ask', heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint: tool.fingerprint, ...(tap ? { tap: true as const } : {}) };
         }
         return { kind: 'run', heading, policyRevision: policy.policyRevision, fingerprint: tool.fingerprint };
     }
@@ -252,7 +273,8 @@ export class ToolGate {
             const heading = strictestOf(judged.map((part) => part.heading));
             // A card shows every action of the call, so it is under the strictest heading of them all
             if (judged.some((part) => part.decision.kind === 'ask')) {
-                return { kind: 'ask', heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint: call.fingerprint ?? '' };
+                const tap = judged.some((part) => part.decision.kind === 'ask' && part.decision.tap);
+                return { kind: 'ask', heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint: call.fingerprint ?? '', ...(tap ? { tap: true as const } : {}) };
             }
             return { kind: 'run', heading, policyRevision: policy.policyRevision, ...(call.fingerprint ? { fingerprint: call.fingerprint } : {}) };
         }
@@ -280,6 +302,7 @@ export class ToolGate {
             policyRevision: decision.policyRevision ?? policy.policyRevision,
             fingerprint: call.fingerprint ?? '',
             coversWorkflows: true,
+            ...(decision.kind === 'ask' && decision.tap ? { tap: true as const } : {}),
         };
     }
 
@@ -295,7 +318,7 @@ export class ToolGate {
         const refused = await this.missingPermission(call, verdict.heading);
         if (refused) return judged(refused);
         const fingerprint = call.fingerprint ?? '';
-        if (verdict.setting === 'asksFirst') return judged({ kind: 'ask', heading: verdict.heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint });
+        if (verdict.setting === 'asksFirst') return judged({ kind: 'ask', heading: verdict.heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint, ...(verdict.tap ? { tap: true as const } : {}) });
         return judged({ kind: 'run', heading: verdict.heading, policyRevision: policy.policyRevision, ...(fingerprint ? { fingerprint } : {}) });
     }
 

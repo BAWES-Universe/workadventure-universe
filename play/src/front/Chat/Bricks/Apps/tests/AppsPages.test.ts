@@ -986,20 +986,25 @@ describe("the Apps pages (#2001)", () => {
             });
         });
 
-        it("titles the Brick's screen with the App and the Brick, and a heading's screen with the heading", async () => {
+        it("titles the App's page for the Brick, and opens its actions one by one", async () => {
             page = new AppPage({ target, props: { appId: "gmail", onBack: () => {} } });
             await settle();
             await click("appBrickOneByOne");
             const screen = byId("appBrickScreen");
-            expect(words(screen)).toContain("Gmail for Brick");
-            expect(screen?.querySelector('[data-testid="edit-panel-back"]')?.getAttribute("aria-label")).toBe("Gmail");
+            expect(words(screen)).toContain("Choose one by one");
+            expect(screen?.querySelector('[data-testid="edit-panel-back"]')?.getAttribute("aria-label")).toBe(
+                "Brick's Apps"
+            );
             expect(byId("bot-tools-server-head")).toBeNull();
-            await click("bot-tools-open-deletesOrSends");
-            expect(words(byId("appBrickScreen"))).toContain("Deletes or sends out");
-            // Back goes to "{app} for {brick}"
-            const back = byId("appBrickScreen")?.querySelector('[data-testid="edit-panel-back"]');
-            expect(back?.getAttribute("aria-label")).toBe("Gmail for Brick");
-            expect(words(byId("appBrickScreen"))).toContain("Tap one to set it on its own.");
+            expect(words(byId("bot-tools-group-sendOrPost"))).toContain("Send email");
+            // Back goes to the App's page, whose own Back names the App
+            screen?.querySelector<HTMLElement>('[data-testid="edit-panel-back"]')?.click();
+            await settle();
+            expect(words(byId("appBrickScreen"))).toContain("Brick's Apps");
+            expect(
+                byId("appBrickScreen")?.querySelector('[data-testid="edit-panel-back"]')?.getAttribute("aria-label")
+            ).toBe("Gmail");
+            expect(words(byId("app-rows"))).toContain("Send or post");
         });
 
         it("opens the Brick's screen of the App from a card's link", async () => {
@@ -1009,7 +1014,7 @@ describe("the Apps pages (#2001)", () => {
             await settle();
             expect(game.getMyApp).toHaveBeenCalledWith("gmail");
             expect(byId("appBrickScreen")).not.toBeNull();
-            expect(words(byId("appBrickScreen"))).toContain("Gmail for Brick");
+            expect(words(byId("appBrickScreen"))).toContain("Brick's Apps");
             expect(get(appBrickStart)).toBeUndefined();
         });
 

@@ -12,6 +12,7 @@
 import { keyAppTools, loadKeyApps, type KeyApp } from './KeyApps';
 import { GITHUB_ACCESS_META, GITHUB_FORK_TOOL, readGitHubAccess } from './GitHubAccessCard';
 import { withStructured } from './AppUse';
+import { isOwnerOnlyLinkTool } from './AppActions';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
 import { decryptApiKey } from '../ai/encryption';
@@ -29,6 +30,7 @@ import {
     type ToolIssueState,
 } from './ToolSignIn';
 import {
+    type Reopen,
     MAX_TOOLS_PER_SERVER,
     fingerprintTool,
     keptTools,
@@ -72,6 +74,8 @@ export interface McpServerConfig {
     noAnswerAt?: string | null;
     /** The jobs its owner lets other people ask this Brick for, with the inputs people may fill in and what may come back (#2006). Only an App on a person's connection has any. */
     shared?: { jobs: SharedJob[] };
+    /** A person's App on a map Brick with the people who may use it chosen: an Ask on it goes to the App's owner, not the person talking. */
+    sharedByOwner?: boolean;
 }
 
 /** A ready-made App whose person also has their own copy of it on this Brick (Orbit says which): only their own copy is offered. */
@@ -153,6 +157,8 @@ export interface ToolServerEntry {
     orbitUrl?: string;
     /** An App with a key (#2044): the operation and the version of its definition. Every call goes through Orbit, which holds the key; there is no address here. */
     keyApp?: { definitionHash: string; operation: string };
+    /** Its server's `sharedByOwner`: an Ask goes to the App's owner. */
+    sharedByOwner?: boolean;
     /** Set when its owner shared this tool as a job other people may ask for (#2006): the inputs people may fill in. Nobody but its owner is offered a tool without it. */
     sharedJob?: { inputs: string[] };
     /** Another App's job of the same name that its owner shared, when this entry (the one the owner is offered) is not shared: it is what someone else is offered instead (#2006). */
@@ -1000,6 +1006,7 @@ export class MCPConnector {
                 headers: server.headers,
                 serverName: server.name,
                 ...(server.connectionId ? { connectionId: server.connectionId } : {}),
+                ...(server.sharedByOwner === true ? { sharedByOwner: true } : {}),
                 ...(server.readyMade === true && server.orbitUrl ? { readyMade: true, orbitUrl: server.orbitUrl } : {}),
                 ...(server.readyMade === true && ownCopyApps.length > 0 ? { ownCopyApps } : {}),
                 ...(raw ? { fingerprint: fingerprintTool(raw, server) } : {}),
@@ -1011,6 +1018,7 @@ export class MCPConnector {
 
         // Helper to push a tool def only if its name is unique
         function addUniqueTool(tool: McpToolDefinition, server: McpServerConfig, title: string | undefined, raw: RawTool | undefined) {
+            if (server.sharedByOwner === true && isOwnerOnlyLinkTool(tool.function.name)) return;
             if (!seenToolNames.has(tool.function.name)) {
                 seenToolNames.add(tool.function.name);
                 allTools.push(tool);
@@ -1209,6 +1217,9 @@ export class MCPConnector {
         );
     }
 
+    /** Set by the server: asks the person who opened an App's actions to open them again. */
+    static onReopen: ((botId: string, serverId: string, reopen: Reopen) => void) | null = null;
+
     /** Saves one server's list to Orbit in the background. A failure is logged; Orbit keeps what it had. */
     private static saveListToOrbit(
         botId: string,
@@ -1219,6 +1230,7 @@ export class MCPConnector {
         cut?: ToolListCut | null
     ): Promise<SyncResult> {
         return syncCatalog({ orbit, botId, serverId: server.id, server, raw, cut, ask }).then((outcome) => {
+            if (outcome.result === 'saved' && outcome.saved.reopen) this.onReopen?.(botId, server.id, outcome.saved.reopen);
             if (outcome.result === 'skipped' && !outcome.ownedByOrbit) console.warn(`[MCPConnector] Tool list of ${server.name} (${server.id}) not saved: ${outcome.reason}`);
             else if (outcome.result === 'saved' && outcome.saved.changed.length > 0) {
                 console.log(`[MCPConnector] ${outcome.saved.changed.length} tool(s) of ${server.name} changed and wait to be confirmed again`);

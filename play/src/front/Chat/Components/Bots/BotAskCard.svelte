@@ -76,7 +76,59 @@
         failed = false;
     }
 
-    $: shown = endedAsk(ask, now);
+    // Orbit sends these fixed summaries alongside names and descriptions supplied by the App.
+    function changedActionLine(text: string, words: typeof $LL.chat.botAsk) {
+        if (text === "It uses another key now") return words.newKey();
+        if (text === "It now works differently") return words.worksDifferently();
+        if (text.startsWith("Now also asks for: ")) return words.newInput({ fields: text.slice("Now also asks for: ".length) });
+        if (text.startsWith("Now says: ")) return words.newDescription({ text: text.slice("Now says: ".length) });
+        return text;
+    }
+
+    function appResult(result: string, reopen: boolean, words: typeof $LL.chat.botAsk) {
+        if (result === "Only the person whose App this is can do that, so nothing was done.") return words.onlyOwner();
+        if (result === "Nothing was done.") return words.nothingDone();
+        if (!reopen) return result;
+        if (result === "Open again.") return words.openedAgain();
+        if (result === "Open again, apart from what changed once more since. That is on the App’s page.") return words.openedSome();
+        if (result === "It changed again since, so nothing was opened. See the App’s page.") return words.openedNone();
+        if (result === "That didn’t work. You can open it on the App’s page.") return words.openFailed();
+        return result;
+    }
+
+    // Only the App card's fixed words change language. Keep the actions, option IDs and the tap itself intact.
+    function inAppLanguage(card: BotAsk, words: typeof $LL.chat.botAsk): BotAsk {
+        const prompt = card.appPrompt;
+        if (!prompt || card.lines.length === 0) return card;
+        const { name, place } = prompt;
+        const reopen = prompt.kind === "reopen";
+        const count = card.lines.length - 1;
+        const one = count === 1;
+        const title = !reopen
+            ? card.title
+            : one
+            ? words.changedAction({ name })
+            : words.changedActions({ name, count });
+        const text = !reopen
+            ? words.askedIn({ name, place })
+            : one
+            ? words.openOneIn({ place })
+            : words.openManyIn({ place });
+        const accept = !reopen ? words.allowOnce() : one ? words.openItAgain() : words.openThemAgain();
+        const decline = reopen ? words.notNow() : words.no();
+        const options = card.options.map((option) => ({
+            id: option.id,
+            label: option.id === "approve" ? accept : option.id === "decline" ? decline : option.label,
+        }));
+        const details = card.lines.slice(1).map((line) =>
+            reopen && line.label ? { ...line, text: changedActionLine(line.text, words) } : line
+        );
+        const answer = card.answer?.result
+            ? { ...card.answer, result: appResult(card.answer.result, reopen, words) }
+            : card.answer;
+        return { ...card, title, lines: [{ text }, ...details], options, answer };
+    }
+    $: shown = inAppLanguage(endedAsk(ask, now), $LL.chat.botAsk);
     $: answer = shown.answer;
     $: open = !answer;
     $: soon = open && closesSoon(shown, now);

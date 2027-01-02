@@ -68,7 +68,8 @@
     import MakerAskedCard from "./page/MakerAskedCard.svelte";
     import BotUsageScreen from "./BotUsageScreen.svelte";
     import BotToolsServerScreen from "./BotToolsServerScreen.svelte";
-    import BotToolsHeadingScreen from "./BotToolsHeadingScreen.svelte";
+    import BotToolsActionsScreen from "./BotToolsActionsScreen.svelte";
+    import BotMcpServersEditor from "./BotMcpServersEditor.svelte";
     import BotToolsApprovalsScreen from "./BotToolsApprovalsScreen.svelte";
     import {
         brickAfterTemplate,
@@ -921,11 +922,24 @@
     <BotToolsServerScreen
         bot={currentBot}
         {serverId}
-        onOpenHeading={(heading) => (toolsScreen = { kind: "heading", serverId, heading })}
+        onOpenActions={(readOnly, row) => (toolsScreen = { kind: "actions", serverId, readOnly, row })}
+        onOpenManage={() => (toolsScreen = { kind: "manage", serverId })}
         onGone={() => (toolsScreen = null)}
     />
-{:else if currentBot && toolsScreen?.kind === "heading"}
-    <BotToolsHeadingScreen bot={currentBot} serverId={toolsScreen.serverId} heading={toolsScreen.heading} />
+{:else if currentBot && toolsScreen?.kind === "actions"}
+    <BotToolsActionsScreen
+        bot={currentBot}
+        serverId={toolsScreen.serverId}
+        row={toolsScreen.row}
+        readOnly={toolsScreen.readOnly}
+    />
+{:else if currentBot && toolsScreen?.kind === "manage"}
+    <BotMcpServersEditor
+        botId={currentBot.id}
+        botName={currentBot.name || "Brick"}
+        onlyServerId={toolsScreen.serverId}
+        onRemoved={() => (toolsScreen = null)}
+    />
 {:else if currentBot && toolsScreen?.kind === "approvals"}
     <BotToolsApprovalsScreen bot={currentBot} />
 {:else if currentBot && editingAdvanced}

@@ -61,6 +61,8 @@ export interface BotAskAnswer {
 }
 
 export interface BotAsk {
+    /** The first line and buttons of an App card, in the reader's language. */
+    appPrompt?: { kind: "owner" | "reopen"; name: string; place: string };
     id: string;
     /** Goes up each time the card changes; a tap names the one it saw. */
     revision: number;
@@ -236,6 +238,15 @@ export function readNearbyBotAsk(body: string, receivedAt: number): BotAsk | und
     return ask ? { ...ask, private: true } : undefined;
 }
 
+function parseAppPrompt(value: unknown): BotAsk["appPrompt"] {
+    if (!value || typeof value !== "object") return;
+    const row = value as Record<string, unknown>;
+    const name = clip(row.name, TITLE_MAX);
+    const place = clip(row.place, TEXT_MAX);
+    if ((row.kind === "owner" || row.kind === "reopen") && name && place) return { kind: row.kind, name, place };
+    return;
+}
+
 function parseAskField(field: unknown, receivedAt: number): BotAsk | undefined {
     if (!field || typeof field !== "object") return undefined;
     const o = field as Record<string, unknown>;
@@ -265,6 +276,7 @@ function parseAskField(field: unknown, receivedAt: number): BotAsk | undefined {
         unfolded: o.unfolded === true || undefined,
         checkAt: parseCheckAt(o.checkAt),
         app: isQuestion ? undefined : parseApp(o.app),
+        appPrompt: isQuestion ? undefined : parseAppPrompt(o.appPrompt),
         expiresAt: receivedAt + (o.expiresAt - o.now),
         waitMinutes,
         answer: parseAnswer(o.answer),

@@ -35,7 +35,14 @@ export interface AskAnswer {
     expired?: boolean;
 }
 
+export interface AppPrompt {
+    kind: 'owner' | 'reopen';
+    name: string;
+    place: string;
+}
+
 export interface AskField {
+    appPrompt?: AppPrompt;
     v: 1;
     kind: 'approval';
     id: string;
@@ -65,7 +72,7 @@ export interface AskField {
 /** The game shows at most this many lines, labels and texts of these lengths; more is cut there too. */
 const LINES_MAX = 20;
 const TEXT_MAX = 2000;
-const LABEL_MAX = 80;
+export const LABEL_MAX = 80;
 const TITLE_MAX = 200;
 const RESULT_MAX = 300;
 
@@ -231,6 +238,7 @@ export function cardOptions(title: string, offer: RememberOffer | null, words?: 
 /* ------------------------------------ the card ------------------------------------ */
 
 export interface CardFacts {
+    appPrompt?: AppPrompt;
     action: SavedAction;
     title: string;
     actsAs?: string;
@@ -253,6 +261,7 @@ export function buildAsk(facts: CardFacts, now: number, answer?: AskAnswer): Ask
     return {
         v: 1,
         kind: 'approval',
+        ...(facts.appPrompt ? { appPrompt: facts.appPrompt } : {}),
         id: facts.action.id,
         revision: facts.action.revision,
         title: facts.title,

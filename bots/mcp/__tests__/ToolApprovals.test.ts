@@ -132,7 +132,7 @@ interface Setup {
     find: ReturnType<typeof vi.fn>;
 }
 
-function setup(options: { runResult?: unknown; sendFails?: boolean; entry?: ToolServerEntry | null; verdict?: GateDecision; hold?: { call: number; until: Promise<void> } } = {}): Setup {
+function setup(options: { checkOwner?: boolean; runResult?: unknown; sendFails?: boolean; entry?: ToolServerEntry | null; verdict?: GateDecision; hold?: { call: number; until: Promise<void> } } = {}): Setup {
     const orbit = new FakeOrbit();
     const sent: Setup['sent'] = [];
     const said: string[] = [];
@@ -144,6 +144,7 @@ function setup(options: { runResult?: unknown; sendFails?: boolean; entry?: Tool
     const find = vi.fn(async () => (options.entry === undefined ? ENTRY : options.entry));
     const approvals = new ToolApprovals({
         orbit: orbit as never,
+        appUse: options.checkOwner ? async (_bot, _server, request) => ({ allowed: request.tapCheck === true && request.requesterKey === SARA.uuid }) : undefined,
         cards: {
             send: async (_bot, _room, content) => {
                 if (options.sendFails) throw new Error('matrix down');
@@ -334,6 +335,23 @@ describe('showing the card', () => {
         s.orbit.wait = 30;
         await s.approvals.propose(input());
         expect(field(s.sent[0].content).waitMinutes).toBe(30);
+    });
+
+    it('leaves a tap-only action unavailable if no owner can be checked for the Brick’s own server', async () => {
+        expect((await s.approvals.propose(input({ decision: { ...ASK, tap: true } }))).kind).toBe('failed');
+        expect(s.sent).toHaveLength(0);
+        expect(s.run).not.toHaveBeenCalled();
+    });
+
+    it('never applies or offers a remembered approval to a tap-only action under any heading', async () => {
+        s = setup({ checkOwner: true });
+        s.orbit.grants.push({ id: 'g1', toolName: 'create_issue', fixed: { team: 'WEB' } });
+        const guarded = input({ decision: { ...ASK, tap: true } });
+        expect(await s.approvals.remembered(guarded)).toBe(false);
+        expect((await s.approvals.propose(guarded)).kind).toBe('waiting');
+        expect(s.orbit.actions.get('act_1')!.rememberScope).toBeNull();
+        expect(field(s.sent[0].content).options.map((option) => option.id)).not.toContain('approveAndRemember');
+        expect(s.run).not.toHaveBeenCalled();
     });
 
     it('lets a remembered approval that covers the call run it with no card', async () => {

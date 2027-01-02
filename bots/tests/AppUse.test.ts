@@ -41,6 +41,19 @@ describe('asking Orbit', () => {
         expect((post.mock.calls[0][2] as { headers: Record<string, string> }).headers.Authorization).toBe('Bearer svc');
     });
 
+    it('requires an explicit owner check for a tap even when ordinary App use is allowed', async () => {
+        const post = vi.spyOn(axios, 'post');
+        const use = askOrbitAboutAppUse(() => SIDE);
+        const request = { requesterKey: 'owner', callId: 'check', tapCheck: true as const };
+        for (const tapChecked of [undefined, false, 'true']) {
+            post.mockResolvedValueOnce({ status: 200, data: { allowed: true, tapChecked } });
+            expect(await use('b', 's', request)).toEqual({ allowed: false, reason: 'not_owner' });
+        }
+        post.mockResolvedValueOnce({ status: 200, data: { allowed: true, tapChecked: true } });
+        expect(await use('b', 's', request)).toEqual({ allowed: true });
+        expect(post.mock.calls[0][1]).toEqual(request);
+    });
+
     it('hands back each reason Orbit gives, `incomplete` too', async () => {
         for (const reason of ['gone', 'off', 'not_owner', 'not_lent', 'limit_reached', 'incomplete']) {
             vi.spyOn(axios, 'post').mockResolvedValueOnce({ status: 200, data: { allowed: false, reason } });

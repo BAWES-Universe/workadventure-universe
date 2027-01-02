@@ -9,6 +9,7 @@ vi.mock('axios', () => ({ default: { post: (...args: unknown[]) => post(...args)
 vi.mock('../mcp/outboundGuard', () => ({ checkOutboundUrl: async () => ({ allowed: true }), guardedLookup: vi.fn() }));
 vi.mock('@sentry/node', () => ({ captureException: vi.fn(), addBreadcrumb: vi.fn() }));
 
+import { AIService } from '../ai/AIService';
 import { MCPConnector } from '../mcp/MCPConnector';
 import { callsGitHub, GITHUB_ACCESS_KEY, gitHubAccessContent, pluckGitHubAccess, readGitHubAccess, takeGitHubAccess } from '../mcp/GitHubAccessCard';
 
@@ -111,5 +112,27 @@ describe('a round of calls that asked GitHub (a retry clears an older card only 
         expect(callsGitHub([batch('GMAIL_SEND_EMAIL')])).toBe(false);
         expect(callsGitHub([{ name: 'COMPOSIO_MULTI_EXECUTE_TOOL', arguments: 'not json' }])).toBe(false);
         expect(callsGitHub([])).toBe(false);
+    });
+});
+
+describe('on a map Brick with shared Apps under one tool name', () => {
+    const app = (connectionId: string) => ({ serverId: `grant-${connectionId}`, serverUrl: '', authType: 'oauth', connectionId, sharedByOwner: true });
+    const map = new Map([['github_read_file', { ...app('theirs'), otherApps: [app('mine')] }]]);
+    // The asker is the owner of "mine" alone
+    const appUse = vi.fn(async (_bot: string, serverId: string) => (serverId === 'grant-mine' ? { allowed: true } : { allowed: false, reason: 'not_owner' }));
+    const drop = async (ranOn: string | undefined) => {
+        const result = { error: 'GitHub said no', githubAccess: { ...CARD } };
+        const self = { appUse, chatCallFor: () => ({ person: { identifier: 'uuid-sara' } }) };
+        await (AIService.prototype as any).dropOthersGitHubAccess.call(self, [{ name: 'github_read_file', result, ...(ranOn ? { ranOn } : {}) }], map, 'b1', 1, undefined, undefined, undefined);
+        return 'githubAccess' in result;
+    };
+
+    it('judges the card by the App that ran the call, not the first one listed', async () => {
+        expect(await drop('mine')).toBe(true);
+        expect(await drop('theirs')).toBe(false);
+    });
+
+    it('takes it out when which App ran is not known and any of them would refuse', async () => {
+        expect(await drop(undefined)).toBe(false);
     });
 });

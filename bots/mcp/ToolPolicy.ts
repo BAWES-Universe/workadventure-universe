@@ -27,6 +27,10 @@ export interface PolicyTool {
     title?: string;
     /** An App action's own choice over its heading's (game "Ask, Do, Ignore" for Bricks). Null follows the heading. */
     setting: ToolSetting | null;
+    /** It pays or deletes for good (TapRule.ts): it only ever runs on a tap. */
+    tap?: true;
+    /** From an older list kept for text: voice may not run it Right away until its row, or itself, is chosen. */
+    notByVoice?: true;
 }
 
 /**
@@ -77,6 +81,8 @@ export function parseServerPolicy(serverId: string, data: unknown): ServerPolicy
             confirmed: tool.state === 'confirmed',
             ...(typeof tool.title === 'string' && tool.title.trim() ? { title: tool.title.trim() } : {}),
             setting: isSetting(tool.setting) ? tool.setting : null,
+            ...(tool.tap === true ? { tap: true as const } : {}),
+            ...(tool.notByVoice === true ? { notByVoice: true as const } : {}),
         });
     }
     const kind: ServerKind = body.kind === 'appActions' ? 'appActions' : 'tools';

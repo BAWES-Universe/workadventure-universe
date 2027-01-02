@@ -43,6 +43,8 @@
     let servers: McpServer[] | undefined;
     // Counts the apps a bot was let use from "More apps it can use here": the bot's own list reads again after each one
     let appsLet = 0;
+    /** The person's connected Apps listed under "Your connected Apps": not offered again below */
+    let yourApps: string[] = [];
     $: if (servers) onToolCount?.(servers.length);
 
     // Asking for approvals says what the bot does today on its row; shown with Orbit's default until it has answered
@@ -120,12 +122,14 @@
     {#key appsLet}
         <BotMcpServersEditor
             botId={bot.id}
+            botName={bot.name || "Brick"}
             onServers={(loaded) => (servers = loaded)}
+            onYourApps={(ids) => (yourApps = ids)}
             onOpenServer={(serverId) => onOpenScreen({ kind: "server", serverId })}
         />
     {/key}
     {#key bot.id}
-        <MoreApps botId={bot.id} botName={bot.name || "Brick"} onLet={() => (appsLet += 1)} />
+        <MoreApps botId={bot.id} botName={bot.name || "Brick"} hidden={yourApps} onLet={() => (appsLet += 1)} />
     {/key}
     <button
         type="button"
