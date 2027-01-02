@@ -97,11 +97,11 @@ describe("a reply's room for tool results", () => {
         const room = new StepRoom(300);
         room.add(step(1, 'a'.repeat(200)));
         room.add(step(2, 'b'.repeat(200)));
-        expect(room.steps[0]!.results[0]!.content).toBe('[read_web_page: 200 characters, set aside to make room. Call it again if you need it.]');
+        expect(room.steps[0]!.results[0]!.content).toBe('[read_web_page: 200 characters, set aside to make room. Call it again only to read it again: an action it took is already done.]');
         expect(room.steps[1]!.results[0]!.content).toBe('b'.repeat(200));
         room.add(step(3, 'c'.repeat(200)));
         // Set aside once: the first line stays as it was
-        expect(room.steps[0]!.results[0]!.content).toBe('[read_web_page: 200 characters, set aside to make room. Call it again if you need it.]');
+        expect(room.steps[0]!.results[0]!.content).toBe('[read_web_page: 200 characters, set aside to make room. Call it again only to read it again: an action it took is already done.]');
         expect(room.steps[1]!.results[0]!.content).toContain('200 characters, set aside');
         expect(room.steps).toHaveLength(3);
     });

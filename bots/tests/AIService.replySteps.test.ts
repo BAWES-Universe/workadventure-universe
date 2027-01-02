@@ -292,13 +292,13 @@ describe('AIService – a reply keeps its own steps', () => {
     });
 
     it('sets older results aside once the steps pass "Room for tool results in one reply"', async () => {
-        // Each call to get_bot_position with {} takes 18 of the room, leaving 10 for what it gave back
-        const { admin, memory } = buildMocks({ ...LIMITS, roomChars: 28 });
+        // Each call to get_bot_position with {} takes 18 of the room, leaving 100 for what it gave back
+        const { admin, memory } = buildMocks({ ...LIMITS, roomChars: 118 });
         answersWith(calls('call_a'), calls('call_b'), says('Here.'));
-        await reply(new AIService(memory, admin, 'http://admin.local'));
-        expect(seen[1].steps[0].results[0].content).toMatch(/\n\[Only the first 10 of \d+ characters fit/);
-        expect(seen[2].steps[0].results[0].content).toMatch(/^\[get_bot_position: \d+ characters, set aside to make room\. Call it again if you need it\.\]$/);
-        expect(seen[2].steps[1].results[0].content).toMatch(/\n\[Only the first 10 of \d+ characters fit/);
+        await reply(withLongResults(new AIService(memory, admin, 'http://admin.local')));
+        expect(seen[1].steps[0].results[0].content).toMatch(/\n\[Only the first 100 of [\d,]+ characters fit/);
+        expect(seen[2].steps[0].results[0].content).toMatch(/^\[get_bot_position: [\d,]+ characters, set aside to make room\. Call it again only to read it again: an action it took is already done\.\]$/);
+        expect(seen[2].steps[1].results[0].content).toMatch(/\n\[Only the first 100 of [\d,]+ characters fit/);
     });
 
     it('asks again with the steps smaller when the model turns them down for length, and counts it as working', async () => {

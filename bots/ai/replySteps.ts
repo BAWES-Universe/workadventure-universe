@@ -204,8 +204,9 @@ function alreadyCut(text: string): { whole: string; length: number } | null {
     return { whole: text.slice(0, found.index), length: Number(found[1].replace(/,/g, '')) };
 }
 
+// The result may be an action's receipt, so calling again is only ever for reading: never to do the thing twice
 const asideLine = (name: string, whole: number) =>
-    `[${name}: ${whole.toLocaleString('en-US')} characters, set aside to make room. Call it again if you need it.]`;
+    `[${name}: ${whole.toLocaleString('en-US')} characters, set aside to make room. Call it again only to read it again: an action it took is already done.]`;
 export const cutNote = (kept: number, whole: number) =>
     `\n[Only the first ${kept.toLocaleString('en-US')} of ${whole.toLocaleString('en-US')} characters fit in this reply's room for tool results ("Room for tool results in one reply").]`;
 
@@ -220,6 +221,9 @@ export class StepRoom {
     private readonly cut = new WeakMap<StepResult, { whole: string; kept: number; length: number }>();
     private readonly setAsideResults = new WeakSet<StepResult>();
     private readonly setAsideCalls = new WeakSet<ToolCall>();
+    private readonly countedCut = new WeakSet<StepResult>();
+    /** What the room took out, as numbers only: results cut, results set aside (each once, however often it is cut again) and characters. */
+    readonly lost = { cut: 0, setAside: 0, chars: 0 };
 
     /**
      * `total`: the room is for all the steps together, as a run's rounds are (a chat reply keeps its own reading: only a single step larger than
@@ -247,7 +251,7 @@ export class StepRoom {
         // then its results get what the rest leaves
         if (this.total) {
             // What the newest step says and calls is never cut: older steps go, whole and oldest first, until it fits beside what is kept
-            while (this.steps.length > 0 && this.size() + sizeOf(step) - resultsSizeOf(step) > this.room) this.steps.shift();
+            while (this.steps.length > 0 && this.size() + sizeOf(step) - resultsSizeOf(step) > this.room) this.countLeftOut(this.steps.shift()!);
         }
         const left = this.total ? this.room - this.size() : this.room;
         if (sizeOf(step) > left) this.setAsideArguments(step);
@@ -278,6 +282,16 @@ export class StepRoom {
             if (others + want + notes < this.size()) this.fit(newest, want);
         }
         return this.size() < before;
+    }
+
+    /** A step left out whole takes its results with it; those already set aside were counted then. */
+    private countLeftOut(step: ReplyStep): void {
+        for (const result of step.results) if (!this.setAsideResults.has(result)) this.countSetAside(result);
+    }
+
+    private countSetAside(result: StepResult): void {
+        this.lost.setAside++;
+        this.lost.chars += this.cut.get(result)?.kept ?? alreadyCut(result.content)?.whole.length ?? result.content.length;
     }
 
     /** How long a result's text was before any cut, in the room or before it came here. */
@@ -317,6 +331,7 @@ export class StepRoom {
                 const line = asideLine(result.name, whole);
                 // A result shorter than its line stays as it is: setting it aside would take more room
                 if (line.length >= result.content.length) continue;
+                this.countSetAside(result);
                 result.content = line;
                 this.setAsideResults.add(result);
                 changed = true;
@@ -346,6 +361,9 @@ export class StepRoom {
             const kept = clipped(cut.whole, each);
             result.content = `${kept}${cutNote(kept.length, cut.length)}`;
             this.cut.set(result, { whole: cut.whole, kept: kept.length, length: cut.length });
+            if (!this.countedCut.has(result)) this.lost.cut++;
+            this.countedCut.add(result);
+            this.lost.chars += Math.max(0, cut.kept - kept.length);
             changed = true;
         });
         return changed;

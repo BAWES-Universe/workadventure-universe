@@ -169,6 +169,17 @@ export const SERVER_EVENTS: Record<string, Schema> = {
         room_url: address,
         turned_away: oneOf('connection', 'room', 'bubble'),
     },
+    // Tool results a reply or run could not give its model whole. Numbers only and no id of any kind: direct messages and private Bricks count too
+    tool_results_shortened: {
+        results_cut: count,
+        results_set_aside: count,
+        app_answers_shortened: count,
+        app_answers_content_left_out: count,
+        app_answers_cleaned: count,
+        characters_lost: count,
+        place: oneOf('direct', 'room', 'goal'),
+        room_chars: count,
+    },
 };
 
 /**
