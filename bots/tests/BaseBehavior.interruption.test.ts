@@ -241,6 +241,23 @@ describe('BaseBehavior interruption routing', () => {
             expect(answered).toEqual(['first\nsecond']);
         });
 
+        it('a line whose file was still being read is answered before what was sent after it', async () => {
+            const { checks, answered, queue } = slowChecks();
+            const place = behavior.testPlaceInLine(SENDER);
+            const second = behavior.testHandleInterruption(SENDER, 'second', 'second');
+            checks[0](queue);
+            await second;
+            behavior.testFinishGeneration(SENDER, false);
+            // The file is read now: its line starts its own reply, and the second follows it, each once
+            await expect(behavior.testHandleInterruption(SENDER, 'first', 'first', place)).resolves.toBe('proceed');
+            expect(answered).toEqual([]);
+            behavior.testStartGeneration(SENDER, SPACE);
+            behavior.testFinishGeneration(SENDER, false);
+            await settle();
+            expect(answered).toEqual(['second']);
+            expect(behavior.getState(SENDER).messageQueue).toHaveLength(0);
+        });
+
         it('a line being read holds what was sent after it, and lets go when it comes to nothing', async () => {
             const { checks, answered, queue } = slowChecks();
             const place = behavior.testPlaceInLine(SENDER);
