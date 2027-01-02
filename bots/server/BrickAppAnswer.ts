@@ -79,11 +79,23 @@ const newChat = (links: boolean): Chat => ({ links, parts: new WeakSet(), bodies
 /** An opening or closing link tag. A quoted value never runs past the next "<", so a broken page cannot make this slow. */
 const LINK_TAG = /(<\/?a(?:\s(?:[^<>"']|"[^"<]*"|'[^'<]*')*)?\/?>)/i;
 
+/** One attribute of a tag, read from where the last one ended: its name, and its value when it has one. */
+const ATTRIBUTE = /[\s/]*([^\s/>][^\s/>=]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*)))?/y;
+
+/** The value of a link tag's own first `href`: attributes are read one after another, so nothing inside another's value is taken for it. */
+function hrefOf(tag: string): string | null {
+    ATTRIBUTE.lastIndex = '<a'.length;
+    for (let found = ATTRIBUTE.exec(tag); found; found = ATTRIBUTE.exec(tag)) {
+        if (found[1]!.toLowerCase() === 'href') return found[2] ?? found[3] ?? found[4] ?? '';
+    }
+    return null;
+}
+
 /** Where a link tag points, when that is a web or mail address. */
 function addressOf(tag: string): string | null {
-    const found = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+))/i.exec(tag);
-    if (!found) return null;
-    const address = (found[1] ?? found[2] ?? found[3] ?? '')
+    const href = hrefOf(tag);
+    if (href === null) return null;
+    const address = href
         .replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (whole, name: string) => {
             if (name[0] !== '#') return ENTITIES[name.toLowerCase()] ?? whole;
             const code = name[1]?.toLowerCase() === 'x' ? parseInt(name.slice(2), 16) : Number(name.slice(1));

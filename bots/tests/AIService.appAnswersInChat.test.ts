@@ -370,6 +370,24 @@ describe('links and words in what is read from HTML or from an encoded body', ()
         expect(events()[0]![2]).toMatchObject({ app_answers_cleaned: 1, app_answers_shortened: 0, characters_lost: 0 });
     });
 
+    it.each([
+        [`data-note=" href='https://wrong.example.com'" href="https://right.example.com"`, 'https://right.example.com'],
+        [`href="https://right.example.com" data-note=" href='https://wrong.example.com'"`, 'https://right.example.com'],
+        [`data-note=' href="https://wrong.example.com"' href='https://right.example.com'`, 'https://right.example.com'],
+        [`href='https://right.example.com' data-note=' href="https://wrong.example.com"'`, 'https://right.example.com'],
+        [`title="x"href="https://right.example.com"`, 'https://right.example.com'],
+        [`HREF = https://right.example.com`, 'https://right.example.com'],
+        [`data-href="https://wrong.example.com" xlink:href="https://wrong.example.com" href = 'https://right.example.com'`, 'https://right.example.com'],
+        [`data-href="https://wrong.example.com" xlink:href="https://wrong.example.com"`, null],
+        [`title=" href=https://wrong.example.com "`, null],
+        [`href="/here" href="https://wrong.example.com"`, null],
+        [`class="button" download`, null],
+    ])('takes a link\'s own first href: <a %s>', (attributes, address) => {
+        const html = `<html><body><a ${attributes}>Open</a>${'<div></div>'.repeat(100)}</body></html>`;
+        const { text } = fitAppAnswerCounted(html, 300, false, { chat: true });
+        expect(text.split('\n')[0]).toBe(address ? `Open (${address})` : 'Open');
+    });
+
     it('leaves the link addresses out, and says so, only when they do not fit', async () => {
         const links = Array.from({ length: 10 }, (_, i) => `https://example.com/t/${'q'.repeat(500)}${i}`);
         apps([['GMAIL_FETCH_EMAILS', blocks({ subject: 'Weekly', html: newsletter(links, 2_000).replace('</body>', '<p>Run start() now.</p></body>') })]]);

@@ -9,6 +9,9 @@ describe('cleaning stays fast on badly written pages', () => {
     const pages: Array<[name: string, text: string]> = [
         ...['<', '<p ', '<br ', '<style>', '<!--', '<a href="', '<a "', '<head', '</'].map((piece): [string, string] => [`"${piece}" over and over`, `<html>${filled(piece)}`]),
         ...['<a ', '<script>', "<a href='"].map((piece): [string, string] => [`"${piece}" over and over, closed once at the end`, `<html>${filled(piece)}>`]),
+        ['one link tag with very many attributes', `<html><a ${filled('x=1 ')}>w</a>`],
+        ['one link tag with very many spaces', `<html><a ${filled(' ')}>w</a>`],
+        ['one link tag with very many quoted values', `<html><a ${filled(`t="'" u='"'href=`)}>w</a>`],
         ['data with a quote that never closes', `[${filled('\\"')}`],
     ];
 
