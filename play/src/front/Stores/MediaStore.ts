@@ -836,6 +836,9 @@ export const rawLocalStreamStore = derived<[typeof mediaStreamConstraintsStore],
             // For a fallback: whether a device asked for here is still wanted, and nothing has asked for it since
             const microphoneStillWaits = () => attempt === microphoneAttempts && get(requestedMicrophoneState);
             const cameraStillWaits = () => cameraAttempt === cameraAttempts && get(requestedCameraState);
+            // Whether no camera or microphone has been asked for since this request
+            const attemptsThen = `${microphoneAttempts} ${cameraAttempts}`;
+            const stillLatest = () => `${microphoneAttempts} ${cameraAttempts}` === attemptsThen;
             currentGetUserMediaPromise = currentGetUserMediaPromise
                 .then(async () => {
                     try {
@@ -998,6 +1001,14 @@ export const rawLocalStreamStore = derived<[typeof mediaStreamConstraintsStore],
                                 if (mayAsk) requestedMicrophoneState.askForMicrophoneAgain();
                                 else if (!working) requestedMicrophoneState.setForNewRequest(false);
                             });
+                            // With the camera switched off while this was waiting, nothing above makes the devices
+                            // be worked out again: a microphone that still works must not be left behind the error
+                            const microphoneGoesOn =
+                                !get(requestedMicrophoneState) ||
+                                currentStream?.getAudioTracks().some((track) => track.readyState === "live");
+                            if (currentStream && stillLatest() && !get(requestedCameraState) && microphoneGoesOn) {
+                                set({ type: "success", stream: currentStream });
+                            }
                         } else if (!constraints.video && !constraints.audio) {
                             console.error("Error. getUserMedia called with no audio and no video.");
                             set({

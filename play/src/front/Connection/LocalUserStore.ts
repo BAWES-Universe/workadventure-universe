@@ -464,6 +464,7 @@ class LocalUserStore {
         }
     }
     writeInstallCard(record: InstallCardRecord): void {
+        if (unread.has(installCardKey)) return;
         try {
             localStorage.setItem(installCardKey, JSON.stringify(record));
         } catch (e) {

@@ -683,7 +683,12 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
         let answer: ((permission: { state: string }) => void) | undefined;
         Object.defineProperty(navigator, "permissions", {
             configurable: true,
-            value: { query: () => new Promise((resolve) => (answer = resolve)) },
+            value: {
+                query: () =>
+                    new Promise((resolve) => {
+                        answer = resolve;
+                    }),
+            },
         });
         const { media, wait, fail, unsubscribe } = await cameraAndMicrophoneTogether();
         await fail(refusal());
@@ -707,8 +712,7 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
         expect(microphones()).toBe(1);
 
         // Both picked anew: one request for the two, while the microphone in use goes on
-        devices.listed = ["headset"];
-        devices.hold = true;
+        Object.assign(devices, { listed: ["headset"], hold: true });
         media.batchGetUserMediaStore.startBatch();
         media.requestedCameraDeviceIdStore.set("webcam");
         media.requestedMicrophoneDeviceIdStore.set("headset");
@@ -723,6 +727,47 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
         expect(get(media.requestedCameraState)).toBe(false);
         unsubscribe();
     });
+
+    it.each(["together with another microphone", "on its own"])(
+        "keeps the microphone heard when the camera, asked for %s, is switched off and then refused",
+        async (how) => {
+            const { media, wait, fail, microphones, unsubscribe } = await cameraAndMicrophoneTogether();
+            devices.hold = false;
+            devices.waiting.shift()?.succeed();
+            await wait();
+            media.requestedCameraState.disableWebcam();
+            await wait();
+
+            const together = how !== "on its own";
+            // The fake browser holds requests for the microphone: one for the camera alone is held here
+            let refuseCamera: (() => void) | undefined;
+            if (together) {
+                Object.assign(devices, { listed: ["headset"], hold: true });
+                media.batchGetUserMediaStore.startBatch();
+                media.requestedCameraState.enableWebcam();
+                media.requestedMicrophoneDeviceIdStore.set("headset");
+                media.batchGetUserMediaStore.commitChanges();
+            } else {
+                vi.spyOn(navigator.mediaDevices, "getUserMedia").mockImplementationOnce(
+                    () =>
+                        new Promise((_resolve, reject) => {
+                            refuseCamera = () => reject(refusal());
+                        })
+                );
+                media.requestedCameraState.enableWebcam();
+            }
+            await wait();
+            media.requestedCameraState.disableWebcam();
+            await wait();
+            if (together) await fail(refusal());
+            refuseCamera?.();
+            await wait();
+
+            expect(microphones()).toBe(1);
+            expect(get(media.requestedMicrophoneState)).toBe(true);
+            unsubscribe();
+        }
+    );
 
     it("keeps the camera asked for with a microphone that is no longer there", async () => {
         const { media, fail, unsubscribe } = await cameraAndMicrophoneTogether(undefined, "unplugged-microphone");

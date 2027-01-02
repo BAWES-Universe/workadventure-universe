@@ -228,6 +228,7 @@ describe("a saved list that could not be read just now", () => {
         localStorage.setItem("installCardSeen", "true");
         denyOneRead();
         expect(localUserStore.readInstallCard()).toBeUndefined();
+        localUserStore.writeInstallCard({ lastShownAt: 1, closeStreak: 0, lastClosed: false });
         expect(localStorage.getItem("installCard")).toBe("the record");
     });
 
