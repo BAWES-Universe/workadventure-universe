@@ -195,8 +195,14 @@ export function unsentRequestBlocks(account: () => string | undefined): UnsentRe
             write(keyOf(uuid), all);
         },
         signOuts() {
-            const uuid = account();
-            return (uuid ? localStorage.getItem(signedOutKey(uuid)) : null) ?? "";
+            // Read inside a store, where a throw would stall every store
+            try {
+                const uuid = account();
+                return (uuid ? localStorage.getItem(signedOutKey(uuid)) : null) ?? "";
+            } catch (e) {
+                console.warn("Could not read the sign-out count", e);
+                return "";
+            }
         },
     };
 }

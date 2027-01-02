@@ -19,6 +19,7 @@ const api = vi.hoisted(() => {
     return {
         ArtifactRequestError,
         fetchArtifact: vi.fn(),
+        fetchArtifactPicture: vi.fn().mockResolvedValue({ picture: null, createdAt: "today" }),
         reportArtifactRender: vi.fn(),
         fetchArtifactVersions: vi.fn(),
         fetchArtifactCode: vi.fn(),
@@ -32,7 +33,9 @@ const api = vi.hoisted(() => {
 });
 vi.mock("../../../src/front/Artifacts/ArtifactApi", () => api);
 // The window reads whether the person is signed in (for the guest receipt line); the real store needs the browser's env
-vi.mock("../../../src/front/Connection/LocalUserStore", () => ({ localUserStore: { isLogged: vi.fn(() => false) } }));
+vi.mock("../../../src/front/Connection/LocalUserStore", () => ({
+    localUserStore: { isLogged: vi.fn(() => false), getAuthToken: () => "owner" },
+}));
 // Who is in the nearby chat with you now, as the Share menu names them
 const nearby = vi.hoisted(() => ({ nearbyPeopleNames: vi.fn() }));
 vi.mock("../../../src/front/Artifacts/nearbyPeople", () => nearby);
