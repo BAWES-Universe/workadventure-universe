@@ -41,6 +41,8 @@ export interface ToolStep {
     kind?: StepKind;
     /** A batch call named by what its tools do. A call announced before its arguments were complete is not, and is renamed once they are. */
     byActions?: boolean;
+    /** Given by a reply whose calls are announced before they are made: `yes` until the call has gone to its tool. */
+    unsent?: { yes: boolean };
 }
 
 /** One labelled line of what a step sent or got back, for a step opened in a direct message (#2061). */
@@ -67,6 +69,8 @@ export interface ToolStepResult {
     noChange?: boolean;
     /** The reply was cut while it ran or before it could: how the line ends says whether that was the person's own Stop. */
     cancelled?: boolean;
+    /** Cut before it left: Stop has nothing to say about it. */
+    notSent?: boolean;
     /** What the step says once it has ended, when "Forgot" or "Read a page" would be untrue ("Didn't forget anything"). */
     done?: string;
     /** What the step counts with in the finished line, when not with the other calls of its tool. */
@@ -311,7 +315,7 @@ export function resultOf(id: string, result: unknown, name?: string): ToolStepRe
             const why = typeof r.error === 'string' ? r.error : typeof r.message === 'string' ? r.message : undefined;
             // A tool server call that may have run is not a failure; a cancelled turn stays as it was
             const unknown = r.outcome === 'uncertain' && r.cancelled !== true;
-            return { id, ok: false, ...(unknown ? { unknown } : {}), ...(r.cancelled === true ? { cancelled: true } : {}), note: noteOf(why) };
+            return { id, ok: false, ...(unknown ? { unknown } : {}), ...(r.cancelled === true ? { cancelled: true, ...(r.outcome === 'not_sent' ? { notSent: true } : {}) } : {}), note: noteOf(why) };
         }
     }
     return { id, ok: true };
@@ -365,6 +369,7 @@ export class ReplySteps {
             // fills in what it is about
             const begun = this.steps.find((s) => s.id === step.id && s.state === 'running');
             if (begun) {
+                if (step.unsent) begun.unsent = step.unsent;
                 // A batch call announced before its tools were known has the provider's title: it takes its real name now
                 if (step.byActions && !begun.byActions) {
                     Object.assign(begun, { doing: step.doing, done: step.done, kind: step.kind, byActions: true });
@@ -389,6 +394,7 @@ export class ReplySteps {
             // Cut short is not how the call went: it stays unfinished until the line ends
             if (result.cancelled) {
                 step.cut = true;
+                if (result.notSent) step.unsent = { yes: true };
                 if (result.note) step.note = result.note;
                 if (result.shows?.length) step.shows = result.shows;
                 continue;
@@ -415,6 +421,18 @@ export class ReplySteps {
         this.settleBuild();
         this.state = 'done';
         this.endedAt = now;
+    }
+
+    /**
+     * The App actions that change something and had already left when the reply was stopped: the ones that worked, and the ones that may
+     * have (still running, or no answer came back). Read before `stop`, which gives up on the running ones.
+     */
+    wentOut(): { done: string[]; maybe: string[] } {
+        // A call only announced has not left: there is nothing to say about it
+        const named = (states: StepState[]) => [
+            ...new Set(this.steps.filter((step) => step.group?.startsWith('tool:') && step.kind === 'write' && states.includes(step.state) && !(step.state === 'running' && step.unsent?.yes)).map((step) => hideSecrets(step.done.replace(/^Used /, '')))),
+        ];
+        return { done: named(['done']), maybe: named(['running', 'unknown']) };
     }
 
     /**

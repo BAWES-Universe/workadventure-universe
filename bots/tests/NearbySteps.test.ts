@@ -64,6 +64,20 @@ describe('withNearbySteps', () => {
         expect(sent[2].field.steps[1]).toMatchObject({ state: 'failed', again: true, note: 'daily limit reached' });
     });
 
+    it.each([true, false])('says which App actions had left when the reply is cut off (line shown: %s)', async (show) => {
+        const { line, state } = lineFor(show);
+        const gone: unknown[] = [];
+        const call = (id: string, name: string) => ({ id, doing: `Using ${name}`, done: `Used ${name}`, group: `tool:${id}`, kind: 'write' as const });
+        const stream = (async function* (): AsyncGenerator<AIStreamChunk> {
+            yield { content: '', done: false, reset: true, toolSteps: [call('a', 'Send email'), call('b', 'Create issue')] };
+            yield { content: '', done: false, toolStepResults: [{ id: 'a', ok: true }] };
+            state.aborted = true;
+            yield { content: 'never said', done: true };
+        })();
+        for await (const _ of withNearbySteps(stream, { ...line, gone: (out) => gone.push(out) })) if (state.aborted) break;
+        expect(gone).toEqual([{ done: ['Send email'], maybe: ['Create issue'] }]);
+    });
+
     it('shows nothing when the bot keeps its tool calls hidden', async () => {
         const { sent, line } = lineFor(false);
         const seen = await read(withNearbySteps(reply(toolRound), line));

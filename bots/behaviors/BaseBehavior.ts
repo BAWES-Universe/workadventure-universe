@@ -2,7 +2,8 @@
  * BaseBehavior - Abstract base class for all bot behaviors
  */
 
-import { ALREADY_FINISHED_LINE, alreadyFinishedLine, isBareStop } from '../server/SharedTurn';
+import { ALREADY_FINISHED_LINE, alreadyFinishedLine, isBareStop, wentOutLines } from '../server/SharedTurn';
+import type { ReplySteps } from '../ai/ToolSteps';
 import { BotClient } from '../client/BotClient';
 import { typedLanguages } from '../voice/NoteWords';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
@@ -1753,16 +1754,25 @@ export abstract class BaseBehavior {
         spaceName: string,
         botId: string,
         playerId: number,
-        abortSignal?: AbortSignal
+        abortSignal?: AbortSignal,
+        ran?: ReplySteps
     ): AsyncGenerator<AIStreamChunk> {
         // None for a greeting, or for the retry of a direct message, which has its own record
         const current = this.activeConversations?.get(playerId);
+        const asked = current?.currentTask ?? '';
         const steps = withNearbySteps(stream, {
             shouldShow: () => this.shouldShowToolCalls(botId),
             send: (responseId, text, isFinal, field) =>
                 this.bot?.sendStreamMessage(spaceName, responseId, '', isFinal, text, false, undefined, false, JSON.stringify(field)),
             newResponseId: () => `bot-${botId}-player-${playerId}-steps-${crypto.randomUUID()}`,
             aborted: () => abortSignal?.aborted === true,
+            // Said to whoever the reply was for (the player in the id), and remembered so it is not done twice
+            gone: (out) => {
+                const words = wentOutLines(out, asked);
+                this.bot?.sendStreamMessage(spaceName, `bot-${botId}-player-${playerId}-gone-${crypto.randomUUID()}`, '', true, words);
+                this.memoryFor(botId, playerId)?.addMessage(botId, playerId, words, 'bot', spaceName);
+            },
+            ran,
             askedBy: playerId,
             replyId: current?.isGenerating ? current.replyId : undefined,
         });
@@ -1905,6 +1915,8 @@ export abstract class BaseBehavior {
         tokenUsage?: { prompt: number; completion: number; total: number };
         responseId: string;
         debugLabel: string;
+        /** A caller's record of what ran (a direct message): the retry's calls join it, and the caller tells what left. */
+        ran?: ReplySteps;
         /** Image URLs to carry into the regenerated attempt (vision context must survive repetition retries). */
         images?: string[];
         /** 'dm' when regenerating a direct message reply, so the retry keeps the direct message prompt. */
@@ -2007,7 +2019,7 @@ export abstract class BaseBehavior {
                     params.homeRoomUrl,
                     params.peopleInRoom,
                     true
-                ), spaceName, botId, playerId, abortSignal)) {
+                ), spaceName, botId, playerId, abortSignal, params.ran)) {
                     if (chunk.usedReviewNotes) {
                         usedReviewNotes = true;
                         continue;

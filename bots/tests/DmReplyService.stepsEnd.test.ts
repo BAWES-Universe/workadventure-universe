@@ -526,6 +526,52 @@ describe('the reply a Stop names (#2346)', () => {
         expect(history.at(-1)).toMatchObject({ message: 'Half the answer', sender: 'bot' });
     });
 
+    it.each([
+        ['typed in English', 'hello', 'This had already been done before you stopped: Send email.'],
+        ['typed in Arabic', 'ابعثه الآن', 'قبل الإيقاف كان هذا قد تم بالفعل: Send email.'],
+    ])('says which App action had already left when it was stopped (%s)', async (_how, asked, line) => {
+        const stopper = new AbortController();
+        const call = { id: 'c9', doing: 'Using Send email', done: 'Used Send email', group: 'tool:send_email', kind: 'write' as const };
+        const dm = await service(async function* () {
+            yield { content: '', done: false, toolSteps: [call] };
+            yield { content: '', done: false, toolStepResults: [{ id: 'c9', ok: true }] };
+            stopper.abort();
+            yield answer;
+        });
+        const reply = await (dm as any).replyNow(BOT, person, asked, [], { roomId: '!room', signal: stopper.signal });
+        expect(reply).toMatchObject({ text: line, stopped: true });
+    });
+
+    it('says it too when the Brick does not show its app use', async () => {
+        const stopper = new AbortController();
+        const dm = await service(async function* () {
+            yield { content: '', done: false, toolSteps: [{ id: 'c2', doing: 'Using Create issue', done: 'Used Create issue', group: 'tool:create', kind: 'write' as const }] };
+            stopper.abort();
+            yield answer;
+        });
+        (dm as any).shouldShowToolCalls = async () => false;
+        const reply = await (dm as any).replyNow(BOT, person, 'hello', [], { roomId: '!room', signal: stopper.signal });
+        expect(reply.text).toContain('Create issue');
+    });
+
+    it('says an action that was still out may have gone, and says nothing of one that only reads', async () => {
+        const stopper = new AbortController();
+        const dm = await service(async function* () {
+            yield {
+                content: '',
+                done: false,
+                toolSteps: [
+                    { id: 'c1', doing: 'Using Fetch emails', done: 'Used Fetch emails', group: 'tool:fetch', kind: 'read' as const },
+                    { id: 'c2', doing: 'Using Create issue', done: 'Used Create issue', group: 'tool:create', kind: 'write' as const },
+                ],
+            };
+            stopper.abort();
+            yield answer;
+        });
+        const reply = await (dm as any).replyNow(BOT, person, 'hello', [], { roomId: '!room', signal: stopper.signal });
+        expect(reply.text).toBe("This may already have gone out: Create issue. I'll check before doing it again.");
+    });
+
     it('drops the words when the Stop won the race with the last one', async () => {
         const dm = await service(async function* () {
             yield answer;
@@ -551,5 +597,31 @@ describe('the reply a Stop names (#2346)', () => {
         const reply = await (dm as any).replyNow(BOT, person, 'hello', [], { roomId: '!room', signal: stopper.signal });
         expect(retry).toHaveBeenCalledTimes(1);
         expect(reply).toEqual({ text: '', media: [], stopped: true });
+    });
+
+    it('tells what the second try had done when it was stopped', async () => {
+        const stopper = new AbortController();
+        const dm = await service(
+            async function* () {
+                yield answer;
+            },
+            { responseProcessor: { processResponse: () => ({ cleaned: 'Here you go.', metrics: { repetitionScore: 0.95 } }) } }
+        );
+        const ai = (dm as any).aiService;
+        ai.isRestingLine = () => false;
+        const first = ai.generateBotResponseStream;
+        let tries = 0;
+        ai.generateBotResponseStream = (...args: unknown[]) =>
+            ++tries === 1
+                ? first(...args)
+                : (async function* () {
+                      yield { content: '', done: false, toolSteps: [{ id: 'r1', doing: 'Using Send email', done: 'Used Send email', group: 'tool:send_email', kind: 'write' as const }] };
+                      yield { content: '', done: false, toolStepResults: [{ id: 'r1', ok: true }] };
+                      stopper.abort();
+                      yield answer;
+                  })();
+        const reply = await (dm as any).replyNow(BOT, person, 'hello', [], { roomId: '!room', signal: stopper.signal });
+        expect(tries).toBe(2);
+        expect(reply).toMatchObject({ text: 'This had already been done before you stopped: Send email.', stopped: true });
     });
 });

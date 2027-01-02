@@ -239,6 +239,19 @@ describe('ToolSteps', () => {
         expect(field.steps[1]).toMatchObject({ state: 'failed', note: 'daily limit reached' });
     });
 
+    it('says a cut App action may have gone out only when it had left', () => {
+        const steps = new ReplySteps();
+        steps.start([
+            describeStep({ id: 'a', name: 'send_email' }, 'Send email', 'Mail'),
+            describeStep({ id: 'b', name: 'create_event' }, 'Create event', 'Calendar'),
+        ]);
+        steps.finish([
+            resultOf('a', { error: 'Tool call cancelled: send_email', outcome: 'uncertain', cancelled: true }),
+            resultOf('b', { error: 'Tool call cancelled: create_event', outcome: 'not_sent', cancelled: true }),
+        ]);
+        expect(steps.wentOut()).toEqual({ done: [], maybe: ['Send email'] });
+    });
+
     it('shows a call that may have run as no answer, not as a failure (#1692)', () => {
         const noAnswer = { error: 'No answer. May have finished', outcome: 'uncertain', hint: 'Do not call this tool again' };
         const notSent = { error: "Couldn't reach it. Nothing ran", outcome: 'not_sent', hint: 'Trying again is safe' };
@@ -520,5 +533,20 @@ describe('a file written in parts, in the finished line (#2346)', () => {
     it('counts several written parts as one thing', () => {
         const part = resultOf('b', { draft: true, total: 3, done: 2, written: 'game' }, 'change_artifact');
         expect(summaryOf([results[1], part].map((result) => ({ group: result.group, done: result.done!, state: 'done' as const })))).toBe('Wrote 2 parts');
+    });
+});
+
+describe('what a stopped reply says had left', () => {
+    const call = { id: 'a', doing: 'Using Send email', done: 'Used Send email', group: 'tool:send_email', kind: 'write' as const };
+
+    it('says nothing of a call only announced, and says it may have once the call was sent', () => {
+        const steps = new ReplySteps();
+        const unsent = { yes: true };
+        // Announced as it begins, then named again with its arguments: still not sent
+        steps.start([{ ...call, unsent: { yes: true } }]);
+        steps.start([{ ...call, detail: 'to Sara', unsent }]);
+        expect(steps.wentOut()).toEqual({ done: [], maybe: [] });
+        unsent.yes = false;
+        expect(steps.wentOut()).toEqual({ done: [], maybe: ['Send email'] });
     });
 });

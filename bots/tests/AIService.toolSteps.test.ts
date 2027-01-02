@@ -141,8 +141,8 @@ describe("AIService – the steps a reply shows (#1545)", () => {
         expect(reset.reset).toBe(true);
         // Moving around the map is not a step anyone waits for
         expect(reset.toolSteps).toEqual([
-            { id: "c1", doing: "Using Make a song", done: "Used Make a song", detail: "upbeat 8-bit funk", group: "tool:generate_music", kind: "write" },
-            { id: "c2", doing: "Using Make a song", done: "Used Make a song", detail: "same, meaner bass", group: "tool:generate_music", kind: "write" },
+            { id: "c1", doing: "Using Make a song", done: "Used Make a song", detail: "upbeat 8-bit funk", group: "tool:generate_music", kind: "write", unsent: expect.any(Object) },
+            { id: "c2", doing: "Using Make a song", done: "Used Make a song", detail: "same, meaner bass", group: "tool:generate_music", kind: "write", unsent: expect.any(Object) },
         ]);
         const ended = chunks.find((chunk) => chunk.toolStepResults);
         expect(ended).toMatchObject({ content: "", done: false });
@@ -162,7 +162,7 @@ describe("AIService – the steps a reply shows (#1545)", () => {
             .mockImplementationOnce(says("Done."));
         const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")));
         expect(chunks.find((chunk) => chunk.toolSteps && chunk.reset).toolSteps).toEqual([
-            { id: "r1", doing: "Reading a page", done: "Read a page", detail: "notaurl", group: "page", kind: "read" },
+            { id: "r1", doing: "Reading a page", done: "Read a page", detail: "notaurl", group: "page", kind: "read", unsent: expect.any(Object) },
         ]);
     });
 
@@ -354,7 +354,7 @@ describe("AIService – the steps a reply shows (#1545)", () => {
         expect(events).toEqual(["begun", "the arguments keep coming", "reset"]);
         const begun = chunks.find((chunk) => chunk.toolSteps && !chunk.reset);
         expect(begun).toMatchObject({ content: "", done: false });
-        expect(begun.toolSteps).toEqual([{ id: "c1", doing: "Using Make a song", done: "Used Make a song", group: "tool:generate_music", kind: "write" }]);
+        expect(begun.toolSteps).toEqual([{ id: "c1", doing: "Using Make a song", done: "Used Make a song", group: "tool:generate_music", kind: "write", unsent: expect.any(Object) }]);
         const reset = chunks.find((chunk) => chunk.toolSteps && chunk.reset);
         expect(reset.toolSteps[0]).toMatchObject({ id: "c1", detail: "upbeat funk" });
     });
@@ -380,7 +380,7 @@ describe("AIService – the steps a reply shows (#1545)", () => {
         // Announced once, before the complete call; the reset that starts the run carries the complete call
         expect(events).toEqual(["begun", "the page is being written", "reset"]);
         expect(chunks.find((chunk) => chunk.toolSteps && !chunk.reset).toolSteps).toEqual([
-            { id: "c1", doing: "Using Make a song", done: "Used Make a song", group: "tool:generate_music", kind: "write" },
+            { id: "c1", doing: "Using Make a song", done: "Used Make a song", group: "tool:generate_music", kind: "write", unsent: expect.any(Object) },
         ]);
         expect(chunks.find((chunk) => chunk.toolSteps && chunk.reset).toolSteps[0]).toMatchObject({ id: "c1", detail: "upbeat funk" });
         expect(mockExecuteToolCall).toHaveBeenCalledTimes(1);
@@ -427,7 +427,7 @@ describe("AIService – the steps a reply shows (#1545)", () => {
             .mockImplementationOnce(says("Done."));
         const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")));
         expect(chunks.find((chunk) => chunk.toolSteps && chunk.reset).toolSteps).toEqual([
-            { id: "l1", doing: "Looking for an artifact", done: "Looked for an artifact", group: "list_artifacts", kind: "search" },
+            { id: "l1", doing: "Looking for an artifact", done: "Looked for an artifact", group: "list_artifacts", kind: "search", unsent: expect.any(Object) },
         ]);
     });
 

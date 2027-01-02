@@ -840,20 +840,18 @@ describe('who gets them in a reply', () => {
         Object.assign(service, { ownBricks: new Set<string>(), knownBricks: new Set<string>(), brickOwners: new Map<string, string>(), helperBricks: new Set<string>(), adminApiService: admin, conversationMemory: { getMemory: () => memory } });
         return service as unknown as {
             noteBrick: AIService['noteBrick'];
-            taskSettingsOf(botId: string, playerId: number, botClient?: unknown, admin?: unknown): Promise<unknown>;
-            taskToolsOn(botId?: string, playerId?: number, botClient?: unknown): boolean;
+            taskSettingsOf(botId: string, playerId: number, admin?: unknown): Promise<unknown>;
+            taskToolsOn(botId?: string, playerId?: number): boolean;
         };
     }
 
-    it('only in a direct message with a Brick: not a room bot, not on the map', async () => {
+    it('only with a Brick, never a room bot (where it is asked is for abilities.ts)', async () => {
         const { admin } = setUp();
         const service = ai({ userUuid: SARA }, admin);
         expect(await service.taskSettingsOf(BRICK, 1)).toBeNull();
         service.noteBrick(BRICK, { isDefault: false });
-        expect(await service.taskSettingsOf(BRICK, 1, {})).toBeNull();
         expect(await service.taskSettingsOf(BRICK, 1)).toMatchObject({ timeZone: 'Asia/Kuwait' });
         expect(service.taskToolsOn(BRICK, 1)).toBe(true);
-        expect(service.taskToolsOn(BRICK, 1, {})).toBe(false);
     });
 
     it('not for a Brick that was deleted, nor when the person is not known yet', async () => {

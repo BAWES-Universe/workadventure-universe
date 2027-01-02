@@ -20,7 +20,7 @@ import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerReques
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import { KEPT_WORK_MAX, type ConversationMessage, type PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
-import type { StepsField } from '../ai/ToolSteps';
+import { ReplySteps, type StepsField } from '../ai/ToolSteps';
 import { ReplyProgress } from '../ai/ReplyProgress';
 import { claimsArtifactSaved } from '../ai/ArtifactTools';
 import type { LiveAnswer } from './LiveWords';
@@ -42,6 +42,7 @@ import { workSentText } from './BrickWorkMessages';
 import type { AnswersNote } from '../ai/AnswerTools';
 import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
 import type { BotManager } from './BotManager';
+import { wentOutLines } from './SharedTurn';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
 
 /** Label stored with direct messages in memory and analytics, where bubble messages store their space name. */
@@ -932,6 +933,7 @@ export class DmReplyService extends BaseBehavior {
         // A Stop freezes the words on their screen at once, before the reply has wound down
         hooks.signal?.addEventListener('abort', () => live?.freeze(), { once: true });
         const turnInstructions = hooks.note ? `${chatInstructions}${SYSTEM_NOTE_TURN}` : chatInstructions;
+        const ran = new ReplySteps();
         const stopSteps = async (byPerson = false) => {
             progress.close();
             if (!progress.steps) return;
@@ -968,6 +970,9 @@ export class DmReplyService extends BaseBehavior {
                 }
                 // Before anything new is done: a Stop that reached another bot server ends the reply here (#2346)
                 if (chunk.toolSteps?.length) await hooks.lookForStop?.();
+                // What ran is kept whether or not the line is shown: a stopped reply says what had already left
+                if (chunk.toolSteps?.length) ran.start(chunk.toolSteps);
+                if (chunk.toolStepResults) ran.finish(chunk.toolStepResults);
                 if (chunk.reset || chunk.toolSteps?.length) {
                     // After a Stop the words shown stay as they were: they are the ones kept
                     if (!hooks.signal?.aborted) live?.reset();
@@ -1044,11 +1049,14 @@ export class DmReplyService extends BaseBehavior {
         let stopped = false;
         // The words the person was shown as they were written stay, as the stopped reply
         let cutWords = '';
+        // App actions that had already left: Stop takes none of them back, and the reply says so
+        let goneLines = '';
         const endAsStopped = async () => {
             stopped = true;
             // Already aborted when it was handed over: no listener heard it
             live?.freeze();
             cutWords = live?.words ?? '';
+            goneLines = wentOutLines(ran.wentOut(), text);
             await stopSteps(true);
             toolSignInDelivery?.(false);
             toolSignIn = undefined;
@@ -1120,6 +1128,8 @@ export class DmReplyService extends BaseBehavior {
                     context,
                     processed,
                     processedMessage: processed.cleaned,
+                    // What the second try runs is told with the first's, should the person stop it
+                    ran,
                     fullMessage,
                     responseTime,
                     tokenUsage,
@@ -1174,7 +1184,7 @@ export class DmReplyService extends BaseBehavior {
             replyText = '';
             askedForRoom = false;
         }
-        if (stopped && cutWords) replyText = cutWords;
+        if (stopped) replyText = [cutWords || replyText, goneLines].filter(Boolean).join('\n\n');
         // Kept only once it was sent: if sending fails the person's message stays the last thing said, so a retry
         // answers it afresh instead of seeing a reply they never got.
         let kept = false;

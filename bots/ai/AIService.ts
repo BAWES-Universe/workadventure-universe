@@ -44,6 +44,7 @@ import { cardTitle, outcomeOf } from '../mcp/ApprovalCard';
 import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
 import { CONFIRM_SYSTEM, isConfirm, tapInstead } from '../mcp/NearbyWords';
 import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, type QuestionAsked } from '../mcp/QuestionCard';
+import { may, type Place } from './abilities';
 import { SHOW_CARDS_TOOL, isShowCardsTool, linksIn, reportLine, runShowCards, showCardsDefinition } from './ReplyCards';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
@@ -370,6 +371,8 @@ interface TurnOptions {
      * artifacts) is held to the same rule as what it remembers: only what all of them may see.
      */
     present?: readonly string[];
+    /** On the map, what the person themself wrote with nobody else there to read the answer: it may do what a private chat does (see abilities.ts). */
+    aloneNearby?: boolean;
     /** This answer goes to its person alone: no tools, and none of its words in PostHog or Sentry. */
     onlyForThem?: boolean;
     /** Rules for this answer, added at the end of the prompt, after what a provider caches. */
@@ -1656,7 +1659,12 @@ export class AIService {
         const watch = others && personSaid && !isRetry && !greeting && this.conversationMemory.leavesOut(botId, playerId, others) ? new MarkerWatch() : undefined;
         const usage: SharedUsage | undefined = watch ? { ledger: new UsageLedger(), hold: false } : undefined;
         const shared: TurnOptions | undefined = others ? { shared: true, present: others.present, rules: personSaid ? [othersHereRule(name)] : [] } : undefined;
-        const attempt = (text: string, retry: boolean, facts: TurnFacts, options = shared) =>
+        // Alone with the bot on the map, and it is the person's own words: the reply is theirs alone to the last piece (`replyStarts` above)
+        const base: TurnOptions | undefined = shared ?? (hearing && channel === 'world' && playerId !== undefined && personSaid && !greeting ? { aloneNearby: true } : undefined);
+        // A Brick on the map is known for what it is from its own client, as a direct message knows it from its config
+        const mapBrick = base?.aloneNearby ? hearing?.botClient.getFullConfig?.() : undefined;
+        if (mapBrick?.brick) this.noteBrick(botId, mapBrick.brick, mapBrick.name);
+        const attempt = (text: string, retry: boolean, facts: TurnFacts, options = base) =>
             this.generateTurn(botId, playerId, text, chatInstructions, providerId, spaceName, context, botClient, adminApiService, abortSignal, images, channel, toolTimeoutSeconds, homeRoomUrl, peopleInRoom, retry, facts, greeting, options);
         // A card waits for this person in the bubble (#1658): a yes never sends, and anything else closes it
         if (personSaid && !isRetry && channel === 'world' && botClient && spaceName && playerId !== undefined && (await this.whileCardWaits(botId, playerId, message, providerId, spaceName, botClient))) {
@@ -1665,7 +1673,7 @@ export class AIService {
         }
         let said = '';
         let done: AIStreamChunk | null = null;
-        const first = watch && usage ? { ...shared, rules: [...(shared?.rules ?? []), privateAnswerRule(name)], usage } : shared;
+        const first = watch && usage ? { ...shared, rules: [...(shared?.rules ?? []), privateAnswerRule(name)], usage } : base;
         // A make or change cut off at the reply's length limit, with nothing saved: the words that end the turn are held back (see `heldWhenCutOff`)
         const cutOff: CutOffOutcome = { dropped: false };
         const answers = this.heldForGroup(attempt(message, isRetry, turn, first), turn, abortSignal);
@@ -1753,7 +1761,7 @@ export class AIService {
             // The held first try's words are dropped with its cards, so the second try may show its own (show_cards refuses a second set)
             const heldAttempt = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
             if (heldAttempt) delete heldAttempt.pendingCards;
-            const secondTry =this.heldWhenCutOff(this.heldForGroup(attempt(wrote.file ? fileCutOffRetryMessage(wrote.artifact ? cutOffRetryMessage(message) : message) : cutOffRetryMessage(message), true, retried, { ...shared, keepJobs: true }), retried, abortSignal), retried, again, abortSignal, arabic);
+            const secondTry =this.heldWhenCutOff(this.heldForGroup(attempt(wrote.file ? fileCutOffRetryMessage(wrote.artifact ? cutOffRetryMessage(message) : message) : cutOffRetryMessage(message), true, retried, { ...base, keepJobs: true }), retried, abortSignal), retried, again, abortSignal, arabic);
             for await (const chunk of secondTry) {
                 if (chunk.reset) hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
                 if (chunk.done) {
@@ -2451,6 +2459,9 @@ export class AIService {
                 }
             }
 
+            // Where this reply is given, for what it may do there
+            const place: Place = channel === 'dm' ? 'dm' : options?.aloneNearby ? 'nearbyAlone' : 'nearby';
+
             // A Brick's own computer, in its owner's direct messages and only while it is on for them (game #2000)
             const computerOn = channel === 'dm' && botId && playerId !== undefined ? await this.computerOnFor(botId, playerId, adminApiService, true) : false;
             // Keep the original turn, including its reply identity, across awaits and tool rounds.
@@ -2462,8 +2473,8 @@ export class AIService {
                 computerTurn.destination = false;
                 computerTurn.offer = undefined;
             }
-            // The owner, in their own Brick's direct messages (#2002): Orbit says whether this person may ask it to keep reminders
-            const taskSettings = !options?.onlyForThem && channel === 'dm' && botId && playerId !== undefined ? await this.taskSettingsOf(botId, playerId, botClient, adminApiService) : null;
+            // The owner, alone with their own Brick (#2002): Orbit says whether this person may ask it to keep reminders
+            const taskSettings = !options?.onlyForThem && may('reminders', place) && botId && playerId !== undefined ? await this.taskSettingsOf(botId, playerId, adminApiService) : null;
 
             // Anyone but the owner, in a Brick standing in a room: nothing of the owner's Apps goes into what the model is told (#2005)
             const forOthers = visit?.forOthers === true || (resolved as { forOthers?: boolean }).forOthers === true;
@@ -2502,7 +2513,7 @@ export class AIService {
                     appsNote(brickApps?.apps ?? null, brickApps?.declined ?? []),
                     channel === 'dm' && botId && playerId !== undefined && !forOthers ? await this.keyAppsNoteFor(botId, botClient, adminApiService) : '',
                     // Any bot, in a direct message: what it remembers about the person, and forgetting it (#2003)
-                    channel === 'dm' && this.memoryToolsOn(botId, botClient) ? memoryToolsNote() : '',
+                    may('memory', place) && this.memoryToolsOn(botId) ? memoryToolsNote() : '',
                     computerOn ? computerToolsNote() : '',
                     computerOn && computerTurn.readOnly && !computerTurn.requestedArtifact ? READ_ONLY_NOTE : '',
                     computerTurn.offer ? 'They accepted your last offer for a new computer job. Call use_computer without try_again for that task only.' : '',
@@ -2511,8 +2522,8 @@ export class AIService {
                     // "Try again" carries on the job that failed as ours or that we ended, only when the person asks for it (piece 8)
                     computerOn && !forOthers && !options?.onlyForThem && botId && playerId !== undefined ? await this.tryAgainNoteFor(botId, playerId, adminApiService) : '',
                     instantListing ? instantToolsNote(instantListing) : '',
-                    // The owner, in their own Brick's direct messages: it can set reminders when they ask (#2002)
-                    taskSettings ? taskToolsNote(taskSettings, Date.now()) : '',
+                    // The owner, alone with their own Brick: it can set reminders when they ask (#2002)
+                    taskSettings ? taskToolsNote(taskSettings, Date.now(), place === 'nearbyAlone') : '',
                 ].filter(Boolean).join('\n\n') || undefined,
                 channel,
                 // A direct message with a bot that lives in no room, a Brick (#1995)
@@ -2542,7 +2553,8 @@ export class AIService {
                       this.gatePerson(botId, playerId, botClient, spaceName),
                       computerOn,
                       instantListing,
-                      computerOn || (channel === 'dm' && !!botId && playerId !== undefined && this.computerCouldBeOn(botId, playerId))
+                      computerOn || (channel === 'dm' && !!botId && playerId !== undefined && this.computerCouldBeOn(botId, playerId)),
+                      place
                   );
             // The bot's own tools, by name, at the moment an event is made (the list changes as tools are offered or taken away): the only names analytics may carry
             const ownToolNames = (): Set<string> => new Set<string>((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter((name) => name && !toolServerMap.has(name) && !isInstantTool(name)));
@@ -3099,7 +3111,9 @@ export class AIService {
                         // Yield reset to clear any streamed pre-tool content from frontend
                         // before executing tools — the bubble will be finalized by the
                         // behavior with the accumulated pre-tool text.
-                        yield {content: '', done: false, reset: true, toolNames: displayToolNames, toolSteps: this.stepsOf(Array.from(toolCallAccumulator.values()).filter(call => canAnnounce(call.name)), toolServerMap)};
+                        // The round's steps, kept so each is known to have gone once its call is made
+                        let roundSteps = this.stepsOf(Array.from(toolCallAccumulator.values()).filter(call => canAnnounce(call.name)), toolServerMap);
+                        yield {content: '', done: false, reset: true, toolNames: displayToolNames, toolSteps: roundSteps};
 
                         // Convert accumulated tool calls to array (arguments should now be complete)
                         pendingToolCalls = Array.from(toolCallAccumulator.values()).map(tc => ({
@@ -3181,11 +3195,12 @@ export class AIService {
                                     parentSpan?.setAttribute('bot.write_cut_off', `${cutOffWrites.join(', ')}: ${problem}`);
                                 }
                             }
+                            for (const step of roundSteps) if (step.unsent) step.unsent.yes = false;
                             const toolResults = await this.executeToolCalls(pendingToolCalls, botClient, adminApiService || this.adminApiService, toolServerMap, playerUuid, spaceName, botId, playerId, abortSignal, toolTimeoutSeconds ?? botClient?.getFullConfig()?.toolTimeoutSeconds, replyCutOff, (resolved as { source?: string }).source, turnMedia, present, !!taskSettings, forOthers, options?.onlyForThem === true, reviewedApps, channel, (resolved as { vision?: ResolvedVision }).vision, reportTurn, {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
                                 offered: new Set((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter(Boolean)),
-                            }, computerTurn, turn ? (turn.drafts ??= newDraftTurn()) : undefined, replyEndOf(roundMeta));
+                            }, computerTurn, turn ? (turn.drafts ??= newDraftTurn()) : undefined, replyEndOf(roundMeta), place);
                             // Every write, saved or not, with what the call cost: never the file's text or the conversation (#2346)
                             for (const tr of toolResults) {
                                 if (!writesArtifact(tr.name) && tr.name !== MAKE_FILE_TOOL) continue;
@@ -3578,7 +3593,8 @@ export class AIService {
                                 // Yield reset so the behavior creates a new bubble
                                 // for the next follow-up round's content, instead of
                                 // concatenating all rounds into the current bubble.
-                                yield {content: '', done: false, reset: true, toolNames: displayFollowUpToolNames, toolSteps: this.stepsOf(pendingToolCalls.filter(call => canAnnounce(call.name)), toolServerMap)};
+                                roundSteps = this.stepsOf(pendingToolCalls.filter(call => canAnnounce(call.name)), toolServerMap);
+                                yield {content: '', done: false, reset: true, toolNames: displayFollowUpToolNames, toolSteps: roundSteps};
                                 continue; // Back to while loop to execute new tool calls
                             }
                         }
@@ -4700,7 +4716,7 @@ ${toolsOffClosing()}`;
     /**
      * Build tool definitions for function calling
      */
-    private async buildTools(botId?: string, botClient?: BotClient, adminApiService?: AdminApiService, channel: 'world' | 'dm' = 'world', providerId?: string, asking?: BotAccessPerson, computerOn = false, instant: InstantListing | null = null, fileOffer = false): Promise<{ tools: any[]; toolServerMap: Map<string, ToolServerEntry>; issues: ToolIssue[] | undefined }> {
+    private async buildTools(botId?: string, botClient?: BotClient, adminApiService?: AdminApiService, channel: 'world' | 'dm' = 'world', providerId?: string, asking?: BotAccessPerson, computerOn = false, instant: InstantListing | null = null, fileOffer = false, place: Place = channel === 'dm' ? 'dm' : 'nearby'): Promise<{ tools: any[]; toolServerMap: Map<string, ToolServerEntry>; issues: ToolIssue[] | undefined }> {
         const tools: any[] = [];
         const toolServerMap = new Map<string, ToolServerEntry>();
         // Undefined when the tool servers could not be asked: nothing is known then
@@ -4920,8 +4936,8 @@ ${toolsOffClosing()}`;
         // messages: only there can the chat see what was sent and take it back (the map and voice come back when their bubble can carry that)
         if (this.reportToolOn(channel, botId, adminApiService)) tools.push(reportToolDefinition());
 
-        // Tools: what the bot remembers about this person, and forgetting it (game #2003). Any bot, in a direct message only.
-        if (channel === 'dm' && this.memoryToolsOn(botId, botClient)) tools.push(...memoryToolDefinitions());
+        // Tools: what the bot remembers about this person, and forgetting it (game #2003). Any bot, while nobody else reads the reply.
+        if (may('memory', place) && this.memoryToolsOn(botId)) tools.push(...memoryToolDefinitions());
         // Tool: a job on the Brick's own computer (game #2000), the last way after an answer and an app. Only when it is on for its owner.
         // With it, Brick's controls of those jobs: see them, pause, carry on, do first, cancel one, stop, pass words on (computers full plan, piece 5)
         if (channel === 'dm' && computerOn && !botClient) tools.push(...computerToolDefinitions(), ...computerControlToolDefinitions());
@@ -5885,10 +5901,10 @@ ${toolsOffClosing()}`;
 
     /**
      * What Orbit says about this person and this Brick for reminders (#2002), or null: not the owner (a visitor, the Brick for guests), no
-     * Orbit, a room bot, or Orbit could not say. Only for the owner, in their own Brick's direct messages.
+     * Orbit, a room bot, or Orbit could not say. Only for the owner of their own Brick.
      */
-    private async taskSettingsOf(botId: string, playerId: number, botClient?: BotClient, adminApiService?: AdminApiService): Promise<TaskSettings | null> {
-        if (botClient || !this.ownBricks.has(botId)) return null;
+    private async taskSettingsOf(botId: string, playerId: number, adminApiService?: AdminApiService): Promise<TaskSettings | null> {
+        if (!this.ownBricks.has(botId)) return null;
         const memory = this.conversationMemory?.getMemory(botId, playerId);
         if (!memory?.userUuid) return null;
         return taskSettingsFor(adminApiService ?? this.adminApiService, botId, memory.userUuid);
@@ -5907,8 +5923,8 @@ ${toolsOffClosing()}`;
     }
 
     /** Whether Orbit lately said this person is the owner of this Brick: only then is a tool of a reminder's name ours, anywhere else it is a tool server's. */
-    private taskToolsOn(botId?: string, playerId?: number, botClient?: BotClient): boolean {
-        if (botClient || !botId || playerId === undefined) return false;
+    private taskToolsOn(botId?: string, playerId?: number): boolean {
+        if (!botId || playerId === undefined) return false;
         const uuid = this.conversationMemory?.getMemory(botId, playerId)?.userUuid;
         return !!uuid && this.ownBricks.has(botId) && tasksAreOn(botId, uuid);
     }
@@ -5924,9 +5940,9 @@ ${toolsOffClosing()}`;
         return result;
     }
 
-    /** Whether this reply has the two memory tools: a direct message, with a memory that can forget (one kept with Orbit). */
-    private memoryToolsOn(botId?: string, botClient?: BotClient): boolean {
-        return !botClient && !!botId && typeof this.conversationMemory?.forgetThings === 'function';
+    /** Whether a reply here can have the two memory tools: a memory that can forget (one kept with Orbit). Where is for `may` to say. */
+    private memoryToolsOn(botId?: string): boolean {
+        return !!botId && typeof this.conversationMemory?.forgetThings === 'function';
     }
 
     /** Runs what_i_remember or forget_memory for the person in this direct message. */
@@ -6586,7 +6602,9 @@ ${toolsOffClosing()}`;
         computerTurn?: ComputerRequest,
         draftTurn?: DraftTurn,
         /** How the provider ended that reply: what it takes to write an artifact or a file from it (see writeCutOf). */
-        replyEnd: ReplyEnd = 'finished'
+        replyEnd: ReplyEnd = 'finished',
+        /** Where the reply is given, for what it may run there (see abilities.ts). */
+        place: Place = channel === 'dm' ? 'dm' : 'nearby'
     ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
@@ -6657,7 +6675,7 @@ ${toolsOffClosing()}`;
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isAnswerTool(toolCall.name) && (channel !== 'dm' || !this.appToolsOn(botId, botClient, adminApiService) || !!toolServerMap?.has(toolCall.name))) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (!may('memory', place) || !this.memoryToolsOn(botId))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isAnswerTool(toolCall.name) && (channel !== 'dm' || !this.appToolsOn(botId, botClient, adminApiService) || !!toolServerMap?.has(toolCall.name))) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();
@@ -8441,8 +8459,8 @@ ${toolsOffClosing()}`;
      * A provider's stream ended: the calls it said had begun that never came complete did not run, so their steps end as not done
      * (otherwise the reply's end would count them as done, since a running step's result is taken as used).
      */
-    private endUnfinished(openIds: Set<string>, cancelled?: boolean): Array<{ id: string; ok: false; note: string; cancelled?: true }> {
-        const ended = Array.from(openIds, (id) => ({ id, ok: false as const, note: 'Not run: the reply was cut off before it was ready', ...(cancelled ? { cancelled: true as const } : {}) }));
+    private endUnfinished(openIds: Set<string>, cancelled?: boolean): Array<{ id: string; ok: false; note: string; cancelled?: true; notSent?: true }> {
+        const ended = Array.from(openIds, (id) => ({ id, ok: false as const, note: 'Not run: the reply was cut off before it was ready', ...(cancelled ? { cancelled: true as const, notSent: true as const } : {}) }));
         openIds.clear();
         return ended;
     }
@@ -8454,7 +8472,7 @@ ${toolsOffClosing()}`;
     ): ToolStep[] {
         return calls
             .filter((call) => call.name && showsAsStep(call.name, toolServerMap.has(call.name)))
-            .map((call) => describeStep(call, toolServerMap.get(call.name)?.title, toolServerMap.get(call.name)?.serverName));
+            .map((call) => ({ ...describeStep(call, toolServerMap.get(call.name)?.title, toolServerMap.get(call.name)?.serverName), unsent: { yes: true } }));
     }
 
     /**
