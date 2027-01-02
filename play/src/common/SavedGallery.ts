@@ -23,8 +23,11 @@ const entry = subject.extend({
     // Only the owner of a private collection is sent these: the version they saved, or a newer one they can open.
     savedVersion: version.optional(),
     newerVersion: version.optional(),
-    // Sent to a signed-in viewer, so a card needs no request of its own.
+    // Sent to a signed-in viewer, so a card needs no request of its own: their star, whether it is in the public count
+    // (false for a private one from before counting) and whether the work is theirs. An older Orbit sends only the first.
     starred: z.boolean().optional(),
+    starCounted: z.boolean().optional(),
+    own: z.boolean().optional(),
 });
 const collection = z.object({
     curated: z.boolean(),

@@ -2,7 +2,7 @@ import type en from "../en-US/savedGallery";
 const savedGallery: typeof en = {
     starred: "已加星标",
     emptyStars: "加星标后可在这里找到。",
-    privateStars: "星标只有你能看到。",
+    privateStars: "此列表只有你能看到。",
     seeAll: "查看全部",
     more: "显示更多",
     yourCollections: "你的合集",

@@ -2,7 +2,7 @@ import type en from "../en-US/savedGallery";
 const savedGallery: typeof en = {
     starred: "Z hwěžku",
     emptyStars: "Markěruj něšto z hwěžku, zo by to tu namakał.",
-    privateStars: "Jenož ty widźiš swoje hwěžki.",
+    privateStars: "Jenož ty widźiš tutu lisćinu.",
     seeAll: "Wšitko pokazać",
     more: "Wjace pokazać",
     yourCollections: "Twoje zběrki",

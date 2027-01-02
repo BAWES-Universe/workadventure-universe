@@ -20,7 +20,8 @@ import { deliverReports, saidNotices } from './ReportDelivery';
 import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
-import { BrickRunner } from './BrickRunner';
+import { BrickGoodNews } from './BrickGoodNews';
+import { BrickRunner, type BrickSpeaker } from './BrickRunner';
 import { createBrickWorkService } from './BrickWorkService';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
@@ -269,6 +270,9 @@ const BRICK_WORK_EVERY_MS = 10 * 1000;
 let brickWork: ReturnType<typeof createBrickWorkService>['runner'] | undefined;
 /** Brick tells the person how a computer job went, in their own chat with it (the report back). */
 let computerReports: ComputerReports | undefined;
+// Good news about a person's work (Orbit allows one a week each, so asking now and then is enough)
+let brickGoodNews: BrickGoodNews | undefined;
+const GOOD_NEWS_EVERY_MS = 30 * 60 * 1000;
 const COMPUTER_REPORTS_EVERY_MS = 10 * 1000;
 
 /** Turns direct messages on once Synapse accepts this bot server's registration; leaves them off otherwise. */
@@ -428,6 +432,16 @@ async function setupMatrix(): Promise<void> {
     };
     brickSweepInterval = setInterval(() => void adminApiService.sweepBricks(), BRICK_SWEEP_EVERY_MS);
     brickSweepInterval.unref?.();
+    const brickSpeaker: BrickSpeaker = {
+        // A goal or reminder has no conversation it began in and no result to keep: a chat that turned it down is tried again, as it always was
+        say: async (brickId, matrixUserId, text, transactionId, extra) => {
+            const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra);
+            return 'eventId' in spoke ? spoke : { ok: false, reason: spoke.reason === 'origin_gone' || spoke.reason === 'refused' ? 'unsure' : spoke.reason };
+        },
+    };
+    // Good news about a person's own work on Discover, in the same chat
+    brickGoodNews = new BrickGoodNews({ claim: () => adminApiService.claimGoodNews(), keepTold: (id) => adminApiService.keepGoodNewsTold(id) }, brickSpeaker);
+    brickGoodNews.start(GOOD_NEWS_EVERY_MS);
     // Reminders (#2002): what Orbit says is due is said in the owner's own chat with their Brick
     brickRunner = new BrickRunner(
         {
@@ -439,13 +453,7 @@ async function setupMatrix(): Promise<void> {
             keepAsked: (runId) => adminApiService.keepItemAsked(runId),
             keepHeldTold: (itemId, waitId) => adminApiService.keepItemHeldTold(itemId, waitId),
         },
-        {
-            // A goal or reminder has no conversation it began in and no result to keep: a chat that turned it down is tried again, as it always was
-            say: async (brickId, matrixUserId, text, transactionId, extra) => {
-                const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra);
-                return 'eventId' in spoke ? spoke : { ok: false, reason: spoke.reason === 'origin_gone' || spoke.reason === 'refused' ? 'unsure' : spoke.reason };
-            },
-        },
+        brickSpeaker,
         console,
         // Watches, briefings and goals run on the Brick's own model, as system jobs
         new ModelTaskRunner({
@@ -526,6 +534,7 @@ async function shutdown(signal: string) {
         brickRunner?.stop();
         brickWork?.stop();
         computerReports?.stop();
+        brickGoodNews?.stop();
         
         // Stop movement analysis
         stopMovementAnalysis();

@@ -14,6 +14,9 @@ test.describe('action bar @nomobile', () => {
         await using page = await getPage(browser, 'Alice',
             publicTestMapUrl("tests/E2E/empty.json", "buttonactionbar_script")
         );
+        // Wide enough for the map's button to stay in the bar beside the game's own (Rooms, Discover, sign in): in a
+        // narrower window the bar moves it into the menu.
+        await page.setViewportSize({ width: 1600, height: 900 });
         // Use script to add new button
         await evaluateScript(page, async () => {
             WA.ui.actionBar.addButton({

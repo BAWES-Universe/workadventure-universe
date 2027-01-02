@@ -3,7 +3,7 @@ import type english from "../en-US/savedGallery";
 const savedGallery: typeof english = {
     starred: "المميّزة بنجمة",
     emptyStars: "ضع نجمة على عمل لتجده هنا.",
-    privateStars: "أنت وحدك ترى ما تميّزه بنجمة.",
+    privateStars: "أنت وحدك ترى هذه القائمة.",
     seeAll: "عرض الكل",
     more: "عرض المزيد",
     yourCollections: "مجموعاتك",

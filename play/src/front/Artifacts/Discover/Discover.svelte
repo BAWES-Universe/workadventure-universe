@@ -5,11 +5,20 @@
     import { wordsFor } from "../../../i18n/dailyPublishing";
     import { SEARCH_MAX } from "../../../common/Discover";
     import { localUserStore } from "../../Connection/LocalUserStore";
-    import { getCatalog, getPage, type DiscoverCard, type Shelf, type Format, type Tag } from "./api";
+    import {
+        getCatalog,
+        getPage,
+        getRows,
+        type DiscoverCard,
+        type Shelf,
+        type Format,
+        type Tag,
+        type Rows,
+    } from "./api";
     import { chipsOf, hasCategories, tagsOf, usedCategories } from "./categories";
     import CategoryGrid from "./CategoryGrid.svelte";
     import Sheet from "./Saved/Sheet.svelte";
-    import { append, emptyPage, fresh, home, readPage, type Query } from "./model";
+    import { append, category, emptyPage, fresh, home, readPage, type Query } from "./model";
     import { openCard } from "./target";
     import Card from "./Card.svelte";
     import SavedTabs from "./Saved/SavedTabs.svelte";
@@ -37,6 +46,11 @@
     let tagRow: HTMLDivElement | undefined;
     let page = emptyPage();
     let picks: DiscoverCard[] = [];
+    // Trending, Fresh finds and Popular, and newest templates where there are no Picks. An older Orbit sends none.
+    let rows: Rows | undefined;
+    let templates: DiscoverCard[] = [];
+    // Whether Orbit ranked the last category it was asked for, so that its orders are offered
+    let rankable = false;
     let since = 0;
     let recorded = false;
     let loading = false;
@@ -67,8 +81,21 @@
                   [...new Set([...(query.tag ? [query.tag] : []), ...((query.shelf !== "new" && shelf?.tags) || [])])],
                   tags
               );
+    const rowNames = ["trending", "fresh", "popular"] as const;
+    const orders = [
+        ["popular", "popular"],
+        ["trending", "trendingTab"],
+        ["new", "newest"],
+    ] as const;
+    // A row with nothing in it is not drawn; with no rows at all the front page is as it was
+    $: shownRows = rows ? rowNames.flatMap((id) => (rows?.[id].length ? [{ id, items: rows[id] }] : [])) : [];
+    $: ordered = category(query) && rankable;
     $: heading = query.search
         ? words.results.replace("{query}", () => query.search)
+        : query.sort && query.sort !== "new" && query.shelf === "new"
+        ? words[query.sort]
+        : query.format === "brick_template" && query.shelf === "new"
+        ? words.templates
         : query.shelf === "picks"
         ? words.picks
         : shelf?.slug === "games" && query.format === "brick_template"
@@ -192,27 +219,41 @@
         if (!more) {
             page = emptyPage();
             picks = [];
+            rows = undefined;
+            templates = [];
         }
         try {
-            const [catalog, first, chosen] = await Promise.all([
+            const [catalog, first, chosen, ranked] = await Promise.all([
                 more ? { shelves, tags } : getCatalog(),
-                readPage(selected, start),
+                readPage(selected, start, $locale),
                 !more && home(selected) ? getPage("picks", "").catch(() => undefined) : undefined,
+                !more && home(selected) ? getRows($locale).catch(() => undefined) : undefined,
             ]);
+            // The templates' place among the rows is Picks'. Without any, the newest ones stand there.
+            const made =
+                ranked && rowNames.some((id) => ranked[id].length) && !chosen?.items.length
+                    ? await getPage("new", "", undefined, "brick_template").catch(() => undefined)
+                    : undefined;
             if (request !== turn) return;
             let current = first;
             // Restore the same number of pages using fresh cursors. A withdrawn or replaced version
             // must disappear before the person sees the list again.
             for (let i = 1; i < depth && current.next; i++) {
                 // eslint-disable-next-line no-await-in-loop -- Only this page contains the next cursor.
-                current = append(current, await readPage(selected, current.next));
+                current = append(current, await readPage(selected, current.next, $locale));
                 if (request !== turn) return;
             }
             // eslint-disable-next-line require-atomic-updates -- The request generation is checked after each await.
             shelves = catalog.shelves;
             // eslint-disable-next-line require-atomic-updates -- As above.
             tags = catalog.tags ?? [];
-            if (!more) picks = chosen?.items ?? [];
+            if (!more) {
+                picks = chosen?.items ?? [];
+                rows = ranked;
+                templates = made?.items.slice(0, 6) ?? [];
+            }
+            // A category asked for newest first says nothing about whether Orbit can rank
+            if (category(selected) && selected.sort !== "new") rankable = !!current.ranked;
             if (home(selected) && !focus?.maker) visit();
             if (more) pages++;
             // eslint-disable-next-line require-atomic-updates -- A newer request invalidates this entire turn.
@@ -283,6 +324,9 @@
             if ((failure as { status?: number })?.status === 404) {
                 page.items = page.items.filter((item) => item.listingId !== card.listingId);
                 picks = picks.filter((item) => item.listingId !== card.listingId);
+                templates = templates.filter((item) => item.listingId !== card.listingId);
+                for (const id of rowNames)
+                    if (rows) rows[id] = rows[id].filter((item) => item.listingId !== card.listingId);
                 error = "gone";
             } else {
                 error = "offline";
@@ -334,7 +378,10 @@
                     <button
                         type="button"
                         data-testid="discoverShelf"
-                        aria-pressed={query.shelf === item.id && !query.artifactId && !query.allNew}
+                        aria-pressed={query.shelf === item.id &&
+                            !query.artifactId &&
+                            !query.allNew &&
+                            !(item.id === "new" && query.sort)}
                         on:click={() => choose(item.id)}>{item.id === "new" ? words.all : item.label[lang]}</button
                     >
                 {/each}
@@ -367,6 +414,23 @@
     {/if}
     <div class="browse" hidden={!!showcase && !expanded}>
         <SavedTabs {visible} {focus} home={home(query) && !error} onOpen={open} bind:expanded>
+            {#if home(query)}
+                {#each shownRows as row (row.id)}
+                    <div class="title">
+                        <h3>{words[row.id]}</h3>
+                        <button
+                            type="button"
+                            data-testid="discoverRowAll-{row.id}"
+                            on:click={() => select({ ...fresh(), sort: row.id })}>{words.seeAll}</button
+                        >
+                    </div>
+                    <div class="rail" data-testid="discoverRow-{row.id}">
+                        {#each row.items as card (card.listingId)}
+                            <Card {card} onOpen={open} />
+                        {/each}
+                    </div>
+                {/each}
+            {/if}
             {#if home(query) && picks.length}
                 <div class="title">
                     <h3>{words.picks}</h3>
@@ -379,8 +443,36 @@
                         <Card {card} onOpen={open} />
                     {/each}
                 </div>
+            {:else if home(query) && templates.length}
+                <div class="title">
+                    <h3>{words.templates}</h3>
+                    <button type="button" on:click={() => select({ ...fresh(), format: "brick_template" })}
+                        >{words.seeAll}</button
+                    >
+                </div>
+                <div class="rail">
+                    {#each templates as card (card.listingId)}
+                        <Card {card} onOpen={open} />
+                    {/each}
+                </div>
             {/if}
-            {#if !home(query) && heading && (page.items.length || tagChoices.length)}<h3>{heading}</h3>{/if}
+            {#if !home(query) && (ordered || (heading && (page.items.length || tagChoices.length)))}
+                <div class="title">
+                    <h3>{heading ?? shelf?.label[lang]}</h3>
+                    {#if ordered}
+                        <span class="orders" role="group" aria-label={words.order}>
+                            {#each orders as order (order[0])}
+                                <button
+                                    type="button"
+                                    data-testid="discoverOrder-{order[0]}"
+                                    aria-pressed={(query.sort ?? "popular") === order[0]}
+                                    on:click={() => select({ ...query, sort: order[0] })}>{words[order[1]]}</button
+                                >
+                            {/each}
+                        </span>
+                    {/if}
+                </div>
+            {/if}
             {#if tagChoices.length}
                 <div class="tags" role="group" aria-label={words.tags} bind:this={tagRow}>
                     {#each tagChoices as tag (tag.slug)}
@@ -598,6 +690,26 @@
     p {
         font-size: 13px;
         color: #b9b3ca;
+    }
+    .orders {
+        display: inline-flex;
+        margin-inline-start: auto;
+        padding: 3px;
+        border-radius: 22px;
+        background: #17151f;
+        border: 1px solid #ffffff26;
+    }
+    .title .orders button {
+        margin: 0;
+        padding: 0 12px;
+        min-height: 32px;
+        border-radius: 18px;
+        font-size: 13px;
+        color: #cfc9dc;
+    }
+    .title .orders button[aria-pressed="true"] {
+        background: #ffffff24;
+        color: #fff;
     }
     .title button,
     .notice button {

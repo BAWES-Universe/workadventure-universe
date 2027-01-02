@@ -1581,6 +1581,13 @@
             {makerName}
         />
     {/if}
+    {#if phase === "ready" && opened && !opened.you.owner && shown && !previewing}
+        {#await import("../../Artifacts/Discover/OpenBar.svelte") then bar}
+            <svelte:component this={bar.default} {id} version={shown.number} />
+        {:catch}
+            <!-- The page stands without it. -->
+        {/await}
+    {/if}
     {#if visitorView && link && linkOpens && copied === "failed" && !menuOpen}
         <div class="download-note" role="alert">{$LL.chat.artifacts.copyFailed()} <bdi>{link}</bdi></div>
     {/if}

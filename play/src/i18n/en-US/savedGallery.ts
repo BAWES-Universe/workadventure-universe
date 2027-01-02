@@ -1,7 +1,7 @@
 const savedGallery = {
     starred: "Starred",
     emptyStars: "Star something to find it here.",
-    privateStars: "Only you see your stars.",
+    privateStars: "Only you see this list.",
     seeAll: "See all",
     more: "Show more",
     yourCollections: "Your collections",
