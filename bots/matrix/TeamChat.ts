@@ -283,9 +283,14 @@ export class TeamChat {
                 sent = await this.say(botId, roomId, `${speaker.name}, you've used your replies for now. Ask me again at ${time}.`, {}, 'm.notice');
             } else {
                 // Who is in the chat is looked at again right before the words go: someone may have left the Brick meanwhile
-                const now = await this.rooms.check(botId, roomId);
-                if (!now) return;
-                if (now.blocked) sent = await this.say(botId, roomId, TEAM_HELD_LINE, {}, 'm.notice');
+                const now = await this.rooms.check(botId, roomId).catch((error) => {
+                    console.warn(`[TeamChat] Could not check who is in the team chat of bot ${botId}:`, error instanceof Error ? error.message : error);
+                    return undefined;
+                });
+                if (now === null) return;
+                // Not known just now: the answer stays unsent, and they are told it did not work (they paid, so it is not run again)
+                if (!now) sent = await this.say(botId, roomId, TEAM_TROUBLE_LINE, {}, 'm.notice');
+                else if (now.blocked) sent = await this.say(botId, roomId, TEAM_HELD_LINE, {}, 'm.notice');
                 else {
                     sent = await this.say(botId, roomId, 'resting' in answer ? answer.resting : answer.text, { [TEAM_FOR_KEY]: event.sender });
                     if ('text' in answer && answer.made) await this.bridge.attach(botId, roomId, answer.made, event.sender);

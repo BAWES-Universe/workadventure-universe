@@ -912,18 +912,28 @@ export class MatrixDmBridge implements MatrixEventHandler {
         });
     }
 
-    /** What a team chat answer made, after its words. One that cannot go is said once in the log: the words are there. */
+    /**
+     * What a team chat answer made, after its words. One that cannot go is said once in the log: the words are there. The
+     * room's people are matched to the Brick's again before each one: getting a file ready takes a while.
+     */
     private async sendTeamMade(botId: string, roomId: string, made: TeamMade, forSender: string): Promise<void> {
         const botUserId = this.botUserId(botId);
         const send = (content: Record<string, unknown>) => this.say(botId, () => this.client.sendMessage(botUserId, roomId, { ...content, [TEAM_FOR_KEY]: forSender }));
         const lost = (error: unknown) => console.warn(`[MatrixDmBridge] Could not send what bot ${botId} made to its team chat:`, error instanceof Error ? error.message : error);
+        const matched = async () => {
+            const state = await this.teamRooms?.check(botId, roomId);
+            if (!state || state.blocked) throw new Error("the chat's people do not match the Brick's just now");
+        };
         for (const card of made.artifacts) {
             const { body, field } = artifactDirectMessage(card);
-            await send({ msgtype: 'm.text', body, [ARTIFACT_KEY]: field }).catch(lost);
+            await matched()
+                .then(() => send({ msgtype: 'm.text', body, [ARTIFACT_KEY]: field }))
+                .catch(lost);
         }
         for (const file of made.files) {
             try {
                 const ready = (await this.prepareMedia(botUserId, { url: file.url, originalUrl: file.url, mediaType: 'file', mimeType: file.mimeType, name: file.name, caption: file.name, createdAt: Date.now(), retryCount: 0 }))!;
+                await matched();
                 await send({ msgtype: 'm.file', body: ready.filename, filename: ready.filename, url: ready.mxc, info: { mimetype: ready.mimeType, size: ready.size } });
             } catch (error) {
                 lost(error);

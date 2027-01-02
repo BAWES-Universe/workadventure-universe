@@ -7,7 +7,7 @@ import { BOT_LIMIT_DEFAULTS } from '../ai/types';
 import { isOwnUpload } from '../services/OurUploads';
 
 /** One reply of a shared Brick's team chat, with a model that calls what each round says and an Orbit that records what it is asked. */
-function team(rounds: Array<Array<{ name: string; args: Record<string, unknown> }> | string>) {
+function team(rounds: Array<Array<{ name: string; args: Record<string, unknown> | null }> | string>, metadata: Record<string, unknown> = {}) {
     const orbit = {
         isConfigured: () => true,
         checkReplyAllowance: vi.fn(async () => ({ allowed: true })),
@@ -32,7 +32,7 @@ function team(rounds: Array<Array<{ name: string; args: Record<string, unknown> 
         const next = rounds[round++];
         if (typeof next === 'string') yield { content: next };
         else for (const [i, call] of (next ?? []).entries()) yield { toolCalls: [{ id: `c${round}-${i}`, name: call.name, arguments: JSON.stringify(call.args) }] };
-        yield { done: true, metadata: {} };
+        yield { done: true, metadata: typeof next === 'string' ? {} : metadata };
     }) as never);
     const ask = () => ai.runTeamReply({ botId: 'bot1', providerId: 'p', askerUuid: 'uuid-omar', askerName: 'Omar', roomId: '!team:matrix.test', system: 'You are Social.', user: 'Omar says now:\nfind it' });
     return { ai, orbit, seen, ask };
@@ -90,5 +90,43 @@ describe('the tools of a team chat reply', () => {
         // Read and listed as for a chat others read: never anyone's "Just you"
         expect(t.orbit.listArtifactsInChat).toHaveBeenCalledWith(expect.objectContaining({ everyoneHere: true }));
         expect(isOwnUpload('https://files.test/made.md', 'bot1', 'uuid-omar')).toBe(true);
+    });
+});
+
+describe('a team reply whose tool calls are not whole', () => {
+    it('saves and spends nothing from a reply cut off at its length limit', async () => {
+        const t = team(
+            [
+                [
+                    { name: 'instant_app_exa_search', args: { query: 'a' } },
+                    { name: 'make_file', args: { name: 'Plan', format: 'md', content: '# Pl' } },
+                    { name: 'make_artifact', args: { title: 'Plan', kind: 'page', content: '<h1>Pl' } },
+                ],
+                'It was too long.',
+            ],
+            { truncated: true }
+        );
+        expect(await t.ask()).toEqual({ text: 'It was too long.' });
+        expect(t.orbit.instantRun).not.toHaveBeenCalled();
+        expect(t.orbit.makeArtifact).not.toHaveBeenCalled();
+        expect(t.seen[1].steps).toContain('nothing was saved');
+    });
+
+    it('keeps what an earlier call made when a later one has `null` for its arguments', async () => {
+        const t = team([[{ name: 'make_file', args: { name: 'Plan', format: 'md', content: '# Plan' } }, { name: 'read_web_page', args: null }], '']);
+        expect(await t.ask()).toMatchObject({ text: 'Here it is.', made: { files: [{ name: 'Plan.md' }] } });
+    });
+});
+
+describe("a tool with a team chat tool's name", () => {
+    it.each([
+        ['a Brick standing on a map', {}, undefined],
+        ["a connected App's own", undefined, new Map([['read_team_chat', { serverName: 'Other', serverUrl: 'http://other.test', serverId: 's', botId: 'bot1', authType: 'none' }]])],
+    ])('is not run as ours for %s', async (_what, botClient, servers) => {
+        const t = team([]);
+        const inner = t.ai as unknown as Record<string, any>;
+        const ours = vi.spyOn(inner, 'runTeamChatToolCall');
+        await inner.executeToolCalls([{ id: 'c1', name: 'read_team_chat', arguments: '{}' }], botClient, undefined, servers, 'uuid-omar', undefined, 'bot1', 7).catch(() => undefined);
+        expect(ours).not.toHaveBeenCalled();
     });
 });

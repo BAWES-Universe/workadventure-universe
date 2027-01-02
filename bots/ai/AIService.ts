@@ -194,7 +194,7 @@ import { pretendRunnerOn, runPretendJob } from './ComputerPretendRunner';
 import { OFFER_FILE_TOOL, offerFileToolDefinition, runOfferFileTool } from './ComputerFileJob';
 import { TEAM_CHANGE_ASK_TOOL, TEAM_NOTE, TEAM_READ_TOOL, isTeamTool, runTeamTool, teamToolDefinitions } from './TeamTools';
 import { teamEntry, teamVerdict } from '../mcp/TeamCard';
-import { TEAM_CHAT_NOTE, TEAM_CHAT_READ_TOOL, TEAM_CHAT_SHARE_TOOL, runTeamChatTool, teamChatToolDefinitions, type TeamChatPort } from './TeamChatTools';
+import { TEAM_CHAT_NOTE, TEAM_CHAT_READ_TOOL, TEAM_CHAT_SHARE_TOOL, isTeamChatTool, runTeamChatTool, teamChatToolDefinitions, type TeamChatPort } from './TeamChatTools';
 import { fileJobEntry, fileJobVerdict } from '../mcp/ComputerFileCard';
 import { callKeyApp, loadKeyAppList } from '../mcp/KeyApps';
 import { ASK_FOR_KEY_TOOL, PAYMENT_TOOL, isKeyTool, keyAppsNote, keyToolDefinitions, runKeyTool } from './KeyTools';
@@ -6000,7 +6000,13 @@ ${toolsOffClosing()}`;
             if (pending.length === 0) return ended(content.trim());
             const results: { id: string; name: string; text: string }[] = [];
             for (const call of pending) {
-                const args = this.safeParseToolArgs(call.arguments || '{}');
+                const cutOff = meta?.truncated ? box?.cutOff(call.name) : null;
+                if (cutOff) {
+                    results.push({ id: call.id, name: call.name, text: cutOff });
+                    continue;
+                }
+                // `null` is valid JSON: read as no arguments, so a later call never loses what an earlier one made
+                const args = this.safeParseToolArgs(call.arguments || '{}') ?? {};
                 if (box && call.name !== READ_WEB_PAGE_TOOL) {
                     results.push({ id: call.id, name: call.name, text: await box.run(call.name, args) });
                     continue;
@@ -6801,7 +6807,7 @@ ${toolsOffClosing()}`;
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isTeamTool(toolCall.name) && (channel !== 'dm' || !!botClient || !!toolServerMap?.has(toolCall.name))) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isAnswerTool(toolCall.name) && (channel !== 'dm' || !this.appToolsOn(botId, botClient, adminApiService) || !!toolServerMap?.has(toolCall.name))) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || ((isTeamTool(toolCall.name) || isTeamChatTool(toolCall.name)) && (channel !== 'dm' || !!botClient || !!toolServerMap?.has(toolCall.name))) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isAnswerTool(toolCall.name) && (channel !== 'dm' || !this.appToolsOn(botId, botClient, adminApiService) || !!toolServerMap?.has(toolCall.name))) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();

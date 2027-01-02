@@ -817,6 +817,15 @@ describe('one task, one receipt', () => {
         expect(admin.closeTaskReceipt).toHaveBeenCalledTimes(1);
     });
 
+    it('opens a team chat receipt again as a team one when the first open was not answered', async () => {
+        const task = newInstantTask();
+        const admin = { openTaskReceipt: vi.fn().mockResolvedValueOnce(null).mockResolvedValue({ link: null, paidBy: null }), closeTaskReceipt: vi.fn().mockResolvedValue(true) };
+        await openInstantReceipt(admin, BRICK, 'u', task, 'x', true);
+        task.ended.push('worked');
+        await endInstantTask(admin, BRICK, 'u', task);
+        expect(admin.openTaskReceipt).toHaveBeenLastCalledWith(BRICK, 'u', { taskKey: task.key, title: 'x', category: 'apps', team: true });
+    });
+
     it('closes under the generation the receipt was opened on, and when Orbit calls it stale says the same word once under the one it is on now', async () => {
         const task = newInstantTask();
         const admin = {

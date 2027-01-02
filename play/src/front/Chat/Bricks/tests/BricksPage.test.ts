@@ -50,6 +50,8 @@ const game = vi.hoisted(() => ({
     getBotVoice: vi.fn<(brickId: string) => Promise<unknown>>(),
     getMyVoiceKeys: vi.fn<() => Promise<unknown>>(),
     getBotPermissions: vi.fn<(brickId: string) => Promise<unknown>>(),
+    openTeamChat: vi.fn<(brickId: string) => Promise<unknown>>(),
+    getSharedBrick: vi.fn<(brickId: string) => Promise<unknown>>(),
 }));
 const looks = vi.hoisted(() => {
     // A tiny store, made before the modules load: the WOKAs the game offers a bot
@@ -99,6 +101,8 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
         getBotVoice: game.getBotVoice,
         getMyVoiceKeys: game.getMyVoiceKeys,
         getBotPermissions: game.getBotPermissions,
+        openTeamChat: game.openTeamChat,
+        getSharedBrick: game.getSharedBrick,
         isInitialized: () => true,
         getBrickItems: () => Promise.resolve({ items: [] }),
         getAllBrickItems: game.getAllBrickItems,
@@ -580,6 +584,67 @@ describe("the Bricks page (#1995)", () => {
         await settle();
         expect(byId("bricksLoadFailed")).toBeNull();
         expect(rows()).toHaveLength(2);
+    });
+
+    it("shows a shared Brick and an invitation when the person's own Bricks could not be read", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        game.ensureMyBrick.mockRejectedValue(new Error("offline"));
+        game.listMyBricks.mockResolvedValue({
+            bricks: [],
+            shared: [{ id: "s1", name: "Social Brick", part: "uses", people: 2 }],
+            invites: [{ id: "s2", name: "Travel Brick", part: "uses", with: [] }],
+        });
+        await open();
+        expect(byId("bricksSharedRow")?.textContent).toContain("Social Brick");
+        expect(text()).toContain("Travel Brick");
+        expect(byId("bricksLoadFailed")?.textContent).toBe("Couldn't load your Bricks.");
+        expect(byId("bricksTryAgain")).not.toBeNull();
+        expect(byId("bricksNew")).toBeNull();
+        warn.mockRestore();
+    });
+
+    it("leaves the page the person went to when a team chat then fails to open", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        let fail!: (error: Error) => void;
+        game.openTeamChat.mockReturnValueOnce(
+            new Promise((_resolve, reject) => {
+                fail = reject;
+            })
+        );
+        game.listMyBricks.mockResolvedValue({
+            bricks: [card(), made()],
+            shared: [{ id: "s1", name: "Social Brick", part: "uses", people: 2 }],
+        });
+        await open();
+        byId("bricksSharedRow")?.click();
+        await settle();
+        rows()[1].click();
+        await settle();
+        fail(Object.assign(new Error("no"), { code: "not_shared" }));
+        await settle();
+        expect(byId("sharedBrickPage")).toBeNull();
+        expect(target.querySelector<HTMLInputElement>('[data-testid="bot-name"]')?.value).toBe("Recipe Brick");
+        warn.mockRestore();
+    });
+
+    it("starts afresh when another shared Brick is asked for while one is open", async () => {
+        game.getSharedBrick.mockImplementation((id: string) =>
+            Promise.resolve({ brick: { id, name: id === "s1" ? "Social Brick" : "Travel Brick" } })
+        );
+        game.listMyBricks.mockResolvedValue({
+            bricks: [card()],
+            shared: [
+                { id: "s1", name: "Social Brick", part: "runs", people: 2 },
+                { id: "s2", name: "Travel Brick", part: "runs", people: 2 },
+            ],
+        });
+        await open();
+        openBrickPage("s1");
+        await settle();
+        openBrickPage("s2");
+        await settle();
+        expect(game.getSharedBrick).toHaveBeenLastCalledWith("s2");
+        expect(target.querySelector<HTMLInputElement>("#bkt-name")?.value).toBe("Travel Brick");
     });
 
     it("says so to someone who has no Brick", async () => {

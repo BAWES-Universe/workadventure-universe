@@ -241,11 +241,12 @@
         openBrickChat(brickId).catch((error) => console.error(error));
     }
 
-    // A shared Brick's row goes to its team chat (step 2). When that can't be opened, its page opens, as before.
+    // A shared Brick's row goes to its team chat (step 2). When that can't be opened, its page opens, as before, unless the
+    // person has gone to another page meanwhile.
     function openTeam(brickId: string, elsewise: () => void) {
         openTeamChat(brickId)
             .then((opened) => {
-                if (!opened) elsewise();
+                if (!opened && !pageOfId && !sharedOfId && !appsOpen && !usageOpen && !goalsOpen) elsewise();
             })
             .catch((error) => console.error(error));
     }
@@ -313,11 +314,14 @@
         onDeleted={() => (pageOfId = undefined)}
     />
 {:else if sharedOf}
-    <SharedBrickPage
-        brick={sharedOf}
-        onBack={() => (sharedOfId = undefined)}
-        onChat={() => chatWith(sharedOf?.id ?? "")}
-    />
+    <!-- Another Brick asked for while this is open starts afresh: nothing read or typed for one is carried to the next -->
+    {#key sharedOf.id}
+        <SharedBrickPage
+            brick={sharedOf}
+            onBack={() => (sharedOfId = undefined)}
+            onChat={() => chatWith(sharedOf?.id ?? "")}
+        />
+    {/key}
 {:else if goalsOpen}
     <GoalsPage onBack={() => (goalsOpen = false)} onOpen={openGoalOn} looks={brickLooks} names={brickNames} />
 {:else}
@@ -328,7 +332,7 @@
             backLabel={$LL.chat.brick.backToChats()}
             canHide={false}
         />
-        {#if bricks === undefined}
+        {#if bricks === undefined && team.invites.length === 0 && team.shared.length === 0}
             {#if loading || !$myBricksSettled}
                 <p class="bk-note" data-testid="bricksLoading">{$LL.chat.brick.loading()}</p>
             {:else}
@@ -338,15 +342,17 @@
                 </button>
             {/if}
         {:else}
-            <button type="button" class="bk-new" data-testid="bricksNew" on:click={() => openModal(NewBrickDialog)}>
-                <IconPlus font-size="20" />{$LL.chat.brick.newBrick()}
-            </button>
-            {#if $myBricksListFailed && !loading}
+            {#if bricks}
+                <button type="button" class="bk-new" data-testid="bricksNew" on:click={() => openModal(NewBrickDialog)}>
+                    <IconPlus font-size="20" />{$LL.chat.brick.newBrick()}
+                </button>
+            {/if}
+            {#if (bricks === undefined || $myBricksListFailed) && !loading}
                 <p class="bk-note bk-bad" data-testid="bricksLoadFailed">{$LL.chat.brick.loadFailed()}</p>
                 <button type="button" class="bk-pill" data-testid="bricksTryAgain" on:click={load}>
                     {$LL.chat.brick.tryAgain()}
                 </button>
-            {:else if bricks.length === 0 && deletedBricks.length === 0 && !sharing && team.invites.length === 0}
+            {:else if bricks?.length === 0 && deletedBricks.length === 0 && !sharing && team.invites.length === 0}
                 <p class="bk-note" data-testid="bricksNone">{$LL.chat.brick.none()}</p>
             {/if}
             <div class="bk-scroll">

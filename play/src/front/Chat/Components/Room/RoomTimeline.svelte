@@ -159,7 +159,7 @@
     import { openDirectChatRoom } from "../../Utils";
     import BrickChatTabs from "../../Bricks/Team/BrickChatTabs.svelte";
     import TeamChatTitle from "../../Bricks/Team/TeamChatTitle.svelte";
-    import { openingTeamChat, openTeamChat, teamChatBricks } from "../../Bricks/Team/TeamChatStore";
+    import { cancelTeamChatOpen, openingTeamChat, openTeamChat, teamChatBricks } from "../../Bricks/Team/TeamChatStore";
     import { openBrickChat } from "../../Bricks/BrickChat";
     import { openBrickPage } from "../../Bricks/Templates/OpenBrick";
     import BrickComputerBar from "../../Bricks/Computer/BrickComputerBar.svelte";
@@ -712,6 +712,7 @@
             ? partnerBotId
             : undefined;
     function showOwnChat() {
+        cancelTeamChatOpen();
         if (teamBrick) openBrickChat(teamBrick.id).catch((error) => console.error(error));
     }
     function showTeamChat() {

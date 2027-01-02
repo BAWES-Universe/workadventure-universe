@@ -316,7 +316,7 @@ export function teamCardWords(toolName: string, args: Record<string, unknown>): 
         const words = teamShareWords(args);
         const buttons = { approve: 'Send to team', decline: 'Keep it here' };
         if (!words) return { title: 'Send to the team?', lines: [line('', 'It could not be read, so nothing will be sent.')], buttons, unfolded: true };
-        return { title: 'Send this to the team?', lines: [line('Only these words are shared', quoted(words))], buttons, unfolded: true };
+        return { title: 'Send this to the team?', lines: [line('Only these words are shared', quotedAsWritten(words))], buttons, unfolded: true };
     }
     if (toolName !== TEAM_CHANGE_TOOL) return null;
     const shown = teamArgsOf(args);
@@ -334,7 +334,7 @@ export function teamVerdict(): Extract<GateDecision, { kind: 'ask' }> {
 /** The words a share card holds, exactly as they are sent; null when they are not what a card is made of. */
 export function teamShareWords(args: unknown): string | null {
     const words = typeof args === 'object' && args ? written((args as { words?: unknown }).words, TEAM_SHARE_WORDS_MAX) : null;
-    return words && quoted(words).length <= CARD_LINE_MAX ? words : null;
+    return words && quotedAsWritten(words).length <= CARD_LINE_MAX ? words : null;
 }
 
 export function teamEntry(botId: string, toolName?: string): ToolServerEntry {

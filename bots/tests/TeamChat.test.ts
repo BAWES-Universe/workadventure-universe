@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MatrixDmBridge } from '../matrix/MatrixDmBridge';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
-import { TEAM_FOR_KEY, TEAM_HELD_LINE, TEAM_SHARED_KEY, namesIt, spokenTo, teamLines } from '../matrix/TeamChat';
+import { TEAM_FOR_KEY, TEAM_HELD_LINE, TEAM_SHARED_KEY, TEAM_TROUBLE_LINE, namesIt, spokenTo, teamLines } from '../matrix/TeamChat';
 import { LEFT_BRICK_REASON, teamRosterOf, type TeamRoster } from '../matrix/TeamRooms';
 import { teamCardWords, teamEntry, teamShareWords, TEAM_SHARE_TOOL, isBuiltInTeamAction } from '../mcp/TeamCard';
 import { AIService } from '../ai/AIService';
@@ -132,6 +132,38 @@ describe('opening a team chat', () => {
         expect(w.membership(OMAR)).toBe('invite');
     });
 
+    it('fails the open when the one opening cannot be invited, and not when a teammate cannot', async () => {
+        const w = world();
+        w.client.invite.mockImplementation(async (_bot: string, _room: string, who: string) => {
+            if (who !== LINA) throw new Error('down');
+        });
+        await expect(w.bridge.openTeamChat(BOT, 'uuid-omar')).rejects.toThrow('down');
+        w.client.invite.mockImplementation(async (_bot: string, _room: string, who: string) => {
+            if (who === LINA) throw new Error('down');
+        });
+        expect(await w.bridge.openTeamChat(BOT, 'uuid-omar')).toEqual({ roomId: '!team1:matrix.test' });
+    });
+
+    it('starts no new pass over the team chats while one is still running', async () => {
+        const w = world();
+        await w.open();
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        w.orbit.teamRooms.mockClear();
+        w.orbit.teamRooms.mockImplementationOnce(async () => {
+            await held;
+            return [];
+        });
+        const rooms = (w.bridge as any).teamRooms;
+        const first = rooms.sweep();
+        await rooms.sweep();
+        expect(w.orbit.teamRooms).toHaveBeenCalledTimes(1);
+        release();
+        await first;
+        await rooms.sweep();
+        expect(w.orbit.teamRooms).toHaveBeenCalledTimes(2);
+    });
+
     it('takes out whoever is no longer in the Brick as soon as it is matched', async () => {
         const w = world();
         await w.open();
@@ -224,6 +256,18 @@ describe('a message in the team chat', () => {
         });
         await w.say(OMAR, 'Social Brick draft it');
         expect(w.botSaid()).toEqual([TEAM_HELD_LINE]);
+    });
+
+    it('says it could not answer when who is in the chat cannot be looked up after the answer is written', async () => {
+        const w = world();
+        await w.open();
+        w.reply.mockImplementationOnce(async () => {
+            w.orbit.teamRoom.mockRejectedValueOnce(new Error('slow'));
+            return { text: 'a draft' };
+        });
+        await w.say(OMAR, 'Social Brick draft it');
+        expect(w.botSaid()).toEqual([TEAM_TROUBLE_LINE]);
+        expect(w.reply).toHaveBeenCalledTimes(1);
     });
 
     it('names the person whose replies ran out, and says it could not answer otherwise', async () => {
@@ -470,6 +514,8 @@ describe('from a person’s own chat', () => {
             unfolded: true,
         });
         expect(teamShareWords({ words: '' })).toBeNull();
+        // Shown with their lines and spaces, as they are sent
+        expect(teamCardWords(TEAM_SHARE_TOOL, { words: 'alpha\n  beta' })!.lines[0].text).toBe('"alpha\n  beta"');
     });
 });
 
@@ -537,6 +583,22 @@ describe('what an answer makes, in the team chat', () => {
         expect(sent[1]['universe.artifact']).toEqual(CARD);
         expect(sent[2]).toMatchObject({ msgtype: 'm.file', url: 'mxc://matrix.test/made', filename: 'Plan.md' });
         expect(sent.every((content) => content[TEAM_FOR_KEY] === OMAR)).toBe(true);
+    });
+
+    it('sends no file when the chat stops matching the Brick while it is made ready', async () => {
+        const w = world();
+        await w.open();
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        vi.spyOn(FileParser, 'validateUrl').mockResolvedValue(undefined);
+        vi.spyOn(ourFetch, 'read').mockImplementation(async () => {
+            w.roster.people = w.roster.people.filter((one) => one.name !== 'Lina');
+            w.client.kick.mockRejectedValue(new Error('down'));
+            return { data: Buffer.from('# Plan'), contentType: 'text/markdown' } as never;
+        });
+        w.reply.mockResolvedValueOnce({ text: 'Done.', made: { artifacts: [CARD], files: [{ url: 'https://files.test/plan.md', name: 'Plan.md', mimeType: 'text/markdown' }] } });
+        await w.say(OMAR, 'Social Brick, make the autumn plan as a page and a file');
+        expect(w.botSaid()).toEqual(['Done.', 'Autumn plan · Page · Version 1']);
+        vi.restoreAllMocks();
     });
 
     it('tells the answer which room it is and which page the asker pointed at', async () => {

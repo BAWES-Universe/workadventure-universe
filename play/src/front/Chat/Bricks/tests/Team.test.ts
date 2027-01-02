@@ -162,6 +162,28 @@ describe("a Brick a team shares: its people", () => {
         expect(api.addBrickPeople).toHaveBeenCalledWith(BRICK, { people: [{ uuid: "u-sara", part: "uses" }] });
     });
 
+    it("holds the picks still while Share is on its way", async () => {
+        api.getBrickCandidates.mockResolvedValue({
+            people: [
+                { uuid: "u-sara", name: "Sara", friend: true, universe: null, characterTextures: [] },
+                { uuid: "u-lina", name: "Lina", friend: true, universe: null, characterTextures: [] },
+            ],
+            universes: [{ universeId: "uni-1", name: "Sunset Studio" }],
+        });
+        api.addBrickPeople.mockReturnValue(
+            new Promise(() => {
+                // Never answers: Share stays on its way
+            })
+        );
+        await open(view("holder", [person("Omar", { holder: true, you: true, part: "runs" })]));
+        await click("brickShareAdd");
+        await click("brickShareDone");
+        for (const control of ["brickSharePart", "brickShareAdd", "brickShareEveryone"]) {
+            expect(byId(control).disabled).toBe(true);
+        }
+        expect(target.querySelector<HTMLButtonElement>(".bkt-x")?.disabled).toBe(true);
+    });
+
     it("asks before it removes someone, and removes only on the yes", async () => {
         await open(
             view("runs", [

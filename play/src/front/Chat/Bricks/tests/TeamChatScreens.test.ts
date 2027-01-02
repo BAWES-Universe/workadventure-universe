@@ -47,7 +47,7 @@ import { setLocale } from "../../../../i18n/i18n-svelte";
 import { bricksPageOpenStore } from "../../Stores/ChatStore";
 import BrickChatTabs from "../Team/BrickChatTabs.svelte";
 import { parseTeamLists } from "../Team/Team";
-import { openTeamChat, teamChatBricks } from "../Team/TeamChatStore";
+import { cancelTeamChatOpen, openingTeamChat, openTeamChat, teamChatBricks } from "../Team/TeamChatStore";
 import TeamChatTitle from "../Team/TeamChatTitle.svelte";
 import { isTeamChatInvite } from "../Team/TeamInvite";
 
@@ -117,6 +117,31 @@ describe("which rooms are team chats", () => {
 });
 
 describe("opening a team chat", () => {
+    it("does not show a chat that arrives after another was chosen", async () => {
+        let answer!: (value: { roomId: string }) => void;
+        api.openTeamChat.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+        );
+        const opening = openTeamChat(BRICK);
+        cancelTeamChatOpen();
+        expect(get(openingTeamChat)).toBeUndefined();
+        answer({ roomId: ROOM });
+        await opening;
+        expect(api.showRoom).not.toHaveBeenCalled();
+    });
+
+    it("lets go of a room opened here once the list names another for the Brick", async () => {
+        api.openTeamChat.mockResolvedValue({ roomId: "!old:matrix.test" });
+        api.joinRoom.mockResolvedValue({ id: "!old:matrix.test" });
+        stores().bricks.set([social]);
+        await openTeamChat(BRICK);
+        stores().team.set({ shared: [], teamChats: new Map([[BRICK, "!new:matrix.test"]]), ownShared: new Map() });
+        expect([...get(teamChatBricks).keys()]).toEqual(["!new:matrix.test"]);
+    });
+
     it("asks for the room, joins it and shows it", async () => {
         const room = { id: ROOM };
         api.openTeamChat.mockResolvedValue({ roomId: ROOM });
@@ -214,6 +239,29 @@ describe("the two chats' tabs and the team chat's header", () => {
         }
     });
 
+    it("names everyone in the room when there are more of them than the Brick has", async () => {
+        const person = (name: string) => ({ uuid: name, name, part: "uses", invited: false });
+        api.getBrickPeople.mockResolvedValue({ brick: social, you: "uses", people: [person("Adam"), person("Sara")] });
+        const member = (name: string, membership = "join") => ({
+            id: `@${name.toLowerCase()}:matrix.test`,
+            name: writable(name),
+            membership: writable(membership),
+        });
+        const bot = { ...member("Social Brick"), id: `@bot_${BRICK}:matrix.test` };
+        const members = [bot, member("Adam"), member("Sara"), member("Omar")];
+        new TeamChatTitle({ target: document.body, props: { brick: social, members, onOpen: vi.fn() } });
+        await settle();
+
+        expect(document.querySelector('[data-testid="teamChatSees"]')?.textContent).toBe(
+            "Adam, Sara, and Omar see this"
+        );
+        members[3].membership.set("leave");
+        // A chat name that differs from the name in the Brick adds nobody while the numbers agree
+        members[2].name.set("sara_k");
+        await settle();
+        expect(document.querySelector('[data-testid="teamChatSees"]')?.textContent).toBe("Adam and Sara see this");
+    });
+
     it("names everyone who reads it, and not someone only invited", async () => {
         const person = (name: string, invited = false) => ({ uuid: name, name, part: "uses", invited });
         api.getBrickPeople.mockResolvedValue({
@@ -223,7 +271,7 @@ describe("the two chats' tabs and the team chat's header", () => {
         });
 
         const omar = writable("join");
-        const members = [{ id: "@omar:matrix.test", membership: omar }];
+        const members = [{ id: "@omar:matrix.test", name: writable("Omar"), membership: omar }];
         new TeamChatTitle({ target: document.body, props: { brick: social, members, onOpen: vi.fn() } });
         await settle();
 

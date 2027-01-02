@@ -135,12 +135,14 @@
                             type="button"
                             class="bkt-pill"
                             data-testid="brickSharePart"
+                            disabled={saving}
                             on:click={() => pick(person, picked.get(person.uuid)?.part === "runs" ? "uses" : "runs")}
                             >{picked.get(person.uuid)?.part === "runs" ? t.runsIt() : t.usesIt()}</button
                         >
                         <button
                             type="button"
                             class="bkt-x"
+                            disabled={saving}
                             aria-label={t.takeOff({ name: person.name })}
                             on:click={() => unpick(person.uuid)}><IconX font-size="16" /></button
                         >
@@ -149,6 +151,7 @@
                             type="button"
                             class="bkt-pill"
                             data-testid="brickShareAdd"
+                            disabled={saving}
                             on:click={() => pick(person, "uses")}>{t.add()}</button
                         >
                     {/if}
@@ -159,6 +162,7 @@
                     <button
                         type="button"
                         class="bkt-x"
+                        disabled={saving}
                         aria-label={t.takeOff({ name: universe.name })}
                         on:click={() => (universeId = undefined)}><IconX font-size="16" /></button
                     >
@@ -169,6 +173,7 @@
                         type="button"
                         class="bkt-link"
                         data-testid="brickShareEveryone"
+                        disabled={saving}
                         on:click={() => (universeId = one.universeId)}>{t.addEveryone({ universe: one.name })}</button
                     >
                 {/each}

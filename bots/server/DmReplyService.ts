@@ -373,8 +373,10 @@ export class DmReplyService extends BaseBehavior {
         if (!('text' in answer)) return answer;
         const words = parseEmotionsFromResponse(answer.text).cleanedResponse.trim();
         // Its own instructions repeated back are never sent to the team
-        if (!words || this.responseProcessor?.leaksPrompt(words)) return { failed: true };
-        return { text: hideSecrets(words), ...(answer.made ? { made: answer.made } : {}) };
+        if (this.responseProcessor?.leaksPrompt(words)) return { failed: true };
+        if (!words && !answer.made) return { failed: true };
+        // What was made is saved or paid for, so it goes out even when no words are left after the clean-up
+        return { text: words ? hideSecrets(words) : 'Here it is.', ...(answer.made ? { made: answer.made } : {}) };
     }
 
     /** Bricks whose settings must be read again before their next answer (#1996): one that was just deleted stops at once. */
@@ -813,9 +815,9 @@ export class DmReplyService extends BaseBehavior {
         // The limits a teammate's files are read and kept on: known here even in a first chat, which is remembered only below
         let theirLimits: BotLimits | undefined;
         const [primary, ...gallery] = attachments;
-        // Asked too where a chat is full and no limits of theirs are known (restored after a restart): before this line can cut it
+        // Asked too where a chat is full (their limits not known after a restart, or raised since): before this line can cut it
         const chatNow = memory.getMemory(botId, playerId);
-        if (primary || (chatNow && !chatNow.replyLimits && chatNow.conversationHistory.length >= (memory.windowFor?.(botId) ?? Infinity))) {
+        if (primary || (chatNow && chatNow.conversationHistory.length >= (memory.windowFor?.(botId) ?? Infinity))) {
             theirLimits = await this.aiService?.readyReplyLimits?.(botId, playerId, config.aiProviderRef, 'dm', person.uuid);
         }
         if (primary) {

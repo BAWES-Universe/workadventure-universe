@@ -105,6 +105,7 @@ export class TeamRooms {
     /** One piece of work at a time for a Brick: two opens never make two rooms. */
     private turns = new Map<string, Promise<unknown>>();
     private timer: NodeJS.Timeout | undefined;
+    private sweeping = false;
 
     constructor(private deps: TeamRoomsDeps) {}
 
@@ -237,17 +238,29 @@ export class TeamRooms {
                 const member = known.get(chatId);
                 if (member && (PRESENT.has(member.membership) || member.membership === 'ban')) continue;
                 if (member && member.sender === chatId && chatId !== asking) continue;
-                await this.deps.client
-                    .invite(botUserId, roomId, chatId)
-                    .catch((error) => console.warn(`[TeamRooms] Could not invite someone to the team chat of bot ${botId}:`, error instanceof Error ? error.message : error));
+                await this.deps.client.invite(botUserId, roomId, chatId).catch((error) => {
+                    // Whoever is opening it cannot get in without this one, so their open fails and they can try again
+                    if (chatId === asking) throw error;
+                    console.warn(`[TeamRooms] Could not invite someone to the team chat of bot ${botId}:`, error instanceof Error ? error.message : error);
+                });
             }
         }
         const joined = [...known.values()].filter((member) => member.userId !== botUserId && member.membership === 'join').map((member) => member.userId);
         return { roster, roomId, blocked, joined };
     }
 
-    /** Every team chat matched again. Never throws. */
+    /** Every team chat matched again, one pass at a time. Never throws. */
     async sweep(): Promise<void> {
+        if (this.sweeping) return;
+        this.sweeping = true;
+        try {
+            await this.sweepAll();
+        } finally {
+            this.sweeping = false;
+        }
+    }
+
+    private async sweepAll(): Promise<void> {
         let chats: { botId: string; roomId: string }[];
         try {
             chats = await this.deps.orbit.teamRooms();

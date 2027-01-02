@@ -17,8 +17,8 @@ import {
     researchAppsOf,
     runInstantTool,
 } from './InstantTools';
-import { MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
-import { artifactToolDefinitions, formatArtifactResult, isArtifactTool, runArtifactTool, writesArtifact, type ArtifactCard } from './ArtifactTools';
+import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
+import { artifactCutOffResult, artifactToolDefinitions, formatArtifactResult, isArtifactTool, runArtifactTool, writesArtifact, type ArtifactCard } from './ArtifactTools';
 
 export interface TeamFile {
     url: string;
@@ -105,6 +105,17 @@ export class TeamToolbox {
 
     has(name: string): boolean {
         return isInstantTool(name) || isMakeFileTool(name) || (this.deps.artifacts && isArtifactTool(name));
+    }
+
+    /**
+     * For a call from a reply cut off at its length limit: what the model reads in place of running it, where running it
+     * would save or spend from arguments that may be cut short. Null for a tool that only reads.
+     */
+    cutOff(name: string): string | null {
+        if (writesArtifact(name)) return formatArtifactResult(name, artifactCutOffResult());
+        if (isMakeFileTool(name)) return formatMakeFileResult({ error: MAKE_FILE_CUT_OFF_MESSAGE });
+        if (isInstantTool(name)) return formatInstantResult(name, { success: false, outcome: 'not_sent', error: 'That request was cut off before it was complete.', note: 'Nothing ran and nothing was taken. Say so in one plain sentence.' });
+        return null;
     }
 
     /** Runs one tool and gives the words the model reads. Never throws. */

@@ -523,6 +523,8 @@ export interface InstantTask {
     receipt?: Promise<TaskReceiptOpened | null>;
     /** The title the receipt was opened under. */
     title?: string;
+    /** Asked in a shared Brick's team chat: a receipt opened again is opened the same way. */
+    team?: boolean;
     /** How each run of the task ended, all of them: the receipt ends as what the whole task came to. */
     ended: InstantEnded[];
     /** How many of those the receipt was closed with, so what is new since is known. */
@@ -575,6 +577,7 @@ export function openInstantReceipt(
 ): Promise<TaskReceiptOpened | null> {
     if (!task.receipt) {
         task.title = title;
+        if (team) task.team = true;
         const opening: Promise<TaskReceiptOpened | null> = Promise.resolve()
             .then(() => admin.openTaskReceipt(botId, userId, { taskKey: task.key, title, category: 'apps', ...(team ? { team } : {}) }))
             .catch(() => null);
@@ -639,7 +642,7 @@ export function endInstantTask(
         if (!instantTaskPending(task) || task.running) return;
         try {
             // The close never overtakes the open
-            const opened = (task.receipt ? await task.receipt : null) ?? (await openInstantReceipt(admin, botId, userId, task, task.title ?? ''));
+            const opened = (task.receipt ? await task.receipt : null) ?? (await openInstantReceipt(admin, botId, userId, task, task.title ?? '', task.team));
             // A run that began while the receipt was being opened lands first, in the same way
             // A receipt that cannot be opened counts as a try too, so one Orbit will not open is not asked about for ever
             if (!opened) {

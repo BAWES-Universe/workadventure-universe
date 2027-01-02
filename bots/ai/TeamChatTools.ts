@@ -3,7 +3,7 @@
  * what was said to the team, and can offer to send words there: only the exact words on a card they say yes to ever go. Nothing
  * else of their own chat reaches the team.
  */
-import { written, quoted, CARD_LINE_MAX } from '../mcp/ComputerFileCard';
+import { written, quotedAsWritten, CARD_LINE_MAX } from '../mcp/ComputerFileCard';
 import { TEAM_SHARE_TOOL, TEAM_SHARE_WORDS_MAX } from '../mcp/TeamCard';
 
 export const TEAM_CHAT_READ_TOOL = 'read_team_chat';
@@ -62,7 +62,7 @@ export async function runTeamChatTool(name: string, args: Record<string, unknown
             };
         }
         const words = written(args.words, TEAM_SHARE_WORDS_MAX);
-        if (!words || quoted(words).length > CARD_LINE_MAX) return { error: `The words have to be there and at most ${TEAM_SHARE_WORDS_MAX} characters. Shorten them and ask again.` };
+        if (!words || quotedAsWritten(words).length > CARD_LINE_MAX) return { error: `The words have to be there and at most ${TEAM_SHARE_WORDS_MAX} characters. Shorten them and ask again.` };
         if (!(await context.port.available(context.botId, context.userId))) return { error: 'There is no team chat to send to.' };
         return await context.propose(TEAM_SHARE_TOOL, { words });
     } catch (error) {

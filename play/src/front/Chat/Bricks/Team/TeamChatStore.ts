@@ -16,8 +16,11 @@ import { refusalCode } from "./Team";
  * what Orbit says (or the bot server, asked to open it), never what a room says of itself.
  */
 
-/** Rooms opened from here before the list of Bricks was read again, by room id. */
-const openedHere = writable<ReadonlyMap<string, string>>(new Map());
+/**
+ * Rooms opened from here before the list of Bricks was read again, by room id: the Brick, and the room the list named for
+ * it then. Once the list names another room for the Brick, the list is newer and this one is let go.
+ */
+const openedHere = writable<ReadonlyMap<string, { brickId: string; listed: string | undefined }>>(new Map());
 
 /** The team chats the person is in, by room id: each drawn as its Brick. */
 export const teamChatBricks: Readable<ReadonlyMap<string, BrickCard>> = derived(
@@ -27,7 +30,10 @@ export const teamChatBricks: Readable<ReadonlyMap<string, BrickCard>> = derived(
         for (const shared of $team.shared) byId.set(shared.id, sharedAsCard(shared));
         for (const brick of $own ?? []) byId.set(brick.id, brick);
         const rooms = new Map<string, BrickCard>();
-        const known = [...$opened, ...[...$team.teamChats].map(([botId, roomId]) => [roomId, botId] as const)];
+        const opened = [...$opened]
+            .filter(([, one]) => $team.teamChats.get(one.brickId) === one.listed)
+            .map(([roomId, one]) => [roomId, one.brickId] as const);
+        const known = [...opened, ...[...$team.teamChats].map(([botId, roomId]) => [roomId, botId] as const)];
         for (const [roomId, botId] of known) {
             const brick = byId.get(botId);
             if (brick) rooms.set(roomId, brick);
@@ -42,6 +48,12 @@ const opening = writable<string | undefined>(undefined);
 let asked = 0;
 export const openingTeamChat: Readable<string | undefined> = { subscribe: opening.subscribe };
 
+/** The person chose another chat: one still being opened is no longer shown when it arrives. */
+export function cancelTeamChatOpen(): void {
+    asked++;
+    opening.set(undefined);
+}
+
 /**
  * Opens the Brick's team chat: the bot server makes it the first time, puts the person in it, and it is joined and shown.
  * False when it could not be opened; the person is told why. Another Brick's chat asked for meanwhile wins, and this one
@@ -55,7 +67,11 @@ export async function openTeamChat(brickId: string): Promise<boolean> {
         const answer = (await botApiService.openTeamChat(brickId)) as { roomId?: unknown } | null;
         const roomId = answer?.roomId;
         if (typeof roomId !== "string") throw new Error("The bot server named no team chat");
-        openedHere.update((rooms) => new Map([...rooms, [roomId, brickId]]));
+        const listed = get(myTeamBricksStore).teamChats.get(brickId);
+        openedHere.update(
+            (rooms) =>
+                new Map([...[...rooms].filter(([, one]) => one.brickId !== brickId), [roomId, { brickId, listed }]])
+        );
         if (mine !== asked) return true;
         const connection = await gameManager.getChatConnection();
         const room = await connection.joinRoom(roomId);
