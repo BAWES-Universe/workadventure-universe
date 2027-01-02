@@ -115,3 +115,47 @@ describe("a Matrix audio file that could not be fetched", () => {
         again();
     });
 });
+
+describe("an oversized attachment", () => {
+    it.each(["m.file", "m.image", "m.audio", "m.video"])(
+        "holds %s until the person asks to load it",
+        async (msgtype) => {
+            const message = new MatrixChatMessage(
+                fakeEvent({
+                    msgtype,
+                    body: "Sample",
+                    url: "mxc://matrix.test/large",
+                    info: { size: 21 * 1024 * 1024 },
+                }),
+                room
+            );
+            vi.mocked(holdMatrixMedia).mockClear();
+            const unsubscribe = message.content.subscribe(() => undefined);
+            expect(holdMatrixMedia).not.toHaveBeenCalled();
+            get(message.content).loadFile?.();
+            expect(holdMatrixMedia).toHaveBeenCalledOnce();
+            await vi.waitFor(() => expect(get(message.content).url).toBeDefined());
+            expect(get(message.content).loadFile).toBeUndefined();
+            unsubscribe();
+        }
+    );
+});
+
+describe("a send with a lost file and one that waits for a tap", () => {
+    it("shows both at once", async () => {
+        const file = (body: string, size: number) =>
+            new MatrixChatMessage(
+                fakeEvent({ msgtype: "m.file", body, url: "mxc://matrix.test/" + body, info: { size } }),
+                room
+            );
+        const lost = file("lost.pdf", 10);
+        vi.mocked(holdMatrixMedia).mockReturnValue({ url: Promise.resolve(undefined), release: vi.fn() });
+        lost.joinGroup([lost, file("large.pdf", 21 * 1024 * 1024)]);
+        let shown: ChatMessageContent | undefined;
+        const unsubscribe = lost.content.subscribe((content) => (shown = content));
+        await vi.waitFor(() => expect(shown?.unavailable).toEqual([{ name: "lost.pdf", gone: false }]));
+        expect(shown?.deferredFiles).toHaveLength(1);
+        expect(shown?.mediaFailed).toBeUndefined();
+        unsubscribe();
+    });
+});
