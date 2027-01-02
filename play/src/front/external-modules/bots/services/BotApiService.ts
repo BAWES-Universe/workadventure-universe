@@ -1596,6 +1596,12 @@ export class BotApiService {
         return response.json();
     }
 
+    /** Only the two owner routes. The runner is a separate service, never called by a card. */
+    async friendBricks(page: "connections" | "asks", action?: object): Promise<unknown> {
+        const path = page === "asks" ? "/api/brick-friends/asks" : "/api/brick-friends";
+        return this.brickWrite(path, action ? { method: "POST", body: JSON.stringify(action) } : { cache: "no-store" });
+    }
+
     /** Turns one of the person's own Bricks on or off. Answers with the Brick as it is now. */
     async setBrickEnabled(brickId: string, enabled: boolean): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}`, {

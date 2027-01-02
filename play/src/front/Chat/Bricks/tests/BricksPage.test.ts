@@ -103,6 +103,7 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
         getBrickItems: () => Promise.resolve({ items: [] }),
         getAllBrickItems: game.getAllBrickItems,
         onIdentityChange: () => () => undefined,
+        onInitialize: () => () => undefined,
         tapBrickItem: game.tapBrickItem,
         getMyMemory: () => Promise.resolve({ items: [] }),
         getBrickFiles: () => Promise.resolve({}),

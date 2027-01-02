@@ -86,6 +86,11 @@ vi.mock("../../../../Artifacts/ArtifactCardView.svelte", async () => ({
 }));
 vi.mock("../../../Bots/BotRoomCard.svelte", async () => ({ default: (await import("./BlankStub.svelte")).default }));
 vi.mock("../../../Bots/BotStepsLine.svelte", async () => ({ default: (await import("./BlankStub.svelte")).default }));
+// These messages are ordinary reply cards with no friend notice or live Matrix connection.
+vi.mock("../../../Bricks/Friends/FriendNote", () => ({ friendNote: () => undefined }));
+vi.mock("../../../Bricks/Friends/FriendCard.svelte", async () => ({
+    default: (await import("./BlankStub.svelte")).default,
+}));
 // A Brick's job card and "Worked with" link have their own tests (BrickWorkScreens.test.ts)
 vi.mock("../../../Bricks/BrickWorkCard.svelte", async () => ({
     default: (await import("./BlankStub.svelte")).default,
