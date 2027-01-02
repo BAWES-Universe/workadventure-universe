@@ -34,7 +34,6 @@
     import { statusDotColour } from "../Status/ChatStatus";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import { brickPicture, myBricksByChatId } from "../../Bricks/MyBricksStore";
-    import { teamChatBricks } from "../../Bricks/Team/TeamChatStore";
     import { ownBrickInChat } from "../../Bricks/Brick";
     import { brickHello } from "../../Bricks/BrickHello";
     import RowPreview from "../RowPreview.svelte";
@@ -82,17 +81,13 @@
     // Followed when the same chat row turns into a direct chat (its type is refreshed under the same id).
     $: partnerStatus = room.type === "direct" ? chatStatusStore(room) : undefined;
     $: statusDot = $partnerStatus ? statusDotColour($partnerStatus, $LL) : undefined;
-    // A shared Brick's team chat (step 2) is drawn as that Brick, and named so it is not taken for the person's own chat
-    $: teamBrick = $teamChatBricks.get(room.id);
     $: partnerWoka = ownBrickChat
         ? brickPicture(ownBrickChat.characterTextureId)
         : partnerId
         ? personPicture($wokaByChatId, partnerId, room.pictureStore)
         : undefined;
     // A direct chat is titled with the name the other person goes by in Universe, else the chat room's name.
-    $: title = teamBrick
-        ? $LL.chat.brick.team.teamChatName({ name: teamBrick.name })
-        : ownBrickChat
+    $: title = ownBrickChat
         ? ownBrickChat.name
         : room.type === "direct"
         ? personName($nameByChatId, partnerId, $roomName)
@@ -172,15 +167,7 @@
     data-testid={$roomName}
 >
     <div class="relative shrink-0">
-        {#if teamBrick}
-            <TopRowAvatar
-                pictureStore={brickPicture(teamBrick.characterTextureId)}
-                name={teamBrick.name}
-                color="#8629fc"
-                size="lg"
-                ring={false}
-            />
-        {:else if room.type === "direct" || ownBrickChat}
+        {#if room.type === "direct" || ownBrickChat}
             <!-- Their woka: live while they're in Universe, else the one saved as their chat picture. -->
             <TopRowAvatar
                 pictureStore={partnerWoka ?? room.pictureStore}

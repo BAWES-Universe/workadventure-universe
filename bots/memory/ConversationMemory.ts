@@ -39,10 +39,36 @@ const turns = new AsyncLocalStorage<MemoryTurn>();
 export const MAX_DISLIKES = 10;
 import { copyHeard, heardAlso, heardByBoth, mayUse, nothingSaid, type Heard, type MemoryView } from './Heard';
 
+/** Most direct chats whose greeting is remembered, per person. */
+const OPENING_ROOMS_KEPT = 8;
+
+/**
+ * What is known of each direct chat's saved greeting, by room: `after` is the time of the last line said with this person before
+ * the chat's first turn (where its greeting belongs), and `done` that nothing more is to be looked up. Only ever added to, so any
+ * two copies of a person's memory join the same way in any order (`joinOpenings`), and none of them can undo what another knows.
+ * Past the cap, the rooms whose greeting belongs latest are the ones kept.
+ */
+export type Openings = Record<string, { after: number; done?: true }>;
+
+export function joinOpenings(...copies: Array<Openings | undefined>): Openings | undefined {
+    const joined = new Map<string, Openings[string]>();
+    for (const copy of copies) {
+        for (const [roomId, one] of Object.entries(copy ?? {})) {
+            const seen = joined.get(roomId);
+            joined.set(roomId, { after: Math.min(seen?.after ?? one.after, one.after), ...(seen?.done || one.done ? { done: true as const } : {}) });
+        }
+    }
+    // Ordered by what the records say (never by which copy came first), so the cap keeps the same rooms whatever the order
+    const ordered = [...joined].sort(([a, one], [b, other]) => one.after - other.after || (a < b ? -1 : 1));
+    return ordered.length ? Object.fromEntries(ordered.slice(-OPENING_ROOMS_KEPT)) : undefined;
+}
+
 /** Recent messages a reply reads until Orbit serves the bot's own number: the recommended "Messages it remembers". */
 const DEFAULT_HISTORY_WINDOW = 20;
 
 export interface ConversationMessage {
+    /** On a Brick's saved greeting: the direct chat (room) it opened, so it is remembered once however often it is read. */
+    openingOf?: string;
     message: string;
     sender: 'bot' | 'person';
     timestamp: number;
@@ -120,6 +146,8 @@ export interface RelationshipContext {
     firstMet: number;           // Timestamp of first conversation
     lastMet: number;            // Timestamp of last conversation
     totalConversations: number; // Number of conversations
+    /** The saved greeting of each direct chat (room). A chat the person replaced by another has its own entry. */
+    openings?: Openings;
     totalMessages: number;      // Total messages exchanged
     /** The latest requests to another Brick whose outcome is already in the history (game #2277): offered again, it is not added again, however far the history has moved on. */
     keptWork?: string[];
@@ -175,6 +203,9 @@ export interface FeltChange {
     wounds: EmotionalWound[];
 }
 
+/** What one reply's turn keeps for itself: the id its place is held under, and whether its line was said aloud. */
+export type ReplyTurn = { replyId?: string; saidAloud?: boolean };
+
 export interface BotPlayerMemory {
     // UUID matching fields (for persistence across sessions)
     userUuid: string; // REQUIRED - WorkAdventure UUID
@@ -222,6 +253,8 @@ export interface BotPlayerMemory {
     pendingWork?: string;
     /** When that message was written (its `origin_server_ts`). Runtime only. */
     dmEventTs?: number;
+    /** This direct message is a voice note that already waited for room: its limit card comes at once. */
+    dmCardAtOnce?: boolean;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
     /** Writes the card of a saved change to how much it says down as owed, and gives the id it is sent under. Runtime only. */
@@ -235,6 +268,8 @@ export interface BotPlayerMemory {
     newJobAskedLine?: string;
     /** The reply cards (`show_cards`) this turn made: they go out with the reply as its `universe.blocks` field. Runtime only. */
     pendingCards?: import('../ai/ReplyCards').PendingCards;
+    /** The reply being made to this person's newest message: the id its place in their limits is held under. Runtime only. */
+    replyTurn?: ReplyTurn;
     /** The web addresses (by `linkKey`) this turn's own web lookups (page reading, a search) showed the Brick: a card's picture is looked for only at one of them. Runtime only. */
     linksSeen?: Set<string>;
     /**
@@ -273,10 +308,6 @@ export interface BotPlayerMemory {
     /** The Instant tasks of the turn being answered (the key their runs carry, their receipt, whether a rule ended them). Started fresh with each
      * turn, kept for a repeat of the same one. The turn that started it holds it too, so a newer turn never ends an older one's tasks. Runtime only. */
     instantTurn?: import('../ai/InstantTools').InstantTurn;
-    /** The limits this person's replies read, where they are someone the Brick is shared with: set by each reply. Runtime only. */
-    replyLimits?: import('../ai/types').BotLimits;
-    /** They have had limits of their own here, so a reply asked again builds its history afresh. Runtime only. */
-    hadReplyLimits?: boolean;
     /** The songs, images and videos of the turn being answered, by their short names ("m1"), that an artifact may carry
      * (#1510). Started fresh with each turn from its message, added to by its tools. Runtime only: nothing here is saved. */
     turnMedia?: Array<{ ref: string; url: string; kind: 'audio' | 'image' | 'video' | 'file'; by: 'person' | 'tool' }>;
@@ -477,23 +508,13 @@ export class ConversationMemory {
     }
 
     /** How many recent messages this bot's replies read: what "recent" means for what a person pointed at (game #1781). */
-    windowFor(botId: string, playerId?: number): number {
-        // The turn's own memory: the number may be someone else's by now
-        const theirs = playerId === undefined ? undefined : this.getMemory(botId, playerId)?.replyLimits?.messages;
-        return theirs && theirs > 0 ? theirs : this.historyWindow.get(botId) ?? DEFAULT_HISTORY_WINDOW;
+    windowFor(botId: string): number {
+        return this.historyWindow.get(botId) ?? DEFAULT_HISTORY_WINDOW;
     }
 
     /** How many messages a person's history keeps for this bot: never below what its replies read. */
-    protected historyLimit(botId: string, playerId?: number): number {
-        return Math.max(this.maxHistorySize, this.windowFor(botId, playerId));
-    }
-
-    /**
-     * How many lines are kept when copies of one person's history are put together: never fewer than a copy already holds,
-     * or than the limits of someone a Brick is shared with let their replies read.
-     */
-    protected keeps(botId: string, ...copies: BotPlayerMemory[]): number {
-        return Math.max(this.historyLimit(botId), ...copies.flatMap((one) => [one.maxHistorySize || 0, one.replyLimits?.messages ?? 0, one.conversationHistory?.length ?? 0]));
+    protected historyLimit(botId: string): number {
+        return Math.max(this.maxHistorySize, this.windowFor(botId));
     }
 
     /**
@@ -577,9 +598,8 @@ export class ConversationMemory {
             ...(fromReview ? { fromReview: true } : {}),
         });
 
-        // Trim history if too long: never below what this bot's replies read. Only a reply's own line shortens it: before one,
-        // the limits of someone a Brick is shared with may not be known yet (a chat restored after a restart)
-        const keep = Math.max(this.historyLimit(botId, playerId), sender === 'bot' ? 0 : memory.conversationHistory.length - 1);
+        // Trim history if too long: never below what this bot's replies read
+        const keep = this.historyLimit(botId);
         while (memory.conversationHistory.length > keep) {
             memory.conversationHistory.shift();
         }
@@ -610,8 +630,7 @@ export class ConversationMemory {
         if (memory.conversationHistory.some((line) => line.eventId === eventId)) return;
         const heard = this.heardIn(botId, playerId, spaceName, 'bot');
         memory.conversationHistory.push({ message: this.hiddenBotMessage(message), sender: 'bot', timestamp: at, spaceName, eventId, ...(heard ? { heard } : {}) });
-        // A post is no reply: it takes the oldest line's place and cuts no further
-        const keep = Math.max(this.historyLimit(botId, playerId), memory.conversationHistory.length - 1);
+        const keep = this.historyLimit(botId);
         while (memory.conversationHistory.length > keep) {
             memory.conversationHistory.shift();
         }
@@ -1395,6 +1414,51 @@ export class ConversationMemory {
     }
 
     /**
+     * Puts a Brick's saved greeting in where it was said: after what had been said with this person before that chat's first turn
+     * (`after`), and before everything since, without counting it as a conversation or a meeting (the turn that follows decides
+     * that). The line names its chat, so the greeting is kept once even when the note that it was settled is lost (a stale copy
+     * saved by another server). Like any line it drops off when the history is full of newer ones.
+     */
+    restoreOpening(botId: string, playerId: number, words: string, spaceName: string, after: number, roomId: string): void {
+        const memory = this.getOrCreateMemory(botId, playerId);
+        const history = memory.conversationHistory;
+        if (history.some((line) => line.openingOf === roomId)) return;
+        const message = this.hiddenBotMessage(words);
+        const found = history.findIndex((line) => line.timestamp > after);
+        const next = history[found];
+        const timestamp = Math.max(after + 1, next ? next.timestamp - 1 : Date.now());
+        const heard = this.heardIn(botId, playerId, spaceName, 'bot');
+        history.splice(next ? found : history.length, 0, { message, sender: 'bot', timestamp, spaceName, openingOf: roomId, ...(heard ? { heard } : {}) });
+        const keep = this.historyLimit(botId);
+        while (history.length > keep) history.shift();
+        memory.lastUpdated = Date.now();
+    }
+
+    /** Whether the saved greeting of this direct chat (room) is settled. A chat's greeting is only ever settled by a look at that chat. */
+    openingSettled(botId: string, playerId: number, roomId: string): boolean {
+        return this.getMemory(botId, playerId)?.relationship?.openings?.[roomId]?.done === true;
+    }
+
+    /** Whether this chat's own look-up failed before, so it is still to be made. */
+    helloOwedIn(botId: string, playerId: number, roomId: string): boolean {
+        const known = this.getMemory(botId, playerId)?.relationship?.openings?.[roomId];
+        return !!known && !known.done;
+    }
+
+    /** Where this chat's greeting belongs: as noted at its first turn, or after everything said so far when this is that turn. */
+    openingAfter(botId: string, playerId: number, roomId: string): number {
+        const memory = this.getMemory(botId, playerId);
+        return memory?.relationship?.openings?.[roomId]?.after ?? memory?.conversationHistory?.at(-1)?.timestamp ?? 0;
+    }
+
+    /** What a look at this chat's saved greeting came to: settled (put in, or none there) or owed (the look could not be made, so it is made again). */
+    setOpening(botId: string, playerId: number, roomId: string, state: 'settled' | 'owed', after = this.openingAfter(botId, playerId, roomId)): void {
+        const relationship = this.getOrCreateMemory(botId, playerId).relationship;
+        // A new object, never changed in place: copies of a memory share it
+        relationship.openings = joinOpenings(relationship.openings, { [roomId]: state === 'settled' ? { after, done: true } : { after } });
+    }
+
+    /**
      * Mark conversation start
      */
     startConversation(botId: string, playerId: number): void {
@@ -1631,7 +1695,7 @@ export class ConversationMemory {
 
         // Recent conversation (natural flow with timestamps for context)
         // "Messages it remembers" (Orbit #666), then what this reply may read of them: never further back than the bot reads alone
-        const recentHistory = memory.conversationHistory.slice(-this.windowFor(botId, playerId)).filter((msg) => mayUse(msg.heard, view));
+        const recentHistory = memory.conversationHistory.slice(-this.windowFor(botId)).filter((msg) => mayUse(msg.heard, view));
         if (recentHistory.length > 0) {
             context.push(`\nRecent conversation:`);
             recentHistory.forEach((msg, index) => {

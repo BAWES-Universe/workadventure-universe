@@ -6,7 +6,6 @@
     import { botApiService } from "../../external-modules/bots/services/BotApiService";
     import type { BotData, BrickChange, BrickPageWay } from "../../external-modules/bots/types";
     import { warningMessageStore } from "../../Stores/ErrorStore";
-    import PageGroup from "../../external-modules/bots/components/page/PageGroup.svelte";
     import BrickAppsPage from "./Apps/BrickAppsPage.svelte";
     import { appUseShown, takeShowAppUse } from "./Apps/BrickShowAppUse";
     import { openAppsPage } from "./Apps/OpenApps";
@@ -14,9 +13,7 @@
     import BrickDidPage from "./BrickDidPage.svelte";
     import BrickPicture from "./BrickPicture.svelte";
     import BrickVisitCard from "./BrickVisitCard.svelte";
-    import { brickUndoDays, changeMyBrick, deleteMyBrick, myTeamBricksStore } from "./MyBricksStore";
-    import PeoplePage from "./Team/PeoplePage.svelte";
-    import { IconUsers } from "@wa-icons";
+    import { brickUndoDays, changeMyBrick, deleteMyBrick } from "./MyBricksStore";
 
     /**
      * A Brick's own page (game #1996), opened by a tap on its row on the Bricks page: the bot page every bot has (mock
@@ -43,15 +40,10 @@
     let didOpen = false;
     // The Brick's Apps screen (the apps it can use and what it may do with each), open over the page the same way
     let appsOpen = false;
-    // Share, and then People, open over the page the same way
-    let peopleOpen = false;
     $: if (brick.id !== loadedFor) {
         didOpen = false;
         appsOpen = false;
-        peopleOpen = false;
     }
-    $: teamText = $LL.chat.brick.team;
-    $: peopleIn = $myTeamBricksStore.ownShared.get(brick.id);
 
     $: if (brick.id !== loadedFor) load(brick);
 
@@ -108,10 +100,7 @@
 {#if appsOpen}
     <BrickAppsPage botId={brick.id} botName={brick.name} onBack={() => (appsOpen = false)} />
 {/if}
-{#if peopleOpen}
-    <PeoplePage brickId={brick.id} brickName={brick.name} onBack={() => (peopleOpen = false)} onLeft={onDeleted} />
-{/if}
-<div class="bkp flex h-full min-h-0 flex-col" class:hidden={didOpen || appsOpen || peopleOpen} data-testid="brickPage">
+<div class="bkp flex h-full min-h-0 flex-col" class:hidden={didOpen || appsOpen} data-testid="brickPage">
     <PanelHeader
         title={backTitle ?? $LL.chat.brick.bricks()}
         {onBack}
@@ -122,19 +111,7 @@
         {#if bot}
             <BotDetailView {bot} brick={way} {deleting} onSave={() => {}} {onDelete}>
                 <BrickPicture slot="look" let:look {look} size={44} />
-                <svelte:fragment slot="visit">
-                    <BrickVisitCard {brick} />
-                    <div data-testid="brickShareRow">
-                        <PageGroup
-                            id="people"
-                            icon={IconUsers}
-                            title={peopleIn ? teamText.people() : teamText.share()}
-                            brief={peopleIn ? teamText.peopleCount({ count: peopleIn }) : teamText.shareLine()}
-                            link
-                            onToggle={() => (peopleOpen = true)}
-                        />
-                    </div>
-                </svelte:fragment>
+                <BrickVisitCard slot="visit" {brick} />
             </BotDetailView>
         {:else if failed}
             <p class="bkp-note bkp-bad" data-testid="brickPageFailed">{$LL.chat.brick.brickLoadFailed()}</p>

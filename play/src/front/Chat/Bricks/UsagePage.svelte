@@ -11,21 +11,20 @@
     import { shortDay } from "./Brick";
     import {
         availableText,
-        fullAgainWhen,
         PRICE_NOT_KNOWN,
         REFUND_PENDING_NOTE,
         exactDollars,
         spentLabel,
         storageSize,
         type ActivityItem,
+        type ConnectedAppReceipt,
         type BotSpend,
-        type ChatUsage,
         type CreditCategory,
         type ExtraCredit,
-        type Replies,
         type ReceiptLine,
-        type SharedUse,
     } from "./Usage";
+    import { chatRow, computerRow } from "./UsageRows";
+    import UsageGoals from "./UsageGoals.svelte";
     import UsageMoney from "./UsageMoney.svelte";
     import { askMyUsageForMore, loadMyUsage, myUsageFailed, myUsageSettled, myUsageStore } from "./UsageStore";
     import { IconChevronDown } from "@wa-icons";
@@ -45,6 +44,8 @@
     export let receiptRequest = 0;
     /** What each of the person's Bricks looks like, by id, for By bot */
     export let looks: Record<string, string | null> = {};
+    /** Opens one of the person's Bricks on a group of its page: its AI key, or its goals */
+    export let onOpenBrick: (brickId: string, group: "mind" | "goals") => void = () => {};
 
     $: text = $LL.chat.brick.usage;
     $: usage = $myUsageStore;
@@ -52,6 +53,9 @@
     $: replies = chat?.replies ?? null;
     $: apps = usage?.apps ?? null;
     $: computer = usage?.computer ?? null;
+    $: goals = usage?.goals ?? null;
+    // Goals and tasks are drawn only from figures Orbit could read
+    $: shared = goals && !goals.unavailable ? goals : null;
     let asking: CreditCategory | undefined;
     let openId: string | undefined = receiptId;
     let handledRequest: number | undefined;
@@ -59,74 +63,21 @@
     // Each task's button, by its id: what a link to a receipt puts the keyboard on
     let activityButtons: Record<string, HTMLButtonElement | undefined> = {};
 
-    // The legacy bar: words only, for an Orbit that does not send replies yet
-    $: chatTitle = chat
-        ? chat.words === "out"
-            ? text.out()
-            : chat.words === "low"
-            ? text.low()
-            : chat.words === "half"
-            ? text.half()
-            : text.plenty()
-        : "";
-    $: chatHint = chat?.fullAgainAt ? text.fullAgain({ when: fullAgainWhen(chat.fullAgainAt, $locale) }) : undefined;
-    $: computerTitle = computer
-        ? computer.words === "out"
-            ? text.computerOut()
-            : computer.words === "low"
-            ? text.computerLow()
-            : computer.words === "half"
-            ? text.computerHalf()
-            : text.computerPlenty()
-        : "";
+    // The card uses the same balance and dates. Keep the split between chat and tasks on the full page.
+    $: ai = chat ? chatRow(chat, text, $locale) : undefined;
+    $: repliesLeft = ai?.left ?? 0;
+    $: legacyComputer = computer && !computer.money ? computerRow(computer, text, $locale) : undefined;
+    // Which amount the window is: the usual one, or one set for this person
+    // With extra usage running it is neither: the hint already says so
+    $: amountWords = shared?.replies.extra
+        ? undefined
+        : shared?.replies.exception
+        ? text.goals.replyYours()
+        : text.goals.replyUsual();
+    $: splitHint = [ai?.hint, amountWords].filter(Boolean).join(" · ");
 
-    // The real counts
-    $: extraDay = chat?.extra?.until ? shortDay(chat.extra.until, $locale) : "";
-    $: noLimit = chat?.extra?.noLimit === true;
-    $: repliesTitle = !replies
-        ? ""
-        : noLimit
-        ? extraDay
-            ? text.noPersonalLimit({ day: extraDay })
-            : text.noPersonalLimitNoDay()
-        : !replies.running
-        ? text.repliesIdle({ count: replies.total })
-        : replies.available === 0
-        ? text.repliesNone()
-        : replies.total === 1
-        ? text.repliesOfOne({ available: replies.available })
-        : text.repliesOf({ available: replies.available, total: replies.total });
-    // Everything it says comes in as a parameter, so a change of language says it again
-    $: repliesHint = !replies || noLimit ? undefined : repliesHintOf(replies, chat, text, extraDay, $locale);
-    $: repliesLeft = !replies ? 0 : noLimit ? 1 : replies.total > 0 ? replies.available / replies.total : 0;
-
-    function repliesHintOf(
-        replies: Replies,
-        chat: ChatUsage | undefined,
-        text: typeof $LL.chat.brick.usage,
-        extraDay: string,
-        locale: string | undefined
-    ): string | undefined {
-        if (!chat) return undefined;
-        const parts: string[] = [];
-        if (!replies.running) {
-            parts.push(
-                replies.windowHours ? text.windowStartsHours({ hours: replies.windowHours }) : text.windowStarts()
-            );
-        } else if (chat.fullAgainAt) {
-            parts.push(text.repliesResets({ when: fullAgainWhen(chat.fullAgainAt, locale) }));
-        }
-        if (replies.inProgress > 0) parts.push(text.repliesInProgress({ count: replies.inProgress }));
-        const extra = chat.extra;
-        if (extra?.multiplier && extraDay) {
-            parts.push(
-                extra.multiplier === 2
-                    ? text.extraTwice({ day: extraDay })
-                    : text.extraTimes({ times: extra.multiplier, day: extraDay })
-            );
-        }
-        return parts.length > 0 ? parts.join(" · ") : undefined;
-    }
+    /** A part of the window as a width in percent */
+    const share = (part: number, total: number) => Math.min(100, Math.max(0, Math.round((part / total) * 100)));
 
     // These take what they say it with (the words and the language) as arguments, so a row says itself again when either changes
     type Words = typeof $LL.chat.brick.usage;
@@ -146,26 +97,18 @@
             ? text.botUsesComputer()
             : text.botUsesApps();
 
-    /** "12 replies in the last 30 days: 8 from your allowance, 3 on a lent key, 1 on your key", only the parts there are */
-    function sharedLine(one: SharedUse, text: Words): string {
-        const count = one.allowance + one.lent + one.own;
-        if (count === 0) return text.sharedNone();
-        const parts = [
-            one.allowance > 0 ? text.sharedAllowance({ count: one.allowance }) : "",
-            one.lent > 0 ? text.sharedLent({ count: one.lent }) : "",
-            one.own > 0 ? text.sharedOwn({ count: one.own }) : "",
-        ].filter(Boolean);
-        if (parts.length === 1 && count > 1) {
-            if (one.allowance > 0) return text.sharedAllAllowance({ count });
-            return one.lent > 0 ? text.sharedAllLent({ count }) : text.sharedAllOwn({ count });
-        }
-        return text.sharedTotal({ count, parts: parts.join(text.sharedSeparator()) });
-    }
-
     function paidBy(item: ActivityItem, text: Words): string {
         if (item.payer === "you") return text.paidByYou();
         if (item.payer === "universe") return text.paidByUniverse();
         return text.paidByName({ name: item.payerName ?? text.extraCreditUniverse() });
+    }
+
+    function appHint(item: ConnectedAppReceipt, text: Words, locale: string | undefined): string {
+        const time = activityWhen(item.at, text, locale);
+        if (item.basis === "paid_by_other") return time + " · " + text.appExternal();
+        if (item.amountMicros === undefined) return time + " · " + text.appUnknownPrice();
+        const amount = spentLabel(item.amountMicros, locale, text.lessThanTenthOfCent());
+        return time + " · " + (item.basis === "estimated" ? text.appEstimated({ amount }) : text.appRecorded({ amount }));
     }
 
     function activityWhen(at: string, text: Words, locale: string | undefined): string {
@@ -327,21 +270,50 @@
                     <PageButton tall testId="usageTryAgain" on:click={load}>{text.tryAgain()}</PageButton>
                 </div>
             {/if}
-        {:else if chat}
+        {:else if chat && ai}
+            {#if shared}
+                <UsageGoals part="waiting" goals={shared} chatLeft={replies?.available} {onOpenBrick} />
+            {:else if goals?.unavailable}
+                <PageRow title={text.goals.title()} hint={text.goals.couldntLoad()} />
+            {/if}
             <div class="sec">{text.universeAi()}</div>
             {#if chat.unavailable}
                 <PageRow title={text.unavailable()} hint={text.unavailableHint()} />
             {:else if replies}
-                <div class="meter" class:low={repliesLeft < 0.2} aria-hidden="true">
-                    <span data-testid="usageChatBar" style="width:{Math.round(repliesLeft * 100)}%" />
-                </div>
-                <PageRow title={repliesTitle} hint={repliesHint} />
+                {#if shared && !shared.noLimit && replies.running && replies.total > 0}
+                    <!-- The bar shows what is used here: chat, then goals and tasks -->
+                    <div class="meter split" aria-hidden="true">
+                        <span
+                            class="chat"
+                            data-testid="usageSplitChat"
+                            style="width:{share(shared.split.chat, replies.total)}%"
+                        />
+                        <span
+                            class="tasks"
+                            data-testid="usageSplitGoals"
+                            style="width:{share(shared.split.tasks, replies.total)}%"
+                        />
+                    </div>
+                    <PageRow title={ai.title} hint={splitHint} />
+                    <div class="legend" data-testid="usageLegend">
+                        <span class="chat">{text.goals.legendChat({ count: shared.split.chat })}</span>
+                        <span class="tasks">{text.goals.legendGoals({ count: shared.split.tasks })}</span>
+                    </div>
+                {:else}
+                    <div class="meter" class:low={repliesLeft < 0.2} aria-hidden="true">
+                        <span data-testid="usageChatBar" style="width:{Math.round(repliesLeft * 100)}%" />
+                    </div>
+                    <PageRow title={ai.title} hint={ai.hint} />
+                {/if}
                 <PageNote>{text.aiNoteReplies()}</PageNote>
+                {#if shared}
+                    <UsageGoals part="share" goals={shared} />
+                {/if}
             {:else}
                 <div class="meter" class:low={chat.words === "low" || chat.words === "out"} aria-hidden="true">
                     <span data-testid="usageChatBar" style="width:{Math.round(chat.left * 100)}%" />
                 </div>
-                <PageRow title={chatTitle} hint={chatHint} />
+                <PageRow title={ai.title} hint={ai.hint} />
                 {#if usage.extraUntil}
                     <PageRow title={text.extra({ day: shortDay(usage.extraUntil, $locale) })} hint={text.extraFrom()} />
                 {/if}
@@ -349,19 +321,6 @@
             {/if}
             {#if $myUsageFailed}
                 <p class="up-bad" data-testid="usageStale">{text.loadFailed()}</p>
-            {/if}
-
-            {#if usage.shared}
-                <div class="sec" data-testid="usageSecShared">{text.sharedBricks()}</div>
-                {#each usage.shared as one (one.id)}
-                    <div class="br" data-testid="usageSharedRow">
-                        <span class="face"><BrickPicture look={looks[one.id]} /></span>
-                        <div class="tx">
-                            <div class="t">{one.name}</div>
-                            <div class="m wrap">{sharedLine(one, text)}</div>
-                        </div>
-                    </div>
-                {/each}
             {/if}
 
             {#if apps}
@@ -387,7 +346,7 @@
                         busy={asking !== undefined}
                         onAsk={() => onAsk("computer")}
                     />
-                {:else}
+                {:else if legacyComputer}
                     <div
                         class="meter"
                         class:low={computer.words === "low" || computer.words === "out"}
@@ -395,10 +354,7 @@
                     >
                         <span data-testid="usageComputerBar" style="width:{Math.round(computer.left * 100)}%" />
                     </div>
-                    <PageRow
-                        title={computerTitle}
-                        hint={text.startsAgain({ day: shortDay(computer.startsAgainAt, $locale) })}
-                    />
+                    <PageRow title={legacyComputer.title} hint={legacyComputer.hint} />
                     {#if computer.asked}
                         <PageRow title={text.asked()} hint={text.askedLine()} />
                     {:else if computer.canAskForMore}
@@ -455,7 +411,11 @@
                 {/each}
             {/if}
 
-            {#if usage.activity.length > 0}
+            {#if shared}
+                <UsageGoals part="runs" goals={shared} />
+            {/if}
+
+            {#if usage.activity.length > 0 || usage.connectedApps?.length}
                 <div class="sec" data-testid="usageSecActivity">{text.activity()}</div>
                 {#each usage.activity as item (item.id)}
                     <button
@@ -526,7 +486,12 @@
                         </div>
                     {/if}
                 {/each}
-                <PageNote>{text.activityNote()}</PageNote>
+                {#if usage.activity.length > 0}
+                    <PageNote>{text.activityNote()}</PageNote>
+                {/if}
+                {#each usage.connectedApps ?? [] as receipt (receipt)}
+                    <PageRow title={text.appPayer[receipt.payer]()} hint={appHint(receipt, text, $locale)} />
+                {/each}
             {/if}
 
             {#if usage.storageBytes !== null}
@@ -588,6 +553,40 @@
     }
     .meter.low span {
         background: #e9c74c;
+    }
+    .meter.split {
+        display: flex;
+    }
+    .meter.split span {
+        border-radius: 0;
+    }
+    .meter.split .chat {
+        background: #7c6cf0;
+    }
+    .meter.split .tasks {
+        background: #f5a623;
+    }
+    .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 14px;
+        padding: 0 8px;
+        font-size: 12px;
+        color: rgba(244, 242, 250, 0.72);
+    }
+    .legend span::before {
+        content: "";
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        margin-inline-end: 6px;
+        border-radius: 2px;
+    }
+    .legend .chat::before {
+        background: #7c6cf0;
+    }
+    .legend .tasks::before {
+        background: #f5a623;
     }
     .ask {
         flex: none;
@@ -661,11 +660,6 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-    }
-    .m.wrap {
-        overflow: visible;
-        white-space: normal;
-        line-height: 1.35;
     }
     .receipt {
         margin: 0 8px 4px;

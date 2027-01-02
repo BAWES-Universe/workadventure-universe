@@ -392,7 +392,7 @@ export async function saveCatalog(
 }
 
 /** Saves of the same server at once share one run. */
-const inFlight = new Map<string, { list: string; run: Promise<SyncResult>; asked: boolean }>();
+const inFlight = new Map<string, { list: string; run: Promise<SyncResult> }>();
 
 /** `ownedByOrbit` on a skip: nothing failed, Orbit keeps these rows itself (a ready-made App's actions), so the list read stays as read. */
 export type SyncResult = { result: 'saved'; saved: SavedCatalog; tools: number } | { result: 'unchanged'; tools: number } | { result: 'skipped'; reason: string; ownedByOrbit?: true };
@@ -416,8 +416,7 @@ export function syncCatalog(args: {
     const list = JSON.stringify([args.raw, cut]);
     const running = inFlight.get(key);
     // The same list already being saved is that save; a different one waits for it, then saves its own
-    // A save that asks for headings is not served by one already running without them
-    if (running && running.list === list && (running.asked || !args.ask)) return running.run;
+    if (running && running.list === list) return running.run;
     const before = running ? running.run.then(() => undefined) : Promise.resolve();
     const run = (async (): Promise<SyncResult> => {
         await before;
@@ -440,6 +439,6 @@ export function syncCatalog(args: {
     })().finally(() => {
         if (inFlight.get(key)?.run === run) inFlight.delete(key);
     });
-    inFlight.set(key, { list, run, asked: !!args.ask });
+    inFlight.set(key, { list, run });
     return run;
 }

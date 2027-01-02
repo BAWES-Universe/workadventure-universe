@@ -281,11 +281,6 @@ export interface BotAPIOptions {
      * only when Matrix DMs are on. `chatId` is the person's chat address, already checked to be theirs.
      */
     directChat?: (botId: string, chatId: string) => Promise<{ roomId: string } | { create: true } | { wait: true }>;
-    /** The team chats of shared Bricks (matrix/TeamRooms.ts): opening one, and matching it to the Brick's people after they change. */
-    teamChat?: {
-        open(botId: string, userUuid: string): Promise<{ roomId: string } | { refused: 'not_found' | 'not_member' | 'not_shared' | 'no_chat' }>;
-        sync(botId: string): Promise<void>;
-    };
     /**
      * Brings a guest's chat with the Brick for guests into the signed-in person's own Brick (game #1997): `chatId` is the
      * person's chat address, already checked to be theirs, and `botId` already checked to be their own Brick.
@@ -350,7 +345,6 @@ export class BotAPI {
     private noteHearing: BotAPIOptions['noteHearing'];
     private dmRoom: BotAPIOptions['dmRoom'];
     private directChat: BotAPIOptions['directChat'];
-    private teamChat: BotAPIOptions['teamChat'];
     private brickChanged: BotAPIOptions['brickChanged'];
     private carryGuestChat: BotAPIOptions['carryGuestChat'];
     private carryBrick: BotAPIOptions['carryBrick'];
@@ -376,7 +370,6 @@ export class BotAPI {
         this.noteHearing = options.noteHearing;
         this.dmRoom = options.dmRoom;
         this.directChat = options.directChat;
-        this.teamChat = options.teamChat;
         this.brickChanged = options.brickChanged;
         this.carryGuestChat = options.carryGuestChat;
         this.carryBrick = options.carryBrick;
@@ -1124,48 +1117,6 @@ export class BotAPI {
             } catch (error) {
                 console.error(`[BotAPI] Error finding the direct chat of bot ${botId}:`, error);
                 res.status(500).json({ error: 'Could not find the chat' });
-            }
-        });
-
-        // The team chat of a shared Brick: the person the Orbit session names opens it, and the bot server makes it (or lets
-        // them back in). Who may is asked of Orbit there, never taken from the request.
-        this.app.post('/api/bots/:botId/team-chat', requireSession, async (req: BotAPIRequest, res: Response) => {
-            const { botId } = req.params;
-            if (!this.teamChat) {
-                res.status(404).json({ error: 'Direct messages are off' });
-                return;
-            }
-            if (!/^[A-Za-z0-9_-]{1,64}$/.test(botId) || !req.sessionUuid) {
-                res.status(400).json({ error: 'Not a Brick id' });
-                return;
-            }
-            try {
-                const opened = await this.teamChat.open(botId, req.sessionUuid);
-                if ('roomId' in opened) {
-                    res.json(opened);
-                    return;
-                }
-                res.status({ not_found: 404, not_member: 403, not_shared: 409, no_chat: 409 }[opened.refused]).json({ error: 'Cannot open the team chat', code: opened.refused });
-            } catch (error) {
-                console.error(`[BotAPI] Error opening the team chat of bot ${botId}:`, error);
-                res.status(503).json({ error: 'Could not open the team chat', code: 'cannot_check' });
-            }
-        });
-
-        // The people of a Brick changed (someone left or was removed): its team chat is matched to them at once. It only
-        // ever makes the chat match what Orbit says, so anyone signed in may ask.
-        this.app.post('/api/bots/:botId/team-chat/sync', requireSession, async (req: BotAPIRequest, res: Response) => {
-            const { botId } = req.params;
-            if (!this.teamChat || !/^[A-Za-z0-9_-]{1,64}$/.test(botId)) {
-                res.status(404).json({ error: 'Direct messages are off' });
-                return;
-            }
-            try {
-                await this.teamChat.sync(botId);
-                res.json({ ok: true });
-            } catch (error) {
-                console.error(`[BotAPI] Error matching the team chat of bot ${botId}:`, error);
-                res.status(503).json({ error: 'Could not check right now', code: 'cannot_check' });
             }
         });
 

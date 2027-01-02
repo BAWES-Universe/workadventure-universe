@@ -15,6 +15,8 @@ type Model = {
     pending?: "on" | "off" | "shelf" | "review";
 };
 const empty = (): Model => ({ shelves: [] });
+/** Yeses asked out of sight that have no answer yet, by page: a window opened again on the page waits for them too. */
+const onTheWay = new Map<string, Promise<void>>();
 
 async function notify(id: string, listed: boolean) {
     const [{ showSharingResult }, { openDiscover }] = await Promise.all([
@@ -32,6 +34,8 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
     let key = "";
     let reading = false;
     let locale = "";
+    // Asked to be listed while nothing was published: asked for once the publish is confirmed
+    let wanted = false;
     function patch(changes: Partial<Model>) {
         current = { ...current, ...changes };
         set(current);
@@ -66,6 +70,7 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
                 delayed: false,
                 problem: undefined,
             });
+            turnOnWhenReady();
         } catch {
             if (call === generation)
                 patch({
@@ -87,23 +92,73 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
         if (key === tag) return;
         key = tag;
         generation++;
+        // A wish to be listed outlives this: looking at another window does not take the tap back
         publication = ownerVisible ? next : undefined;
         reading = false;
         current = empty();
         set(current);
-        if (publication) void read();
+        if (!publication) return;
+        void read();
+        // What is read now may be from before a yes that is still on its way was answered: read again then
+        void onTheWay.get(id)?.then(refresh);
     }
-    async function save(change: DiscoverApi.DiscoverChange | { review: true }) {
+    function refresh() {
+        if (!publication || current.pending) return;
+        generation++;
+        reading = false;
+        void read();
+    }
+    function turnOnWhenReady() {
+        const status = current.status;
+        if (!wanted || onTheWay.has(id) || !status || !publication || current.pending) return;
+        if (!canTurnOn(publication, true, false)) return;
+        wanted = false;
+        // Already asked for: the publish itself starts the check
+        if (!status.on) void save({ on: true });
+    }
+    /** "Show it on Discover": now when this version is published, else as soon as it is confirmed to be. */
+    function turnOnNext() {
+        wanted = true;
+        turnOnWhenReady();
+    }
+    /**
+     * The publish it waited for went out while the page was not on show: asked for now, as no status is read until it is back.
+     * Not confirmed: the wish stays, so it is asked again on return, where a refusal is said.
+     */
+    function publishedAway(): Promise<void> {
+        if (!wanted || publication || onTheWay.has(id)) return Promise.resolve();
+        const asking = api()
+            .then((client) => client.setDiscover(id, { on: true }))
+            .then(
+                (result) => {
+                    // Said only while it is still wanted: it may have been taken back meanwhile
+                    const receipt = wanted ? acknowledged(result) : undefined;
+                    wanted = false;
+                    if (receipt) void success(id, receipt.listed).catch(() => undefined);
+                },
+                () => undefined
+            )
+            .then(() => {
+                onTheWay.delete(id);
+            });
+        onTheWay.set(id, asking);
+        return asking;
+    }
+    /** The publish it waited for did not happen: nothing is listed later on its own. */
+    function forget() {
+        wanted = false;
+    }
+    async function save(change: { on: boolean } | { shelf: string } | { review: true }) {
         const status = current.status;
         if (!status || !publication || current.pending) return;
-        const listing = "review" in change ? undefined : change.on;
-        if (listing !== undefined && (listing === status.on || (listing && !canTurnOn(publication, true, false))))
-            return;
+        if ("on" in change && (change.on === status.on || (change.on && !canTurnOn(publication, true, false)))) return;
         if ("shelf" in change && status.shelf.lock) return;
         if ("review" in change && (!status.held || !status.itemId || current.requested)) return;
+        // Taken off: an earlier wish to be listed goes with it
+        if ("on" in change && !change.on) wanted = false;
         const call = ++generation;
         reading = false;
-        const pending = "review" in change ? "review" : listing === undefined ? "shelf" : listing ? "on" : "off";
+        const pending = "review" in change ? "review" : "shelf" in change ? "shelf" : change.on ? "on" : "off";
         patch({ pending, problem: undefined });
         try {
             const client = await api();
@@ -116,10 +171,7 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
             if ("review" in change) return;
             const result = await client.setDiscover(id, change);
             if (call !== generation) return;
-            if (
-                !forPublication(result.discover, publication) ||
-                (listing !== undefined && result.discover.on !== listing)
-            )
+            if (!forPublication(result.discover, publication) || ("on" in change && result.discover.on !== change.on))
                 throw new Error("Unconfirmed choice");
             patch({ status: result.discover, delayed: false });
             const receipt = acknowledged(result);
@@ -133,6 +185,40 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
             }
         }
     }
-    return { subscribe, connect, read, save, shelves };
+    /**
+     * Makes sure it is off, and says so only on Orbit's own word. A status that was never read is not "off": the choice may
+     * be on, and would list the page at a later publish without being asked.
+     */
+    async function turnOff(): Promise<boolean> {
+        // A yes asked out of sight is answered first, so that this off is the last word. What was read before proves nothing
+        const asked = onTheWay.get(id);
+        if (asked) {
+            wanted = false;
+            await asked;
+        }
+        const known = asked ? undefined : current.status;
+        if (known?.on === false && current.pending !== "on") return true;
+        if (current.pending) return false;
+        if (known) {
+            if (known.on) await save({ on: false });
+            return current.status?.on === false;
+        }
+        wanted = false;
+        const call = ++generation;
+        reading = false;
+        patch({ pending: "off", problem: undefined });
+        try {
+            const { discover } = await (await api()).setDiscover(id, { on: false });
+            if (discover.on) throw new Error("Unconfirmed choice");
+            if (call === generation) patch({ status: discover, delayed: false });
+            return true;
+        } catch (error) {
+            if (call === generation) patch({ problem: writeFailure(error, true, discoverWords(locale)) });
+            return false;
+        } finally {
+            if (call === generation) patch({ pending: undefined });
+        }
+    }
+    return { subscribe, connect, read, save, turnOff, shelves, turnOnNext, publishedAway, forget };
 }
 export type ShareState = ReturnType<typeof discoverShare>;

@@ -33,6 +33,9 @@ export const openHereSheetUpStore = derived(
 /** The "N open" list is showing as a sheet of its own over the window's sheet. */
 export const openHereListOpenStore = writable(false);
 
+/** How many open items show their Share sheet: one at a time, but each window counts only itself. */
+export const openHereShareOpenStore = writable(0);
+
 /**
  * Counts the asks for room from what is open in the window: a list that dropped down in a tucked window, or in one
  * left low behind the chat, has no room to show. The window comes up, rising to the top behind the chat.

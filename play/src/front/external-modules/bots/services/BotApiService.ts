@@ -1,3 +1,4 @@
+import type { BrickHelloStatus } from "../../../Chat/Bricks/BrickFirstOpen";
 import { savedNearbyPage, type SavedNearbyItem } from "../../../Chat/Components/Room/Details/NearbySaved";
 import type { BotAiOptions, BotData, BrickChange } from "../types";
 import {
@@ -1596,145 +1597,6 @@ export class BotApiService {
         return response.json();
     }
 
-    /** Who is in a shared Brick (`{ brick, you, people, teams, needsSuccessor }`), for someone in it or asked to join. */
-    async getBrickPeople(brickId: string): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/people`, {});
-    }
-
-    /** Who someone who runs the Brick could add: friends and people in their universes (`{ people, universes }`). */
-    async getBrickCandidates(brickId: string, query = ""): Promise<unknown> {
-        const search = query ? `&q=${encodeURIComponent(query)}` : "";
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/people?add=1${search}`, {});
-    }
-
-    /** Adds people to a Brick, or everyone in a universe. Answers with who is in it now. */
-    async addBrickPeople(
-        brickId: string,
-        add: { people: { uuid: string; part: "runs" | "uses" }[]; universeId?: string }
-    ): Promise<unknown> {
-        const answer = await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/people`, {
-            method: "POST",
-            body: JSON.stringify(add),
-        });
-        this.matchTeamChat(brickId);
-        return answer;
-    }
-
-    async changeBrickPart(brickId: string, personUuid: string, part: "runs" | "uses"): Promise<unknown> {
-        return await this.brickWrite(
-            `/api/bricks/${encodeURIComponent(brickId)}/people/${encodeURIComponent(personUuid)}`,
-            { method: "PATCH", body: JSON.stringify({ part }) }
-        );
-    }
-
-    /** The AI key of the person's own that their chats with a shared Brick use; null goes back to as usual. */
-    async setMyBrickKey(brickId: string, keyId: string | null): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/my-key`, {
-            method: "POST",
-            body: JSON.stringify({ keyId }),
-        });
-    }
-
-    async removeBrickPerson(brickId: string, personUuid: string): Promise<unknown> {
-        const answer = await this.brickWrite(
-            `/api/bricks/${encodeURIComponent(brickId)}/people/${encodeURIComponent(personUuid)}`,
-            { method: "DELETE" }
-        );
-        this.matchTeamChat(brickId);
-        return answer;
-    }
-
-    async removeBrickUniverse(brickId: string, universeId: string): Promise<unknown> {
-        const answer = await this.brickWrite(
-            `/api/bricks/${encodeURIComponent(brickId)}/team/${encodeURIComponent(universeId)}`,
-            { method: "DELETE" }
-        );
-        this.matchTeamChat(brickId);
-        return answer;
-    }
-
-    /**
-     * The team chat of a shared Brick (step 2): the bot server makes it the first time and puts the person in it, and
-     * answers with its room (`{ roomId }`). Throws with a `code` when it can't.
-     */
-    async openTeamChat(brickId: string): Promise<unknown> {
-        return await this.withDeadline(
-            "The bot server did not answer in time",
-            BRICK_WRITE_TIMEOUT_MS,
-            async (signal) => {
-                const response = await this.fetchBotServer(`/api/bots/${encodeURIComponent(brickId)}/team-chat`, {
-                    method: "POST",
-                    body: "{}",
-                    signal,
-                });
-                return (await response.json()) as unknown;
-            }
-        );
-    }
-
-    /**
-     * The people of a Brick changed: its team chat is matched to them now. Not waited for, and nothing is said when it
-     * fails: the bot server matches every team chat again each minute.
-     */
-    private matchTeamChat(brickId: string): void {
-        if (!this.botServerUrl) return;
-        this.fetchBotServer(`/api/bots/${encodeURIComponent(brickId)}/team-chat/sync`, {
-            method: "POST",
-            body: "{}",
-        }).catch((error) => console.warn("The team chat will be matched again shortly", error));
-    }
-
-    /**
-     * Join or Not now, for a Brick the person is asked to join. `part` is the one the invitation showed, so a Join is
-     * refused when it has changed since; `handOver` answers its holder asking them to take it over.
-     */
-    async answerBrickInvite(
-        brickId: string,
-        join: boolean,
-        shown: { part: "runs" | "uses"; handOver: boolean }
-    ): Promise<unknown> {
-        const answer = await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/invite`, {
-            method: "POST",
-            body: JSON.stringify(shown.handOver ? { join, handOver: true } : { join, part: shown.part }),
-        });
-        this.matchTeamChat(brickId);
-        return answer;
-    }
-
-    /**
-     * Leaves a shared Brick. Its holder's leaving hands it on; `handTo` says to whom, and someone who only uses it is
-     * asked first (`{ asked }`). `holder` is what the person was told they are, so a leave that would now mean something
-     * else is refused.
-     */
-    async leaveBrick(brickId: string, leave: { holder: boolean; handTo?: string; ask?: boolean }): Promise<unknown> {
-        const answer = await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/leave`, {
-            method: "POST",
-            body: JSON.stringify(leave),
-        });
-        this.matchTeamChat(brickId);
-        return answer;
-    }
-
-    /** The holder stays after asking someone to take the Brick over. */
-    async keepBrick(brickId: string): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/leave`, { method: "DELETE" });
-    }
-
-    /** What someone who runs a shared Brick can change about it (`{ brick }`). */
-    async getSharedBrick(brickId: string): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}`, {});
-    }
-
-    async changeSharedBrick(
-        brickId: string,
-        change: { name?: string; description?: string; chatInstructions?: string; characterTextureId?: string }
-    ): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}`, {
-            method: "PATCH",
-            body: JSON.stringify(change),
-        });
-    }
-
     /** Turns one of the person's own Bricks on or off. Answers with the Brick as it is now. */
     async setBrickEnabled(brickId: string, enabled: boolean): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}`, {
@@ -1960,7 +1822,7 @@ export class BotApiService {
      * Orbit reads none as the computer's). Only a request to the Universe team: no debt. Throws when Orbit refuses or
      * can't be reached.
      */
-    async askForMoreUsage(category?: "apps" | "computer"): Promise<unknown> {
+    async askForMoreUsage(category?: "apps" | "computer" | "replies"): Promise<unknown> {
         const response = await this.fetch("/api/me/usage/ask-for-more", {
             method: "POST",
             ...(category
@@ -2412,14 +2274,30 @@ export class BotApiService {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/did${query}`, {});
     }
 
+    async slowHeldCheck(brickId: string, itemId: string, waitId: string, minutes: number): Promise<boolean> {
+        const result = (await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ action: "slowHeld", waitId, minutes }),
+        })) as { item?: { id?: string; heldSince?: string; cadence?: { type?: string; minutes?: number } } };
+        const item = result?.item;
+        return item?.id === itemId && item.heldSince === waitId && item.cadence?.type === "every" && item.cadence.minutes === minutes;
+    }
+
     /**
      * The owner's own tap on a goal or task (game #2002): Pause, Resume, Mark done, Reopen, Snooze, Keep going or Run now. Answers `{ item }`
-     * (and `{ run }` for Run now). `key` is Run now's own idempotency key: the same tap sent twice is one run.
+     * (and `{ run }` for Run now). `key` is Run now's own idempotency key: the same tap sent twice is one run. `onKey` is the AI
+     * account the waiting card's "Go on" named, so the word is for that one only.
      */
-    async tapBrickItem(brickId: string, itemId: string, action: string, key?: string): Promise<unknown> {
+    async tapBrickItem(
+        brickId: string,
+        itemId: string,
+        action: string,
+        key?: string,
+        onKey?: string
+    ): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}`, {
             method: "PATCH",
-            body: JSON.stringify(key === undefined ? { action } : { action, key }),
+            body: JSON.stringify({ action, key, onKey }),
         });
     }
 
@@ -2928,6 +2806,31 @@ export class BotApiService {
         const result = ((await response.json()) as { result?: unknown } | null)?.result;
         if (result === "sent" || result === "already" || result === "wait") return result;
         throw new Error("The bot server answered with something the game does not understand");
+    }
+
+    /** The server chooses and persists the Brick's own first words, never text from a device. */
+    async saveBrickHello(
+        botId: string,
+        chatId: string,
+        roomId: string,
+        signal: AbortSignal
+    ): Promise<BrickHelloStatus> {
+        let response: Response;
+        try {
+            response = await this.fetchBotServer(`/api/bots/${encodeURIComponent(botId)}/brick-hello`, {
+                method: "POST",
+                headers: { "Accept-Language": document.documentElement.lang || "en-US" },
+                body: JSON.stringify({ chatId, roomId }),
+                signal,
+            });
+        } catch (error) {
+            // The server answers 503 {"status":"wait"} while its look-up is down for a moment: that is "ask again", not "unavailable"
+            const refusal = error as { status?: number; body?: { status?: unknown } | null } | null;
+            if (refusal?.status === 503 && refusal.body?.status === "wait") return "wait";
+            throw error;
+        }
+        const status = ((await response.json()) as { status?: unknown } | null)?.status;
+        return status === "saved" || status === "existing" || status === "wait" ? status : "unavailable";
     }
 
     /**

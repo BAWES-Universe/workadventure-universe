@@ -16,6 +16,7 @@
 import { createHash } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { decryptApiKey } from '../ai/encryption';
+import { BOT_LIMIT_DEFAULTS } from '../ai/types';
 import { HearingError, hearingScore, isUnclear, type ClipHearer, type HeardNote, type HearHooks } from './NoteHearing';
 import type { NoteLength } from './NoteLength';
 import type { CleanupJob, NoteHearingAnswer, Reservation, TurnEvent, VoiceNoteCapabilities, VoiceNoteOrbit } from './VoiceNoteOrbit';
@@ -26,12 +27,12 @@ export interface NoteSender {
     userId: string;
     isGuest?: boolean;
     source?: 'universe-ai' | 'provider' | 'own-key';
-    /** The room a note was said in nearby; none for a direct message. Orbit judges a lent key for a shared Brick by it. */
-    roomUrl?: string;
+    /** How long a note waits for room while only replies being made are in the way: the bot's wait for a typed message. */
+    waitSeconds?: number;
 }
 
 /** A reply limit that stopped the note before it was heard: the caller shows the usual limit card. */
-export type TurnHeard = HeardNote | { ok: false; reason: 'reply-limit'; allowance: { limit: string; resetsAt: string; who: string; team?: boolean; ownKey?: boolean } };
+export type TurnHeard = HeardNote | { ok: false; reason: 'reply-limit'; allowance: { limit: string; resetsAt: string; who: string } };
 
 /** Where a guest's note to the Brick for guests stands. */
 export type GuestNoteTurn =
@@ -86,6 +87,8 @@ const CAPABILITIES_MS = 5 * 60_000;
 const HEARING_MS = 60_000;
 const KEEP_MS = 60 * 60_000;
 const KEEP_MAX = 500;
+/** How often a note that found only replies being made in its way asks again. */
+const REPLY_ASK_AGAIN_MS = 3_000;
 /** The waits before keeping the words at Orbit is tried again: what the provider holds is let go only after the last try. */
 const KEEP_WORDS_WAITS_MS = [500, 1500];
 
@@ -218,21 +221,26 @@ export class NoteTurns {
             return { ok: false, reason: measured.reason === 'too-long' ? 'too-long' : 'failed' };
         }
 
-        const reservation = await this.options.orbit.reserveVoiceNote(
-            {
-                scope: 'bot',
-                botId,
-                userId: sender.userId,
-                ...(sender.isGuest !== undefined ? { isGuest: sender.isGuest } : {}),
-                clientTurnId: clientTurnIdOf(turnId),
-                contentHash: createHash('sha256').update(bytes).digest('hex'),
-                seconds: Math.max(1, Math.ceil(measured.seconds)),
-                adapters: this.adapters(),
-                source: sender.source ?? 'universe-ai',
-                ...(sender.roomUrl ? { roomUrl: sender.roomUrl } : {}),
-            },
-            this.timeoutMs
-        );
+        const input = {
+            scope: 'bot' as const,
+            botId,
+            userId: sender.userId,
+            ...(sender.isGuest !== undefined ? { isGuest: sender.isGuest } : {}),
+            clientTurnId: clientTurnIdOf(turnId),
+            contentHash: createHash('sha256').update(bytes).digest('hex'),
+            seconds: Math.max(1, Math.ceil(measured.seconds)),
+            adapters: this.adapters(),
+            source: sender.source ?? 'universe-ai',
+        };
+        let reservation = await this.options.orbit.reserveVoiceNote(input, this.timeoutMs);
+        // Only replies still being made are in the way: the note waits a short while for one to end, as a typed message does.
+        // No place to read and measure notes is held while it waits
+        const giveUpAt = this.now() + (sender.waitSeconds ?? BOT_LIMIT_DEFAULTS.waitSeconds) * 1000;
+        while ('reason' in reservation && reservation.reason === 'reply-limit' && reservation.allowance.waiting && this.now() < giveUpAt) {
+            // The last question is put as the wait ends
+            await new Promise((resolve) => setTimeout(resolve, Math.min(REPLY_ASK_AGAIN_MS, giveUpAt - this.now())));
+            reservation = await this.options.orbit.reserveVoiceNote(input, this.timeoutMs);
+        }
         const refused = refusal(reservation);
         if (refused) return refused;
         if (!('turn' in reservation)) return { ok: false, reason: 'failed' };
@@ -716,8 +724,8 @@ function refusal(reservation: Reservation): TurnHeard | null {
     if (!('reason' in reservation)) return null;
     switch (reservation.reason) {
         case 'reply-limit': {
-            const { limit, resetsAt, who, team, ownKey } = (reservation as Extract<Reservation, { reason: 'reply-limit' }>).allowance;
-            return { ok: false, reason: 'reply-limit', allowance: { limit, resetsAt, who, ...(team ? { team } : {}), ...(ownKey ? { ownKey } : {}) } };
+            const { limit, resetsAt, who } = (reservation as Extract<Reservation, { reason: 'reply-limit' }>).allowance;
+            return { ok: false, reason: 'reply-limit', allowance: { limit, resetsAt, who } };
         }
         case 'note-minutes':
             return { ok: false, reason: 'allowance' };

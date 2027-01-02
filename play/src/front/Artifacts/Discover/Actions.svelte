@@ -4,9 +4,9 @@
     import { discoverWords } from "../../../i18n/discover";
     import { reportReasons, REPORT_MAX } from "../../../common/Discover";
     import { localUserStore } from "../../Connection/LocalUserStore";
-    import { countsStars, setStar, sendReport, type DiscoverCard, type Reason } from "./api";
+    import { setStar, sendReport, type DiscoverCard, type Reason } from "./api";
     import { signIn } from "./target";
-    import { applyStar, onStar, starChanged } from "./model";
+    import { onStar, starChanged } from "./model";
     import { IconStar, IconStarFilled, IconFlag, IconDots } from "@wa-icons";
 
     export let card: DiscoverCard;
@@ -38,9 +38,7 @@
             },
         };
     }
-    let notice: "starred" | "publicStar" | "sent" | "offline" | "gone" | undefined;
-    // What Undo goes back to: no star, or the private one that was there before this tap
-    let before = false;
+    let notice: "starred" | "sent" | "offline" | "gone" | undefined;
     let prompt = false;
     let reporting = false;
     let failed = false;
@@ -49,37 +47,28 @@
     $: words = discoverWords($locale);
 
     onDestroy(
-        onStar((kind, id, star) => {
+        onStar((kind, id, starred) => {
             if (card.kind === kind && card.subjectId === id) {
-                applyStar(card, star);
-                card = card;
+                card.starred = starred;
                 notice = undefined;
             }
         })
     );
-    // A private star from before counting reads as none: one tap makes it count
-    $: privately = card.starred && card.starCounted === false && !card.own;
-    $: on = card.starred && !privately;
     function signedIn() {
         prompt = !localUserStore.isLogged();
         return !prompt;
     }
-    async function save(starred: boolean, counted = starred) {
+    async function save(starred: boolean) {
         menu = false;
         if (busy || !signedIn()) return;
         busy = true;
         notice = undefined;
         const changed = card;
-        const was = changed.starred;
-        const counts = countsStars(changed);
         try {
-            const result = await setStar(changed, starred, counts ? counted : undefined);
+            const result = await setStar(changed, starred);
             if (result.starred !== starred) throw new Error("Refused");
-            starChanged(changed.kind, changed.subjectId, result);
-            if (card !== changed) return;
-            before = was;
-            if (starred && result.starCounted && !changed.own) notice = "publicStar";
-            else if (starred && counted) notice = "starred";
+            starChanged(changed.kind, changed.subjectId, starred);
+            if (starred && card === changed) notice = "starred";
         } catch (error) {
             if (card === changed) notice = (error as { status?: number })?.status === 404 ? "gone" : "offline";
         } finally {
@@ -150,23 +139,16 @@
             <button
                 type="button"
                 class="star"
-                class:active={on}
-                aria-label={on ? words.unstar : words.star}
-                aria-pressed={on}
+                class:active={card.starred}
+                aria-label={card.starred ? words.unstar : words.star}
+                aria-pressed={card.starred}
                 disabled={busy}
                 data-testid="discoverStar"
-                on:click={() => save(!on)}
+                on:click={() => save(!card.starred)}
             >
-                {#if on}<IconStarFilled font-size="18" />{:else}<IconStar font-size="18" />{/if}
-                {on ? words.unstar : words.star}
+                {#if card.starred}<IconStarFilled font-size="18" />{:else}<IconStar font-size="18" />{/if}
+                {card.starred ? words.unstar : words.star}
             </button>
-            {#if privately}
-                <!-- A private star can still be taken off the list without counting it first -->
-                <button type="button" disabled={busy} data-testid="discoverUnsave" on:click={() => save(false)}>
-                    <IconStarFilled font-size="18" />
-                    {words.unstar}
-                </button>
-            {/if}
             <slot name="extra" />
             {#if card.listingId}
                 <button
@@ -188,11 +170,11 @@
 {:else if notice}
     <div class="notice" role="status">
         {words[notice]}
-        {#if notice === "starred" || notice === "publicStar"}<button
+        {#if notice === "starred"}<button
                 type="button"
                 disabled={busy}
                 data-testid="discoverUndo"
-                on:click={() => save(notice === "publicStar" && before, false)}>{words.undo}</button
+                on:click={() => save(false)}>{words.undo}</button
             >{/if}
     </div>
 {/if}
