@@ -284,7 +284,10 @@ export class MatrixAppServiceClient {
             timeout: 60000,
             ...(signal ? { signal } : {}),
         });
-        return response.data?.content_uri;
+        // The server must give the file's address back: without it the upload is no file anyone can open (game #2247)
+        const uri = response.data?.content_uri;
+        if (typeof uri !== 'string' || !/^mxc:\/\/[^/\s]+\/[^/?#\s]+$/.test(uri)) throw new Error('The chat server gave no usable address for the uploaded file');
+        return uri;
     }
 
     /** Download a file someone sent in a room (authenticated media). */
