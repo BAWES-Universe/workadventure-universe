@@ -84,15 +84,15 @@
     import { isTouchScreen, SETTLE_CHECKS_MS } from "../../../Utils/ViewportGuard";
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "../../../Artifacts/artifactChatContext";
     import { REPLY_CARDS_CONTEXT, type ReplyCardsActions } from "../../Bots/ReplyCards/replyCardsContext";
+    import { BOT_REPLY_CONTEXT, type BotReplyActions } from "../../Bots/botReply";
     import PrivateReplyNote from "../../Bots/PrivateReplyNote.svelte";
-    import { STARTER_IDEAS, brickChatId } from "../../Bricks/Brick";
+    import { STARTER_IDEAS, brickChatId, ownBrickInChat } from "../../Bricks/Brick";
     import {
         APP_CONNECT,
         APP_OTHER,
         BRICK_APP_CARD,
         BRICK_NEW_JOB_CARD,
         BRICK_OFFER_CARD,
-        BRICK_START_CARD,
         BRICK_STARTERS_CARD,
         newJobTap,
         STARTER_APPS,
@@ -105,10 +105,8 @@
         brickIdeaWords,
         brickIdeasCard,
         brickOfferCard,
-        brickStartCard,
         brickStartersCard,
     } from "../../Bricks/BrickHello";
-    import BrickMadeByLine from "../../Bricks/BrickMadeByLine.svelte";
     import { connectFromCard } from "../../Bricks/Apps/ChatConnect";
     import { connectApp } from "../../Bricks/Apps/ConnectApp";
     import { openAppsPage } from "../../Bricks/Apps/OpenApps";
@@ -116,7 +114,6 @@
     import { loadMyApps } from "../../Bricks/Apps/AppsStore";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import BrickMadeLinks from "../../Bricks/BrickMadeLinks.svelte";
-    import DiscoverNoticeActions from "../../Bricks/DiscoverNoticeActions.svelte";
     import BrickReportLine from "../../Bricks/BrickReportLine.svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
@@ -138,9 +135,6 @@
     import { brickChatLinks } from "../../Bricks/BrickChatLink";
     import KeySheetHost from "../../Bricks/Apps/KeySheetHost.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
-    import BrickFirstChat from "../../Bricks/BrickFirstChat.svelte";
-    import { firstChatBrick, firstChatStarters, hasSentMessage, keepShownApps } from "../../Bricks/BrickFirstChat";
-    import { firstChatWelcome } from "../../../../i18n/brickFirstChat";
     import { brickHelloMessage } from "../../Bricks/BrickHelloMessage";
     import {
         appCardKey,
@@ -231,6 +225,28 @@
             return ref ? { kind: "nearby", ref } : undefined;
         }
         return room instanceof MatrixChatRoom && room.type === "direct" ? { kind: "dm", ref: room.id } : undefined;
+    });
+
+    // Stop and "Finish it" on a bot's steps line (#2346): a bubble sends both as the person's own words (the bot reads
+    // "Stop" there, and stops by the mark on it), a direct chat stops with an event of its own.
+    setContext<BotReplyActions>(BOT_REPLY_CONTEXT, {
+        isMine: (askedBy) => {
+            if (room instanceof ProximityChatRoom)
+                return askedBy !== undefined && askedBy === gameManager.getCurrentGameScene().connection?.getUserId();
+            return (
+                room instanceof MatrixChatRoom &&
+                room.type === "direct" &&
+                (askedBy === undefined || askedBy === room.accountId())
+            );
+        },
+        stop: (replyId) => {
+            if (room instanceof ProximityChatRoom) return room.sendBotStop(get(LL).chat.botSteps.stop(), replyId);
+            return room instanceof MatrixChatRoom ? room.stopBotReply(replyId) : Promise.reject(new Error("no chat"));
+        },
+        say: (words) => room.sendMessageTracked?.(words) ?? Promise.reject(new Error("no chat")),
+        get named() {
+            return room instanceof ProximityChatRoom;
+        },
     });
 
     // The cards of a Brick's reply act in this chat only: a direct chat, for the account it is open for, while that account is in it. A tap
@@ -371,8 +387,19 @@
         lastRoom = room;
         roomInstance++;
     }
+    $: members = "members" in room ? (room as ChatRoom & ChatRoomMembershipManagement).members : readable([]);
+    // The chat whose one other member is the person's own Brick is that Brick's chat whatever type the chat server gives it,
+    // as in the list: it has the Brick's header, call button and profile, not a group's.
+    $: asDirect =
+        matrixRoom !== undefined &&
+        (matrixRoom.type === "direct" ||
+            ownBrickInChat(
+                $members.map((member) => member.id),
+                myChatID,
+                $myBricksByChatId
+            ) !== undefined);
     // A direct chat knows who the other person is and where they are right now (header, menu, profile).
-    $: directPartner = matrixRoom?.type === "direct" ? directPartnerStore(matrixRoom) : undefined;
+    $: directPartner = matrixRoom && asDirect ? directPartnerStore(matrixRoom) : undefined;
     $: profileOpen = directPartner !== undefined && $openProfileRoomIdStore === room.id;
     // A group's details, and the page of what a chat shared over either, sit over the conversation like the profile.
     $: roomDetailsOpen = matrixRoom !== undefined && directPartner === undefined && $openRoomDetailsIdStore === room.id;
@@ -559,8 +586,7 @@
     // server. The bot's account being out of the room does not mean it was deleted: it also leaves when it declines an
     // invite (resting, not ready, no access). So the chat closes only when the state, or the bot's own goodbye note, says
     // it is gone.
-    $: members = "members" in room ? (room as ChatRoom & ChatRoomMembershipManagement).members : readable([]);
-    $: partner = room.type === "direct" ? $members.find((member) => member.id !== myChatID) : undefined;
+    $: partner = room.type === "direct" || asDirect ? $members.find((member) => member.id !== myChatID) : undefined;
     $: partnerBotId = botIdFromChatId(partner?.id);
     $: partnerMembership = partner?.membership ?? readable(undefined);
     $: botLeft = partnerBotId !== undefined && $partnerMembership === "leave";
@@ -701,29 +727,13 @@
         // What is written while the chat is made is faded under the hello, which stays above it until the chat takes over
         ($messages.length === 0 || pendingRoom !== undefined) &&
         !$guestChatCarrying;
-    $: peers = $members.filter((member) => member.id !== myChatID).length;
-    $: madeBrick =
-        ownBrick?.madeBy &&
-        !ownBrick.isDefault &&
-        !guestRoom &&
-        (pendingRoom || (matrixRoom?.type === "direct" && peers === 1))
-            ? ownBrick
-            : undefined;
-    $: firstChat = firstChatBrick(ownBrick, brickChatEmpty, matrixRoom?.type === "direct", peers, brickAnswers);
-    $: welcome = firstChat ? firstChatWelcome($locale) : undefined;
-    // The first message the person wrote in their Brick's chat answers the Apps the first chat showed: they are kept as suggested then, once
-    $: if (ownBrick && $messages.length > 0 && hasSentMessage($messages)) void keepShownApps(ownBrick.id);
     // The first time the chat with the person's own Brick is open, the chat they had as a guest is brought into it (#1997)
     $: if (partner && ownBrick && matrixRoom && !showLoading) bringGuestChatInto(ownBrick.id);
     let shownHello: { key: string; message: ChatMessage } | undefined;
     $: showBrickHello(
         brickChatEmpty && ownBrick && (partner || guestRoom || pendingRoom)
             ? {
-                  // The greeting of the first chat is another message than the ordinary one: when the chat becomes (or stops being) a first chat,
-                  // for instance as the Brick comes online, the hello is made again in its words
-                  key: `${room.id}|${ownBrick.id}|${ownBrick.name}|${ownBrick.hello ?? ""}|${
-                      madeBrick?.madeBy?.name ?? ""
-                  }|${madeBrick?.description ?? ""}|${$locale}|${welcome ? "first" : ""}`,
+                  key: `${room.id}|${ownBrick.id}|${ownBrick.name}|${ownBrick.hello ?? ""}|${$locale}`,
                   make: () =>
                       brickHelloMessage(
                           room.id,
@@ -733,14 +743,7 @@
                           // A guest's hello is the game's own words for someone it does not know yet
                           guestRoom
                               ? $LL.chat.brick.guest.hello()
-                              : welcome?.hello(ownBrick.name, gameManager.getPlayerName()) ??
-                                    brickHello(
-                                        ownBrick.name,
-                                        $LL,
-                                        gameManager.getPlayerName(),
-                                        ownBrick.hello,
-                                        madeBrick
-                                    ),
+                              : brickHello(ownBrick.name, $LL, gameManager.getPlayerName(), ownBrick.hello),
                           new Date()
                       ),
               }
@@ -788,10 +791,6 @@
             : shownHello
             ? guestRoom
                 ? guestStartersCard($LL)
-                : madeBrick
-                ? brickStartCard(madeBrick, $LL)
-                : firstChat
-                ? firstChatStarters(brickStartersCard($LL), $locale)
                 : brickStartersCard($LL)
             : guestRoom
             ? guestKeepCard($LL)
@@ -864,13 +863,6 @@
                     await botApiService.declineBrickOffer(ownBrick.id, offer.topic);
                 }
                 closeBrickCard(tappedKey);
-                return true;
-            }
-            if (card.id === BRICK_START_CARD) {
-                if (!madeBrick || !shownHello) return false;
-                // The person's own words: the Brick, which already knows its job, begins with the first step. Until this tap, nothing runs.
-                // Waited for, so a send the server refuses is said on the card, which stays to be tapped again (the same event again)
-                await matrixRoom.sendMessageConfirmed($LL.chat.brick.startGo());
                 return true;
             }
             if (card.id === BRICK_STARTERS_CARD) {
@@ -986,10 +978,6 @@
     // A tap on one of the ways to start while the Brick's chat is being made: each says what it says in the person's words,
     // kept with what they wrote and sent once the chat is there (the Apps page opens at once, nothing is sent for it)
     function tapPendingCard(card: BotAsk, choices: string[]): boolean {
-        if (pendingRoom && madeBrick && card.id === BRICK_START_CARD) {
-            pendingRoom.sendMessage($LL.chat.brick.startGo());
-            return true;
-        }
         if (!pendingRoom || card.id !== BRICK_STARTERS_CARD) return false;
         const choice = choices[0];
         if (choice === STARTER_APPS) {
@@ -1029,10 +1017,8 @@
           shownAsk.ask.question
             ? $LL.chat.botAsk.typeYourOwnAnswer()
             : $LL.chat.botAsk.typeSomethingElse()
-        : brickCard?.id === BRICK_START_CARD
-        ? $LL.chat.brick.tellItFirst()
         : brickCard
-        ? welcome?.placeholder ?? $LL.chat.botAsk.typeYourOwnAnswer()
+        ? $LL.chat.botAsk.typeYourOwnAnswer()
         : botState === "resting"
         ? $LL.chat.botStatus.restingPlaceholder()
         : botState === "unready"
@@ -1817,15 +1803,8 @@
                                     </div>
                                 {/if}
                                 <Message message={shownHello.message} plain />
-                                {#if madeBrick}<BrickMadeByLine brick={madeBrick} />{/if}
                             </li>
                         {/key}
-                        <!-- The name and the Apps are asked while this is a first chat, whether or not the starters card was closed: its closed state is its own -->
-                        {#if firstChat}
-                            {#key room.id + firstChat.id}
-                                <li class="last:pb-3"><BrickFirstChat brick={firstChat} /></li>
-                            {/key}
-                        {/if}
                     {:else if !showLoading}
                         <li class="text-center px-3 max-w-md relative">
                             <IconMailBox font-size="40" />
@@ -1862,7 +1841,6 @@
                                 </div>
                             {/if}
                             <Message message={shownHello.message} plain />
-                            {#if madeBrick}<BrickMadeByLine brick={madeBrick} />{/if}
                         </li>
                     {/key}
                 {/if}
@@ -1935,15 +1913,6 @@
                                     plain={entry.message.local === true}
                                 />
                             {/key}
-                            {#if entry.message.discoverNotice}
-                                <DiscoverNoticeActions
-                                    notice={entry.message.discoverNotice}
-                                    deleted={entry.message.isDeleted}
-                                    send={matrixRoom && newestLive?.id === entry.message.id
-                                        ? (words) => matrixRoom?.sendMessage(words)
-                                        : undefined}
-                                />
-                            {/if}
                             {#if entry.message.brickMade?.length}
                                 <BrickMadeLinks made={entry.message.brickMade} content={entry.message.content} />
                             {/if}
@@ -2077,11 +2046,9 @@
                             docked
                             ask={brickCard}
                             botName={ownBrick.name}
-                            headLine={brickCard.id === BRICK_START_CARD
-                                ? $LL.chat.brick.readyHead({ name: ownBrick.name })
-                                : brickCard.id === BRICK_NEW_JOB_CARD && shownNewJob?.newJobOffer?.ask
+                            headLine={brickCard.id === BRICK_NEW_JOB_CARD && shownNewJob?.newJobOffer?.ask
                                 ? $LL.chat.brick.newJobCard.head({ name: ownBrick.name })
-                                : welcome?.suggests(ownBrick.name) ?? $LL.chat.brick.suggests({ name: ownBrick.name })}
+                                : $LL.chat.brick.suggests({ name: ownBrick.name })}
                             compact={askCompact}
                             onTap={tapBrickCard}
                             onOpen={() => chatSheetSnapStore.set("full")}

@@ -783,28 +783,12 @@ export function updateBackgroundProcessor(config: {
 let currentGetUserMediaPromise: Promise<MediaStream | undefined> = Promise.resolve(undefined);
 /** The latest request that asks for the microphone, while the browser has not answered it. */
 let pendingMicrophoneRequest: Promise<unknown> | undefined = undefined;
-/**
- * Why the microphone could not be had, until it is had again. The devices' state alone does not say: a camera that
- * answers later takes the error's place.
- */
-let microphoneFailure: unknown = undefined;
 /** How many times the microphone has been asked for anew, not counting what we ask again ourselves after a failure. */
 let microphoneRequests = 0;
 let fallingBack = false;
 /** Every request for the microphone and for the camera, our own fallbacks included. */
 let microphoneAttempts = 0;
 let cameraAttempts = 0;
-
-/** Whether asking for the microphone can no longer bring a prompt up, as the player has already allowed it. */
-async function microphoneAlreadyAllowed(): Promise<boolean> {
-    try {
-        const permission = await navigator.permissions.query({ name: "microphone" as PermissionName });
-        return permission.state === "granted";
-    } catch {
-        // This browser does not say
-        return false;
-    }
-}
 
 /** Runs what makes us ask again after a failure: that is the same attempt, not a newer request. */
 function asFallback(askAgain: () => void): void {
@@ -937,11 +921,9 @@ export const rawLocalStreamStore = derived<[typeof mediaStreamConstraintsStore],
                         } finally {
                             batchGetUserMediaStore.commitChanges();
                         }
-                        if (constraints.audio) microphoneFailure = undefined;
                         hideHelpCameraSettings();
                         return stream;
                     } catch (e) {
-                        if (constraints.audio) microphoneFailure = e;
                         if (isOverConstrainedError(e) && e.constraint === "deviceId") {
                             console.info(
                                 "Could not access the requested microphone or webcam. Falling back to default microphone and webcam",
@@ -979,19 +961,12 @@ export const rawLocalStreamStore = derived<[typeof mediaStreamConstraintsStore],
                                 type: "error",
                                 error: e instanceof Error ? e : new Error("An unknown error happened"),
                             });
-                            // A refusal of both is the player's answer: do not put the prompt up again for the
-                            // microphone. With no stream yet, audio only is tried as it always was.
-                            const refused = e instanceof Error && e.name === "NotAllowedError";
-                            const mayAsk = !refused || !currentStream || (await microphoneAlreadyAllowed());
                             // Let's try without video constraints
                             //if (constraints.video !== false) {
                             asFallback(() => {
                                 requestedCameraState.disableWebcam();
-                                if (!microphoneStillWaits()) return;
-                                // With a stream already there, that alone never asks for the microphone. Not asked
-                                // for, it shows as off, until the player turns it on
-                                if (mayAsk) requestedMicrophoneState.askForMicrophoneAgain();
-                                else requestedMicrophoneState.setForNewRequest(false);
+                                // With a stream already there, that alone never asks for the microphone
+                                if (microphoneStillWaits()) requestedMicrophoneState.askForMicrophoneAgain();
                             });
                         } else if (!constraints.video && !constraints.audio) {
                             console.error("Error. getUserMedia called with no audio and no video.");
@@ -1414,15 +1389,9 @@ export const obtainedMediaConstraintStore = writable<ObtainedMediaStreamConstrai
 // would ask the browser again by itself. So ask once more, if the microphone is still wanted. Off and on, as in "Try
 // again": they hear nothing until the browser hands over a working microphone.
 function askAgainForFailedMicrophone(): void {
-    // A refusal is the player's answer, not a passing failure: asking again would only prompt them again
-    if (!microphoneFailure || (microphoneFailure instanceof Error && microphoneFailure.name === "NotAllowedError")) {
-        return;
-    }
-    // A microphone from before the failure may still be there and working: leave it be
     const devices = get(localStreamStore);
-    if (devices.type === "success" && devices.stream?.getAudioTracks().some((track) => track.readyState === "live")) {
-        return;
-    }
+    // A refusal is the player's answer, not a passing failure: asking again would only prompt them again
+    if (devices.type !== "error" || devices.error.name === "NotAllowedError") return;
     if (get(requestedMicrophoneState) && !callHasMicrophone()) {
         requestedMicrophoneState.askForMicrophoneAgain();
     }

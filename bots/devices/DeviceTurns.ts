@@ -25,7 +25,7 @@ import type { SpokenNotes, SpokenTurn } from '../voice/NoteTurns';
 import { detectLanguage } from '../matrix/BotStatusNotes';
 import { noLongerThan } from '../server/noLongerThan';
 import { holdsAKey, keyInChatReply } from '../matrix/KeyInChat';
-import { boardLanguage, heardWords, spokenFrom } from './spokenText';
+import { spokenFrom } from './spokenText';
 import type { SpeakInput } from './SpokenVoice';
 import type { RedeemedTurn } from './types';
 
@@ -59,11 +59,6 @@ export type TurnReason = 'too-long' | 'limit' | 'busy' | 'no-hearing' | 'no-bric
 export interface SpokenAnswer {
     caption: string;
     more: boolean;
-    /** All that is read aloud: a newer board shows it in place of the caption. */
-    words?: string;
-    /** What comes after it, to be read on the device and not heard. */
-    rest?: string;
-    lang?: 'ar' | 'en';
 }
 
 /** What the gateway reads of a turn. `rev` goes up with every change. */
@@ -72,9 +67,6 @@ export interface TurnView {
     state: 'hearing' | 'heard' | 'thinking' | 'working' | 'done' | 'failed';
     reason?: TurnReason;
     resetsAt?: string;
-    /** What was heard, and its language, from the moment it is. */
-    words?: string;
-    lang?: 'ar' | 'en';
     answer?: SpokenAnswer;
     sound?: { bytes: number; sha256: string };
 }
@@ -425,7 +417,7 @@ export class DeviceTurns {
             await giveUp();
             return this.fail(turn, 'failed');
         }
-        this.set(turn, { state: 'heard', ...heardWords(words) });
+        this.set(turn, { state: 'heard' });
 
         let answer: TalkAnswer;
         // A key said aloud is treated like one typed: never given to the model
@@ -476,10 +468,9 @@ export class DeviceTurns {
             : null;
         if (turn.stop.signal.aborted) return;
         if (sound) this.keepSound(turn, sound);
-        const lang = boardLanguage(spoken.said);
         this.set(turn, {
             state: 'done',
-            answer: { caption: spoken.caption, more: spoken.more, ...(spoken.said ? { words: spoken.said } : {}), ...(spoken.rest ? { rest: spoken.rest } : {}), ...(lang ? { lang } : {}) },
+            answer: { caption: spoken.caption, more: spoken.more },
             ...(turn.sound ? { sound: { bytes: turn.sound.byteLength, sha256: digestOf(turn.sound) } } : {}),
         });
     }

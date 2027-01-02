@@ -39,7 +39,7 @@
             <!-- The row scrolls sideways, so its own "All" can be out of sight: the header always offers it. -->
             <button
                 type="button"
-                class="m-0 ms-auto shrink-0 rounded-full border-0 bg-transparent px-2 py-1 text-xs font-bold text-[#c4b5fd] hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+                class="m-0 ms-auto [@media(pointer:coarse)]:relative [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:inset-x-0 [@media(pointer:coarse)]:after:-inset-y-2 [@media(pointer:coarse)]:after:content-[''] shrink-0 rounded-full border-0 bg-transparent px-2 py-1 text-xs font-bold text-[#c4b5fd] hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
                 aria-label={$LL.chat.friends.seeAllFriends({ count: faces.length })}
                 data-testid="facesSeeAll"
                 on:click={() => dispatch("open", undefined)}

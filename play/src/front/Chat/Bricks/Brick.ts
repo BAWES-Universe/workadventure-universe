@@ -22,11 +22,6 @@ export interface BrickCard {
     createdAt: string;
     /** Its own first words in an empty chat (#1996); none: the game's hello. */
     hello: string | null;
-    /**
-     * The Brick of this same person that made it in their chat with it: its empty chat says "Made by" and starts with one
-     * Start card. Null for every other Brick, and when its maker is deleted.
-     */
-    madeBy?: { id: string; name: string } | null;
 }
 
 /** A Brick its owner deleted (#1996): it waits on the Bricks page with Undo until the day it is gone for good. */
@@ -45,7 +40,7 @@ const LINE_MAX = 300;
 
 export function parseBrickCard(value: unknown): BrickCard | undefined {
     if (!value || typeof value !== "object") return undefined;
-    const { id, name, description, characterTextureId, enabled, isDefault, createdAt, hello, madeBy } = value as Record<
+    const { id, name, description, characterTextureId, enabled, isDefault, createdAt, hello } = value as Record<
         string,
         unknown
     >;
@@ -60,16 +55,7 @@ export function parseBrickCard(value: unknown): BrickCard | undefined {
         isDefault: isDefault === true,
         createdAt: typeof createdAt === "string" ? createdAt : "",
         hello: typeof hello === "string" && hello.trim() ? hello.trim().slice(0, LINE_MAX) : null,
-        madeBy: parseMadeBy(madeBy),
     };
-}
-
-/** The maker a card names, when it is whole. */
-function parseMadeBy(value: unknown): { id: string; name: string } | null {
-    if (!value || typeof value !== "object") return null;
-    const { id, name } = value as Record<string, unknown>;
-    if (typeof id !== "string" || !id.trim() || typeof name !== "string" || !name.trim()) return null;
-    return { id, name: name.trim().slice(0, NAME_MAX) };
 }
 
 function botUser(value: unknown): BotUser | null {
@@ -467,40 +453,6 @@ export function readNewJobOffer(
     if (!title) return undefined;
     const running = fields.ask === true ? text(fields.running, JOB_TITLE_MAX) : undefined;
     return { title, ...(fields.ask === true ? { ask: true as const } : {}), ...(running ? { running } : {}) };
-}
-
-/** On the one message a maker's Brick sends about a page Discover turned down: which page, and why. */
-export const DISCOVER_NOTICE_KEY = "universe.discover_notice";
-
-const DISCOVER_REASONS = [
-    "policy_scam",
-    "policy_hate",
-    "policy_violence",
-    "policy_sexual",
-    "policy",
-    "secret_found",
-] as const;
-
-export interface DiscoverNotice {
-    artifact: string;
-    reason: (typeof DISCOVER_REASONS)[number];
-    title: string;
-}
-
-/** The page a Brick's "isn't on Discover" message is about; undefined for anyone else's message or one not understood. */
-export function readDiscoverNotice(
-    sender: string | null | undefined,
-    content: Record<string, unknown>
-): DiscoverNotice | undefined {
-    const notice = content[DISCOVER_NOTICE_KEY];
-    if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.text") return undefined;
-    if (!notice || typeof notice !== "object") return undefined;
-    const fields = notice as Record<string, unknown>;
-    const reason = DISCOVER_REASONS.find((one) => one === fields.reason);
-    const title = text(fields.title, JOB_TITLE_MAX);
-    const artifact = typeof fields.artifact === "string" ? fields.artifact : "";
-    if (!reason || !title || !/^[\w-]{1,64}$/.test(artifact)) return undefined;
-    return { artifact, reason, title };
 }
 
 /** A Brick's offer to connect an App (game #2001), on its own message after an answer: "Connect your calendar?". */

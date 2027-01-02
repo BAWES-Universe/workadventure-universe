@@ -32,8 +32,7 @@ const MAX_LOST = 10;
 /** The card for the sign-ins that are lost, or null when none is. A server that merely did not answer has no card. */
 export function toolSignInCard(issues: readonly ToolIssue[]): ToolSignInCard | null {
     const lost = issues
-        // An extra header has nothing to reconnect or paste here: it is changed in the server's settings
-        .filter((issue) => issue.state === 'expired' && !issue.header)
+        .filter((issue) => issue.state === 'expired')
         .slice(0, MAX_LOST)
         .map(({ serverId, name, since, kind, connectionId }) => ({ serverId, name: name.replace(/\s+/g, ' ').trim().slice(0, 60), since, kind, ...(connectionId ? { connectionId } : {}) }));
     return lost.length > 0 ? { lost } : null;

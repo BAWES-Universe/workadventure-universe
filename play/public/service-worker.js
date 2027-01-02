@@ -1,9 +1,11 @@
 // The one service worker of Universe, at the root so its scope is the whole site.
 //
-// It keeps nothing offline: the game's files are never stored, so a new release always loads. (The Cache API
-// holds one entry of the page's own, the last room, and this worker leaves it alone.) What it does is
+// The game files are never stored, so a new release always loads. The worker keeps only short-lived friend notice
+// receipts, separate from the page’s last room. What it does is
 // show the notifications Orbit sends while Universe is closed, take a tapped notification to its chat, and give
 // the browsers that ask for one the worker they expect before they offer to install the app.
+
+self.importScripts?.("./friend-notices.js");
 
 self.addEventListener("install", () => {
     self.skipWaiting();
@@ -35,6 +37,7 @@ function readPush(data) {
 }
 
 async function showPushed(push) {
+    if (push.friend) return self.showFriendNotice(push, replacesByClosing());
     const chatRoomId = typeof push.chatRoomId === "string" ? push.chatRoomId : undefined;
     // One notification per chat: a newer message takes the place of the one still showing.
     const tag = chatRoomId ? chatTag(chatRoomId) : typeof push.tag === "string" ? push.tag : undefined;
@@ -109,10 +112,13 @@ self.addEventListener("notificationclick", (event) => {
     event.notification.close();
 
     const { chatRoomId, tabUrl } = event.notification.data ?? {};
-    event.waitUntil(openFromNotification(chatRoomId, tabUrl));
+    event.waitUntil(
+        Promise.all([openFromNotification(chatRoomId, tabUrl), self.rememberFriendNotice?.(event.notification)])
+    );
 });
 
-// The tap brings one Universe window forward, or opens one when none is left, and only that window opens the chat.
+// The tap brings one Universe window forward, or opens one when none is left, and only that window opens the chat
+// or goes to the room the notification names.
 async function openFromNotification(chatRoomId, tabUrl) {
     const url = sameSiteUrl(tabUrl);
     const windows = await clients.matchAll({ type: "window", includeUncontrolled: true });
@@ -125,6 +131,9 @@ async function openFromNotification(chatRoomId, tabUrl) {
             focused.postMessage(openChatMessage(chatRoomId));
             // A window still on the release before this worker listens here instead, until it reloads.
             new BroadcastChannel("message").postMessage(openChatMessage(chatRoomId));
+        } else if (isRoomAddress(url)) {
+            // "Ali is in your Lobby": the window goes there itself, so nothing reloads (NotificationManager).
+            focused.postMessage({ type: "openRoom", data: { url } });
         }
         return;
     }
@@ -139,6 +148,10 @@ async function openFromNotification(chatRoomId, tabUrl) {
 
 function openChatMessage(chatRoomId) {
     return { type: "openChat", data: { chatRoomId } };
+}
+
+function isRoomAddress(url) {
+    return new URL(url).pathname.startsWith("/@/");
 }
 
 // Only an address on this site is opened; anything else opens the site itself.

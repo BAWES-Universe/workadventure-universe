@@ -14,8 +14,6 @@ export interface Preview {
     card?: string;
     clip?: string;
     createdAt?: string;
-    /** The owner's version is newer than the published one. */
-    newer?: boolean;
     /** Settled: there is no picture to wait for, so a chat card gives its place back. */
     none?: boolean;
 }
@@ -60,7 +58,6 @@ async function refresh(
     return {
         ...media({ card: answer.pictures?.card ?? answer.picture, clip: answer.pictures?.clip ?? null }),
         createdAt: answer.createdAt,
-        newer: answer.newer,
     };
 }
 
@@ -72,13 +69,11 @@ export function watchPreview(
     item: PreviewItem,
     chat: ArtifactChat | undefined,
     template: boolean,
-    show: (preview: Preview) => void,
-    /** What this page and version is showing already, when it is asked about again: it stays until the answer. */
-    kept?: Preview
+    show: (preview: Preview) => void
 ) {
     const token = localUserStore.getAuthToken();
     const initial = media(item.pictures);
-    show(kept ?? initial);
+    show(initial);
     if (initial.card || !item.subjectId || !item.version || (template && !item.listingId)) return () => undefined;
     let visible = false,
         disposed = false,
@@ -87,8 +82,8 @@ export function watchPreview(
     let step = item.pictures || item.listingId ? 0 : -1;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let start = Date.now();
-    let last = kept ?? initial;
-    let none = kept?.none ?? false;
+    let last = initial;
+    let none = false;
     const current = () => !disposed && token === localUserStore.getAuthToken();
     function schedule() {
         if (!visible || !current() || finished || inFlight || step >= RETRY_AT.length || timer !== undefined) return;
@@ -108,9 +103,6 @@ export function watchPreview(
                 // Asked again after it was settled: the place stays given back until there is a picture for it
                 none &&= !answer.card;
                 show(none ? { ...answer, none } : answer);
-            } else if (kept) {
-                // Refused now: what was shown before goes
-                last = {};
             }
             finished = !answer || !!answer.card;
         } catch (error) {

@@ -5,6 +5,9 @@
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
+    import { windowInFrontStore } from "../../../Stores/WindowInFrontStore";
+    import { restoreChatAfterFile } from "../../ChatSheetStore";
+    import { openChat } from "../../openChat";
     import { openBrickChat } from "../BrickChat";
     import { keepFocusInside } from "../keepFocusInside";
     import { makeMyBrickFromTemplate } from "../MyBricksStore";
@@ -128,6 +131,12 @@
             }
             if (dismissed || !isOpen) return;
             closeAllModals();
+            if (discover) {
+                // Opening Discover lowered the phone chat and brought the gallery in front on desktop.
+                restoreChatAfterFile();
+                openChat("person");
+                windowInFrontStore.set("chat");
+            }
             // Its page when there is something to set up or switched off (that is where it says so); else its chat
             const { used } = made;
             if (used.view?.setup.setupRequired || used.routinesAdded > 0 || used.routinesLeftOut > 0) {

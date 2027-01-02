@@ -1183,6 +1183,19 @@ export class BotApiService {
     }
 
     /**
+     * This player started a Broadcast in the room at `playUri` (#863): Orbit tells the friends who switched on
+     * "A friend goes live". Never throws; going live doesn't depend on it.
+     */
+    async reportPushLive(playUri: string): Promise<void> {
+        if (!this.adminUrl || !this.accessToken) return;
+        try {
+            await this.fetch("/api/me/push/live", { method: "POST", body: JSON.stringify({ playUri }) });
+        } catch {
+            // Friends aren't told this time.
+        }
+    }
+
+    /**
      * Everything Settings > Notifications shows. Null when this server has no Orbit, so nothing is sent while Universe
      * is closed; undefined when Orbit can't be reached.
      */
@@ -1840,22 +1853,6 @@ export class BotApiService {
             const response = await this.fetch(endpoint, { ...options, signal });
             const body = await response.text();
             return body ? (JSON.parse(body) as unknown) : undefined;
-        });
-    }
-
-    /** Same offers as the Brick's own chat tool, with Orbit checking this signed-in owner. */
-    async getBrickAppOffers(brickId: string): Promise<unknown> {
-        return await this.appsCall(`/api/bricks/${encodeURIComponent(brickId)}/apps/offerable`, { cache: "no-store" });
-    }
-
-    /**
-     * The Apps the first chat showed, kept as suggested (same topic as offer_app): Orbit's first-chat list never shows them again. Throws when
-     * it could not be kept; the chat works the same, and they may show once more.
-     */
-    async keepFirstChatApps(brickId: string, keys: string[]): Promise<void> {
-        await this.fetchBotServer(`/api/bots/${encodeURIComponent(brickId)}/app-offers-seen`, {
-            method: "POST",
-            body: JSON.stringify({ keys }),
         });
     }
 
@@ -3564,17 +3561,6 @@ export class BotApiService {
     }
 
     /**
-     * Replace the pasted key of a Brick's own MCP server. It is checked first: a key the app refuses is not saved.
-     */
-    async replaceBotMcpServerKey(botId: string, id: string, key: string): Promise<McpKeyReplaceResponse> {
-        const response = await this.fetch(`/api/bots/${botId}/mcp-servers/${id}/key`, {
-            method: "POST",
-            body: JSON.stringify({ key }),
-        });
-        return response.json();
-    }
-
-    /**
      * Delete an MCP server for a bot
      */
     async deleteBotMcpServer(botId: string, id: string): Promise<void> {
@@ -3710,10 +3696,6 @@ export interface McpServer {
     authConfig?: string;
     oauthConnected?: boolean;
     headers?: Record<string, string>;
-    /** Sent by Orbit also where `headers` itself is not shown */
-    hasHeaders?: boolean;
-    /** An extra header is sent in the saved key's or sign-in's place (Orbit says so), so a refusal is the header's */
-    headerStandsIn?: boolean;
     enabled: boolean;
     /** An old server whose tools nobody has checked yet: it works in text as it did (Orbit #738) */
     notCheckedYet?: boolean;
@@ -3728,26 +3710,8 @@ export interface McpServer {
         toolCount: number;
         toolNames: string[];
         error: string | null;
-        /** Whether the Test could prove the key or sign-in (Orbit): "unchecked" when the app lists to anyone */
-        check?: McpKeyCheck;
-        status?: number;
     } | null;
-    /** When a real call with the current key or sign-in last worked */
-    lastWorkedAt?: string | null;
-    /** Set when the server is an App's connection: its key is replaced on the App's own page */
-    connectionId?: string | null;
-    /** Lent by someone else: only they can sign it in again or change it */
-    borrowed?: boolean;
     createdAt: string;
-}
-
-export type McpKeyCheck = "accepted" | "refused" | "unchecked" | "not-needed";
-
-/** Orbit checks a new key before it saves it: `saved` false means the app refused it and the old key stays. */
-export interface McpKeyReplaceResponse {
-    saved: boolean;
-    check?: McpKeyCheck;
-    success: boolean;
 }
 
 export interface CreateMcpServerDto {

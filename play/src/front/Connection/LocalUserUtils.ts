@@ -1,3 +1,4 @@
+import { cleanUserName } from "@workadventure/shared-utils/src/String/cleanUserName";
 import { MAX_USERNAME_LENGTH } from "../Enum/EnvironmentVariable";
 
 export type LayerNames = "woka" | "body" | "eyes" | "hair" | "clothes" | "hat" | "accessory";
@@ -11,7 +12,9 @@ export interface CharacterTexture {
 export const maxUserNameLength: number = MAX_USERNAME_LENGTH;
 
 export function isUserNameValid(value: unknown): boolean {
-    return typeof value === "string" && value.length > 0 && value.length <= maxUserNameLength && /\S/.test(value);
+    if (typeof value !== "string") return false;
+    const name = cleanUserName(value, maxUserNameLength);
+    return name.length > 0 && name.length <= maxUserNameLength;
 }
 
 /**
@@ -49,7 +52,7 @@ export function stepAfterName(state: {
 }
 
 export function isUserNameTooLong(value: unknown): boolean {
-    return typeof value === "string" && value.length > 0 && value.length > maxUserNameLength;
+    return typeof value === "string" && cleanUserName(value, maxUserNameLength).length > maxUserNameLength;
 }
 
 export function areCharacterTexturesValid(value: string[] | null): boolean {

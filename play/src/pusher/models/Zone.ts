@@ -92,6 +92,12 @@ export class UserDescriptor {
                 this.outlineColor = outlineColor;
             }
         }
+        if (playerDetails.name) {
+            this.name = playerDetails.name;
+        }
+        if (playerDetails.removeCompanion) {
+            this.companionTexture = undefined;
+        }
         const availabilityStatus = playerDetails.availabilityStatus;
         if (availabilityStatus !== AvailabilityStatus.UNCHANGED) {
             this.availabilityStatus = availabilityStatus;
@@ -108,9 +114,8 @@ export class UserDescriptor {
                 this.sayMessage = sayMessage;
             }
         }
-        // A player's front sometimes sends only texture ids, with empty urls (see emitPlayerTextures). Handing those
-        // to everyone who sees the player would draw the blank stand-in Woka, so they are ignored: the textures that
-        // came with the player's join, which have urls, stay.
+        // Textures without urls would draw the blank stand-in avatar for everyone who sees the player, so they are
+        // ignored: the textures that came with the player's join, which have urls, stay.
         const newTextures = playerDetails.characterTextures;
         if (newTextures.length > 0 && newTextures.every((texture) => texture.url !== "")) {
             this.characterTextures = newTextures;

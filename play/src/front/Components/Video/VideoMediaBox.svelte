@@ -42,7 +42,9 @@
 
     const pictureStore = extendedSpaceUser.pictureStore;
 
-    let name = videoBox.spaceUser.name;
+    // People can change their name while they are here. Our own tile keeps the label it was given.
+    const liveName = extendedSpaceUser.spaceUserId === "local" ? undefined : extendedSpaceUser.reactiveUser?.name;
+    $: name = $liveName ?? videoBox.spaceUser.name;
 
     // Check if this is a bot (bot UUIDs start with "bot-")
     const isBot = extendedSpaceUser.uuid?.startsWith("bot-") ?? false;

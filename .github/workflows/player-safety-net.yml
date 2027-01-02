@@ -1,0 +1,77 @@
+name: Player safety net
+
+on:
+  push:
+    branches: [universe-develop]
+  schedule:
+    - cron: "17 1 * * *"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      GAME_DIR: ${{ github.workspace }}
+      SAFETY_NET_WORKERS: 2
+      HUSKY: "0"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # Scheduled events originate on the default branch. Test the development head.
+          ref: ${{ github.event_name == 'schedule' && 'universe-develop' || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: revision
+        run: echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Daily target ${{ steps.revision.outputs.head }}
+        id: daily
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tests/safety-net/tools/daily.sh
+
+      - uses: actions/setup-node@v6
+        if: steps.daily.outputs.unchanged != 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            messages/package-lock.json
+            tests/safety-net/package-lock.json
+
+      - uses: actions/setup-python@v5
+        if: steps.daily.outputs.unchanged != 'true'
+        with:
+          python-version: "3.12"
+
+      - name: Prepare the local stack and Chromium
+        if: steps.daily.outputs.unchanged != 'true'
+        run: |
+          npm ci
+          cd tests/safety-net
+          npm ci
+          node --test tools/ci.test.mjs
+          ./node_modules/.bin/tsc --noEmit
+          ./node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Run the phone and desktop checks
+        if: steps.daily.outputs.unchanged != 'true'
+        env:
+          BEFORE: ${{ github.event.before }}
+          STATE_DIR: ${{ runner.temp }}/safety-net
+        run: bash tests/safety-net/tools/run-ci.sh
+
+      - name: Keep the report
+        if: always() && steps.daily.outputs.unchanged != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: player-safety-net-${{ steps.revision.outputs.head }}
+          path: tests/safety-net/results/summary.md
+          if-no-files-found: warn

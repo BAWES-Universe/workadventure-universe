@@ -46,8 +46,6 @@ export interface BotAskAnswer {
     allowedMore?: string;
     /** After the action ran: what the bot got back. */
     result?: string;
-    /** A fixed outcome written by Universe. An App's own answer has no such marker. */
-    resultKind?: "worked" | "failed" | "notSent" | "ownChat";
     /** The action went out and no answer came back, so it may have run. */
     unknown?: boolean;
     /** The person typed something else, so nothing was done. */
@@ -177,9 +175,6 @@ function parseAnswer(value: unknown): BotAskAnswer | undefined {
     if (allowedMore) answer.allowedMore = allowedMore;
     const result = clip(o.result, TEXT_MAX);
     if (result) answer.result = result;
-    const kind = o.resultKind;
-    if (result && result === o.result && (kind === "worked" || kind === "failed" || kind === "notSent" || kind === "ownChat"))
-        answer.resultKind = kind;
     if (o.unknown === true) answer.unknown = true;
     if (o.typed === true) answer.typed = true;
     if (o.closed === true) answer.closed = true;

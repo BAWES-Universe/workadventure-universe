@@ -140,29 +140,12 @@ export const cleanBricks = (value: unknown): { name: string; look: string | null
         look: cleanLook(entry.look),
     }));
 
-/** An answer too long for one frame loses the end of what is only read, `rest`, and then says there is more. */
-function frameAnswer(message: Record<string, unknown> & { rest: string }): string {
-    const { rest, ...others } = message;
-    const kept = Array.from(rest);
-    let text = JSON.stringify(message);
-    while (Buffer.byteLength(text) > MAX_FRAME_BYTES && kept.length > 0) {
-        // No character takes more than four bytes, so this never drops more than it must
-        kept.length = Math.max(0, kept.length - Math.ceil((Buffer.byteLength(text) - MAX_FRAME_BYTES) / 4));
-        const head = kept.join("");
-        const space = head.lastIndexOf(" ");
-        const cut = (space > head.length / 2 ? head.slice(0, space) : head).trimEnd();
-        text = JSON.stringify({ ...others, more: true, ...(cut ? { rest: `${cut}…` } : {}) });
-    }
-    return text;
-}
-
 /**
  * The frame for a message. A list too long for one frame loses its last entries, and `more` says how many: the device
  * shows it, so that nobody agrees to a Brick without being told of it.
  */
 export function frame(message: Record<string, unknown>): string {
     let text = JSON.stringify(message);
-    if (typeof message.rest === "string") return frameAnswer({ ...message, rest: message.rest });
     const key = Array.isArray(message.seats) ? "seats" : Array.isArray(message.bricks) ? "bricks" : null;
     if (!key) return text;
     const entries = [...(message[key] as unknown[])];

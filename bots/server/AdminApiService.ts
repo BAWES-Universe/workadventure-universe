@@ -4,7 +4,6 @@
  * This service tracks bot configuration and usage across rooms, worlds, and universes.
  */
 
-import type { OfferedNotice } from './DiscoverNotices';
 import type { RedeemedTurn } from '../devices/types';
 import { randomUUID } from 'crypto';
 import axios, { type AxiosResponse } from 'axios';
@@ -18,6 +17,7 @@ import type { VoiceActiveAnswer, VoiceCredentialsAnswer, VoiceHealthReport, Voic
 import type { CleanupJob, CleanupOutcome, Lease, NoteHearingAnswer, Reservation, ReserveInput, TurnEvent, VoiceNoteCapabilities } from '../voice/VoiceNoteOrbit';
 import { brickLimitFrom } from '../ai/BrickLimit';
 import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './ComputerReports';
+import { brickTellingOf, type BrickTelling } from './BrickTellings';
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
@@ -40,6 +40,8 @@ export type ReplyLimitKind = (typeof REPLY_LIMIT_KINDS)[number];
 /** Who reached it, so the card shows the one button that fits them: Sign in, Ask the maker, or Use my AI key. */
 export const REPLY_ASKERS = ['guest', 'member', 'maker'] as const;
 export type ReplyAsker = (typeof REPLY_ASKERS)[number];
+/** What Orbit answers when asked for budget warnings. */
+type BudgetWarnings = { messages?: import('./ReportDelivery').BudgetWarningMessage[] };
 export type ReplyAllowance = { allowed: true } | { allowed: false; limit: ReplyLimitKind; resetsAt: string; who: ReplyAsker };
 
 export function resolveAdminApiEndpoint(adminApiUrl: string | URL, endpoint: string): string {
@@ -1684,11 +1686,9 @@ export class AdminApiService {
         return response.data;
     }
 
-    /** The next message a Brick owes its maker about a page Discover turned down, and that it was dealt with. */
-    async discoverNotice(body: { action: 'claim' } | { action: 'done'; key: string }): Promise<{ notice?: OfferedNotice | null }> {
-        const response = await this.brickCall<{ notice?: OfferedNotice | null; ok?: unknown }>('post', 'api/bricks/discover/notices', body);
-        // An acknowledgement counts only when Orbit says so
-        if (body.action === 'done' && response.data?.ok !== true) throw new Error('Orbit did not acknowledge');
+    /** The budget warnings waiting to be said to super admins in chat ({ action: 'claim' }), and telling Orbit one was ({ action: 'sent', key }). */
+    async budgetWarnings(body: object): Promise<BudgetWarnings> {
+        const response = await this.brickCall<BudgetWarnings>('post', 'api/bricks/budget-warnings', body);
         return response.data;
     }
 
@@ -2036,6 +2036,23 @@ export class AdminApiService {
             if (axios.isAxiosError(error) && error.response?.status === 404) return true;
             console.warn('[AdminApiService] Could not keep that a computer file was delivered:', error instanceof Error ? error.message : error);
             return false;
+        }
+    }
+
+    /** What people's own Bricks are to tell them now (Orbit keeps it; the bot server says it). Throws when Orbit cannot be asked. */
+    async tellings(): Promise<BrickTelling[]> {
+        const response = await this.brickCall<{ tellings?: unknown }>('get', 'api/brick-tellings');
+        const tellings = Array.isArray(response.data?.tellings) ? response.data.tellings : [];
+        return tellings.map(brickTellingOf).filter((telling): telling is BrickTelling => telling !== null);
+    }
+
+    /** That a telling reached the chat, or never can. Never throws: one Orbit did not take is offered again and said as the same message. */
+    async keepTelling(id: string, outcome: { said: true } | { said: false; why: string }): Promise<void> {
+        try {
+            await this.brickCall('post', 'api/brick-tellings', 'why' in outcome ? { id, outcome: 'undeliverable', why: outcome.why.slice(0, 20) } : { id, outcome: 'said' });
+        } catch (error) {
+            if (axios.isAxiosError(error) && error.response?.status === 404) return;
+            console.warn('[AdminApiService] Could not keep that a telling was said:', error instanceof Error ? error.message : error);
         }
     }
 
@@ -3839,6 +3856,8 @@ export class AdminApiService {
         greeting?: boolean;
         /** A look Universe AI's vision took at an image (G7): the person's Universe AI use, never counted as a reply. */
         imageRead?: boolean;
+        /** The check of a message sent mid-reply: its cost, never a reply. Always sent with `greeting`, which no reply limit counts. */
+        midReplyCheck?: boolean;
     }): Promise<boolean> {
         if (!this.isConfigured()) {
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -3878,6 +3897,7 @@ export class AdminApiService {
                 // A look at an image is also marked a greeting, so an Orbit from before image looks still keeps it out of every reply
                 // count; an Orbit that knows `imageRead` stores it as a look at an image and not as a greeting
                 ...(usage.imageRead ? { imageRead: true, greeting: true } : {}),
+                ...(usage.midReplyCheck ? { midReplyCheck: true } : {}),
             };
 
             if (process.env.ENABLE_BOT_DEBUG === 'true') {

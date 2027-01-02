@@ -2,15 +2,15 @@
  * The words around an approval card in nearby chat and voice (game #1658, mock 4 approved 4 Nov 2026). Pure.
  *
  * Nearby chat is shared, so the card goes to the person who asked and nobody else. Everyone in the bubble, the asker
- * too, reads (and, from a voice bot, hears) one plain line at five moments instead: the bot needs an OK, it changed
- * what it asks and needs an OK again, it did it, it did not, it tried and it did not work (part of it may have run). The line is written from the tool's title and the
+ * too, reads (and, from a voice bot, hears) one plain line at four moments instead: the bot needs an OK, it changed
+ * what it asks and needs an OK again, it did it, it did not. The line is written from the tool's title and the
  * person's name only, so it cannot hold anything from the card: not a name, a subject or a word of the text.
  *
  *  1. Written by one short extra AI reply that is given only the title and the name (recommended in the mock).
  *  2. The title as it is, when that reply fails or comes back with something that does not fit.
  */
 
-export type Moment = 'ask' | 'changed' | 'sent' | 'notDone' | 'failed';
+export type Moment = 'ask' | 'changed' | 'sent' | 'notDone';
 
 /** The longest line the bot says to everyone: a short sentence, never a paragraph. */
 const MAX_LINE = 140;
@@ -37,8 +37,6 @@ export function fallbackLine(moment: Moment, name: string | null, title: string)
             return capital(`${lead(name)}${tidy} is done.`);
         case 'notDone':
             return capital(`${lead(name)}${tidy} was not done.`);
-        case 'failed':
-            return capital(`${lead(name)}${tidy} didn't work.`);
     }
 }
 
@@ -47,7 +45,6 @@ const WHAT: Record<Moment, string> = {
     changed: 'you changed what you were going to do and need their OK again',
     sent: 'you did it for them',
     notDone: 'you did not do it',
-    failed: 'you tried and it did not work',
 };
 
 const EXAMPLES: Record<Moment, string> = {
@@ -55,7 +52,6 @@ const EXAMPLES: Record<Moment, string> = {
     changed: 'Khalid, I changed the email and need your OK again.',
     sent: 'Khalid, I sent the email for you.',
     notDone: "Khalid, I didn't send the email.",
-    failed: "Khalid, the email didn't work.",
 };
 
 export const WORDS_SYSTEM = [
@@ -90,7 +86,7 @@ export function acceptLine(text: string | null | undefined, name: string | null,
 }
 
 /** Words a line may use whatever the card says: the shape of the lines themselves. */
-const LINE_WORDS = new Set(['need', 'your', 'send', 'sent', 'email', 'again', 'changed', 'change', 'didn', 'work', 'this', 'that', 'with', 'have', 'will', 'been', 'done', 'made', 'does', 'what', 'okay', 'for', 'you', 'the']);
+const LINE_WORDS = new Set(['need', 'your', 'send', 'sent', 'email', 'again', 'changed', 'change', 'didn', 'this', 'that', 'with', 'have', 'will', 'been', 'done', 'made', 'does', 'what', 'okay', 'for', 'you', 'the']);
 
 /**
  * A line that holds a word of the card (a name, a subject, a number) is not made from the title alone, whatever wrote it:

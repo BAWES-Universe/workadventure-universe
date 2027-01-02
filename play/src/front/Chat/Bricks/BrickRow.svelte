@@ -48,7 +48,7 @@
     $: opening = $openingBrickChats.has(brick.id);
     $: preview = forGuest
         ? $guestLast?.text ?? $LL.chat.brick.guest.hello()
-        : brickHello(brick.name, $LL, gameManager.getPlayerName(), brick.hello, brick);
+        : brickHello(brick.name, $LL, gameManager.getPlayerName(), brick.hello);
     $: chunks = highlightWords({ text: brick.name, query: $chatSearchBarValue });
     $: timeLabel = formatRowTime(brickMadeAt(brick), $minuteClock, $locale, {
         justNow: $LL.chat.oneList.justNow(),

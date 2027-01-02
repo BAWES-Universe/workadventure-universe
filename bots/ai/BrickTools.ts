@@ -117,7 +117,7 @@ const NEW_BRICK_FIELDS = {
     instructions: {
         type: 'string',
         description:
-            'Write a short brief to the new Brick as "you". Give its one job, how to do it, the task requirements already agreed, the first step when the person says Start, and what to show first. It starts with no memory of this chat. Include only shareable job instructions. Never copy the chat, personal details, secrets or private files. Keep all normal confirmation steps.',
+            'What the new Brick is told: its one job, how it should go about it, and everything this person already told you that it needs. Written to the new Brick as "you". It starts with no memory of this chat.',
     },
 };
 
@@ -137,7 +137,7 @@ export function brickToolDefinitions(): ToolDefinition[] {
                     type: 'object',
                     properties: {
                         ...NEW_BRICK_FIELDS,
-                        hello: { type: 'string', description: 'The first words the new Brick shows in its empty chat, as itself, in the language of the person. In one or two short sentences say its job and first step, then invite them to tap Start. Do not include private details or say it is working already.' },
+                        hello: { type: 'string', description: 'The first line the new Brick shows in its empty chat, as itself, saying what to send it first. One or two short sentences.' },
                         second: { type: 'boolean', description: 'True only when they asked for another one of a name they already have.' },
                     },
                     required: ['name', 'line', 'instructions'],

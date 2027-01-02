@@ -1,174 +1,175 @@
 <script lang="ts">
-    import type { ArtifactChat } from "../ArtifactApi";
-    import type { Preview, PreviewItem } from "../cardPreview";
-    import { previewMotion } from "../previewMotion";
+    import { locale } from "../../../i18n/i18n-svelte";
+    import { discoverWords } from "../../../i18n/discover";
     import type { Format } from "./api";
 
-    export let item: PreviewItem;
+    export let title: string;
     export let format: Format;
     export let compact = false;
-    export let chat: ArtifactChat | undefined = undefined;
-    export let chatCard = false;
-    export let passive = false;
-    export let chatRow = false;
-    export let blocked = false;
-    export let date: string | undefined = undefined;
-    export let newer = false;
-
-    let shown: Preview = {};
-    /** A picture that would not load: not tried, nor its place opened, each time the card is back on screen. */
-    let broken: string | undefined;
-    /** The page and version `shown` is about. */
-    let shownFor: string | undefined;
-    function watch(node: HTMLElement, initial: PreviewItem) {
-        function start(value: PreviewItem) {
-            // A chat can render ordinary links without initializing the artifact client.
-            // Keep the slot quiet until this specific card is mounted and ready to ask.
-            let disposed = false;
-            let stopWatching: (() => void) | undefined;
-            const page = value.subjectId + ":" + value.version;
-            // A chat card asked again about the same page and version keeps its picture, place, date and line meanwhile
-            const kept: Preview | undefined =
-                page === shownFor && !value.pictures && !value.listingId && !value.team
-                    ? { ...shown, createdAt: date, newer }
-                    : undefined;
-            shownFor = page;
-            if (!kept) {
-                shown = {};
-                date = undefined;
-                newer = false;
-            }
-            void import("../cardPreview")
-                .then(({ watchPreview }) => {
-                    if (disposed) return;
-                    const show = (answer: Preview) => {
-                        shown =
-                            answer.card && answer.card === broken
-                                ? { createdAt: answer.createdAt, none: true }
-                                : answer;
-                        date = answer.createdAt;
-                        newer = answer.newer === true;
-                    };
-                    const template = format === "brick_template";
-                    stopWatching = watchPreview(node, value, chat, template, show, kept);
-                })
-                .catch(() => undefined);
-            return () => {
-                disposed = true;
-                stopWatching?.();
-            };
-        }
-        let stop = start(initial);
-        return {
-            update(value: PreviewItem) {
-                stop();
-                stop = start(value);
-            },
-            destroy: () => stop(),
-        };
-    }
+    // A Brick template's checked "first thing to try". Text only: no picture or Brick look is drawn from a user's data.
+    export let line: string | null | undefined = null;
+    $: words = discoverWords($locale);
+    $: quotes = $locale.startsWith("ar") ? ["«", "»"] : ["“", "”"];
+    // A plain cover uses only the title approved for this card. Never load the app or its draft as a thumbnail.
+    $: tone = Array.from(title).reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 5, 0);
 </script>
 
-<span
-    use:watch={item}
-    use:previewMotion={{
-        key: item.subjectId + ":" + item.version,
-        clip: blocked ? undefined : shown.clip,
-        chat: chatCard || chatRow,
-        passive,
-    }}
-    class="cover"
-    class:compact
-    class:chat={chatCard}
-    class:center={format === "app"}
-    class:blocked
-    class:none={chatCard && shown.none}
-    aria-hidden="true"
->
-    {#if shown.card && !blocked}
-        <img
-            src={shown.card}
-            alt=""
-            width="740"
-            height="444"
-            loading="lazy"
-            decoding="async"
-            draggable="false"
-            referrerpolicy="no-referrer"
-            data-testid={chatCard ? "artifactCardPicture" : "previewPicture"}
-            on:error={() => {
-                broken = shown.card;
-                shown = { none: true };
-            }}
-        />
-        {#if shown.clip && !passive}
-            <video muted playsinline preload="none" width="480" height="288" />
-        {/if}
+<span class="cover tone-{tone}" class:compact aria-hidden="true">
+    {#if !compact}
+        <span class="kind">{format === "brick_template" ? words.brick : words[format]}</span>
     {/if}
+    {#if format === "brick_template"}
+        <span class="brick" class:above={!!line && !compact}><i /><i /></span>
+        {#if line && !compact}<span class="first" dir="auto">{quotes[0]}{line}{quotes[1]}</span>{/if}
+    {:else if format === "app"}
+        <span class="pixels">
+            {#each [0, 1, 2, 3, 4, 5, 6, 7] as index (index)}
+                <i class:lit={index === tone + 2} />
+            {/each}
+        </span>
+    {:else if compact}
+        <!-- A page's cover is its title, which a small tile has no room for: a few lines of writing stand for it -->
+        <span class="lines"><i /><i /><i /></span>
+    {/if}
+    {#if !compact && format !== "brick_template"}<bdi>{title}</bdi>{/if}
 </span>
 
 <style>
     .cover {
-        display: block;
+        --base: #21174d;
+        --ink: #ff88cd;
+        --tile: #6350de;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 8%;
         width: 100%;
-        aspect-ratio: 5 / 3;
+        aspect-ratio: 1.5;
         position: relative;
         overflow: hidden;
         border-radius: 12px;
-        background: #ffffff0a;
-        box-shadow: inset 0 0 0 1px #ffffff17;
+        background: radial-gradient(circle, #ffffff12 1px, transparent 1px) 0 0 / 9px 9px, var(--base);
+        box-shadow: inset 0 0 0 1px #ffffff24;
+        color: var(--ink);
+        container-type: inline-size;
     }
     .compact {
         border-radius: 8px;
     }
-    .chat {
-        border-radius: 0;
+    .tone-1 {
+        --base: #083d5a;
+        --ink: #b3e5ff;
+        --tile: #48a5d1;
     }
-    .blocked {
-        display: none;
+    .tone-2 {
+        --base: #fff1c5;
+        --ink: #2b1825;
+        --tile: #b34c21;
     }
-    /* Still laid out, so it is seen coming back on screen and asks again. */
-    .none {
-        height: 0;
-        aspect-ratio: auto;
-        box-shadow: none;
+    .tone-3 {
+        --base: #4a103b;
+        --ink: #ffd7fa;
+        --tile: #ee6daa;
     }
-    video,
-    img {
+    .tone-4 {
+        --base: #17162e;
+        --ink: #a3ffdf;
+        --tile: #8d5eec;
+    }
+    .kind {
         position: absolute;
-        inset: 0;
+        inset-block-start: 7px;
+        inset-inline-start: 7px;
+        border-radius: 6px;
+        padding: 2px 7px;
+        font: 700 10px/1.4 Inter, system-ui, sans-serif;
+        text-transform: uppercase;
+        max-width: calc(100% - 48px);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: white;
+        background: #0a0814ba;
+    }
+    bdi {
+        width: 88%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font: bold clamp(12px, 9cqi, 24px) / 1.25 monospace;
+    }
+    .lines {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        width: 62%;
+    }
+    .lines i {
         width: 100%;
-        height: 100%;
-        object-fit: cover;
-        object-position: center top;
-        pointer-events: none;
+        aspect-ratio: auto;
+        height: 4px;
     }
-    video {
-        opacity: 0;
-        object-position: center;
-        transition: opacity 0.2s;
+    .lines i:nth-child(2) {
+        width: 82%;
     }
-    :global([data-playing]) video {
-        opacity: 1;
+    .lines i:nth-child(3) {
+        width: 64%;
     }
-    :global([data-preview-button="list"]) {
-        touch-action: manipulation;
-        user-select: none;
-        -webkit-user-select: none;
-        -webkit-touch-callout: none;
-        transition: transform 0.18s;
+    .pixels {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 3px;
+        width: 88%;
+        margin-top: 21%;
     }
-    :global([data-preview-button="list"][data-looking]) {
-        position: relative;
-        z-index: 2;
-        outline: 2px solid var(--wa-color-primary, #a78bfa);
+    .compact .pixels {
+        margin-top: 0;
     }
-    @media (prefers-reduced-motion: no-preference) {
-        :global([data-preview-button="list"][data-looking]) {
-            transform: scale(1.045);
-        }
+    i {
+        background: var(--tile);
+        aspect-ratio: 3;
+        border-radius: 2px;
     }
-    .center img {
-        object-position: center;
+    .lit {
+        background: #17c77a;
+    }
+    .brick {
+        display: flex;
+        align-items: center;
+        justify-content: space-evenly;
+        width: 35%;
+        aspect-ratio: 1.2;
+        background: var(--tile);
+        box-shadow: inset 0 9cqi #ffffff38, inset 0 -4cqi #0002, 0 4px 6px #0004;
+        margin-top: 13%;
+    }
+    .compact .brick {
+        margin-top: 0;
+    }
+    .brick.above {
+        margin-top: 4%;
+        margin-bottom: 8%;
+    }
+    .first {
+        position: absolute;
+        inset-block-end: 6px;
+        inset-inline: 6px;
+        border-radius: 999px;
+        padding: 3px 7px;
+        font: 400 10px/1.4 Inter, system-ui, sans-serif;
+        text-align: center;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: white;
+        background: #0000008c;
+    }
+    .brick i {
+        background: #211a33;
+        width: 6%;
+        aspect-ratio: 0.4;
+        margin-top: 20%;
     }
 </style>

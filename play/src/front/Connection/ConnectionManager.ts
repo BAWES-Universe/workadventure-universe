@@ -44,6 +44,7 @@ import { ABSOLUTE_PUSHER_URL } from "../Enum/ComputedConst";
 import { openChatRoom } from "../Chat/Utils";
 import { forgetSentRequestBlocks } from "../Chat/Services/UnsentRequestBlocks";
 import LL from "../../i18n/i18n-svelte";
+import { stopAppBadge } from "../Install/AppBadge";
 import { forgetNotSentMessages } from "../Chat/Connection/Matrix/notSentStorage";
 import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
@@ -168,6 +169,7 @@ class ConnectionManager {
     public loadOpenIDScreen(manuallyTriggered: boolean, providerId?: string, providerScopes?: string[]): URL | null {
         // A guest's name is kept aside too, for when they sign out again (not an account's: see backupGuestName).
         localUserStore.backupGuestName();
+        localUserStore.backupGuestCompanion();
         // A guest's own id goes with them to the sign-in, so their visits can join the account (#1430).
         localUserStore.keepGuestTokenAside();
         localUserStore.setAuthToken(null);
@@ -222,6 +224,7 @@ class ConnectionManager {
     /** The sign-in page for this room, leaving the guest on this device as they are. Null without a sign-in service. */
     private signInUrlKeepingGuest(): URL | null {
         localUserStore.backupGuestName();
+        localUserStore.backupGuestCompanion();
         // The guest's token stays in place here, but the account's token replaces it on the way back: keep it aside (#1430).
         localUserStore.keepGuestTokenAside();
         if (!ENABLE_OPENID || !this._currentRoom) return null;
@@ -233,6 +236,7 @@ class ConnectionManager {
      * Logout
      */
     public logout() {
+        stopAppBadge();
         analyticsClient.forgetPerson();
         // save the current token to use it in the redirect logout url
         const tokenTmp = localUserStore.getAuthToken();
@@ -250,6 +254,8 @@ class ConnectionManager {
         localUserStore.setAuthToken(null);
         // The device kept the account's name: the next guest here gets their own back, or none, not this one (#1192).
         localUserStore.restoreGuestName(wasSignedIn);
+        // Nor the account's companion: the guest's own comes back, or none.
+        if (wasSignedIn) localUserStore.restoreGuestCompanion();
         //user logout, set connected store for menu at false (actually don't do it because we are going to redirect and
         // it shortly displays the "sign in" button before redirect happens)
         //userIsConnected.set(false);
@@ -1029,6 +1035,11 @@ class ConnectionManager {
     }
 
     async saveName(name: string): Promise<boolean> {
+        return (await this.saveAccountName(name)) === "saved";
+    }
+
+    /** Keeps the name on a signed-in player's account. "skipped" when there is no account to keep it on. */
+    async saveAccountName(name: string): Promise<"saved" | "skipped" | "failed"> {
         if (
             shouldSaveNameOnServer({
                 hasNameCapability: Boolean(hasCapability("api/save-name")),
@@ -1049,14 +1060,14 @@ class ConnectionManager {
                         },
                     }
                 );
-                return true;
+                return "saved";
             } catch (err) {
                 if (isAxiosError(err) && err.response?.status === 401) {
                     this.signInAgainAfterRefusedToken("saveName");
-                    return false;
+                    return "failed";
                 }
                 console.error("saveName: HTTP POST failed", err);
-                return false;
+                return "failed";
             }
         } else {
             console.warn(
@@ -1065,7 +1076,7 @@ class ConnectionManager {
                 "capability:",
                 hasCapability("api/save-name")
             );
-            return false;
+            return "skipped";
         }
     }
 
@@ -1075,12 +1086,7 @@ class ConnectionManager {
      * and keep what they wear.
      */
     async saveTextures(textures: string[]): Promise<SaveResult> {
-        const result = await this.postAccountSave("saveTextures", "save-textures", { textures });
-        if (result === "saved") {
-            // Broadcast texture change to other users in the room via WebSocket
-            this._roomConnection?.emitPlayerTextures(textures);
-        }
-        return result;
+        return await this.postAccountSave("saveTextures", "save-textures", { textures });
     }
 
     async saveCompanionTexture(texture: string | null): Promise<SaveResult> {
